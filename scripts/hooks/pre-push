@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the tests before a push: the core tests always (about 20 s), and the
-# Playwright UI tests (several minutes) only if the push changes the web UI
+# Playwright UI tests (about a minute) only if the push changes the web UI
 # or the test database it reads.  CI runs the full suite on every push to
 # main and every pull request.
 #

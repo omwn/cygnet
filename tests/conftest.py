@@ -1,13 +1,16 @@
 """Shared pytest fixtures and test-data helpers for the Cygnet test suite."""
 
 import gzip
+import hashlib
 import json
+import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import textwrap
 import threading
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -257,12 +260,143 @@ def _make_handler(directory: str):
     return Handler
 
 
-def _start_server(directory: str) -> tuple[HTTPServer, str]:
-    """Bind an HTTPServer to an ephemeral port; return (server, base_url)."""
-    server = HTTPServer(('localhost', 0), _make_handler(directory))
+def _start_server(directory: str) -> tuple[ThreadingHTTPServer, str]:
+    """Bind an HTTP server to an ephemeral port; return (server, base_url).
+
+    The server answers each request in its own thread: the page fetches many
+    files at once, and a single-threaded server queued them (with a backlog
+    of 5) until the browser's retries made the UI tests time out on a
+    loaded machine.
+    """
+    server = ThreadingHTTPServer(('localhost', 0), _make_handler(directory))
+    server.daemon_threads = True
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://localhost:{port}'
+
+
+# The libraries web/index.html loads from CDNs (React, d3, Babel, Tailwind,
+# sql.js and its wasm).  Each test opens a fresh browser context, so without
+# this every page load fetched them all again over the network.
+_CDN_URLS = re.compile(
+    r'^https://(unpkg\.com|d3js\.org|cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com)/'
+)
+
+
+def _serve_from_cdn_cache(cache: Path, route) -> None:
+    """Answer a CDN request from *cache*, fetching it once if missing.
+
+    Args:
+        cache: Directory holding one body and one content-type file per URL.
+        route: The Playwright route for the request.
+    """
+    key = hashlib.sha256(route.request.url.encode()).hexdigest()[:24]
+    body_path, type_path = cache / f'{key}.body', cache / f'{key}.type'
+    if not (body_path.exists() and type_path.exists()):
+        response = route.fetch()
+        if not response.ok:
+            route.fulfill(response=response)
+            return
+        # Write then rename, so parallel workers never read half a file
+        for path, data in ((body_path, response.body()),
+                           (type_path, response.headers.get('content-type', '').encode())):
+            tmp = path.with_suffix(f'.{os.getpid()}.tmp')
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+    route.fulfill(
+        status=200,
+        body=body_path.read_bytes(),
+        content_type=type_path.read_text() or None,
+        headers={'access-control-allow-origin': '*'},
+    )
+
+
+# web/index.html is a JSX <script type="text/babel"> that Babel compiles in
+# the browser on every page load: about 4 s of CPU, which made page loads
+# time out with several test workers.  The tests compile it once instead,
+# with the options Babel uses for an inline script tag, and serve a page
+# that runs the compiled code the way Babel would: appended to <head> on
+# DOMContentLoaded.
+_BABEL_URL = 'https://unpkg.com/@babel/standalone@7.24.7/babel.min.js'
+_BABEL_SCRIPT = re.compile(r'<script type="text/babel">(.*?)</script>', re.DOTALL)
+_BABEL_LOADER = re.compile(r'<script src="https://unpkg\.com/@babel/standalone[^"]*"></script>')
+_APP_PAGE_URLS = re.compile(r'^http://localhost:\d+/(index\.html)?(\?.*)?$')
+_COMPILE_JSX = """src => Babel.transform(src, {
+    filename: 'Inline Babel script',
+    presets: ['react', 'env'],
+    plugins: ['transform-class-properties', 'transform-object-rest-spread',
+              'transform-flow-strip-types'],
+    sourceMaps: 'inline',
+    sourceFileName: 'Inline Babel script',
+}).code"""
+
+
+def _cache_dir(request, tmp_path_factory, name: str) -> Path:
+    """Return a directory in pytest's cache, or a temporary one without it."""
+    if request.config.cache:
+        return request.config.cache.mkdir(name)
+    return tmp_path_factory.mktemp(name)
+
+
+@pytest.fixture(scope='session')
+def compiled_app(browser, request, tmp_path_factory) -> dict[str, str]:
+    """Return {JSX source: compiled code} for web/index.html's app script.
+
+    The compiled code is cached in .pytest_cache/d/jsx under a hash of the
+    source, so it is only compiled again when index.html changes.
+    """
+    html = (Path(__file__).parent.parent / 'web' / 'index.html').read_text()
+    match = _BABEL_SCRIPT.search(html)
+    if not match:
+        return {}
+    src = match.group(1)
+    key = hashlib.sha256((_BABEL_URL + src).encode()).hexdigest()[:24]
+    path = _cache_dir(request, tmp_path_factory, 'jsx') / f'{key}.js'
+    if not path.exists():
+        cdn = _cache_dir(request, tmp_path_factory, 'cdn')
+        page = browser.new_page()
+        page.route(_CDN_URLS, lambda route: _serve_from_cdn_cache(cdn, route))
+        page.add_script_tag(url=_BABEL_URL)
+        code = page.evaluate(_COMPILE_JSX, src)
+        page.close()
+        tmp = path.with_suffix(f'.{os.getpid()}.tmp')
+        tmp.write_text(code)
+        os.replace(tmp, path)
+    return {src: path.read_text()}
+
+
+def _serve_compiled_app(compiled: dict[str, str], route) -> None:
+    """Serve the app page with its JSX already compiled.
+
+    Pages whose script is not the one compiled are served unchanged, and
+    Babel compiles them in the browser as usual.
+    """
+    response = route.fetch()
+    html = response.text()
+    match = _BABEL_SCRIPT.search(html)
+    if not match or match.group(1) not in compiled:
+        route.fulfill(response=response)
+        return
+    code = json.dumps(compiled[match.group(1)]).replace('</', '<\\/')
+    loader = ("<script>window.addEventListener('DOMContentLoaded', function () {"
+              " var s = document.createElement('script'); s.text = " + code + ";"
+              " document.head.appendChild(s); }, false);</script>")
+    html = _BABEL_LOADER.sub('', html[:match.start()] + loader + html[match.end():])
+    route.fulfill(response=response, body=html)
+
+
+@pytest.fixture
+def context(context, compiled_app, request, tmp_path_factory):
+    """pytest-playwright's browser context, made faster to load pages in.
+
+    CDN files are served from pytest's cache directory (.pytest_cache/d/cdn),
+    so they are downloaded once, not once per test, and the app page is
+    served with its JSX compiled (see compiled_app).
+    """
+    cdn = _cache_dir(request, tmp_path_factory, 'cdn')
+    context.route(_CDN_URLS, lambda route: _serve_from_cdn_cache(cdn, route))
+    context.route(_APP_PAGE_URLS, lambda route: _serve_compiled_app(compiled_app, route))
+    return context
 
 
 def _copy_serve_dir(src: Path, dst: Path, skip: set[str] = frozenset()) -> None:

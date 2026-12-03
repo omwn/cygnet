@@ -245,7 +245,10 @@ uv run pytest tests/ -v
 The suite runs on 4 workers by default (pytest-xdist, set in `pyproject.toml`);
 add `-n 0` to run serially, e.g. when debugging a single test.
 
-The core tests take about 20 seconds; the UI tests take several minutes.
+The core tests take about 20 seconds; the UI tests about a minute.  The UI
+tests serve the CDN libraries from `.pytest_cache/d/cdn` and the page with
+its JSX compiled once (see `compiled_app` in `tests/conftest.py`), so a
+page loads in under a second.
 To run only the core tests:
 
 ```bash
