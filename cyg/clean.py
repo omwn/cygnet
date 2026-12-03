@@ -274,7 +274,8 @@ class LmfCleaner:
                               'concept_relations_created': 0},
                 'examples': {'total_found': 0, 'processed': 0, 'skipped': 0,
                              'success_rate_pct': 0.0, 'failed_matches': [],
-                             'moved_to_sense': 0, 'left_on_synset': 0},
+                             'moved_to_sense': 0, 'left_on_synset': 0,
+                             'model': None},
                 'html_entity_fixes': {'count': 0},
                 'direction_swaps': {},
             },
@@ -724,6 +725,7 @@ class LmfCleaner:
         language = self.lexicons[0]['language']
         linker = ExampleLinker(language)
         linker.load()
+        stats['model'] = linker.model
         forms_of_sense = self._forms_of_senses()
         jobs: list[tuple[str, int, str, list[tuple[str, str]], bool]] = []
         for sid, n, text in self.synset_examples:

@@ -6,18 +6,28 @@ WordNet lemmatizer for English) for the rest, with the docs of a batch of
 examples parsed in one nlp.pipe() call.  Used by the per-source cleaner to
 decide which Sense a synset-level Example belongs to and where its word
 sits (note="offsets=...").
+
+The pipeline is chosen by language (ExampleLinker.load()): spaCy's own
+model for the language; if it has none, a UDPipe model (Universal
+Dependencies 2.5, through spacy-udpipe), which lemmatizes many languages
+spaCy does not; and if there is none of either, spaCy's multilingual
+model, which tokenizes but gives no lemmas.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from collections import OrderedDict
 
+import langcodes
 import nltk
 import pyinflect  # noqa: F401  (registers the token._.inflect extension)
 import spacy
+import spacy_udpipe
 from nltk.stem import WordNetLemmatizer
+from spacy_udpipe.utils import LANGUAGES as UDPIPE_MODELS
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +41,29 @@ TOKEN_BOUNDARIES = frozenset(' .,!?;:"\'()[]{}-\u2014\u2013\n\t/\\')
 # Words of a multi-word form that need not match the example.
 FUNCTION_WORDS = frozenset({'a', 'an', 'the', 'of', 'in', 'on', 'at', 'to', 'for',
                             'with', 'by', 'from'})
+
+
+# Arabic-script marks a writer may leave out: short vowels and the other
+# harakat, Quranic annotation signs, the superscript alef and the tatweel.
+_ARABIC_MARKS = re.compile('[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]')
+# What Japanese wordnets write around a lemma: the wave dash of an affix
+# ('～屋') and the plus of a light-verb compound ('発病+する').
+_JAPANESE_AFFIX_MARKS = '～〜~'
+
+
+def strip_arabic_marks(text: str) -> str:
+    """Remove the optional marks of Arabic script (vowels, tatweel).
+
+    A wordnet gives its lemmas fully vocalized ('بِنْتٌ') and its examples
+    are mostly unvocalized ('البنت'), so they are compared without the marks.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The text without the marks; unchanged if it has none.
+    """
+    return _ARABIC_MARKS.sub('', text)
 
 
 def at_token_boundaries(text: str, start: int, end: int) -> bool:
@@ -54,12 +87,31 @@ _SPACY_WEB_LANGS = {'en', 'zh'}
 _SPACY_FALLBACK = 'xx_sent_ud_sm'
 
 
+def model_language(lang: str) -> str:
+    """The code NLP models use for a wordnet's language.
+
+    Models are named by a bare two-letter code where there is one, and by
+    the macrolanguage: 'arb' -> 'ar', 'cmn-Hans' -> 'zh', 'zsm' -> 'ms'.
+
+    Args:
+        lang: A BCP 47 language tag, as on a Lexicon.
+
+    Returns:
+        The language subtag to look models up by; *lang* itself if it is
+        not a valid tag.
+    """
+    try:
+        return langcodes.Language.get(langcodes.standardize_tag(lang, macro=True)).language or lang
+    except (ValueError, AttributeError):
+        return lang
+
+
 def _spacy_candidates(lang: str) -> list[str]:
     """Return spaCy model names to try for *lang*, most-preferred first.
 
     Order: web model (en/zh only) → news model → multilingual fallback.
-    Installed models are tried before downloading anything.
     """
+    lang = model_language(lang)
     candidates: list[str] = []
     if lang in _SPACY_WEB_LANGS:
         candidates.append(f'{lang}_core_web_sm')
@@ -72,14 +124,17 @@ class ExampleLinker:
     """Finds the word of a sense in an example sentence.
 
     Attributes:
-        language: The language code the spaCy model is chosen for.
+        language: The language code the pipeline is chosen for.
         nlp: The spaCy pipeline, once load() has run.
+        model: The model the pipeline runs: a spaCy model's name, or
+            'udpipe:<model file>'.
         nltk_lemmatizer: NLTK's WordNet lemmatizer (English data), or None.
     """
 
     def __init__(self, language: str) -> None:
         self.language = language
         self.nlp = None
+        self.model: str | None = None
         self.nltk_lemmatizer = None
         # spaCy documents, most recently used last.  Bounded: a doc holds its
         # tensors, and an unbounded cache of every example text took about
@@ -112,15 +167,53 @@ class ExampleLinker:
         start, end = self.expand_to_token_boundaries(text_lower, start, start + len(wordform))
         return sense_id, start, end
 
+    def form_variants(self, form: str) -> list[str]:
+        """The spellings of a written form to look for in an example.
+
+        The form itself; without its Arabic vowel marks; and for Japanese
+        without the wave dash of an affix ('～屋' -> '屋') and the plus of a
+        light-verb compound ('発病+する' -> '発病する').
+
+        Args:
+            form: A written form of the sense's word.
+
+        Returns:
+            The distinct non-empty spellings, the form itself first.
+        """
+        variants = [form, strip_arabic_marks(form)]
+        if model_language(self.language) == 'ja':
+            variants.append(form.strip(_JAPANESE_AFFIX_MARKS).replace('+', ''))
+        return list(dict.fromkeys(v for v in variants if v.strip()))
+
+    def expand_candidates(self, candidates: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Candidates with every spelling of each form (form_variants()),
+        longest first, so that a longer match is preferred.
+
+        Args:
+            candidates: (sense id, written form) pairs.
+
+        Returns:
+            (sense id, spelling) pairs.
+        """
+        expanded = [(sense_id, variant) for sense_id, form in candidates
+                    for variant in self.form_variants(form)]
+        return sorted(expanded, key=lambda x: len(x[1]), reverse=True)
+
     def _load_spacy_model(self, candidates: list[str], disable: list[str]):
         """Load the best available spaCy model from *candidates*.
 
-        Tries installed models first (no download).  For each candidate:
-        - OSError  → model not installed; download then retry once.
+        Installed models are tried before one that must be downloaded, but
+        the multilingual fallback always comes last: an installed fallback
+        must not stand in for a language model that is only not downloaded
+        yet.  A candidate spaCy has no model by that name for is passed
+        over.  For each of the others:
+        - OSError  → could not be downloaded or loaded; try the next.
         - ImportError → model's language dependency is missing (e.g. pymorphy3
           for Russian, sudachipy for Japanese); skip to the next candidate and
           log a hint about which optional extra to install.
-        Falls back to the multilingual model as the final candidate.
+
+        Raises:
+            RuntimeError: None of the candidates could be loaded.
         """
         import shutil
         import subprocess
@@ -146,15 +239,21 @@ class ExampleLinker:
             except (Exception, SystemExit) as exc:
                 raise OSError(f"Could not download/load '{name}'") from exc
 
-        # Prefer installed candidates; fall back to downloading the first one.
-        ordered = [m for m in candidates if m in installed] + \
-                  [m for m in candidates if m not in installed]
+        # Stable sort: the fallback last, and before it the installed first.
+        ordered = sorted(candidates, key=lambda m: (m == _SPACY_FALLBACK, m not in installed))
+        if any(m not in installed for m in ordered):
+            try:
+                published = set(get_compatibility())
+            except (Exception, SystemExit):  # noqa: BLE001  (offline: only the installed are usable)
+                published = set()
+            ordered = [m for m in ordered if m in installed or m in published]
 
         for model_name in ordered:
             logger.info(f"  Loading spaCy model '{model_name}'...")
             try:
                 nlp = spacy.load(model_name, disable=disable) \
                       if model_name in installed else _download_and_load(model_name)
+                self.model = model_name
                 return nlp
             except ImportError as exc:
                 logger.warning(
@@ -167,8 +266,42 @@ class ExampleLinker:
 
         raise RuntimeError(f"No usable spaCy model found for language '{self.language}'.")
 
+    def _load_udpipe_model(self):
+        """Load the UDPipe model for the language as a spaCy pipeline.
+
+        The model (Universal Dependencies 2.5) is downloaded on first use.
+
+        Returns:
+            The pipeline, or None if UDPipe has no model for the language
+            or it could not be downloaded or loaded.
+        """
+        code = model_language(self.language)
+        if code not in UDPIPE_MODELS:
+            return None
+        logger.info(f"  Loading UDPipe model '{UDPIPE_MODELS[code]}'...")
+        try:
+            try:
+                path = spacy_udpipe.utils.get_path(code)
+            except Exception:  # noqa: BLE001  (spacy-udpipe raises a bare Exception)
+                spacy_udpipe.download(code)
+                path = spacy_udpipe.utils.get_path(code)
+            try:
+                nlp = spacy_udpipe.load(code)
+            except ImportError:
+                # spaCy has no language class for the code: use the generic one
+                nlp = spacy_udpipe.load_from_path('xx', path)
+        except Exception as exc:  # noqa: BLE001  (any failure means the next fallback)
+            logger.warning(f"  Could not load the UDPipe model for '{code}': {exc}")
+            return None
+        self.model = f'udpipe:{UDPIPE_MODELS[code]}'
+        return nlp
+
     def load(self):
-        """Initialize spaCy and NLTK tools for example processing."""
+        """Initialize spaCy and NLTK tools for example processing.
+
+        The pipeline is spaCy's model for the language; failing that, the
+        UDPipe model for it; failing that, spaCy's multilingual model.
+        """
         logger.info(f"\nInitializing NLP tools for language '{self.language}'...")
 
         # Select and load a spaCy model using the candidate priority list.
@@ -181,7 +314,11 @@ class ExampleLinker:
         # we log a warning and try the next candidate rather than crashing.
         # Install the relevant extras with e.g. `uv pip install "cygnet[ru]"`.
         disable = ["parser", "ner"]
-        self.nlp = self._load_spacy_model(_spacy_candidates(self.language), disable)
+        candidates = _spacy_candidates(self.language)
+        try:
+            self.nlp = self._load_spacy_model(candidates[:-1], disable)
+        except RuntimeError:
+            self.nlp = self._load_udpipe_model() or self._load_spacy_model(candidates[-1:], disable)
 
         # Initialize NLTK lemmatizer
         logger.info("  Loading NLTK WordNet lemmatizer...")
@@ -245,6 +382,10 @@ class ExampleLinker:
             lemma = token.lemma_
             if lemma:
                 forms.add(lemma)
+            # The normalized form: for Japanese, Sudachi's, which is one
+            # spelling for the kanji and kana variants of a word.
+            if token.norm_:
+                forms.add(token.norm_.lower())
             if '+' in lemma:
                 forms.add(lemma.replace('+', ''))
                 forms.add(lemma.split('+')[0])
@@ -264,16 +405,22 @@ class ExampleLinker:
                 lemma = self.nltk_lemmatizer.lemmatize(word_lower, pos=pos)
                 forms.add(lemma)
 
+        forms |= {strip_arabic_marks(form) for form in forms}
+        forms.discard('')
         self.form_cache[word_lower] = forms
         return forms
 
-    def token_candidates(self, token_lower: str, token_lemma: str) -> set[str]:
+    def token_candidates(self, token_lower: str, token_lemma: str, token_norm: str = '') -> set[str]:
         """Build the set of normalised forms for a single spaCy token.
 
         Handles empty lemmas (multilingual fallback model), Korean morpheme-split
         lemmas, and NLTK lemmatisation as a fallback for morphologically rich forms.
+        The token's normalized form (Sudachi's, for Japanese) is one more
+        form, and every form also counts without its Arabic vowel marks.
         """
         candidates = {token_lower}
+        if token_norm:
+            candidates.add(token_norm)
         if token_lemma:
             candidates.add(token_lemma)
             if '+' in token_lemma:
@@ -286,6 +433,8 @@ class ExampleLinker:
                     for p in ['n', 'v', 'a', 'r']
                 )
             candidates |= self.nltk_cache[token_lower]
+        candidates |= {strip_arabic_marks(form) for form in candidates}
+        candidates.discard('')
         return candidates
 
     def match_single_word(self, wordform: str, text: str) -> str | None:
@@ -294,7 +443,7 @@ class ExampleLinker:
         doc = self.get_doc(text)
         for token in doc:
             token_lower = token.text.lower()
-            if self.token_candidates(token_lower, token.lemma_.lower()) & wordform_forms:
+            if self.token_candidates(token_lower, token.lemma_.lower(), token.norm_.lower()) & wordform_forms:
                 return token_lower
         return None
 
@@ -325,7 +474,7 @@ class ExampleLinker:
                 target_forms = content_word_forms[content_match_idx]
 
                 token_lower = token.text.lower()
-                if self.token_candidates(token_lower, token.lemma_.lower()) & target_forms:
+                if self.token_candidates(token_lower, token.lemma_.lower(), token.norm_.lower()) & target_forms:
                     matched_token_indices.append(j)
                     content_match_idx += 1
 
@@ -357,8 +506,8 @@ class ExampleLinker:
         Returns:
             Tuple of (sense_id, matched_wordform) or (None, None) if no match
         """
-        # Sort candidates by length (longest first) to prefer longer matches
-        candidates_sorted = sorted(candidates, key=lambda x: len(x[1]), reverse=True)
+        # Every spelling of each form, longest first to prefer longer matches
+        candidates_sorted = self.expand_candidates(candidates)
         match = self.cheap_match(text.lower(), candidates_sorted)
         if match is not None:
             return match
@@ -466,8 +615,7 @@ class ExampleLinker:
         for text, candidates in batch:
             if not candidates:
                 continue
-            candidates_sorted = sorted(candidates, key=lambda x: len(x[1]),
-                                       reverse=True)
+            candidates_sorted = self.expand_candidates(candidates)
             text_lower = text.lower()
             match = self.cheap_match(text_lower, candidates_sorted)
             if match is not None:
