@@ -29,8 +29,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
-import langcodes
 from babel.languages import get_territory_language_info
+
+from cyg.multilex import base_language
 
 SHAPES_URL = ('https://naciscdn.org/naturalearth/50m/cultural/'
               'ne_50m_admin_0_countries.zip')
@@ -94,26 +95,15 @@ HAND = {
         'Free S': ['he', 'ar', 'fa', 'nb', 'sv', 'is', 'sk', 'lt', 'xh', 'zu',
                    'my'],
         'Non-free': ['ko', 'hi', 'vi'],
-        # TUFS Basic Vocabulary, in the OMW tab format from April 2020
-        'Basic vocab.': ['ar', 'de', 'en', 'es', 'fr', 'id', 'ja', 'km', 'ko',
-                         'lo', 'mn', 'ms', 'my', 'pt', 'ru', 'th', 'fil', 'tr',
-                         'ur', 'vi', 'zh'],
-    },
-    # OMW 2.0
-    2023: {
-        'Free L': ['en', 'pl', 'fi', 'nl', 'da'],
-        'Free M': ['de', 'ja', 'fr', 'th', 'ca', 'es', 'zh', 'ms', 'id', 'pt',
-                   'it', 'el', 'bg', 'hr', 'ro', 'et', 'cs', 'ru', 'mn', 'uz',
-                   'tr'],
-        'Free S': ['he', 'ar', 'fa', 'nb', 'sv', 'is', 'sk', 'lt', 'xh', 'zu',
-                   'my', 'uk'],
-        'Non-free': ['ko', 'hi', 'vi'],
-        # TUFS Basic Vocabulary (Bond et al., LREC 2020)
+        # TUFS Basic Vocabulary (Bond et al., LREC 2020), in the OMW tab
+        # format from April 2020
         'Basic vocab.': ['ar', 'de', 'en', 'es', 'fr', 'id', 'ja', 'km', 'ko',
                          'lo', 'mn', 'ms', 'my', 'pt', 'ru', 'th', 'fil', 'tr',
                          'ur', 'vi', 'zh'],
     },
 }
+# OMW 2.0: as 2021, with Ukrainian
+HAND[2023] = {**HAND[2021], 'Free S': [*HAND[2021]['Free S'], 'uk']}
 
 Style = tuple[str | None, str | None, str | None]
 
@@ -133,18 +123,6 @@ def is_lingua_franca(lang: str, country: str, continent: str) -> bool:
     if lang == 'ru':
         return country != 'RU'
     return lang in LINGUA_FRANCA and continent in FRANCA_CONTINENTS
-
-
-def base_language(code: str) -> str:
-    """Return the base language of a BCP 47 tag ('cmn-Hans' -> 'zh').
-
-    Args:
-        code: A language tag.
-
-    Returns:
-        The language subtag after macrolanguage normalisation.
-    """
-    return langcodes.standardize_tag(code, macro=True).split('-')[0]
 
 
 def size_class(n: int) -> str:
@@ -304,7 +282,4 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    # scripts/statistics.py would shadow the standard library module that
-    # geopandas imports
-    sys.path.remove(str(Path(__file__).resolve().parent))
     main()

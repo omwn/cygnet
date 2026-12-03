@@ -17,6 +17,7 @@ model, which tokenizes but gives no lemmas.
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import re
 import sys
@@ -32,6 +33,8 @@ import spacy
 import spacy_udpipe
 from nltk.stem import WordNetLemmatizer
 from spacy_udpipe.utils import LANGUAGES as UDPIPE_MODELS
+
+from cyg.multilex import base_language
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,41 @@ def strip_arabic_marks(text: str) -> str:
         The text without the marks; unchanged if it has none.
     """
     return _ARABIC_MARKS.sub('', text)
+
+
+def _with_unmarked(forms: set[str], arabic: bool) -> set[str]:
+    """Drop empty forms, and in Arabic script add each form without its marks."""
+    if arabic:
+        forms |= {strip_arabic_marks(form) for form in forms}
+    forms.discard('')
+    return forms
+
+
+def writes_arabic_script(lang: str) -> bool:
+    """Whether a language is written in Arabic script ('arb', 'fa', 'pa-Arab').
+
+    Args:
+        lang: A BCP 47 language tag.
+
+    Returns:
+        True for Arabic script, and for a tag langcodes cannot read.
+    """
+    try:
+        return langcodes.Language.get(lang).maximize().script == 'Arab'
+    except (ValueError, LookupError):
+        return True
+
+
+@functools.cache
+def _published_models() -> dict:
+    """spaCy's table of published models and versions, fetched once.
+
+    Raises:
+        Exception: The table could not be fetched (e.g. offline); the
+            failure is not cached.
+    """
+    from spacy.cli.download import get_compatibility
+    return get_compatibility()
 
 
 def at_token_boundaries(text: str, start: int, end: int) -> bool:
@@ -114,31 +152,12 @@ def _download_lock() -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def model_language(lang: str) -> str:
-    """The code NLP models use for a wordnet's language.
-
-    Models are named by a bare two-letter code where there is one, and by
-    the macrolanguage: 'arb' -> 'ar', 'cmn-Hans' -> 'zh', 'zsm' -> 'ms'.
-
-    Args:
-        lang: A BCP 47 language tag, as on a Lexicon.
-
-    Returns:
-        The language subtag to look models up by; *lang* itself if it is
-        not a valid tag.
-    """
-    try:
-        return langcodes.Language.get(langcodes.standardize_tag(lang, macro=True)).language or lang
-    except (ValueError, AttributeError):
-        return lang
-
-
 def _spacy_candidates(lang: str) -> list[str]:
     """Return spaCy model names to try for *lang*, most-preferred first.
 
     Order: web model (en/zh only) → news model → multilingual fallback.
     """
-    lang = model_language(lang)
+    lang = base_language(lang)
     candidates: list[str] = []
     if lang in _SPACY_WEB_LANGS:
         candidates.append(f'{lang}_core_web_sm')
@@ -160,6 +179,8 @@ class ExampleLinker:
 
     def __init__(self, language: str) -> None:
         self.language = language
+        self.model_language = base_language(language)
+        self.arabic_script = writes_arabic_script(language)
         self.nlp = None
         self.model: str | None = None
         self.nltk_lemmatizer = None
@@ -197,7 +218,7 @@ class ExampleLinker:
     def form_variants(self, form: str) -> list[str]:
         """The spellings of a written form to look for in an example.
 
-        The form itself; without its Arabic vowel marks; and for Japanese
+        The form itself; in Arabic script without its vowel marks; and for Japanese
         without the wave dash of an affix ('～屋' -> '屋') and the plus of a
         light-verb compound ('発病+する' -> '発病する').
 
@@ -207,8 +228,8 @@ class ExampleLinker:
         Returns:
             The distinct non-empty spellings, the form itself first.
         """
-        variants = [form, strip_arabic_marks(form)]
-        if model_language(self.language) == 'ja':
+        variants = [form, strip_arabic_marks(form)] if self.arabic_script else [form]
+        if self.model_language == 'ja':
             variants.append(form.strip(_JAPANESE_AFFIX_MARKS).replace('+', ''))
         return list(dict.fromkeys(v for v in variants if v.strip()))
 
@@ -245,7 +266,7 @@ class ExampleLinker:
         import shutil
         import subprocess
 
-        from spacy.cli.download import get_compatibility, get_version
+        from spacy.cli.download import get_version
 
         installed = set(spacy.util.get_installed_models())
 
@@ -259,7 +280,7 @@ class ExampleLinker:
         def _download(name: str):
             logger.info(f"  Downloading spaCy model '{name}'...")
             try:
-                version = get_version(name, get_compatibility())
+                version = get_version(name, _published_models())
                 wheel_url = (
                     f"https://github.com/explosion/spacy-models/releases/download/"
                     f"{name}-{version}/{name}-{version}-py3-none-any.whl"
@@ -277,7 +298,7 @@ class ExampleLinker:
         ordered = sorted(candidates, key=lambda m: (m == _SPACY_FALLBACK, m not in installed))
         if any(m not in installed for m in ordered):
             try:
-                published = set(get_compatibility())
+                published = set(_published_models())
             except (Exception, SystemExit):  # noqa: BLE001  (offline: only the installed are usable)
                 published = set()
             ordered = [m for m in ordered if m in installed or m in published]
@@ -309,7 +330,7 @@ class ExampleLinker:
             The pipeline, or None if UDPipe has no model for the language
             or it could not be downloaded or loaded.
         """
-        code = model_language(self.language)
+        code = self.model_language
         if code not in UDPIPE_MODELS:
             return None
         logger.info(f"  Loading UDPipe model '{UDPIPE_MODELS[code]}'...")
@@ -440,9 +461,7 @@ class ExampleLinker:
                 lemma = self.nltk_lemmatizer.lemmatize(word_lower, pos=pos)
                 forms.add(lemma)
 
-        forms |= {strip_arabic_marks(form) for form in forms}
-        forms.discard('')
-        self.form_cache[word_lower] = forms
+        self.form_cache[word_lower] = _with_unmarked(forms, self.arabic_script)
         return forms
 
     def token_candidates(self, token_lower: str, token_lemma: str, token_norm: str = '') -> set[str]:
@@ -451,7 +470,7 @@ class ExampleLinker:
         Handles empty lemmas (multilingual fallback model), Korean morpheme-split
         lemmas, and NLTK lemmatisation as a fallback for morphologically rich forms.
         The token's normalized form (Sudachi's, for Japanese) is one more
-        form, and every form also counts without its Arabic vowel marks.
+        form, and in Arabic script every form also counts without its vowel marks.
         """
         candidates = {token_lower}
         if token_norm:
@@ -468,9 +487,7 @@ class ExampleLinker:
                     for p in ['n', 'v', 'a', 'r']
                 )
             candidates |= self.nltk_cache[token_lower]
-        candidates |= {strip_arabic_marks(form) for form in candidates}
-        candidates.discard('')
-        return candidates
+        return _with_unmarked(candidates, self.arabic_script)
 
     def match_single_word(self, wordform: str, text: str) -> str | None:
         """Match a single word using morphological form matching."""

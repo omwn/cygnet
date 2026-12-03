@@ -157,6 +157,11 @@ The web interface (`web/index.html`) is a single-file React app that runs
 entirely in the browser using [sql.js](https://sql.js.org/) (SQLite compiled to
 WebAssembly).  No server-side component is needed after the initial file loads.
 
+The app is written in JSX, which Babel compiles in the browser, so editing
+`web/index.html` needs no build step.  The published site compiles it ahead
+(`python3 scripts/compile_page.py web/index.html OUT.html`, which needs
+Node.js), so visitors skip about 4 seconds of compiling on every page load.
+
 **Search modes** (detected automatically):
 
 | Input | Mode |
@@ -245,10 +250,10 @@ uv run pytest tests/ -v
 The suite runs on 4 workers by default (pytest-xdist, set in `pyproject.toml`);
 add `-n 0` to run serially, e.g. when debugging a single test.
 
-The core tests take about 20 seconds; the UI tests about a minute.  The UI
-tests serve the CDN libraries from `.pytest_cache/d/cdn` and the page with
-its JSX compiled once (see `compiled_app` in `tests/conftest.py`), so a
-page loads in under a second.
+The core tests take about 20 seconds; the UI tests under a minute.  The UI
+tests load the page as it is published, with its JSX compiled
+(`scripts/compile_page.py`, which needs Node.js), and serve the CDN
+libraries from `.pytest_cache/d/cdn`.
 To run only the core tests:
 
 ```bash
@@ -259,8 +264,8 @@ GitHub Actions (`.github/workflows/tests.yml`) runs the full suite on every
 push to `main` and every pull request, and before each release build.
 
 A pre-push hook in `scripts/hooks/` runs the core tests before each push,
-and the UI tests as well when the push changes `web/`, `cyg/merge.py` or the
-test fixtures (`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
+and the UI tests as well when the push changes `web/`, `cyg/` or `tests/`
+(`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
 once per clone:
 
 ```bash

@@ -128,6 +128,7 @@ def main() -> None:
     print(f'Found {len(xml_files)} pre-synth files to merge')
 
     builder = MergeBuilder(db_path, prov_db_path)
+    builder.share_concepts(f for f in xml_files if is_concepts_lexicon(f))
 
     n_cycles_removed = 0
     print('\nPhase 1: Streaming files into SQLite...')

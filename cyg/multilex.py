@@ -107,6 +107,26 @@ def _language_key(code: str) -> tuple[str, str | None]:
     return tag.language, tag.script
 
 
+def base_language(code: str) -> str:
+    """The base language of a language tag, as the build, the NLP models and
+    the maps all name it.
+
+    Models are named by a bare two-letter code where there is one, and by
+    the macrolanguage: 'arb' -> 'ar', 'cmn-Hans' -> 'zh', 'zsm' -> 'ms';
+    and 'no' is Bokmal, 'nb' (LANGUAGE_ALIASES).
+
+    Args:
+        code: A BCP 47 language tag, as on a Lexicon.
+
+    Returns:
+        The language subtag; *code* itself if it is not a valid tag.
+    """
+    try:
+        return _language_key(code)[0] or code
+    except (ValueError, AttributeError):
+        return code
+
+
 def match_language(code: str, known: set[str]) -> str | None:
     """Find the code under which a language is already known.
 

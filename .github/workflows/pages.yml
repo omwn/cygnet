@@ -56,6 +56,10 @@ jobs:
       - name: Extract wordnet summaries
         run: tar xzf summaries.tar.gz -C web/
 
+      - name: Compile the page's JSX
+        # Visitors then skip Babel's ~4 s compile in the browser
+        run: python3 scripts/compile_page.py web/index.html
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v4

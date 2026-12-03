@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the tests before a push: the core tests always (about 20 s), and the
 # Playwright UI tests (about a minute) only if the push changes the web UI
-# or the test database it reads.  CI runs the full suite on every push to
+# or the code and tests behind it.  CI runs the full suite on every push to
 # main and every pull request.
 #
 # Install once per clone:  git config core.hooksPath scripts/hooks
@@ -10,8 +10,9 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Paths whose changes can break the UI tests
-UI_PATHS='^(web/|tests/test_ui\.py|tests/conftest\.py|tests/wordnets/|cyg/merge\.py)'
+# Paths whose changes can break the UI tests: the page, the code that
+# builds its test database, and the tests
+UI_PATHS='^(web/|cyg/|tests/)'
 ZERO=0000000000000000000000000000000000000000
 
 # git gives one line per ref pushed: local_ref local_sha remote_ref remote_sha

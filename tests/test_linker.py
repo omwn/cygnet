@@ -10,8 +10,8 @@ from cyg.linker import (
     _SPACY_FALLBACK,
     ExampleLinker,
     _spacy_candidates,
-    model_language,
     strip_arabic_marks,
+    writes_arabic_script,
 )
 
 
@@ -29,12 +29,10 @@ def test_doc_cache_bounded(monkeypatch):
     assert list(linker.doc_cache) == ["a", "c"]
 
 
-@pytest.mark.parametrize("tag,code", [
-    ("en", "en"), ("arb", "ar"), ("cmn-Hans", "zh"), ("zsm", "ms"),
-    ("pt-BR", "pt"), ("nb", "nb"), ("grc", "grc"), ("not a tag", "not a tag"),
-])
-def test_model_language(tag, code):
-    assert model_language(tag) == code
+def test_norwegian_macrolanguage_gets_the_bokmal_models():
+    """'no' (the kinship release's Norwegian) is Bokmal, as in the build."""
+    assert _spacy_candidates("no")[0] == "nb_core_news_sm"
+    assert ExampleLinker("no").model_language == "nb"
 
 
 def test_spacy_candidates_use_the_model_language():
@@ -49,7 +47,7 @@ def _fake_spacy(monkeypatch, installed: set[str], published: set[str]) -> list[s
     monkeypatch.setattr(spacy.util, "get_installed_models", lambda: sorted(installed))
     # spacy.cli.download is also a function of spacy.cli: take the module
     download = importlib.import_module("spacy.cli.download")
-    monkeypatch.setattr(download, "get_compatibility", lambda: {name: ["1.0"] for name in published})
+    monkeypatch.setattr(linker_module, "_published_models", lambda: {name: ["1.0"] for name in published})
     monkeypatch.setattr(download, "get_version", lambda name, compat: "1.0")
     monkeypatch.setattr("subprocess.run", lambda cmd, **kw: downloaded.append(cmd[-1].split("/")[-2]))
 
@@ -185,3 +183,10 @@ def test_model_another_process_installed_is_not_downloaded_again(monkeypatch):
     linker = ExampleLinker("fi")
     assert linker._load_spacy_model(["fi_core_news_sm"], []) == "<fi_core_news_sm>"
     assert downloaded == ["fi_core_news_sm-1.0"]
+
+
+def test_marks_are_stripped_only_in_arabic_script():
+    assert writes_arabic_script("arb") and writes_arabic_script("fa")
+    assert writes_arabic_script("pa-Arab") and not writes_arabic_script("pa")
+    assert ExampleLinker("en").form_variants("بِنْتٌ") == ["بِنْتٌ"]
+    assert ExampleLinker("arb").form_variants("بِنْتٌ") == ["بِنْتٌ", "بنت"]

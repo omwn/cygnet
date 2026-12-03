@@ -7,8 +7,8 @@ part of speech and relation type. Complements scripts/report.py, which
 reports data-quality *issues* rather than overall size.
 
 Usage:
-    uv run python scripts/statistics.py                # plain text
-    uv run python scripts/statistics.py --md > reports/_statistics.md
+    uv run python scripts/db_statistics.py                # plain text
+    uv run python scripts/db_statistics.py --md > reports/_statistics.md
 """
 from __future__ import annotations
 

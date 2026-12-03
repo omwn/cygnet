@@ -14,14 +14,11 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from cyg import cili, clean, linker, lmf, multilex
-from cyg.cili import CiliIndex
 from cyg.clean import (
     CHANGED_SUFFIX,
     CleanOptions,
     CleanResult,
-    LmfCleaner,
     clean_source,
-    validate_lmf,
 )
 from cyg.lmf import DIRECTION_SWAP_CONFIG_FILENAME, load_direction_swap_config
 from cyg.multilex import (
@@ -58,7 +55,28 @@ CLEANER_SOURCES = (
 
 # Sources cleaned at once by default.  Each worker holds its own spaCy or
 # UDPipe pipeline (plWordNet's takes over 1 GB), so not one per core.
-DEFAULT_JOBS = min(8, os.cpu_count() or 1)
+# Peak memory of one worker: the source's XML tree and the language model of
+# its examples (about 0.8 GB for the Estonian wordnet; plWordNet's model alone
+# is over 1 GB).
+WORKER_MEMORY = 2 * 1024**3
+
+
+def default_jobs() -> int:
+    """How many sources to clean at once: one per CPU, up to 8, and no more
+    than fit in half the machine's memory, which leaves the rest for the
+    main process and everything else (8 would need 16 GB).
+
+    Returns:
+        At least 1.
+    """
+    try:
+        memory = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+    except (ValueError, OSError, AttributeError):   # no sysconf (Windows)
+        memory = 8 * WORKER_MEMORY
+    return max(1, min(8, os.cpu_count() or 1, memory // 2 // WORKER_MEMORY))
+
+
+DEFAULT_JOBS = default_jobs()
 
 # Some hosts (e.g. SADiLaR's DSpace bitstream URLs) put no filename in the
 # URL at all — it's just ".../download" — so the extracted content's actual
@@ -314,7 +332,6 @@ def clean_all(
     else:
         reusable = set()
         print(f"Cleaner {cleaner_hash} has not made these outputs: cleaning all")
-    cili = CiliIndex.from_tsv(Path(cili_file))
     swaps, swap_stats = load_direction_swap_config(output_path / DIRECTION_SWAP_CONFIG_FILENAME)
     if swaps:
         print(f"Direction swaps for {', '.join(sorted(swaps))}")
@@ -361,6 +378,7 @@ def clean_all(
     def record(i: int, xml_file: Path,
                outcome: tuple[CleanResult, list[str], list[str]] | Exception) -> None:
         """Print and count what cleaning one source gave."""
+        print(f"[{i}/{total}] {xml_file.name}...")
         if isinstance(outcome, Exception):
             print(f"  Error cleaning {xml_file.name}: {outcome}")
             counts["errors"] += 1
@@ -385,33 +403,51 @@ def clean_all(
             counts["errors"] += 1
         print()
 
-    # In this process, one at a time: everything if jobs is 1, and otherwise
-    # the concepts files, whose cleaned versions their members Require.
-    here = [t for t in todo if jobs <= 1 or _is_concepts_file(file_options.get(t[1]))]
-    for i, xml_file, lexicon_id in here:
-        print(f"[{i}/{total}] {xml_file.name}...")
+    def clean_here(i: int, xml_file: Path, lexicon_id: str) -> None:
+        """Clean one source in this process."""
         try:
-            result = LmfCleaner(xml_file, cili, options_for(xml_file, lexicon_id)).clean(output_path)
-            outcome = (result, *(validate_lmf(result.output) if validate else ([], [])))
+            outcome = clean_source(xml_file, Path(cili_file),
+                                   options_for(xml_file, lexicon_id), output_path, validate)
         except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
             outcome = e
         record(i, xml_file, outcome)
 
-    # The rest in worker processes, the largest first: the slowest source
-    # sets how long the step takes, so it must not wait for a free worker.
-    rest = sorted((t for t in todo if t not in here), key=lambda t: -t[1].stat().st_size)
-    if rest:
-        workers = min(jobs, len(rest))
-        print(f"Cleaning {len(rest)} files in {workers} processes\n")
+    if jobs <= 1 or len(todo) <= 1:
+        for task in todo:   # concepts files first (xml_files is sorted so)
+            clean_here(*task)
+    else:
+        # The concepts files are cleaned in this process while the workers
+        # start on the other sources; only their members wait for them, as
+        # a member Requires its concepts lexicon at its cleaned version.
+        # Each batch goes largest first: the slowest source sets how long
+        # the step takes, so it must not wait for a free worker.
+        def largest_first(tasks):
+            return sorted(tasks, key=lambda t: -t[1].stat().st_size)
+
+        def role(task) -> str | None:
+            options = file_options.get(task[1])
+            return options.shared.role if options and options.shared else None
+
+        concepts = [t for t in todo if role(t) == "concepts"]
+        members = largest_first(t for t in todo if role(t) == "member")
+        others = largest_first(t for t in todo if role(t) is None)
+        workers = min(jobs, len(members) + len(others)) or 1
+        print(f"Cleaning {len(todo)} files: {len(concepts)} here, "
+              f"the rest in {workers} processes\n")
         with ProcessPoolExecutor(max_workers=workers,
                                  mp_context=multiprocessing.get_context("spawn")) as pool:
-            futures = {
-                pool.submit(clean_source, xml_file, Path(cili_file),
-                            options_for(xml_file, lexicon_id), output_path, validate): (i, xml_file)
-                for i, xml_file, lexicon_id in rest}
+            def submit(tasks):
+                return {pool.submit(clean_source, xml_file, Path(cili_file),
+                                    options_for(xml_file, lexicon_id), output_path,
+                                    validate): (i, xml_file)
+                        for i, xml_file, lexicon_id in tasks}
+
+            futures = submit(others)
+            for task in concepts:
+                clean_here(*task)
+            futures |= submit(members)
             for future in as_completed(futures):
                 i, xml_file = futures[future]
-                print(f"[{i}/{total}] {xml_file.name}...")
                 try:
                     outcome = future.result()
                 except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)

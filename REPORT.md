@@ -6,10 +6,10 @@ silently drop or modify data — phrased for upstream wordnet maintainers who
 may not be familiar with Cygnet's internals.
 
 For the complementary question — not "what's wrong" but "how big is it and
-what's it made of" — see `scripts/statistics.py`:
+what's it made of" — see `scripts/db_statistics.py`:
 
 ```bash
-uv run python scripts/statistics.py --md > reports/_statistics.md
+uv run python scripts/db_statistics.py --md > reports/_statistics.md
 ```
 
 It reports overall counts (languages, concepts, senses, relations,

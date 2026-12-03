@@ -17,6 +17,7 @@ import pytest
 from cyg.clean import CHANGED_SUFFIX, CleanOptions, CleanResult
 from cyg.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cyg.multilex import (
+    base_language,
     build_concept_map,
     fix_language,
     language_problem,
@@ -264,7 +265,7 @@ def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str]) -> Path:
     cili = _write(tmp_path / "cili.tsv",
                   "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
-    monkeypatch.setattr(batch, "LmfCleaner", _FakeCleaner)
+    monkeypatch.setattr(batch.clean, "LmfCleaner", _FakeCleaner)
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out)
     return out
 
@@ -293,7 +294,7 @@ def test_batch_applies_direction_swaps_from_output_dir(tmp_path, monkeypatch):
     cili = _write(tmp_path / "cili.tsv",
                   "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
-    monkeypatch.setattr(batch, "LmfCleaner", Recording)
+    monkeypatch.setattr(batch.clean, "LmfCleaner", Recording)
 
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out)
 
@@ -327,7 +328,7 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
     cili = _write(tmp_path / "cili.tsv",
                   "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
-    monkeypatch.setattr(batch, "LmfCleaner", Suffixing)
+    monkeypatch.setattr(batch.clean, "LmfCleaner", Suffixing)
 
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out)
 
@@ -430,3 +431,19 @@ def test_batch_in_worker_processes_matches_one_at_a_time(tmp_path):
                          if p.suffix in (".xml", ".json") and not p.name.endswith("_log.json")}
     assert len(outputs[1]) > 2
     assert outputs[3] == outputs[1]
+
+
+@pytest.mark.parametrize("gib, cpus, expected", [(16, 16, 4), (64, 16, 8), (64, 2, 2), (2, 8, 1)])
+def test_default_jobs_fit_in_half_the_memory(monkeypatch, gib, cpus, expected):
+    pages = {"SC_PHYS_PAGES": gib * 1024**3 // 4096, "SC_PAGE_SIZE": 4096}
+    monkeypatch.setattr(batch.os, "sysconf", pages.__getitem__)
+    monkeypatch.setattr(batch.os, "cpu_count", lambda: cpus)
+    assert batch.default_jobs() == expected
+
+
+@pytest.mark.parametrize("tag,code", [
+    ("en", "en"), ("arb", "ar"), ("cmn-Hans", "zh"), ("zsm", "ms"), ("pt-BR", "pt"),
+    ("nb", "nb"), ("no", "nb"), ("grc", "grc"), ("not a tag", "not a tag"),
+])
+def test_base_language(tag, code):
+    assert base_language(tag) == code

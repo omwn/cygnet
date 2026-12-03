@@ -363,6 +363,13 @@ class TestLinkedWordnet:
     def test_own_definition_of_a_shared_concept_is_kept(self, linked_db):
         assert self._definitions(linked_db, 'otec') == {'father', 'mužský rodič'}
 
+    def test_linking_does_not_depend_on_merge_order(self, files, linked_db):
+        build_test_db(files / 'r.db', files / 'rp.db',
+                      [files / 'wn-cs-1.0.xml', files / 'kin-0.2.xml'])
+        reversed_db = sqlite3.connect(str(files / 'r.db'))
+        for lemma in ('otec', 'rodič', 'matka'):
+            assert self._definitions(reversed_db, lemma) == self._definitions(linked_db, lemma)
+
     def test_own_ili_wins(self, linked_db):
         (synset, _sense), = _senses_of(linked_db, 'matka', 'cs')
         assert synset == _synset(linked_db, 'i3')

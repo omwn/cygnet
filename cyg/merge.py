@@ -500,7 +500,9 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = (),
         elif elem.tag == 'Synset':
             lexicon = lexicons[-1]['id']
             cid = synset_concept_id(elem, lexicon, concepts_owner, shared)
-            if shared and concepts_owner is None and cid != synset_concept_id(elem, lexicon, None):
+            # Linked: neither its own ILI's concept nor a local one
+            if (shared and concepts_owner is None
+                    and cid not in (f'cili.{elem.get("ili")}', f'{lexicon}.{elem.get("id")}')):
                 lexicons[-1]['linked'] += 1
             index[elem.get('id')] = (cid, pos_label(elem.get('partOfSpeech')), len(lexicons) - 1)
     return lexicons, index
@@ -596,7 +598,7 @@ class MergeBuilder:
 
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
-        # dc:identifier -> concept id, for the "mul" lexicons merged so far
+        # dc:identifier -> concept id, for the "mul" lexicons (share_concepts())
         self._shared_concepts: dict[str, str] = {}
 
         # Pre-assigned rowid counters (avoid lastrowid round-trips)
@@ -1470,6 +1472,19 @@ class MergeBuilder:
             if n:
                 logger.info('  %s: %d %s', xml_file.name, n, what)
 
+    def share_concepts(self, xml_files: Iterable[Path]) -> None:
+        """Let synsets of any wordnet join the "mul" lexicons' concepts.
+
+        Call it with every file before merging: a synset joins the concept
+        its dc:identifier names however the files are ordered, as in the
+        MT-gloss step (cyg.mtg), so the two name the concepts alike.
+
+        Args:
+            xml_files: LMF files; only their "mul" lexicons are read.
+        """
+        for identifier, cid in shared_concept_ids(xml_files).items():
+            self._shared_concepts.setdefault(identifier, cid)
+
     def _index_lmf_synsets(self, xml_file: Path) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
         """First pass over an LMF file: record each lexicon's header and
         create its concepts (see lmf_concept_index()).
@@ -1490,9 +1505,6 @@ class MergeBuilder:
             if lexicon['linked']:
                 logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
                             lexicon['id'], lexicon['linked'])
-        if any(lexicon['language'] == 'mul' for lexicon in lexicons):
-            for identifier, cid in shared_concept_ids([xml_file]).items():
-                self._shared_concepts.setdefault(identifier, cid)
         for sid, (cid, pos, i) in index.items():
             if cid not in self.synset_id_to_rowid:
                 self._add_concept(cid, pos, [(lexicons[i]['id'], lexicons[i]['version'], sid)])
