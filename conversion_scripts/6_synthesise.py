@@ -18,6 +18,9 @@ from cyg.merge import LOW_TRUST_RESOURCES, MergeBuilder
 from cyg.multilex import read_lexicon_header
 from cyg.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest, stem_resource
 
+# {ILI: {lemma: [ARASAAC pictogram ids]}}, committed; 11_add_arasaac.py makes it.
+ARASAAC_MAPPING_PATH = Path('data/araasac-ili.json')
+
 
 def select_files(input_dir: Path) -> list[Path]:
     """Pre-synth files to merge: CILI, this build's Step 2 outputs, and mtg.
@@ -205,6 +208,11 @@ def main() -> None:
     print('\nPhase 7: Loading core synsets...')
     n_core = builder.load_core_synsets()
     print(f'  {n_core:,} core synsets loaded')
+
+    # Before the concept files are written (Phase 10): they carry the ids.
+    print('\nPhase 7b: Loading ARASAAC pictogram ids...')
+    n_pictograms = builder.load_arasaac(ARASAAC_MAPPING_PATH)
+    print(f'  {n_pictograms:,} synsets with a pictogram')
 
     print('\nPhase 8: Writing per-wordnet summaries...')
     summaries_dir = db_path.parent / 'summaries'

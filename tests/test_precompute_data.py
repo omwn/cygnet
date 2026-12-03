@@ -403,3 +403,43 @@ class TestConceptDetailsSubtype:
         rel = next(r for r in dog['cr'] if r['type'] == 'hypernym')
         assert 'subtype' not in rel
         assert 'subtypeLabel' not in rel
+
+
+class TestLoadArasaac:
+    """Pictogram ids are loaded before the concept files are written, so
+    that the files the web UI reads carry them."""
+
+    def _mapping(self, tmp_path, data) -> Path:
+        path = tmp_path / 'araasac-ili.json'
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_pictograms_reach_the_concept_files(self, builder_precompute, tmp_path):
+        mapping = self._mapping(tmp_path, {
+            'dog': {'dog': [2253, 9999], 'hound': [7]},   # the first id is used
+            'nosuch': {'thing': [1]},                      # no synset has this ILI
+            'animal': {'animal': []},                      # no pictogram after all
+        })
+        assert builder_precompute.load_arasaac(mapping) == 1
+        out_dir = tmp_path / 'concepts'
+        builder_precompute.write_concept_details(out_dir)
+        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        assert dog['ara'] == [2253]
+        assert animal['ara'] is None
+
+    def test_loading_again_replaces_the_rows(self, builder_precompute, tmp_path):
+        builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [1]}}))
+        builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [2]}}))
+        rows = builder_precompute.cur.execute('SELECT arasaac_id FROM arasaac').fetchall()
+        assert rows == [(2,)]
+
+    def test_missing_mapping_is_not_an_error(self, builder_precompute, tmp_path):
+        assert builder_precompute.load_arasaac(tmp_path / 'absent.json') == 0
+
+
+def test_synthesise_loads_pictograms_before_writing_concept_files():
+    """The order in Step 6: the pictogram ids must be in the database when
+    write_concept_details() copies them into the concept files."""
+    script = (Path(__file__).parent.parent / 'conversion_scripts' / '6_synthesise.py').read_text()
+    assert 0 < script.index('builder.load_arasaac(') < script.index('builder.write_concept_details(')

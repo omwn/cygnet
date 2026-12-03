@@ -164,13 +164,12 @@ def build_test_db(db_path: Path, prov_path: Path,
     #   dog (i3)    → id 2253  (direct image test)
     #   entity (i1) → id 2254  (hypernym-fallback test: animal has entity as hypernym)
     #   bright (i6) → id 2255  (eq_synonym-fallback test: gleaming; similar-fallback: glowing)
-    for ili, arasaac_id in [('i3', 2253), ('i1', 2254), ('i6', 2255)]:
-        row = b.cur.execute("SELECT rowid FROM synsets WHERE ili = ?", (ili,)).fetchone()
-        if row:
-            b.cur.execute(
-                "INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)",
-                (row[0], arasaac_id),
-            )
+    # They go in as in the build: from the mapping file, before the concept
+    # files are written below.
+    mapping = db_path.parent / 'araasac-ili.json'
+    mapping.write_text(json.dumps({'i3': {'dog': [2253]}, 'i1': {'entity': [2254]},
+                                   'i6': {'bright': [2255]}}))
+    b.load_arasaac(mapping)
     b.conn.commit()
 
     # Where wn-en "came from", so the UI's download links can be tested.
