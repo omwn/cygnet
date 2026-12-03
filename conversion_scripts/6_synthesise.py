@@ -236,9 +236,11 @@ def main() -> None:
     print(f'  {idx_stats["shards"]:,} shard(s), {idx_stats["forms"]:,} forms, '
           f'{idx_stats["rows"]:,} rows written')
 
-    print('\nPhase 10: Writing concept detail files...')
-    n_concepts = builder.write_concept_details(data_dir / 'concepts')
-    print(f'  {n_concepts:,} concept(s) written')
+    print('\nPhase 10: Writing the concepts pack...')
+    packs = {'concepts': builder.write_concept_details(data_dir, build_version)}
+    print(f'  {packs["concepts"]["records"]:,} concept(s) in '
+          f'{len(packs["concepts"]["files"])} file(s), '
+          f'{packs["concepts"]["bytes"] / 1e6:,.0f} MB')
 
     print('\nPhase 11: Writing labels, sense, and ILI indexes...')
     n_labels = builder.write_labels_index(data_dir / 'labels')
@@ -247,7 +249,7 @@ def main() -> None:
     print(f'  {n_labels:,} label(s), {n_senses:,} sense(s), {n_ilis:,} ILI(s) indexed')
 
     print('\nPhase 12: Writing build manifest...')
-    builder.write_manifest(data_dir, build_version)
+    builder.write_manifest(data_dir, build_version, packs)
     print(f'  build version {build_version}')
 
     print('\nPhase 13: Writing per-resource provenance databases...')

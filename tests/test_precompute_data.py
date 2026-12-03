@@ -9,6 +9,7 @@ Field names and behavioral quirks (raw relation types, no inverse
 suppression, definition-overwrite-on-collision, etc.) are asserted exactly
 against what those live functions do -- see the architecture plan at
 ~/.claude/plans/optimized-wondering-lighthouse.md for the full rationale.
+Concepts are written to a pack (cyg.pack); its own tests are in test_pack.py.
 """
 
 import json
@@ -16,6 +17,8 @@ from pathlib import Path
 
 import pytest
 from conftest import wn_xml
+
+from cyg.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
 # two languages (en + fr) on "dog" so labels.json's byLang/fallback shape
@@ -95,10 +98,18 @@ def builder_precompute(builder, tmp_path):
     return builder
 
 
-def _concept_files(out_dir: Path) -> dict[str, dict]:
-    return {
-        p.stem: json.loads(p.read_text()) for p in out_dir.glob('*.json')
-    }
+VERSION = '20260101000000'
+
+
+def _concept_files(data_dir: Path) -> dict[str, dict]:
+    """Every concept in the concepts pack, by synset rowid as a string."""
+    index = load_index(data_dir, 'concepts', VERSION)
+    return {str(key): concept for key, concept in read_pack(data_dir, index)}
+
+
+def _concept(data_dir: Path, synset_rowid: int) -> dict:
+    """One concept, looked up through the pack's index as the page does."""
+    return pack_get(data_dir, load_index(data_dir, 'concepts', VERSION), synset_rowid)
 
 
 class TestWriteSearchIndex:
@@ -145,17 +156,24 @@ class TestWriteSearchIndex:
 
 
 class TestWriteConceptDetails:
-    def test_writes_one_file_per_concept(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        n = builder_precompute.write_concept_details(out_dir)
-        assert n == 2
-        assert (out_dir / f'{builder_precompute.animal_rowid}.json').exists()
-        assert (out_dir / f'{builder_precompute.dog_rowid}.json').exists()
+    def test_writes_one_record_per_concept(self, builder_precompute, tmp_path):
+        pack = builder_precompute.write_concept_details(tmp_path, VERSION)
+        assert pack['records'] == 2
+        assert pack['index'] == f'concepts-{VERSION}.idx.json'
+        assert pack['files'] == [f'concepts-{VERSION}-01.gz']
+        assert set(_concept_files(tmp_path)) == {
+            str(builder_precompute.animal_rowid), str(builder_precompute.dog_rowid)}
+
+    def test_concepts_are_grouped_by_the_layout(self, builder_precompute, tmp_path):
+        builder_precompute.write_concept_details(tmp_path, VERSION, PackLayout(max_records=1))
+        index = load_index(tmp_path, 'concepts', VERSION)
+        assert index['keyType'] == 'int'
+        assert index['first'] == sorted(
+            [builder_precompute.animal_rowid, builder_precompute.dog_rowid])
 
     def test_basic_fields(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert dog['oc'] == 'NOUN'
         assert dog['ili'] == 'dog'
         assert dog['d'] == {'en': 'a domesticated canine'}
@@ -163,17 +181,15 @@ class TestWriteConceptDetails:
         assert dog['core'] is False
 
     def test_core_flag(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         assert animal['core'] is True
 
     def test_concept_relation_raw_type_and_rid(self, builder_precompute, tmp_path):
         """cr entries store the raw relation_types.type, not a short code,
         and must carry rid (needed for provenance display)."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert len(dog['cr']) == 1
         rel = dog['cr'][0]
         assert rel['type'] == 'hypernym'
@@ -184,17 +200,15 @@ class TestWriteConceptDetails:
         """Unlike write_wordnet_summaries(), queryConcept() returns every
         stored relation live -- the precompute must match that, not filter
         out the inverse direction."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         # hyponym is hypernym's auto-generated inverse, stored on "animal".
         assert animal['cr'] is not None
         assert any(r['type'] == 'hyponym' for r in animal['cr'])
 
     def test_sense_relation_embeds_target_form_and_concept(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert len(dog_sense['sr']) == 1
         rel = dog_sense['sr'][0]
@@ -204,16 +218,14 @@ class TestWriteConceptDetails:
         assert isinstance(rel['rid'], int)
 
     def test_senses_grouped_by_language(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert set(dog['s'].keys()) == {'en', 'fr'}
         assert len(dog['senses']) == 2
 
     def test_example_segments_bold_only_the_owning_sense(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert dog_sense['ex'] is not None
         segments = dog_sense['ex'][0]
@@ -223,21 +235,25 @@ class TestWriteConceptDetails:
     def test_sense_id_is_string_synset_is_int(self, builder_precompute, tmp_path):
         """querySense() returns id as a string (r.id.toString()) and c as
         a number -- the precomputed shape must match exactly."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert isinstance(dog_sense['id'], str)
         assert isinstance(dog_sense['c'], int)
 
-    def test_atomic_swap_replaces_prior_output(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        out_dir.mkdir()
-        stale = out_dir / 'stale.json'
-        stale.write_text('{}')
-        builder_precompute.write_concept_details(out_dir)
-        assert not stale.exists()
-        assert (out_dir / f'{builder_precompute.dog_rowid}.json').exists()
+    def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
+        """An older build's pack, and the one-file-per-concept directory
+        that builds before the pack wrote, are both removed."""
+        builder_precompute.write_concept_details(tmp_path, '20250101000000')
+        loose = tmp_path / 'concepts'
+        loose.mkdir()
+        (loose / '1.json').write_text('{}')
+
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith('concepts')) == [
+            f'concepts-{VERSION}-01.gz', f'concepts-{VERSION}.idx.json']
+        assert _concept(tmp_path, builder_precompute.dog_rowid)['ili'] == 'dog'
 
 
 class TestWriteLabelsIndex:
@@ -297,6 +313,14 @@ class TestWriteManifest:
         assert {'en', 'fr'} <= codes
         resource_codes = {r['code'] for r in manifest['resources']}
         assert 'wn-a' in resource_codes
+        assert 'packs' not in manifest
+
+    def test_manifest_lists_the_packs(self, builder_precompute, tmp_path):
+        concepts = builder_precompute.write_concept_details(tmp_path, VERSION)
+        builder_precompute.write_manifest(tmp_path, VERSION, {'concepts': concepts})
+        manifest = json.loads((tmp_path / 'manifest.json').read_text())
+        assert manifest['packs'] == {'format': 1, 'concepts': concepts}
+        assert all((tmp_path / f).exists() for f in [concepts['index'], *concepts['files']])
 
 
 class TestFinalizeWritesBuildInfo:
@@ -378,17 +402,15 @@ class TestConceptDetailsSubtype:
         return builder
 
     def test_concept_relation_subtype(self, builder_subtype, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_subtype.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_subtype.dog_rowid}.json').read_text())
+        builder_subtype.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_subtype.dog_rowid)
         rel = next(r for r in dog['cr'] if r['type'] == 'diminutive')
         assert rel['subtype'] == 'plwn:56'
         assert rel['subtypeLabel'] == 'deminutywność'
 
     def test_sense_relation_subtype(self, builder_subtype, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_subtype.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_subtype.dog_rowid}.json').read_text())
+        builder_subtype.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_subtype.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         rel = next(r for r in dog_sense['sr'] if r['type'] == 'antonym')
         assert rel['subtype'] == 'plwn:99'
@@ -397,9 +419,8 @@ class TestConceptDetailsSubtype:
     def test_relation_without_subtype_omits_the_keys(self, builder_precompute, tmp_path):
         """The common case (no subtype) must not bloat every relation
         entry with null subtype/subtypeLabel fields."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         rel = next(r for r in dog['cr'] if r['type'] == 'hypernym')
         assert 'subtype' not in rel
         assert 'subtypeLabel' not in rel
@@ -421,10 +442,9 @@ class TestLoadArasaac:
             'animal': {'animal': []},                      # no pictogram after all
         })
         assert builder_precompute.load_arasaac(mapping) == 1
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         assert dog['ara'] == [2253]
         assert animal['ara'] is None
 

@@ -215,6 +215,8 @@ The header has two sides that are independently customisable:
 | `databases.provenance.description` | — | One-line description shown in About tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `databases.provenance.byResource` | — | Directory (relative to `index.html`) of per-resource provenance DBs, as `build.sh` writes them to `web/provenance/`. Links by original id (`#/search?id=<synset id>`) then fetch only that resource's DB instead of the whole provenance DB (see below) |
+| `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
+| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |
