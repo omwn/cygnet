@@ -27,27 +27,40 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 | `labels/<language>.json` | synset rowid → the concept's label in that language | the display language's and English's, whole, on first use |
 | `labels/fallback.json` | synset rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
 | `ili-index.json` | ILI → synset rowid | whole, on the first ILI search |
+| `forms-<version>.txt.gz` | Every normalized form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
+| `definitions/<language>.json` | synset rowid → the concept's definition in that language (several joined by a newline) | whole, for each language a `def:` search looks in |
+| `graph-<version>.bin.gz` | Every concept and its relations, as flat arrays (`cyg/graph.py` describes them) | whole (about 4 MB), the first time a path is asked for |
 
 The page has two modes:
 
 | `data/manifest.json` | Mode |
 |---|---|
-| lists the three packs, in a format the page reads | **static**: search and concept views read `data/`; a database is loaded only for the features that still need one (`def:` search, globs other than `prefix*`, the path finder, sources) |
+| lists the three packs, in a format the page reads | **static**: every search, the concept views and the path finder read `data/`; the main database is never loaded, and the provenance database only for *Show sources* and `?id=` links |
 | missing, or without them (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
 
 `local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
 
 In static mode the page reads as little as it can.  A result row's concept is read when the row comes within two screens of the viewport (`NearViewport`), not for every result of the search.  A concept record carries what would otherwise need other concepts: the pictogram it borrows from a hypernym (`arv`), and the lemma and concept of each sense relation's target.  A link inside a definition reads its target when it is followed.
 
+#### Searches a sorted index cannot answer
+
+The search pack answers an exact form and a `prefix*`, which is a run of its keys.  The rest read a file of their own, whole, the first time:
+
+- **Other globs** (`searchGlobFormsStatic()`).  The form list is scanned with one regular expression, built by `globLineRegExp()` so that a glob of many `*`s cannot make the scan slow: each piece between two `*`s is matched at the first place it fits and never moved again.  The language filter is applied to the list's language column, before anything else is read.  The matches of the first 300 forms are then read from the search pack; if more forms match, the page says how many.
+- **`def:`** (`searchDefinitionStatic()`).  The page reads the definitions of the languages in the language filter; with no filter, those of the display language, and offers a button to search every language, with the size of the download (about 30 MB for all 52).  Matching ignores letter case.  The first 100 concepts found are read from the concepts pack; if more match, the page says how many.
+- **Paths** (`loadGraph()`, `findPathInGraph()`).  A breadth-first search of the relation graph, at most 12 steps, over relations taken in either direction.  A step that goes against the stored direction of its relation is drawn with the arrow reversed.  `cyg/graph.py` has the same search in Python (`shortest_path()`), which the tests compare the page with.
+
+A manifest from a build before these files has no `forms`, `definitions` or `graph` entry; the page then loads the main database for that feature, as it did.
+
 #### Releasing and deploying
 
-`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar` beside its databases and refuses to deploy a site over 900 MB.
+`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, leaves `cygnet.db.gz` off the site when the manifest lists the form list, the definitions and the relation graph (no feature of the page loads it then; it stays a release download), and refuses to deploy a site over 900 MB.
 
 #### When the total nears 1 GB
 
 GitHub Pages allows 1 GB a site, and the data grows with every wordnet.  In order:
 
-1. Take the databases off the site once no feature of the page needs them (they stay release downloads).
+1. Take the databases off the site once no feature of the page needs them (they stay release downloads).  Done for the main database; the provenance database is still needed for *Show sources* and `?id=` links.
 2. Serve `data/` from another host and point `data.url` at it.  It must send `Access-Control-Allow-Origin` and answer `Range` requests; parts are about 16 MB, so they fit hosts with a per-file limit.
 
 #### Packs
@@ -68,7 +81,7 @@ Three things can go wrong, and each shows a message at the top of the page:
 - **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 4 MB) is fetched whole and needs no range support, which covers small wordnets on any host.
 - **A request failed**: the record is not cached as missing, and is fetched again when next needed.
 
-Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`) and the keys asked for (`asked(pack)`).
+Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`), the keys asked for (`asked(pack)`), and the caps on what one search reads (`limits`).
 
 ---
 

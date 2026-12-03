@@ -206,9 +206,14 @@ def build_test_db(db_path: Path, prov_path: Path,
         'concepts': b.write_concept_details(data_dir, build_version, small),
         'senses': b.write_sense_index(data_dir, build_version, small),
     }
-    labels = b.write_labels_index(data_dir / 'labels')
+    files = {
+        'labels': b.write_labels_index(data_dir / 'labels'),
+        'graph': b.write_relation_graph(data_dir, build_version),
+        'forms': b.write_forms_list(data_dir, build_version),
+        'definitions': b.write_definitions(data_dir / 'definitions'),
+    }
     b.write_ili_index(data_dir)
-    b.write_manifest(data_dir, build_version, packs, labels)
+    b.write_manifest(data_dir, build_version, packs, files)
     b.write_resource_provenance(db_path.parent / 'provenance', build_version)
 
     b.finalize(db_path, prov_path, build_version)
@@ -551,15 +556,10 @@ def http_server_with_direction_swaps(test_db_dir, tmp_path_factory):
     server.shutdown()
 
 
-@pytest.fixture(scope='session')
-def http_server_with_broken_db(test_db_dir, tmp_path_factory):
-    """HTTP server whose cygnet.db.gz is a valid SQLite file missing the
-    core tables (synsets, senses, etc.) — simulates a schema mismatch, so
-    tests can confirm the UI surfaces an error rather than silently
-    reaching the ready state (cachedExec() swallows query errors).
-    """
-    broken_dir = tmp_path_factory.mktemp('serve_broken_db')
-    _copy_serve_dir(test_db_dir, broken_dir)
+def _serve_broken_db(test_db_dir: Path, broken_dir: Path, skip: set[str] = frozenset()):
+    """Start a server on a copy of the test site whose cygnet.db.gz is a
+    valid SQLite file missing the core tables (synsets, senses, etc.)."""
+    _copy_serve_dir(test_db_dir, broken_dir, skip=skip)
     raw_path = broken_dir / 'cygnet_broken.db'
     conn = sqlite3.connect(raw_path)
     conn.execute('CREATE TABLE unrelated_table (x INTEGER)')
@@ -568,7 +568,28 @@ def http_server_with_broken_db(test_db_dir, tmp_path_factory):
     with open(raw_path, 'rb') as fh, gzip.open(broken_dir / 'cygnet.db.gz', 'wb') as gz:
         gz.write(fh.read())
     raw_path.unlink()
-    server, url = _start_server(str(broken_dir))
+    return _start_server(str(broken_dir))
+
+
+@pytest.fixture(scope='session')
+def http_server_with_broken_db(test_db_dir, tmp_path_factory):
+    """HTTP server whose cygnet.db.gz has none of the core tables, beside
+    static data that is whole: the page never needs the database, so it
+    must work."""
+    server, url = _serve_broken_db(test_db_dir, tmp_path_factory.mktemp('serve_broken_db'))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_with_only_a_broken_db(test_db_dir, tmp_path_factory):
+    """The same broken database with no static data, so the page loads it
+    — simulates a schema mismatch, so tests can confirm the UI surfaces an
+    error rather than silently reaching the ready state (cachedExec()
+    swallows query errors).
+    """
+    server, url = _serve_broken_db(
+        test_db_dir, tmp_path_factory.mktemp('serve_only_broken_db'), skip={'data'})
     yield url
     server.shutdown()
 

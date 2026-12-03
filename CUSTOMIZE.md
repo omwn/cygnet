@@ -327,12 +327,15 @@ cp -r "$CYGNET_WORK/web/data"            "$PROJECT_DIR/docs/data"
 ```
 
 The last two lines copy the **static data** (`web/data/`): the search index,
-the concepts and the labels, precomputed so that the page can search and show
-concepts without downloading the database first.  For one wordnet it is a
-dozen or so small files, named for the build, which you can commit like
-`docs/summaries/`.  It is optional: without `docs/data/` the page loads the
-whole database before the first search, as it always did.  Copy it together
-with the databases of the same build, never on its own.  `WEB_UI.md` describes
+the concepts, the labels, the definitions and the relation graph, precomputed
+so that the page can search, show concepts and find paths without downloading
+the database.  For one wordnet it is a few dozen small files, named for the
+build, which you can commit like `docs/summaries/`.  It is optional: without
+`docs/data/` the page loads the whole database before the first search, as it
+always did.  With it, the page never loads the main database (`mywn.db.gz`),
+so that file need not be served beside the page: it can be a release download
+only.  The provenance database is still read, for *Show sources*.  Copy the
+static data together with the databases of the same build, never on its own.  `WEB_UI.md` describes
 the files.
 
 The `--work-dir` flag tells cygnet's pipeline to use that directory for

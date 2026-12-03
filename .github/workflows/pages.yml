@@ -67,6 +67,19 @@ jobs:
           if [[ -f data.tar ]]; then tar xf data.tar -C web/; fi
           rm -f summaries.tar.gz data.tar
 
+      - name: Leave the main database off the site when the page does not need it
+        # With the form list, the definitions and the relation graph in the
+        # static data, no feature of the page loads the main database.  It
+        # stays a release download (the About tab links to the release).
+        run: |
+          main=$(jq -r '.databases.main.filename // "cygnet.db.gz"' web/local.json)
+          if jq -e '.packs and .graph and .forms and .definitions' web/data/manifest.json > /dev/null 2>&1; then
+            rm -f "web/$main"
+            echo "The static data is complete: $main is not deployed"
+          else
+            echo "::warning::The static data lacks the graph, form list or definitions; deploying $main"
+          fi
+
       - name: Compile the page's JSX
         # Visitors then skip Babel's ~4 s compile in the browser
         run: python3 scripts/compile_page.py web/index.html
