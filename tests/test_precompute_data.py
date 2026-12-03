@@ -13,12 +13,14 @@ Search rows, concepts and the sense index are written to packs (cyg.pack);
 the packs' own tests are in test_pack.py.
 """
 
+import gzip
 import json
 from pathlib import Path
 
 import pytest
 from conftest import wn_xml
 
+from cyg.graph import REVERSED, read_relation_graph, shortest_path
 from cyg.merge import _pictograms_via
 from cyg.pack import PackLayout, load_index, pack_get, read_pack
 
@@ -411,6 +413,176 @@ class TestWriteSenseIndex:
             f'senses-{VERSION}-01.gz', f'senses-{VERSION}.idx.json']
 
 
+class TestWriteRelationGraph:
+    """The relation graph the path finder reads (see cyg.graph)."""
+
+    def _relate(self, builder, source: int, target: int, name: str) -> None:
+        cur = builder.cur
+        cur.execute('INSERT OR IGNORE INTO relation_types (type) VALUES (?)', (name,))
+        type_rowid = cur.execute('SELECT rowid FROM relation_types WHERE type = ?', (name,)).fetchone()[0]
+        cur.execute('INSERT INTO synset_relations (source_rowid, target_rowid, type_rowid) '
+                    'VALUES (?, ?, ?)', (source, target, type_rowid))
+
+    def _graph(self, builder, tmp_path):
+        entry = builder.write_relation_graph(tmp_path, VERSION)
+        return entry, read_relation_graph(tmp_path / entry['file'])
+
+    def _only_dog_to_animal(self, builder) -> None:
+        builder.cur.execute('DELETE FROM synset_relations')
+        self._relate(builder, builder.dog_rowid, builder.animal_rowid, 'hypernym')
+
+    def test_every_concept_is_a_node(self, builder_precompute, tmp_path):
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        assert entry['file'] == f'graph-{VERSION}.bin.gz'
+        assert entry['bytes'] == (tmp_path / entry['file']).stat().st_size
+        assert list(graph.ids) == sorted([builder_precompute.animal_rowid, builder_precompute.dog_rowid])
+        assert entry['nodes'] == 2 and entry['links'] == len(graph.targets)
+
+    def test_a_relation_links_both_concepts(self, builder_precompute, tmp_path):
+        """The one it is stored from has its type; the other has it marked
+        as reversed."""
+        self._only_dog_to_animal(builder_precompute)
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        dog = list(graph.ids).index(builder_precompute.dog_rowid)
+        animal = list(graph.ids).index(builder_precompute.animal_rowid)
+        hypernym = entry['types'].index('hypernym')
+        assert graph.links(dog) == [(animal, hypernym)]
+        assert graph.links(animal) == [(dog, hypernym | REVERSED)]
+
+    def test_a_relation_stored_both_ways_is_reversed_on_neither(self, builder_precompute, tmp_path):
+        self._only_dog_to_animal(builder_precompute)
+        self._relate(builder_precompute, builder_precompute.animal_rowid,
+                     builder_precompute.dog_rowid, 'hyponym')
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        dog = list(graph.ids).index(builder_precompute.dog_rowid)
+        animal = list(graph.ids).index(builder_precompute.animal_rowid)
+        assert graph.links(dog) == [(animal, entry['types'].index('hypernym'))]
+        assert graph.links(animal) == [(dog, entry['types'].index('hyponym'))]
+
+    def test_a_shortest_path_follows_relations_either_way(self, builder_precompute, tmp_path):
+        self._only_dog_to_animal(builder_precompute)
+        dog, animal = builder_precompute.dog_rowid, builder_precompute.animal_rowid
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        hypernym = entry['types'].index('hypernym')
+        assert shortest_path(graph, dog, animal) == [(dog, None), (animal, hypernym)]
+        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hypernym | REVERSED)]
+        assert shortest_path(graph, dog, dog) == [(dog, None)]
+        assert shortest_path(graph, dog, 987654) is None
+
+    def test_unrelated_concepts_have_no_path(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute('DELETE FROM synset_relations')
+
+        _, graph = self._graph(builder_precompute, tmp_path)
+
+        assert shortest_path(graph, builder_precompute.dog_rowid, builder_precompute.animal_rowid) is None
+
+    def test_replaces_the_file_of_an_earlier_build(self, builder_precompute, tmp_path):
+        (tmp_path / 'graph-20250101000000.bin.gz').write_bytes(b'old')
+
+        builder_precompute.write_relation_graph(tmp_path, VERSION)
+
+        assert [p.name for p in tmp_path.glob('graph-*')] == [f'graph-{VERSION}.bin.gz']
+
+    def test_a_file_that_is_not_a_graph_is_refused(self, tmp_path):
+        (tmp_path / 'graph.bin.gz').write_bytes(gzip.compress(b'not a graph at all'))
+
+        with pytest.raises(ValueError, match='not a relation graph'):
+            read_relation_graph(tmp_path / 'graph.bin.gz')
+
+
+class TestWriteFormsList:
+    def _lines(self, tmp_path, entry) -> list[str]:
+        return gzip.decompress((tmp_path / entry['file']).read_bytes()).decode().splitlines()
+
+    def test_one_line_per_form_with_its_languages(self, builder_precompute, tmp_path):
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert entry['file'] == f'forms-{VERSION}.txt.gz' and entry['forms'] == 3
+        assert entry['bytes'] == (tmp_path / entry['file']).stat().st_size
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'chien\tfr', 'dog\ten']
+
+    def test_a_form_of_two_languages_lists_both(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'dog' WHERE form = 'chien'")
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'dog\ten,fr']
+
+    def test_the_forms_are_the_keys_of_the_search_pack(self, builder_precompute, tmp_path):
+        builder_precompute.write_search_index(tmp_path, VERSION)
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert [line.split('\t')[0] for line in self._lines(tmp_path, entry)] == list(_pack(tmp_path, 'search'))
+
+    def test_a_form_with_a_tab_is_left_out(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'chi\ten' WHERE form = 'chien'")
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert entry['forms'] == 2
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'dog\ten']
+
+    def test_replaces_the_file_of_an_earlier_build(self, builder_precompute, tmp_path):
+        (tmp_path / 'forms-20250101000000.txt.gz').write_bytes(b'old')
+
+        builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert [p.name for p in tmp_path.glob('forms-*')] == [f'forms-{VERSION}.txt.gz']
+
+
+class TestWriteDefinitions:
+    def test_one_file_per_language(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'definitions'
+
+        sizes = builder_precompute.write_definitions(out_dir)
+
+        assert list(sizes) == ['en'] and sizes['en'] > 0
+        assert json.loads((out_dir / 'en.json').read_text()) == {
+            str(builder_precompute.animal_rowid): 'a living organism',
+            str(builder_precompute.dog_rowid): 'a domesticated canine',
+        }
+
+    def test_several_definitions_of_a_concept_are_joined(self, builder_precompute, tmp_path):
+        cur = builder_precompute.cur
+        english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
+        french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
+        cur.executemany(
+            'INSERT INTO definitions (synset_rowid, language_rowid, definition) VALUES (?, ?, ?)',
+            [(builder_precompute.dog_rowid, english, 'a pet that barks'),
+             (builder_precompute.dog_rowid, french, 'un animal domestique')])
+
+        sizes = builder_precompute.write_definitions(tmp_path / 'definitions')
+
+        dog = str(builder_precompute.dog_rowid)
+        assert sorted(sizes) == ['en', 'fr']
+        assert json.loads((tmp_path / 'definitions' / 'en.json').read_text())[dog] == (
+            'a domesticated canine\na pet that barks')
+        assert json.loads((tmp_path / 'definitions' / 'fr.json').read_text()) == {dog: 'un animal domestique'}
+
+    def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'definitions'
+        out_dir.mkdir()
+        (out_dir / 'de.json').write_text('{}')
+
+        builder_precompute.write_definitions(out_dir)
+
+        assert [p.name for p in out_dir.iterdir()] == ['en.json']
+
+    def test_a_language_code_that_cannot_name_a_file_is_refused(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE languages SET code = '../en' WHERE code = 'en'")
+
+        with pytest.raises(ValueError, match='cannot name a definitions file'):
+            builder_precompute.write_definitions(tmp_path / 'definitions')
+
+
 class TestWriteIliIndex:
     def test_ili_maps_to_synset_rowid(self, builder_precompute, tmp_path):
         out_dir = tmp_path / 'ili'
@@ -443,9 +615,20 @@ class TestWriteManifest:
         assert manifest['packs'] == {'format': 1, 'concepts': concepts}
         assert all((tmp_path / f).exists() for f in [concepts['index'], *concepts['files']])
 
+    def test_manifest_lists_the_other_static_data(self, builder_precompute, tmp_path):
+        files = {
+            'graph': builder_precompute.write_relation_graph(tmp_path, VERSION),
+            'forms': builder_precompute.write_forms_list(tmp_path, VERSION),
+            'definitions': builder_precompute.write_definitions(tmp_path / 'definitions'),
+        }
+        builder_precompute.write_manifest(tmp_path, VERSION, files=files)
+        manifest = json.loads((tmp_path / 'manifest.json').read_text())
+        assert {key: manifest[key] for key in files} == files
+        assert 'hypernym' in manifest['graph']['types']
+
     def test_manifest_lists_the_label_languages(self, builder_precompute, tmp_path):
         languages = builder_precompute.write_labels_index(tmp_path / 'labels')
-        builder_precompute.write_manifest(tmp_path, VERSION, labels=languages)
+        builder_precompute.write_manifest(tmp_path, VERSION, files={'labels': languages})
         manifest = json.loads((tmp_path / 'manifest.json').read_text())
         assert manifest['labels'] == ['en', 'fr']
 

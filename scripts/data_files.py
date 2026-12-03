@@ -1,7 +1,8 @@
 """List the static data files of a build, as its manifest names them.
 
 The web UI reads ``web/data/``: the manifest, the packs (search rows,
-concepts, the sense index), a labels file per language and the ILI index.
+concepts, the sense index), a labels file and a definitions file per
+language, the ILI index, the relation graph and the list of forms.
 A release ships exactly these, as one archive::
 
     python3 scripts/data_files.py web/data | tar -cf web/data.tar -C web -T -
@@ -42,6 +43,8 @@ def data_files(data_dir: Path) -> list[Path]:
     for pack in packs.values():
         names += [pack['index'], *pack['files']]
     names += [f'labels/{name}.json' for name in [*manifest.get('labels', []), 'fallback']]
+    names += [manifest[key]['file'] for key in ('graph', 'forms') if key in manifest]
+    names += [f'definitions/{language}.json' for language in manifest.get('definitions', {})]
     files = [data_dir / name for name in names]
     missing = [str(file) for file in files if not file.is_file()]
     if missing:

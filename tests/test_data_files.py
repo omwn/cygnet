@@ -28,7 +28,8 @@ def test_lists_what_the_manifest_names(test_db_dir):
     names = {str(file.relative_to(data_dir)) for file in data_files(data_dir)}
 
     assert {'manifest.json', 'ili-index.json', 'labels/en.json', 'labels/fr.json',
-            'labels/fallback.json'} <= names
+            'labels/fallback.json', 'definitions/en.json',
+            manifest['graph']['file'], manifest['forms']['file']} <= names
     for name in ('search', 'concepts', 'senses'):
         assert {manifest['packs'][name]['index'], *manifest['packs'][name]['files']} <= names
     assert names == {str(file.relative_to(data_dir)) for file in data_dir.rglob('*') if file.is_file()}

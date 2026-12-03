@@ -244,14 +244,24 @@ def main() -> None:
     print(f'  {written(packs["concepts"])}')
 
     print('\nPhase 11: Writing labels, sense, and ILI indexes...')
-    label_languages = builder.write_labels_index(data_dir / 'labels')
+    files: dict[str, object] = {'labels': builder.write_labels_index(data_dir / 'labels')}
     packs['senses'] = builder.write_sense_index(data_dir, build_version)
     n_ilis = builder.write_ili_index(data_dir)
-    print(f'  labels in {len(label_languages)} language(s); senses: '
+    print(f'  labels in {len(files["labels"])} language(s); senses: '
           f'{written(packs["senses"])}; {n_ilis:,} ILI(s) indexed')
 
+    print('\nPhase 11b: Writing the relation graph, form list and definitions...')
+    files['graph'] = builder.write_relation_graph(data_dir, build_version)
+    files['forms'] = builder.write_forms_list(data_dir, build_version)
+    files['definitions'] = builder.write_definitions(data_dir / 'definitions')
+    print(f'  graph: {files["graph"]["nodes"]:,} concept(s), {files["graph"]["links"]:,} link(s), '
+          f'{files["graph"]["bytes"] / 1e6:.1f} MB; {files["forms"]["forms"]:,} form(s), '
+          f'{files["forms"]["bytes"] / 1e6:.1f} MB; definitions in '
+          f'{len(files["definitions"])} language(s), '
+          f'{sum(files["definitions"].values()) / 1e6:.1f} MB compressed')
+
     print('\nPhase 12: Writing build manifest...')
-    builder.write_manifest(data_dir, build_version, packs, label_languages)
+    builder.write_manifest(data_dir, build_version, packs, files)
     print(f'  build version {build_version}')
 
     print('\nPhase 13: Writing per-resource provenance databases...')

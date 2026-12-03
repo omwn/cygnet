@@ -24,6 +24,7 @@ Expected search results (exact/glob match on normalized_form):
   "def:animal" + English filter → 2 (en:animal, en:dog)   across 1 language
 """
 
+import itertools
 import json
 import os
 import re
@@ -33,6 +34,7 @@ import pytest
 from cygnet_fixtures import cygnet_to_lmf
 from playwright.sync_api import Page, expect
 
+from cyg.graph import REVERSED, read_relation_graph, shortest_path
 from cyg.pack import load_index, read_pack
 
 _DB_LOAD_TIMEOUT = 60_000   # ms — allow extra time on slower/loaded machines
@@ -183,28 +185,28 @@ class TestDatabaseErrorHandling:
     a missing core table looks identical to "no rows". See the startup
     table check in web/index.html, right after `new SQL.Database(buf)`.
 
-    The dominant search-and-browse path no longer loads the main DB at
-    all (it's resolved from the precomputed static index instead), so a
-    broken main DB no longer blocks that path -- the error now only
-    surfaces once a power feature that actually needs loadMainDb() (here,
-    definition search) is used.
+    With static data the page never loads the main DB, so a broken one
+    does not matter; without it, the error shows as the page opens.
     """
 
-    def test_broken_db_shows_error_only_when_power_feature_triggers_load(
+    def test_broken_db_shows_an_error_where_the_page_needs_it(
+        self, page: Page, http_server_with_only_a_broken_db
+    ):
+        page.goto(http_server_with_only_a_broken_db)
+        expect(page.locator('text=no such table')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+    def test_broken_db_does_not_matter_beside_static_data(
         self, page: Page, http_server_with_broken_db
     ):
         page.goto(http_server_with_broken_db)
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        # Dominant path is untouched by the broken main DB.
         _search(page, 'dog')
         assert _result_count(page) == 1
+        # Definition search once needed the database; it reads static data too.
+        _search(page, 'def:animal')
+        assert _result_count(page) == 3
         expect(page.locator('text=no such table')).not_to_be_visible()
-        # def: search needs the full DB, which triggers the load and
-        # surfaces the schema mismatch.
-        box = page.locator('input[placeholder*="word"]')
-        box.fill('def:animal')
-        box.press('Enter')
-        expect(page.locator('text=no such table')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_missing_relations_json_falls_back_without_crashing(
         self, page: Page, http_server_with_broken_relations_json
@@ -222,8 +224,8 @@ class TestDatabaseErrorHandling:
 
 
 # ---------------------------------------------------------------------------
-# Lazy main-DB load: even with a DB configured, it must not load until a
-# power feature (def: search, non-prefix glob, path-finding) needs it.
+# The main DB is never loaded beside static data: every kind of search and
+# the path finder read their own files.
 # ---------------------------------------------------------------------------
 
 class TestLazyMainDbLoad:
@@ -231,8 +233,7 @@ class TestLazyMainDbLoad:
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_exact_and_ili_and_prefix_glob_dont_load_main_db(self, page_ready: Page):
-        """These three modes are servable from the static index -- none of
-        them should trigger loadMainDb()."""
+        """These three modes are served from the search pack and ILI index."""
         _search(page_ready, 'dog')
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
         _search(page_ready, 'dog*')
@@ -240,16 +241,16 @@ class TestLazyMainDbLoad:
         _search(page_ready, 'i3')
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
-    def test_definition_search_loads_main_db_and_still_works(self, page_ready: Page):
+    def test_definition_search_does_not_load_main_db(self, page_ready: Page):
         _search(page_ready, 'def:animal')
         assert _result_count(page_ready) == 3
-        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is True
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
-    def test_leading_wildcard_glob_loads_main_db_and_still_works(self, page_ready: Page):
-        """'*ness' isn't a literal-prefix glob, so it needs the full DB."""
+    def test_leading_wildcard_glob_does_not_load_main_db(self, page_ready: Page):
+        """'*ness' isn't a literal-prefix glob: it scans the list of forms."""
         _search(page_ready, '*ness')
         assert _result_count(page_ready) == 1
-        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is True
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_provenance_loads_independently_of_main_db(self, page_ready: Page):
         """loadProvenanceDb() must not depend on loadMainDb() having run."""
@@ -637,11 +638,8 @@ class TestPathFinder:
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=10_000
         )
-        # Path-finding needs the full relational DB -- it's not servable
-        # from the static index, so it stays behind an explicit load
-        # action rather than triggering on every keystroke.
-        page.locator('button', has_text='Load full dataset to find a path').click()
-        page.wait_for_selector('input[placeholder*="ILI"]', timeout=_DB_LOAD_TIMEOUT)
+        # The path finder reads the relation graph: no database to load first.
+        page.wait_for_selector('input[placeholder*="ILI"]', timeout=_SEARCH_TIMEOUT)
 
     def test_path_found_shows_intermediate_step(self, page_ready: Page):
         """dog (i3) → entity (i1) path passes through animal (i2)."""
@@ -667,6 +665,7 @@ class TestPathFinder:
         page_ready.locator('a, button').filter(has_text='animal').wait_for(timeout=5_000)
         content = page_ready.content()
         assert 'entity' in content
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_path_not_found_shows_message(self, page_ready: Page):
         """brightness (i4) has no hypernym — no path to entity (i1)."""
@@ -1902,7 +1901,9 @@ class TestCompactResults:
     words fit on a screen."""
 
     def _row_height(self, page: Page) -> float:
-        return page.locator('.sense-box').first.bounding_box()['height']
+        row = page.locator('.sense-box').first
+        expect(row).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)   # its details are in
+        return row.bounding_box()['height']
 
     def test_compact_results_are_shorter_and_remembered(self, page_ready: Page):
         _search(page_ready, 'dog')
@@ -1940,7 +1941,8 @@ class TestDataFilesCarryTheBuildVersion:
         urls: list[str] = []
         page_ready.on('request', lambda request: urls.append(request.url))
         _search(page_ready, 'dog')
-        page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('text=a domesticated carnivorous animal').first).to_be_visible(
+            timeout=_SEARCH_TIMEOUT)
         version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
         data = [u for u in urls if '/data/' in u and not u.split('?')[0].endswith('manifest.json')]
         packs = [u for u in data if re.search(r'/data/[a-z]+-\d+(-\d+\.gz|\.idx\.json)$', u)]
@@ -2249,3 +2251,229 @@ class TestLabelFiles:
             {'form': english[both], 'lang': 'en'},
             None,
         ]
+
+
+def _search_pack(directory: Path) -> dict:
+    """A served directory's search pack: normalized form -> its matches."""
+    manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
+    return dict(read_pack(directory / 'data', load_index(directory / 'data', 'search', manifest['version'])))
+
+
+class TestGlobsWithoutTheDatabase:
+    """``*ness``, ``a*b`` and ``h?t`` scan the list of forms, then read the
+    matches of the forms found from the search pack."""
+
+    @staticmethod
+    def _regex(glob: str) -> re.Pattern:
+        return re.compile(''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c) for c in glob))
+
+    @pytest.mark.parametrize('glob', [
+        '*ness', '*g', 'd?g', '?og', 'd*g', '*o*', 'b*t*', '???', '*', '?*', 'x*y',
+        'do.*', '*(g)', '*[a-z]*', 'd\\w*', '*-*', '*^*', '*$',
+        '*g*g*', '*o*g*', 'd*o*g', '**g', 'd**', '*d*o*g*', '*o*o*', '*?g?*', 'b*i*h*n*s', '*s*s', '*ss*s',
+        '*g*o', '?*?*?*?', '*n*e*s*s', 'b*t*ness',
+    ])
+    def test_a_glob_matches_what_it_would_in_the_database(self, page_ready: Page, test_db_dir, glob):
+        search = _search_pack(test_db_dir)
+        expected = {row['sid'] for form, rows in search.items()
+                    if self._regex(glob).fullmatch(form) for row in rows}
+
+        found = page_ready.evaluate(
+            "glob => searchGlobFormsStatic(glob, null).then(r => r.rows.map(row => row.sense_id))", glob)
+
+        assert set(found) == expected
+
+    def test_many_wildcards_do_not_make_the_scan_slow(self, page_ready: Page):
+        """A line no piece-by-piece retry can save: each '*' must not
+        multiply the work."""
+        took = page_ready.evaluate("""() => {
+            const line = 'a'.repeat(60) + '\\ten\\n';
+            const pattern = globLineRegExp('*a'.repeat(20) + '*b');
+            const start = performance.now();
+            const found = pattern.exec(line.repeat(50));
+            return [found, performance.now() - start];
+        }""")
+
+        assert took[0] is None
+        assert took[1] < 2000
+
+    def test_the_language_filter_is_applied_to_the_forms(self, page_ready: Page):
+        """Before anything is read from the search pack, and before the cap."""
+        found = page_ready.evaluate(
+            "searchGlobFormsStatic('*', new Set(['fr'])).then(r => [r.rows.map(row => row.lemma), r.shown, r.total])")
+
+        assert found == [['chien'], 1, 1]
+
+    def test_a_search_reads_the_form_list_once(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+
+        _search(page_ready, '*ness')
+        _search(page_ready, '?og')
+
+        assert _result_count(page_ready) == 1
+        assert len([u for u in requests if re.search(r'/data/forms-\d+\.txt\.gz$', u)]) == 1
+        expect(page_ready.locator('#search-note')).to_have_count(0)
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_capped_search_says_how_many_forms_matched(self, page_ready: Page, test_db_dir):
+        forms = len(_search_pack(test_db_dir))
+        page_ready.evaluate('window._packTestHook.limits.globForms = 2')
+
+        _search(page_ready, '*i*')
+
+        note = page_ready.locator('#search-note')
+        matching = len([form for form in _search_pack(test_db_dir) if 'i' in form])
+        assert 2 < matching < forms
+        expect(note).to_contain_text(f'{matching} forms match; showing the first 2.')
+
+
+class TestDefinitionSearchWithoutTheDatabase:
+    """``def:`` reads the definitions of the languages searched, then the
+    concepts found."""
+
+    def test_it_reads_the_display_languages_definitions(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+
+        _search(page_ready, 'def:animal')
+
+        files = [u.split('/data/definitions/')[1].split('?')[0] for u in requests if '/data/definitions/' in u]
+        assert files == ['en.json']
+        assert _result_count(page_ready) == 3
+        expect(page_ready.locator('#search-note')).to_contain_text('Searched the definitions in English.')
+        expect(page_ready.locator('#search-note button')).to_have_count(0)   # English is all there is
+
+    def test_letter_case_is_ignored(self, page_ready: Page):
+        found = page_ready.evaluate("""Promise.all(['animal', 'ANIMAL', 'AniMal'].map(
+            term => searchDefinitionStatic(term, ['en']).then(r => r.rows.map(row => row.sense_id).sort())))""")
+
+        assert found[0] and found[0] == found[1] == found[2]
+
+    def test_nothing_matches_an_empty_term(self, page_ready: Page):
+        assert page_ready.evaluate("searchDefinitionStatic('', ['en'])") == {'rows': [], 'shown': 0, 'total': 0}
+
+    def test_a_capped_search_says_how_many_concepts_matched(self, page_ready: Page):
+        page_ready.evaluate('window._packTestHook.limits.definitionConcepts = 1')
+
+        _search(page_ready, 'def:a')
+
+        expect(page_ready.locator('#search-note')).to_contain_text(
+            re.compile(r'[2-9] concepts match; showing the first 1\.'))
+
+    def test_other_languages_are_read_only_when_asked_for(self, page: Page, http_server, test_db_dir):
+        """A second language's definitions, served by the test: the page
+        offers them, with their size, and reads them on request."""
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        dog = next(row['syn'] for row in _search_pack(test_db_dir)['dog'])
+        manifest['definitions']['fr'] = 2_400_000
+        page.route('**/data/manifest.json', lambda route: route.fulfill(json=manifest))
+        french = []
+        def serve_french(route):
+            french.append(route.request.url)
+            route.fulfill(json={str(dog): 'un animal domestique'})
+        page.route('**/data/definitions/fr.json*', serve_french)
+        _open(page, http_server)
+
+        _search(page, 'def:domestique')
+
+        expect(page.locator('text=No results found')).to_be_visible()
+        assert french == []
+        button = page.locator('#search-note button')
+        expect(button).to_have_text('Search all 2 languages (2 MB)')
+
+        button.click()
+
+        expect(page.locator('.sense-box strong', has_text='chien')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert len(french) == 1
+        expect(page.locator('#search-note')).to_contain_text('Searched the definitions in English, French.')
+        expect(page.locator('#search-note button')).to_have_count(0)
+
+    def test_the_language_filter_chooses_the_definitions(self, page: Page, http_server_with_config):
+        """Search language French, which has no definitions here: nothing
+        is read, and nothing found."""
+        requests = []
+        page.on('request', lambda request: requests.append(request.url))
+        _open(page, http_server_with_config)
+
+        _search(page, 'def:animal')
+
+        expect(page.locator('text=No results found')).to_be_visible()
+        expect(page.locator('#search-note')).to_have_text('There are no definitions in the languages searched.')
+        assert not any('/data/definitions/' in u for u in requests)
+
+
+class TestPathFinderWithoutTheDatabase:
+    """The path finder searches the relation graph (cyg/graph.py)."""
+
+    def test_paths_are_the_reference_searchs(self, page_ready: Page, test_db_dir):
+        """Every pair of concepts: as long as the reference search's path,
+        and made of links the graph has."""
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        graph = read_relation_graph(test_db_dir / 'data' / manifest['graph']['file'])
+        node = {rowid: n for n, rowid in enumerate(graph.ids)}
+        pairs = [[a, b] for a in graph.ids for b in graph.ids]
+
+        found = page_ready.evaluate(
+            "pairs => loadGraph().then(graph => pairs.map(([a, b]) => findPathInGraph(graph, a, b)))", pairs)
+
+        assert any(path and len(path) > 2 for path in found)
+        assert any(path is None for path in found)
+        for (a, b), path in zip(pairs, found):
+            reference = shortest_path(graph, a, b)
+            if reference is None:
+                assert path is None
+                continue
+            assert len(path) == len(reference) and path[0]['node'] == a and path[-1]['node'] == b
+            for earlier, step in itertools.pairwise(path):
+                code = manifest['graph']['types'].index(step['rel']) | (REVERSED if step['back'] else 0)
+                assert (node[step['node']], code) in graph.links(node[earlier['node']])
+
+    def test_the_graph_is_read_once_and_no_database(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        target = page_ready.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        for ili in ('i1', 'i2'):
+            target.fill(ili)
+            expect(page_ready.locator('button', has_text='Find path')).to_be_enabled(timeout=_SEARCH_TIMEOUT)
+            page_ready.locator('button', has_text='Find path').click()
+            expect(page_ready.locator('a.border', has_text='animal')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        assert len([u for u in requests if re.search(r'/data/graph-\d+\.bin\.gz$', u)]) == 1
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_the_target_can_be_chosen_by_word(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        target = page_ready.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        target.fill('entity')
+        suggestion = page_ready.locator('button', has_text='entity').filter(has_text='noun')
+        expect(suggestion).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        suggestion.dispatch_event('mousedown')
+        page_ready.locator('button', has_text='Find path').click()
+
+        expect(page_ready.locator('a.border', has_text='animal')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('a.border', has_text='entity')).to_be_visible()
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_missing_graph_is_reported(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        _open(page, url)
+        for graph in (directory / 'data').glob('graph-*.bin.gz'):
+            graph.unlink()
+        _search(page, 'dog')
+        page.locator('.concept-inner').first.click()
+        target = page.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        target.fill('i1')
+        expect(page.locator('button', has_text='Find path')).to_be_enabled(timeout=_SEARCH_TIMEOUT)
+        page.locator('button', has_text='Find path').click()
+
+        expect(page.locator('#data-error')).to_contain_text('This site has been updated', timeout=_SEARCH_TIMEOUT)

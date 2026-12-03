@@ -8,10 +8,13 @@ import gzip
 import itertools
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
+import sys
 import unicodedata
+from array import array
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
@@ -19,6 +22,9 @@ import langcodes
 from lxml import etree as ET
 
 from cyg.cili import read_cili_tsv
+from cyg.graph import FORMAT as GRAPH_FORMAT
+from cyg.graph import MAGIC as GRAPH_MAGIC
+from cyg.graph import REVERSED as GRAPH_REVERSED
 from cyg.lmf import (
     CONCEPT_FORWARD_OF_INVERSE,
     INVERSE_CONCEPT_RELATIONS,
@@ -38,7 +44,7 @@ from cyg.lmf import (
 )
 from cyg.multilex import dc_identifier, encode_for_xml_id, open_xml
 from cyg.pack import FORMAT as PACK_FORMAT
-from cyg.pack import PackLayout, PackWriter
+from cyg.pack import PackLayout, PackWriter, gzip_member
 from cyg.package import package_name
 
 logger = logging.getLogger(__name__)
@@ -312,6 +318,27 @@ def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> 
             if relation['type'] in types and relation['to'] in pictograms:
                 return pictograms[relation['to']]
     return None
+
+
+def _replace_versioned(directory: Path, name: str, pattern: str, data: bytes) -> None:
+    """Write a file named for its build, and remove those of other builds.
+
+    The file has a temporary name until it is whole, so a build that
+    stops leaves no half-written file under a name the page would read.
+
+    Args:
+        directory: Where the file goes.
+        name: The file's name, with the build version in it.
+        pattern: A glob for the same file of any build.
+        data: The file's contents.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / (name + '.tmp')
+    temporary.write_bytes(data)
+    os.replace(temporary, directory / name)
+    for other in directory.glob(pattern):
+        if other.name != name:
+            other.unlink()
 
 
 def _remove_loose(directory: Path) -> None:
@@ -2935,6 +2962,176 @@ class MergeBuilder:
         _remove_loose(Path(data_dir) / 'sense-index')
         return writer.close()
 
+    def write_relation_graph(self, data_dir: Path, version: str) -> dict:
+        """Write the concept-relation graph as flat arrays, for the page's
+        path finder: ``graph-<version>.bin.gz``, read whole.
+
+        The path finder walks relations in either direction, so the graph
+        is stored undirected: a node's neighbours are the concepts it has
+        a relation to and those that have one to it.  Each (node,
+        neighbour) pair is kept once, with the type of the relation from
+        the node to the neighbour if there is one, else of the one back
+        (marked, so the page can say which way it reads).
+
+        ``cyg.graph`` describes the file and reads it back.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file name.
+
+        Returns:
+            The manifest's entry for the graph: ``file``, ``bytes``,
+            ``nodes``, ``links`` and ``types`` (relation type names, by
+            index).
+
+        Raises:
+            ValueError: If there are too many relation types for the
+                format.
+        """
+        ids = [rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets ORDER BY rowid')]
+        index = {rowid: n for n, rowid in enumerate(ids)}
+        types: list[str] = []
+        type_index: dict[str, int] = {}
+        neighbours: list[dict[int, int]] = [{} for _ in ids]
+        for source, target, name in self.cur.execute("""
+            SELECT sr.source_rowid, sr.target_rowid, rt.type
+            FROM synset_relations sr
+            JOIN relation_types rt ON sr.type_rowid = rt.rowid
+            ORDER BY sr.source_rowid, sr.target_rowid, rt.type
+        """):
+            if source not in index or target not in index or source == target:
+                continue
+            if name not in type_index:
+                type_index[name] = len(types)
+                types.append(name)
+            a, b, code = index[source], index[target], type_index[name]
+            if neighbours[a].get(b, GRAPH_REVERSED) >= GRAPH_REVERSED:
+                neighbours[a][b] = code                      # a relation from a to b
+            neighbours[b].setdefault(a, code | GRAPH_REVERSED)   # known to b only from a's side
+        if len(types) >= GRAPH_REVERSED:
+            raise ValueError(f'{len(types)} relation types: the graph format holds {GRAPH_REVERSED - 1}')
+
+        starts = array('I', [0])
+        targets = array('I')
+        codes = array('H')
+        for links in neighbours:
+            for target in sorted(links):
+                targets.append(target)
+                codes.append(links[target])
+            starts.append(len(targets))
+        header = array('I', [GRAPH_MAGIC, GRAPH_FORMAT, len(ids), len(targets)])
+        arrays = [header, array('I', ids), starts, targets, codes]
+        if sys.byteorder != 'little':
+            for values in arrays:
+                values.byteswap()
+        data = gzip_member(b''.join(values.tobytes() for values in arrays))
+
+        name = f'graph-{version}.bin.gz'
+        _replace_versioned(Path(data_dir), name, 'graph-*.bin.gz*', data)
+        return {'file': name, 'bytes': len(data), 'nodes': len(ids),
+                'links': len(targets), 'types': types}
+
+    def write_forms_list(self, data_dir: Path, version: str) -> dict:
+        """Write every normalized form with the languages it is a form
+        in, for the searches a sorted index cannot answer (``*ness``,
+        ``a*b``, ``h?t``): ``forms-<version>.txt.gz``, read whole and
+        scanned.
+
+        One line per form, in the order of the search pack's keys::
+
+            <normalized form>\t<language>,<language>,...\n
+
+        The languages let the page apply its language filter before it
+        fetches any matches from the search pack.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file name.
+
+        Returns:
+            The manifest's entry for the list: ``file``, ``bytes`` and
+            ``forms``.  A form that contains a tab or a line break is
+            left out (it is still found by an exact search).
+        """
+        lines: list[str] = []
+        form: str | None = None
+        languages: list[str] = []
+
+        def flush() -> None:
+            if form is not None and '\t' not in form and '\n' not in form and '\r' not in form:
+                lines.append(f'{form}\t{",".join(languages)}\n')
+
+        for norm_form, language in self.cur.execute("""
+            SELECT DISTINCT f.normalized_form, l.code
+            FROM forms f
+            JOIN entries e ON f.entry_rowid = e.rowid
+            JOIN senses s ON s.entry_rowid = e.rowid
+            JOIN languages l ON e.language_rowid = l.rowid
+            ORDER BY f.normalized_form, l.code
+        """):
+            if norm_form != form:
+                flush()
+                form, languages = norm_form, []
+            languages.append(language)
+        flush()
+        data = gzip_member(''.join(lines).encode())
+
+        name = f'forms-{version}.txt.gz'
+        _replace_versioned(Path(data_dir), name, 'forms-*.txt.gz*', data)
+        return {'file': name, 'bytes': len(data), 'forms': len(lines)}
+
+    def write_definitions(self, out_dir: Path) -> dict[str, int]:
+        """Write the definitions of each language, for ``def:`` search:
+        ``<language>.json``, a map from synset rowid to the concept's
+        definition in that language (its definitions joined by line
+        breaks, if it has several).
+
+        A ``def:`` search reads the files of the languages it searches
+        and nothing else, where it used to need the whole database.
+
+        Args:
+            out_dir: Directory to write the files into
+                (``web/data/definitions``).
+
+        Returns:
+            The size of each language's file as a host would send it
+            (gzip-compressed), in bytes, by language code.
+
+        Raises:
+            ValueError: If a language code cannot be a file name.
+        """
+        lang_code: dict[int, str] = dict(
+            self.cur.execute('SELECT rowid, code FROM languages').fetchall()
+        )
+        by_lang: dict[str, dict[int, str]] = {}
+        for synset_rowid, lang_rowid, definition in self.cur.execute("""
+            SELECT synset_rowid, language_rowid, definition
+            FROM definitions
+            WHERE definition IS NOT NULL AND definition != ''
+            ORDER BY synset_rowid, rowid
+        """):
+            lang = lang_code.get(lang_rowid)
+            if lang is None:
+                continue
+            definitions = by_lang.setdefault(lang, {})
+            earlier = definitions.get(synset_rowid)
+            definitions[synset_rowid] = f'{earlier}\n{definition}' if earlier else definition
+
+        for lang in by_lang:
+            if not LABEL_FILE_LANGUAGE.fullmatch(lang):
+                raise ValueError(f'language code {lang!r} cannot name a definitions file')
+
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for stale in out_dir.glob('*.json'):
+            stale.unlink()
+        sizes: dict[str, int] = {}
+        for lang in sorted(by_lang):
+            data = json.dumps(by_lang[lang], ensure_ascii=False, separators=(',', ':')).encode()
+            (out_dir / f'{lang}.json').write_bytes(data)
+            sizes[lang] = len(gzip.compress(data, 6))
+        return sizes
+
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/
         ``cili.i123`` search queries. Small enough (one entry per
@@ -3028,7 +3225,7 @@ class MergeBuilder:
 
     def write_manifest(self, out_dir: Path, version: str,
                        packs: dict[str, dict] | None = None,
-                       labels: list[str] | None = None) -> None:
+                       files: dict[str, object] | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the one build-version value (see ``build_info``, written
         to both databases by ``finalize()``) plus everything the browser
@@ -3048,8 +3245,11 @@ class MergeBuilder:
                 ``build_info`` in both databases.
             packs: Each pack's manifest entry, by pack name, as
                 ``PackWriter.close()`` returns it.
-            labels: The languages that have a labels file, as
-                ``write_labels_index()`` returns them.
+            files: The other static data, by manifest key, as the
+                writers return it: ``labels`` (``write_labels_index()``),
+                ``graph`` (``write_relation_graph()``), ``forms``
+                (``write_forms_list()``) and ``definitions``
+                (``write_definitions()``).
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -3115,8 +3315,7 @@ class MergeBuilder:
         }
         if packs:
             manifest['packs'] = {'format': PACK_FORMAT, **packs}
-        if labels is not None:
-            manifest['labels'] = labels
+        manifest.update(files or {})
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
