@@ -222,6 +222,7 @@ The header has two sides that are independently customisable:
 | `logo.name` | — | Short text shown to the left of the logo image (same bold style as `title`) |
 | `header` | — | HTML banner shown below the nav bar |
 | `footer` | — | Footer content. Object form: `{text?, logos?: [{src, alt, url?, height?}]}`. Also accepts a raw HTML string for backwards compatibility. Omit to hide the footer entirely. |
+| `repository` | — | URL of the site's source repository. The About tab then has a "Source code" section linking to it and, for a GitHub repository, to its issues. Omit to leave the section out |
 | `about.intro` | — | HTML replacing the About intro paragraphs |
 | `about.citation` | — | HTML replacing the citation guidance |
 | `about.languageData` | — | HTML replacing the Language Data paragraph |

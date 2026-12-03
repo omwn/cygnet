@@ -3825,6 +3825,19 @@
                                         </>);
                                     })()}
                                 </div>
+                                {/^https?:\/\//i.test(siteConfig.repository || '') && (() => {
+                                    const repo = siteConfig.repository.replace(/\/+$/, '');
+                                    const onGitHub = /^https?:\/\/github\.com\//i.test(repo);
+                                    return (
+                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                            <h3 className="text-base font-semibold text-slate-900 mb-2">Source code</h3>
+                                            <p className="text-sm text-slate-600">
+                                                The code and configuration behind this site are at <a href={repo} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline about-repository">{repo.replace(/^https?:\/\//i, '')}</a>.
+                                                {onGitHub && <> To report a problem or suggest a change, <a href={repo + '/issues'} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">open an issue</a>.</>}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                                 <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                     <h3 className="text-base font-semibold text-slate-900 mb-2">Language Data</h3>
                                     {siteConfig.about?.languageData &&

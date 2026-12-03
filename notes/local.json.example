@@ -42,6 +42,8 @@
     ]
   },
 
+  "repository": "https://github.com/yourorg/yourproject",
+
   "about": {
     "intro": "<p>My Wordnet is a multilingual lexical database covering X languages.</p><p>Developed by Jane Doe. Source code on <a href='https://github.com/example/mywordnet' style='text-decoration:underline'>GitHub</a>.</p>",
     "citation": "If you use My Wordnet, please cite Doe (2025) as well as the individual wordnets whose data you use.",

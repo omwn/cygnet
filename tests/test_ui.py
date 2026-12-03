@@ -809,6 +809,14 @@ class TestConfigSanitization:
         fired = page_malicious_config.evaluate("window.__config_xss_fired")
         assert not fired, "XSS payload in local.json header was executed"
 
+    def test_about_tab_has_no_source_section_without_a_repository(
+            self, page_malicious_config: Page):
+        """A site that sets no `repository` gets no Source code section."""
+        page_malicious_config.locator('button', has_text='About').click()
+        expect(page_malicious_config.locator(
+            'h3', has_text='Language Data')).to_be_visible(timeout=5_000)
+        expect(page_malicious_config.locator('h3', has_text='Source code')).to_have_count(0)
+
     def test_malicious_header_keeps_legitimate_markup(self, page_malicious_config: Page):
         expect(page_malicious_config.locator('em', has_text='legit').first).to_be_visible()
 
@@ -908,6 +916,17 @@ class TestArasaac:
         expect(
             page_ready.locator('a[href*="arasaac.org"]')
         ).to_be_visible(timeout=5_000)
+
+    def test_about_tab_links_to_the_repository(self, page_ready: Page):
+        """local.json's `repository` gives the About tab a link to the
+        source repository and, on GitHub, to its issues."""
+        page_ready.locator('button', has_text='About').click()
+        link = page_ready.locator('a.about-repository')
+        expect(link).to_have_attribute(
+            'href', 'https://github.com/example/test-wordnet', timeout=5_000)
+        expect(link).to_have_text('github.com/example/test-wordnet')
+        expect(page_ready.locator(
+            'a[href="https://github.com/example/test-wordnet/issues"]')).to_be_visible()
 
     def test_about_tab_explains_dashed_border(self, page_ready: Page):
         """The About tab explains that dashed borders indicate hypernym images."""

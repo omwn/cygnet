@@ -246,6 +246,7 @@ def test_db_dir(tmp_path_factory):
         'title': 'Cygnet',
         'icon': '🦢',
         'databases': databases,
+        'repository': 'https://github.com/example/test-wordnet/',
         'about': {
             'citation': 'Please cite <a href="#">Test Author (2025)</a> when using this resource.',
         },
