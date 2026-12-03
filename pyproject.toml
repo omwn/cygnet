@@ -9,6 +9,7 @@ dependencies = [
     "pyinflect",
     "langcodes[data]",
     "wn>=1.0",
+    "spacy-udpipe>=1.0.0",
 ]
 
 [project.optional-dependencies]

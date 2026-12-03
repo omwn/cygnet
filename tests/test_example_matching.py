@@ -171,6 +171,67 @@ class TestKoreanMatching:
 
 
 # ---------------------------------------------------------------------------
+# Latvian — no spaCy model: lemmas come from the UDPipe model
+# ---------------------------------------------------------------------------
+
+class TestLatvianMatching:
+    @pytest.fixture(scope="class")
+    def conv(self):
+        from spacy_udpipe.utils import get_path
+        try:
+            get_path("lv")
+        except Exception:  # noqa: BLE001  (spacy-udpipe raises a bare Exception)
+            pytest.skip("lv UDPipe model not downloaded")
+        linker = ExampleLinker("lv")
+        linker.nlp = linker._load_udpipe_model()
+        return linker
+
+    def test_model_is_udpipe(self, conv):
+        assert conv.model.startswith("udpipe:latvian")
+
+    def test_dative_plural_noun(self, conv):
+        # suņiem (dat. pl.) -> suns
+        located = conv.locate("Viņš lasīja grāmatas par suņiem.", [("s1", "suns")])
+        assert located == ("s1", 25, 31)
+
+    def test_past_tense_verb(self, conv):
+        # lasīja (past) -> lasīt
+        sid, form = conv.find_best_match("Viņš lasīja grāmatas par suņiem.", [("s1", "lasīt")])
+        assert sid == "s1" and form == "lasīja"
+
+
+# ---------------------------------------------------------------------------
+# Japanese — Sudachi (through spaCy's model): normalized forms, lemma marks
+# ---------------------------------------------------------------------------
+
+class TestJapaneseMatching:
+    @pytest.fixture(scope="class")
+    def conv(self):
+        if not _lang_model_installed("ja"):
+            pytest.skip("ja spaCy model not installed")
+        try:
+            return _make_linker("ja")
+        except RuntimeError:
+            pytest.skip("ja spaCy model could not be loaded (sudachipy missing?)")
+
+    def test_normalized_form_joins_spelling_variants(self, conv):
+        # いい and よく are both 良い to Sudachi
+        sid, form = conv.find_best_match("この 映画は あまり よくなかったです。", [("s1", "いい")])
+        assert sid == "s1" and form == "よく"
+
+    def test_polite_form_lemma(self, conv):
+        sid, _form = conv.find_best_match("足が 痛いので、 もう 走りません。", [("s1", "走ります")])
+        assert sid == "s1"
+
+    def test_affix_mark_is_not_part_of_the_word(self, conv):
+        assert conv.locate("わたしは 本屋へ 行きます。", [("s1", "～屋")]) == ("s1", 5, 7)
+
+    def test_light_verb_compound(self, conv):
+        located = conv.locate("彼女は先週発病する", [("s1", "発病+する")])
+        assert located is not None and located[0] == "s1"
+
+
+# ---------------------------------------------------------------------------
 # Batched parsing — _prefetch_docs must cover every doc matching needs
 # ---------------------------------------------------------------------------
 
