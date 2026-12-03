@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cyg.lmf import LEXICON_TAGS, collapse_whitespace, iter_lmf
-from cyg.merge import synset_concept_id
+from cyg.merge import shared_concept_ids, synset_concept_id
 from cyg.multilex import read_lexicon_header
 
 MTG_TSV_COLUMNS = ('concept', 'language', 'translated_from', 'definition')
@@ -33,14 +33,17 @@ def glosses_to_translate(presynth_dir: Path) -> list[dict]:
     files = sorted(presynth_dir.glob('*.xml'))
     # A member of a multi-lexicon release keys its concepts by the "mul"
     # lexicon it Requires, so the merge and this step name them alike.
-    mul_lexicons = {header.id for header in map(read_lexicon_header, files) if header.language == 'mul'}
+    headers = {path: read_lexicon_header(path) for path in files}
+    mul_lexicons = {header.id for header in headers.values() if header.language == 'mul'}
+    # A synset of any other wordnet joins the concept its dc:identifier names.
+    shared = shared_concept_ids(path for path, header in headers.items() if header.language == 'mul')
     glosses: list[dict] = []
     for path in files:
-        glosses.extend(_lmf_glosses(path, mul_lexicons))
+        glosses.extend(_lmf_glosses(path, mul_lexicons, shared))
     return glosses
 
 
-def _lmf_glosses(path: Path, mul_lexicons: set[str]) -> list[dict]:
+def _lmf_glosses(path: Path, mul_lexicons: set[str], shared: dict[str, str]) -> list[dict]:
     out = []
     lexicon = language = concepts_owner = None
     for event, elem in iter_lmf(path, (*LEXICON_TAGS, 'Requires', 'Synset')):
@@ -55,7 +58,7 @@ def _lmf_glosses(path: Path, mul_lexicons: set[str]) -> list[dict]:
             continue
         if elem.tag != 'Synset':
             continue
-        cid = synset_concept_id(elem, lexicon, concepts_owner)
+        cid = synset_concept_id(elem, lexicon, concepts_owner, shared)
         if cid.startswith('cili.'):
             continue
         for definition in elem.iterchildren('Definition'):

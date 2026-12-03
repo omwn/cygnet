@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import build_test_db
 
-from cyg.merge import lmf_concept_index, root_tag
+from cyg.merge import lmf_concept_index, root_tag, shared_concept_ids
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -275,6 +275,101 @@ class TestMulRelease:
         rows = _prov(mul_db, 'synsets', mul_db.execute(
             "SELECT synset_rowid FROM definitions WHERE definition = 'father'").fetchone()[0])
         assert rows == [('kin', '0.2', 'kin-Fa')]
+
+
+# A release that holds the concepts alone: 'Pa' has an ILI, the others none.
+_LINK_CONCEPTS = _MUL_HEADER + """<Lexicon id="kin" label="Kin concepts" language="mul" email="e" license="l" version="0.2" url="u">
+  <LexicalEntry id="kin-dummy"><Lemma writtenForm="x" partOfSpeech="n"/><Sense id="kin-dummy-s" synset="kin-Fa" lexicalized="false"/></LexicalEntry>
+  <Synset id="kin-Fa" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Fa">
+    <Definition language="en">father</Definition>
+  </Synset>
+  <Synset id="kin-Mo" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Mo">
+    <Definition language="en">mother</Definition>
+  </Synset>
+  <Synset id="kin-Pa" ili="i2" partOfSpeech="n" lexicalized="false" dc:identifier="k:Pa">
+    <Definition language="en">parent</Definition>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+# A wordnet outside the release: it names 'Fa' (with a definition of its
+# own) and 'Pa'; 'Mo' it has under an ILI of its own; and one synset's
+# dc:identifier is not a concept's.
+_LINKED = _MUL_HEADER + """<Lexicon id="wn-cs" label="Czech" language="cs" email="e" license="l" version="1.0" url="u">
+  <LexicalEntry id="wn-cs-otec"><Lemma writtenForm="otec" partOfSpeech="n"/><Sense id="wn-cs-otec-1" synset="wn-cs-Fa"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-rodic"><Lemma writtenForm="rodič" partOfSpeech="n"/><Sense id="wn-cs-rodic-1" synset="wn-cs-Pa"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-matka"><Lemma writtenForm="matka" partOfSpeech="n"/><Sense id="wn-cs-matka-1" synset="wn-cs-Mo"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-pes"><Lemma writtenForm="pes" partOfSpeech="n"/><Sense id="wn-cs-pes-1" synset="wn-cs-dog"/></LexicalEntry>
+  <Synset id="wn-cs-Fa" ili="" partOfSpeech="n" dc:identifier="k:Fa">
+    <Definition>mužský rodič</Definition>
+  </Synset>
+  <Synset id="wn-cs-Pa" ili="" partOfSpeech="n" dc:identifier="k:Pa"/>
+  <Synset id="wn-cs-Mo" ili="i3" partOfSpeech="n" dc:identifier="k:Mo">
+    <Definition>ženský rodič</Definition>
+  </Synset>
+  <Synset id="wn-cs-dog" ili="" partOfSpeech="n" dc:identifier="other:dog">
+    <Definition>psovitá šelma</Definition>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+class TestLinkedWordnet:
+    """A wordnet outside a multi-lexicon release joins the release's
+    concepts by dc:identifier, so a release may hold the concepts alone."""
+
+    @pytest.fixture(scope='class')
+    def files(self, tmp_path_factory):
+        d = tmp_path_factory.mktemp('linked')
+        (d / 'kin-0.2.xml').write_text(_LINK_CONCEPTS, encoding='utf-8')
+        (d / 'wn-cs-1.0.xml').write_text(_LINKED, encoding='utf-8')
+        return d
+
+    @pytest.fixture(scope='class')
+    def linked_db(self, files):
+        build_test_db(files / 'c.db', files / 'p.db', [files / 'kin-0.2.xml', files / 'wn-cs-1.0.xml'])
+        conn = sqlite3.connect(str(files / 'c.db'))
+        conn.execute(f"ATTACH '{files / 'p.db'}' AS p")
+        return conn
+
+    def _definitions(self, conn, lemma):
+        (synset, _sense), = _senses_of(conn, lemma, 'cs')
+        return {row[0] for row in conn.execute(
+            'SELECT definition FROM definitions WHERE synset_rowid = ?', (synset,))}
+
+    def test_index_names_the_shared_concepts(self, files):
+        shared = shared_concept_ids([files / 'kin-0.2.xml', files / 'wn-cs-1.0.xml'])
+        assert shared == {'k:Fa': 'kin.kx003AFa', 'k:Mo': 'kin.kx003AMo', 'k:Pa': 'cili.i2'}
+        lexicons, index = lmf_concept_index(files / 'wn-cs-1.0.xml', {'kin'}, shared)
+        assert {sid: cid for sid, (cid, _pos, _i) in index.items()} == {
+            'wn-cs-Fa': 'kin.kx003AFa',       # the release's own concept
+            'wn-cs-Pa': 'cili.i2',        # the ILI the release gives it
+            'wn-cs-Mo': 'cili.i3',        # the wordnet's own ILI decides
+            'wn-cs-dog': 'wn-cs.wn-cs-dog'}
+        assert lexicons[0]['linked'] == 2 and lexicons[0]['concepts_owner'] is None
+
+    def test_without_a_release_every_synset_is_its_own_concept(self, files):
+        _lexicons, index = lmf_concept_index(files / 'wn-cs-1.0.xml')
+        assert index['wn-cs-Fa'][0] == 'wn-cs.wn-cs-Fa'
+        assert index['wn-cs-Pa'][0] == 'wn-cs.wn-cs-Pa'
+
+    def test_words_join_the_release_concepts(self, linked_db):
+        # 'Pa' has no definition in the wordnet: it takes the release's
+        assert self._definitions(linked_db, 'rodič') == {'parent'}
+        assert linked_db.execute("SELECT COUNT(*) FROM synsets").fetchone()[0] == 5
+
+    def test_own_definition_of_a_shared_concept_is_kept(self, linked_db):
+        assert self._definitions(linked_db, 'otec') == {'father', 'mužský rodič'}
+
+    def test_own_ili_wins(self, linked_db):
+        (synset, _sense), = _senses_of(linked_db, 'matka', 'cs')
+        assert synset == _synset(linked_db, 'i3')
+        assert self._definitions(linked_db, 'matka') == {'ženský rodič'}
+
+    def test_other_identifier_is_left_alone(self, linked_db):
+        assert self._definitions(linked_db, 'pes') == {'psovitá šelma'}
 
 
 _CILI_TSV = ('ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n'

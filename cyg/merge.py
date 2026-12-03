@@ -12,7 +12,7 @@ import re
 import shutil
 import sqlite3
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import langcodes
@@ -388,13 +388,17 @@ def root_tag(xml_file: Path) -> str | None:
     return None
 
 
-def synset_concept_id(elem: ET._Element, lexicon: str, concepts_owner: str | None) -> str:
+def synset_concept_id(elem: ET._Element, lexicon: str, concepts_owner: str | None,
+                      shared: Mapping[str, str] | None = None) -> str:
     """The concept a Synset names.
 
     Its ILI names it ('cili.<ili>'); without one it is a local concept
     '<lexicon id>.<synset id>', except in a multi-lexicon release, where
     the concepts lexicon (language "mul") and the members that Require it
     share a concept per dc:identifier: '<concepts lexicon>.<identifier>'.
+    A synset of a wordnet outside the release joins a concept of a release
+    whose dc:identifier it carries ('linked'); a dc:identifier that is not
+    a concept's is left alone.
 
     Args:
         elem: The Synset.
@@ -402,6 +406,8 @@ def synset_concept_id(elem: ET._Element, lexicon: str, concepts_owner: str | Non
         concepts_owner: The lexicon whose dc:identifiers key the release's
             concepts (itself for a "mul" lexicon, the required lexicon for a
             member), or None.
+        shared: dc:identifier -> concept id for the concepts of the "mul"
+            lexicons (shared_concept_ids()), for a lexicon outside them.
 
     Returns:
         The concept id.
@@ -409,13 +415,43 @@ def synset_concept_id(elem: ET._Element, lexicon: str, concepts_owner: str | Non
     ili = elem.get('ili')
     if ili and ili != 'in':
         return f'cili.{ili}'
-    identifier = dc_identifier(elem) if concepts_owner else None
-    if identifier:
+    identifier = dc_identifier(elem) if concepts_owner or shared else None
+    if identifier and concepts_owner:
         return f'{concepts_owner}.{encode_for_xml_id(identifier)}'
+    if identifier and identifier in shared:
+        return shared[identifier]
     return f'{lexicon}.{elem.get("id")}'
 
 
-def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = ()
+def shared_concept_ids(xml_files: Iterable[Path]) -> dict[str, str]:
+    """The concepts of the "mul" lexicons in some WN-LMF files, by dc:identifier.
+
+    A wordnet outside a multi-lexicon release names one of its concepts by
+    giving a synset the concept's dc:identifier (see synset_concept_id()).
+    If two releases use the same identifier, the file listed first wins.
+
+    Args:
+        xml_files: LMF files; lexicons that are not "mul" are passed over.
+
+    Returns:
+        dc:identifier -> concept id.
+    """
+    shared: dict[str, str] = {}
+    for xml_file in xml_files:
+        owner: str | None = None
+        for event, elem in iter_lmf(xml_file, (*LEXICON_TAGS, 'Synset')):
+            if event == 'start':
+                if elem.tag in LEXICON_TAGS:
+                    owner = elem.get('id') if elem.get('language') == 'mul' else None
+            elif elem.tag == 'Synset' and owner:
+                identifier = dc_identifier(elem)
+                if identifier:
+                    shared.setdefault(identifier, synset_concept_id(elem, owner, owner))
+    return shared
+
+
+def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = (),
+                      shared: Mapping[str, str] | None = None
                       ) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
     """The lexicon headers of a WN-LMF file and the concept each of its
     synsets names (synset_concept_id()); the merge and the MT-gloss step
@@ -425,17 +461,22 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = ()
     lexicon that Requires a "mul" lexicon, with the required lexicon's id.
     Many wordnets Require an ordinary lexicon (the OMW ones omw-en); that
     makes no release, so only a Requires of a known "mul" lexicon counts.
+    A synset of any other lexicon joins the concept in *shared* that its
+    dc:identifier names, unless its own ILI says which concept it is.
 
     Args:
         xml_file: The LMF file.
         mul_lexicons: Ids of the "mul" lexicons of files merged before this
             one; those declared in the file itself are known anyway.
+        shared: dc:identifier -> concept id for the concepts of the "mul"
+            lexicons merged before this file (shared_concept_ids()).
 
     Returns:
-        ([{'id', 'version', 'language', 'attrib', 'concepts_owner'} per
-          lexicon, concepts_owner being the lexicon whose concepts it shares
-          (itself for a "mul" lexicon, the required one for a member, else
-          None)],
+        ([{'id', 'version', 'language', 'attrib', 'concepts_owner',
+           'linked'} per lexicon, concepts_owner being the lexicon whose
+          concepts it shares (itself for a "mul" lexicon, the required one
+          for a member, else None) and linked the number of its synsets
+          that joined a concept in *shared*],
          {synset id: (concept id, POS label, index into the lexicon list)}).
     """
     lexicons: list[dict] = []
@@ -450,7 +491,7 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = ()
                     known_mul.add(concepts_owner)
                 lexicons.append({'id': elem.get('id'), 'version': elem.get('version'),
                                  'language': elem.get('language'), 'attrib': dict(elem.attrib),
-                                 'concepts_owner': concepts_owner})
+                                 'concepts_owner': concepts_owner, 'linked': 0})
             continue
         if elem.tag == 'Requires':
             if concepts_owner is None and elem.get('ref') in known_mul:
@@ -458,8 +499,10 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = ()
                 lexicons[-1]['concepts_owner'] = concepts_owner
         elif elem.tag == 'Synset':
             lexicon = lexicons[-1]['id']
-            index[elem.get('id')] = (synset_concept_id(elem, lexicon, concepts_owner),
-                                     pos_label(elem.get('partOfSpeech')), len(lexicons) - 1)
+            cid = synset_concept_id(elem, lexicon, concepts_owner, shared)
+            if shared and concepts_owner is None and cid != synset_concept_id(elem, lexicon, None):
+                lexicons[-1]['linked'] += 1
+            index[elem.get('id')] = (cid, pos_label(elem.get('partOfSpeech')), len(lexicons) - 1)
     return lexicons, index
 
 
@@ -553,6 +596,8 @@ class MergeBuilder:
 
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
+        # dc:identifier -> concept id, for the "mul" lexicons merged so far
+        self._shared_concepts: dict[str, str] = {}
 
         # Pre-assigned rowid counters (avoid lastrowid round-trips)
         self._next_synset_id = 1
@@ -1388,6 +1433,9 @@ class MergeBuilder:
         except in a multi-lexicon release: there the concepts lexicon
         (language "mul") and the member lexicons that Require it share a
         concept per dc:identifier, '<concepts lexicon id>.<identifier>'.
+        A synset of any other wordnet whose dc:identifier is that of a
+        concept of a release merged earlier joins that concept, unless its
+        own ILI says which concept it is; a definition it gives is kept.
         Examples under a Sense belong to it, with the sense's word at the
         spans in note="offsets=..."; Examples left under a Synset have no
         sense and are not merged.  A "mul" lexicon contributes concepts,
@@ -1434,10 +1482,17 @@ class MergeBuilder:
             {synset id: (concept id, POS label, lexicon index)} for every Synset.
         """
         lexicons, index = lmf_concept_index(
-            xml_file, {rid for rid, attrib in self._resources.items() if attrib.get('language') == 'mul'})
+            xml_file, {rid for rid, attrib in self._resources.items() if attrib.get('language') == 'mul'},
+            self._shared_concepts)
         for lexicon in lexicons:
             if lexicon['id'] and lexicon['id'] not in self._resources:
                 self._resources[lexicon['id']] = lexicon['attrib']
+            if lexicon['linked']:
+                logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
+                            lexicon['id'], lexicon['linked'])
+        if any(lexicon['language'] == 'mul' for lexicon in lexicons):
+            for identifier, cid in shared_concept_ids([xml_file]).items():
+                self._shared_concepts.setdefault(identifier, cid)
         for sid, (cid, pos, i) in index.items():
             if cid not in self.synset_id_to_rowid:
                 self._add_concept(cid, pos, [(lexicons[i]['id'], lexicons[i]['version'], sid)])
