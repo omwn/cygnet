@@ -12,7 +12,38 @@ At runtime the browser fetches two gzipped databases from the same directory as 
 | `provenance.db.gz` | Per-row source attribution |
 | `relations.json` | Relation display names and colours (see below) |
 
-For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh` which starts a simple Python HTTP server.
+For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `scripts/serve.py`: Python's HTTP server with byte ranges added, which the packed data below needs.
+
+### Static data (`web/data/`)
+
+The build also writes precomputed files to `web/data/`, and with them the page searches and shows concepts without loading a database.  `data/manifest.json` lists them.  The page has two modes:
+
+| `data/manifest.json` | Mode |
+|---|---|
+| has a `packs` section in a format the page reads | **static**: search and concept views read `data/`; a database is loaded only for the features that still need one (`def:` search, globs other than `prefix*`, the path finder, sources) |
+| missing, or without `packs` (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
+
+`local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
+
+#### Packs
+
+A concept is not a file of its own (there are hundreds of thousands).  Concepts are in a **pack**, written by `cyg/pack.py` and read by `packGet()` in `index.html`:
+
+- A **record** is one line: the key as JSON, a tab, the value as JSON.
+- A **group** is up to 16 consecutive records (or about 48 KB), compressed as one gzip member.
+- A **part** is a file of whole groups, at most about 16 MB: `concepts-<version>-01.gz`, `-02.gz`, ...  The parts in order are an ordinary multi-member gzip file, so `zcat concepts-*-??.gz` prints every record.
+- The **index**, `concepts-<version>.idx.json`, has the first key of each group (`first`), where each group starts and ends (`offsets`, counted through the parts laid end to end; group *g* is bytes `offsets[g]` up to but not including `offsets[g+1]`), and each part's `file`, `start` and `bytes`.  `keyType` says whether keys are integers, compared as numbers, or strings, compared by code point.
+- `manifest.json` → `packs.<name>` gives the pack's `index`, `files`, total `bytes` and `records`; `packs.format` is the format number (1).
+
+To read a record the page finds its group in the index, fetches that group's bytes with one `Range` request, and decompresses it with the browser's `DecompressionStream` (browsers from before 2023 load a small inflater instead).  It keeps up to 500 groups in memory and has at most 8 requests in flight.
+
+Three things can go wrong, and each shows a message at the top of the page:
+
+- **The site was rebuilt while the page was open.**  The build version is in every file name, so the old files are gone (404), never replaced by another build's bytes: the page asks for a reload.
+- **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 4 MB) is fetched whole and needs no range support, which covers small wordnets on any host.
+- **A request failed**: the record is not cached as missing, and is fetched again when next needed.
+
+Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`) and its counters (`stats`).
 
 ---
 

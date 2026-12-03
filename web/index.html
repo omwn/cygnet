@@ -109,14 +109,27 @@
         // Precomputed at build time (MergeBuilder.write_search_index() /
         // write_concept_details() / write_sense_index() in cyg/merge.py) so
         // the dominant search-and-browse path never needs the full database
-        // loaded. See the architecture plan this was built from
-        // (~/.claude/plans/optimized-wondering-lighthouse.md) for the full
-        // rationale and data shapes.
-        const DATA_BASE = 'data/';
+        // loaded.  WEB_UI.md describes the files.
+        //
+        // local.json's data.url says where they are (default: data/, beside
+        // this page); another host must allow cross-origin reads and answer
+        // HTTP Range requests.
+        const PACK_FORMAT = 1;
+        let DATA_BASE = 'data/';
         let _manifest = null;
-        const _manifestPromise = fetch(DATA_BASE + 'manifest.json', { cache: 'no-cache' })
+        // A manifest counts only if it lists packs in a format this page
+        // reads.  Without one (no static data, or data built for another
+        // version of the page) the whole database is loaded, as before.
+        const usableManifest = (m) =>
+            (m && m.packs && m.packs.format === PACK_FORMAT && m.packs.concepts) ? m : null;
+        const _manifestPromise = _configPromise
+            .then(() => {
+                const url = _siteConfig.data?.url;
+                if (typeof url === 'string' && url) DATA_BASE = url.endsWith('/') ? url : url + '/';
+                return fetch(DATA_BASE + 'manifest.json', { cache: 'no-cache' });
+            })
             .then(r => r.ok ? r.json() : null)
-            .then(m => { _manifest = m; return m; })
+            .then(m => { _manifest = usableManifest(m); return _manifest; })
             .catch(() => null);
 
         // Every other data file is fetched with the build's version in its
@@ -128,8 +141,182 @@
                 fetch(DATA_BASE + path + (m?.version ? '?v=' + encodeURIComponent(m.version) : '')));
         }
 
+        // ---------- Packs ----------
+        // A pack holds many small records in a few files (cyg/pack.py): each
+        // group of records is one gzip member, and an index gives the first
+        // key and the byte offset of every group.  Reading a record is one
+        // HTTP Range request for its group.  The build version is part of
+        // every file name, so a page left open across a redeploy gets a 404,
+        // never another build's bytes.
+        const PACK_WHOLE_FILE_MAX = 4 * 1024 * 1024;   // smaller packs are fetched whole
+        const PACK_MAX_REQUESTS = 8;                   // range requests in flight
+        const PACK_CACHED_GROUPS = 500;
+        const INFLATER_URL = 'https://unpkg.com/fflate@0.8.2/umd/index.js';
+
+        // kind: 'stale' (the site was rebuilt), 'norange' (the host ignores
+        // Range), 'network' (anything else; worth trying again).
+        class PackError extends Error {
+            constructor(kind, message) { super(message); this.kind = kind; }
+        }
+        const _packStats = { rangeRequests: 0, wholeFiles: 0, groups: 0 };
+        function reportPackError(err) {
+            const kind = err instanceof PackError ? err.kind : 'network';
+            window.dispatchEvent(new CustomEvent('cygnet-data-error', { detail: { kind, message: err.message } }));
+        }
+
+        let _packSlots = PACK_MAX_REQUESTS;
+        const _packWaiting = [];
+        async function withPackSlot(task) {
+            if (_packSlots > 0) _packSlots--;
+            else await new Promise(resolve => _packWaiting.push(resolve));
+            try { return await task(); }
+            finally {
+                const next = _packWaiting.shift();
+                if (next) next(); else _packSlots++;
+            }
+        }
+
+        let _inflaterPromise = null;
+        async function gunzip(bytes) {
+            if (typeof DecompressionStream !== 'undefined') {
+                const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+                return new Uint8Array(await new Response(stream).arrayBuffer());
+            }
+            // Browsers before 2023: a small inflater, loaded only for them.
+            if (!_inflaterPromise) {
+                _inflaterPromise = new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = INFLATER_URL;
+                    script.onload = () => resolve(window.fflate);
+                    script.onerror = () => { _inflaterPromise = null; reject(new PackError('network', 'Could not load the decompressor')); };
+                    document.head.appendChild(script);
+                });
+            }
+            return (await _inflaterPromise).gunzipSync(bytes);
+        }
+
+        const _packs = {};
+        function packState(name) {
+            const desc = _manifest?.packs?.[name];
+            if (!desc) return null;
+            if (!_packs[name]) _packs[name] = { name, desc, index: null, groups: new Map(), parts: {} };
+            return _packs[name];
+        }
+
+        async function packFile(file, range) {
+            let resp;
+            try {
+                resp = await fetch(DATA_BASE + file, range ? { headers: { Range: range } } : undefined);
+            } catch (e) {
+                throw new PackError('network', `Could not fetch ${file}`);
+            }
+            if (resp.status === 404) throw new PackError('stale', `${file} is no longer on the server`);
+            if (range && resp.status === 200) {
+                // The whole file is on its way: stop it.
+                try { await resp.body?.cancel(); } catch (_) { /* nothing to cancel */ }
+                throw new PackError('norange', 'The server ignored a Range request');
+            }
+            if (!resp.ok) throw new PackError('network', `${file}: HTTP ${resp.status}`);
+            return new Uint8Array(await resp.arrayBuffer());
+        }
+
+        function packIndex(state) {
+            if (!state.index) {
+                state.index = packFile(state.desc.index)
+                    .then(bytes => JSON.parse(new TextDecoder().decode(bytes)))
+                    .then(index => {
+                        if (index.format !== PACK_FORMAT) throw new PackError('stale', `${state.desc.index}: unknown format`);
+                        return index;
+                    })
+                    .catch(e => { state.index = null; throw e; });
+            }
+            return state.index;
+        }
+
+        // The group a key would be in: the last one whose first key is not
+        // above it.  -1 if the key is below every group.
+        function packGroupOf(index, key) {
+            const cmp = index.keyType === 'str' ? codePointCompare : (a, b) => a - b;
+            let lo = 0, hi = index.first.length - 1, found = -1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (cmp(index.first[mid], key) <= 0) { found = mid; lo = mid + 1; }
+                else hi = mid - 1;
+            }
+            return found;
+        }
+
+        async function packGroupBytes(state, index, g) {
+            const start = index.offsets[g], end = index.offsets[g + 1];
+            let part = index.parts[0];
+            for (const p of index.parts) { if (p.start <= start) part = p; else break; }
+            const wholeMax = _siteConfig.data?.wholeFileMax ?? PACK_WHOLE_FILE_MAX;
+            if (state.desc.bytes <= wholeMax) {
+                if (!state.parts[part.file]) {
+                    _packStats.wholeFiles++;
+                    state.parts[part.file] = packFile(part.file)
+                        .catch(e => { delete state.parts[part.file]; throw e; });
+                }
+                return (await state.parts[part.file]).subarray(start - part.start, end - part.start);
+            }
+            _packStats.rangeRequests++;
+            const bytes = await withPackSlot(() =>
+                packFile(part.file, `bytes=${start - part.start}-${end - part.start - 1}`));
+            if (bytes.length !== end - start) throw new PackError('network', `${part.file}: short read`);
+            return bytes;
+        }
+
+        // A group's records, as a Map from key to the record's JSON text.
+        function packGroup(state, index, g) {
+            const cached = state.groups.get(g);
+            if (cached) {
+                state.groups.delete(g);          // most recently used last
+                state.groups.set(g, cached);
+                return cached;
+            }
+            const promise = (async () => {
+                let text;
+                try {
+                    text = new TextDecoder().decode(await gunzip(await packGroupBytes(state, index, g)));
+                } catch (e) {
+                    if (e instanceof PackError) throw e;
+                    // Not a gzip member: these are not the bytes the index describes.
+                    throw new PackError('stale', `${state.name}: group ${g} could not be read`);
+                }
+                const records = new Map();
+                for (const line of text.split('\n')) {
+                    const tab = line.indexOf('\t');
+                    if (tab > 0) records.set(JSON.parse(line.slice(0, tab)), line.slice(tab + 1));
+                }
+                if (!records.has(index.first[g])) throw new PackError('stale', `${state.name}: group ${g} is not the one indexed`);
+                _packStats.groups++;
+                return records;
+            })();
+            state.groups.set(g, promise);
+            promise.catch(() => { if (state.groups.get(g) === promise) state.groups.delete(g); });
+            if (state.groups.size > PACK_CACHED_GROUPS) state.groups.delete(state.groups.keys().next().value);
+            return promise;
+        }
+
+        // One record: its value, or null if the pack has no such key.
+        // Rejects with a PackError if the data could not be read.
+        async function packGet(name, key) {
+            await _manifestPromise;
+            const state = packState(name);
+            if (!state) return null;
+            const index = await packIndex(state);
+            const g = packGroupOf(index, key);
+            if (g < 0) return null;
+            const json = (await packGroup(state, index, g)).get(key);
+            return json === undefined ? null : JSON.parse(json);
+        }
+
+        // Test hook -- lets Playwright tests see how the data was read.
+        window._packTestHook = { stats: _packStats, get: packGet, groupOf: packGroupOf };
+
         let _searchManifest = null;
-        const _searchManifestPromise = fetch(DATA_BASE + 'search/manifest.json', { cache: 'no-cache' })
+        const _searchManifestPromise = _manifestPromise
+            .then(m => m ? fetch(DATA_BASE + 'search/manifest.json', { cache: 'no-cache' }) : { ok: false })
             .then(r => r.ok ? r.json() : null)
             .then(m => { _searchManifest = m; return m; })
             .catch(() => null);
@@ -299,20 +486,25 @@
             return { ...rest, t: RELATION_TO_SHORT[type] || type };
         }
 
+        // Resolves to the concept, to null if there is no such concept, or
+        // to undefined if it could not be read just now (reported once, and
+        // tried again on a later request).
         const _conceptCache = {};
         function fetchConceptStatic(id) {
             const key = String(id);
             if (!_conceptCache[key]) {
-                _conceptCache[key] = fetchData('concepts/' + key + '.json')
-                    .then(r => r.ok ? r.json() : null)
-                    .catch(() => null);
+                _conceptCache[key] = packGet('concepts', Number(id)).catch(err => {
+                    reportPackError(err);
+                    setTimeout(() => { delete _conceptCache[key]; }, 5000);
+                    return undefined;
+                });
             }
             return _conceptCache[key];
         }
 
         async function getConceptStatic(synsetRowid) {
             const concept = await fetchConceptStatic(synsetRowid);
-            if (!concept) return null;
+            if (!concept) return concept;      // null: none; undefined: not read
             const senses = {};
             if (concept.senses) {
                 for (const [sid, sense] of Object.entries(concept.senses)) {
@@ -335,6 +527,7 @@
         async function getSenseStatic(senseRowid, ownerConceptId) {
             if (ownerConceptId != null) {
                 const concept = await getConceptStatic(ownerConceptId);
+                if (concept === undefined) return undefined;
                 return concept?.senses?.[String(senseRowid)] || null;
             }
             const bucket = Math.floor(senseRowid / 20000);
@@ -1083,6 +1276,15 @@
             const [mainDbReady, setMainDbReady] = useState(false);
             const [relConfigLoaded, setRelConfigLoaded] = useState(0);
             const [dbError, setDbError] = useState(null);
+            // A problem reading the packed data: 'stale', 'norange' or
+            // 'network' (see PackError).  The first two stay until a reload.
+            const [dataError, setDataError] = useState(null);
+            useEffect(() => {
+                const onError = (e) => setDataError(prev =>
+                    (prev === 'stale' || prev === 'norange') ? prev : e.detail.kind);
+                window.addEventListener('cygnet-data-error', onError);
+                return () => window.removeEventListener('cygnet-data-error', onError);
+            }, []);
             const [dbProgress, setDbProgress] = useState('');
             const [downloadProgress, setDownloadProgress] = useState(null); // {loaded, total} or null
             const [allLanguages, setAllLanguages] = useState([]);
@@ -1457,6 +1659,7 @@
                 // loadedConcepts in the background, the same fetch-and-cache
                 // idiom wordnetSummary's useEffect already established.
                 getConceptStatic(cid).then(data => {
+                    if (data === undefined) return;     // not read; a later call tries again
                     setLoadedConcepts(prev => prev[cid] !== undefined ? prev : { ...prev, [cid]: data });
                 });
                 return null;
@@ -1577,6 +1780,7 @@
                     return data;
                 }
                 getSenseStatic(parseInt(sid), ownerConceptId).then(data => {
+                    if (data === undefined) return;     // not read; a later call tries again
                     setLoadedSenses(prev => prev[sid] !== undefined ? prev : { ...prev, [sid]: data });
                 });
                 return null;
@@ -1590,8 +1794,11 @@
                     for (const rel of concept.cr) {
                         if (!relations[rel.t]) relations[rel.t] = [];
                         relations[rel.t].push(rel.to.toString());
-                        // Preload target concept
-                        loadConcept(rel.to.toString());
+                        // With the database loaded, a target costs nothing to
+                        // read.  From static data each one is a request, and a
+                        // concept can have thousands: the relation lists need
+                        // only labels, and the graph loads the nodes it draws.
+                        if (_db) loadConcept(rel.to.toString());
                     }
                 }
                 return relations;
@@ -2911,6 +3118,28 @@
                         <div className="w-full bg-indigo-50 border-b border-indigo-100">
                             <div className="max-w-4xl mx-auto px-4 py-3 text-sm text-slate-700"
                                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.header) }} />
+                        </div>
+                    )}
+
+                    {dataError && (
+                        <div id="data-error" role="alert" className="w-full bg-amber-50 border-b border-amber-200">
+                            <div className="max-w-4xl mx-auto px-4 py-3 text-sm text-slate-800 flex flex-wrap items-center gap-3">
+                                {dataError === 'stale' && <>
+                                    <span>This site has been updated since you opened the page.</span>
+                                    <button onClick={() => window.location.reload()}
+                                        className="px-3 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700">Reload</button>
+                                </>}
+                                {dataError === 'norange' && <span>
+                                    The server this site's data is on does not answer HTTP Range requests,
+                                    which the page needs to read it.
+                                    On your own machine, serve the site with <code>run.sh</code>.
+                                </span>}
+                                {dataError === 'network' && <>
+                                    <span>Some data could not be loaded. Check your connection.</span>
+                                    <button onClick={() => setDataError(null)}
+                                        className="px-3 py-1 rounded-md border border-slate-300 hover:bg-white">Dismiss</button>
+                                </>}
+                            </div>
                         </div>
                     )}
 

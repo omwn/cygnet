@@ -1,5 +1,6 @@
 """Shared pytest fixtures and test-data helpers for the Cygnet test suite."""
 
+import functools
 import gzip
 import hashlib
 import importlib.util
@@ -12,18 +13,27 @@ import subprocess
 import textwrap
 import threading
 import warnings
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from cygnet_fixtures import cygnet_to_lmf
 
 from cyg.merge import MergeBuilder
+from cyg.pack import PackLayout
 
-_spec = importlib.util.spec_from_file_location(
-    'compile_page', Path(__file__).parent.parent / 'scripts' / 'compile_page.py')
-compile_page = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(compile_page)
+
+def _load_script(name: str):
+    """Import scripts/<name>.py, which is not a package."""
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).parent.parent / 'scripts' / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+compile_page = _load_script('compile_page')
+serve = _load_script('serve')
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -190,11 +200,13 @@ def build_test_db(db_path: Path, prov_path: Path,
     build_version = '20260101000000'
     data_dir = db_path.parent / 'data'
     b.write_search_index(data_dir / 'search')
-    b.write_concept_details(data_dir / 'concepts')
+    # Two concepts to a group, so the page's tests cross group boundaries.
+    packs = {'concepts': b.write_concept_details(
+        data_dir, build_version, PackLayout(max_records=2))}
     b.write_labels_index(data_dir / 'labels')
     b.write_sense_index(data_dir / 'sense-index')
     b.write_ili_index(data_dir)
-    b.write_manifest(data_dir, build_version)
+    b.write_manifest(data_dir, build_version, packs)
     b.write_resource_provenance(db_path.parent / 'provenance', build_version)
 
     b.finalize(db_path, prov_path, build_version)
@@ -246,6 +258,8 @@ def test_db_dir(tmp_path_factory):
         'title': 'Cygnet',
         'icon': '🦢',
         'databases': databases,
+        # Read even these small packs by Range request, as large ones are.
+        'data': {'wholeFileMax': 0},
         'repository': 'https://github.com/example/test-wordnet/',
         'about': {
             'citation': 'Please cite <a href="#">Test Author (2025)</a> when using this resource.',
@@ -267,23 +281,16 @@ def valid_ili() -> str:
 # HTTP server fixture (used by UI tests)
 # ---------------------------------------------------------------------------
 
-def _make_handler(directory: str):
-    class Handler(SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=directory, **kwargs)
-
-        def log_message(self, *_):
-            pass
-
-        def guess_type(self, path):
-            if str(path).endswith('.gz'):
-                return 'application/octet-stream'
-            return super().guess_type(path)
-
-    return Handler
+def _make_handler(directory: str, ranges: bool = True, cors: bool = False):
+    """A quiet handler for ``directory``.  ``ranges=False`` makes it ignore
+    Range headers, as a host without range support does; ``cors=True`` lets
+    pages from other origins read the files."""
+    handler = type('Handler', (serve.RangeRequestHandler,),
+                   {'ranges': ranges, 'cors': cors, 'quiet': True})
+    return functools.partial(handler, directory=directory)
 
 
-def _start_server(directory: str) -> tuple[ThreadingHTTPServer, str]:
+def _start_server(directory: str, ranges: bool = True, cors: bool = False) -> tuple[ThreadingHTTPServer, str]:
     """Bind an HTTP server to an ephemeral port; return (server, base_url).
 
     The server answers each request in its own thread: the page fetches many
@@ -291,7 +298,7 @@ def _start_server(directory: str) -> tuple[ThreadingHTTPServer, str]:
     of 5) until the browser's retries made the UI tests time out on a
     loaded machine.
     """
-    server = ThreadingHTTPServer(('localhost', 0), _make_handler(directory))
+    server = ThreadingHTTPServer(('localhost', 0), _make_handler(directory, ranges, cors))
     server.daemon_threads = True
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -400,6 +407,69 @@ def http_server_mutable(test_db_dir, tmp_path_factory):
     server, url = _start_server(str(own_dir))
     yield url, own_dir
     server.shutdown()
+
+
+def _local_json(directory: Path, **changes) -> None:
+    """Rewrite a served directory's local.json with some keys changed."""
+    path = directory / 'local.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
+
+
+@pytest.fixture(scope='session')
+def http_server_without_ranges(test_db_dir, tmp_path_factory):
+    """HTTP server that ignores Range headers, as some static hosts do,
+    serving a site that would read its packs by range."""
+    own_dir = tmp_path_factory.mktemp('serve_no_range')
+    _copy_serve_dir(test_db_dir, own_dir)
+    server, url = _start_server(str(own_dir), ranges=False)
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_whole_packs(test_db_dir, tmp_path_factory):
+    """The same host without ranges, serving a site whose packs are small
+    enough to fetch whole (the page's default for packs under 4 MB)."""
+    own_dir = tmp_path_factory.mktemp('serve_whole_packs')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _local_json(own_dir, data={})
+    server, url = _start_server(str(own_dir), ranges=False)
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_unpacked_manifest(test_db_dir, tmp_path_factory):
+    """HTTP server whose data/manifest.json lists no packs, as one written
+    by a build from before the packs does."""
+    own_dir = tmp_path_factory.mktemp('serve_unpacked')
+    _copy_serve_dir(test_db_dir, own_dir)
+    manifest_path = own_dir / 'data' / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    del manifest['packs']
+    manifest_path.write_text(json.dumps(manifest))
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_data_elsewhere(test_db_dir, tmp_path_factory):
+    """The page on one server and its data/ on another, which allows
+    cross-origin reads; local.json's data.url points from one to the other.
+
+    Yields (page url, data url).
+    """
+    page_dir = tmp_path_factory.mktemp('serve_page_only')
+    data_dir = tmp_path_factory.mktemp('serve_data_only')
+    _copy_serve_dir(test_db_dir, page_dir, skip={'data'})
+    shutil.copytree(test_db_dir / 'data', data_dir / 'data')
+    data_server, data_url = _start_server(str(data_dir), cors=True)
+    _local_json(page_dir, data={'url': f'{data_url}/data', 'wholeFileMax': 0})
+    page_server, page_url = _start_server(str(page_dir))
+    yield page_url, data_url
+    page_server.shutdown()
+    data_server.shutdown()
 
 
 @pytest.fixture(scope='session')

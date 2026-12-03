@@ -25,6 +25,7 @@ Expected search results (exact/glob match on normalized_form):
 """
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -1915,8 +1916,9 @@ class TestCompactResults:
 
 
 class TestDataFilesCarryTheBuildVersion:
-    """Data files are fetched with the build's version in the URL, so a
-    browser's cached files from an earlier build are never used."""
+    """Data files carry the build's version, in the file name (packs) or in
+    the URL's query (the others), so a browser's files from an earlier
+    build are never used."""
 
     def test_concept_and_search_files_are_versioned(self, page_ready: Page):
         urls: list[str] = []
@@ -1925,6 +1927,140 @@ class TestDataFilesCarryTheBuildVersion:
         page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
         version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
         data = [u for u in urls if '/data/' in u and not u.split('?')[0].endswith('manifest.json')]
-        assert any('/data/concepts/' in u for u in data)
+        packs = [u for u in data if '/data/concepts-' in u]
+        assert any(u.endswith(f'/data/concepts-{version}.idx.json') for u in packs)
+        assert any(u.endswith(f'/data/concepts-{version}-01.gz') for u in packs)
         assert any('/data/search/' in u for u in data)
-        assert all(u.endswith(f'?v={version}') for u in data), data
+        assert all(u.endswith(f'?v={version}') for u in data if u not in packs), data
+
+
+def _open(page: Page, url: str) -> Page:
+    page.goto(url)
+    page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+    return page
+
+
+_DOG_DEFINITION = 'text=a domesticated carnivorous animal'
+
+
+class TestPackedConcepts:
+    """Concepts are read from the concepts pack (cyg/pack.py): a group of
+    records at a time, by HTTP Range request, with no file per concept."""
+
+    def test_a_concept_is_read_by_range_request(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request))
+        _search(page_ready, 'dog')
+        expect(page_ready.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        parts = [r for r in requests if re.search(r'/data/concepts-\d+-\d+\.gz$', r.url)]
+        assert parts
+        assert all(re.fullmatch(r'bytes=\d+-\d+', r.headers.get('range', '')) for r in parts)
+        assert all(r.response().status == 206 for r in parts)
+        assert not any('/data/concepts/' in r.url for r in requests)
+        stats = page_ready.evaluate('window._packTestHook.stats')
+        assert stats['rangeRequests'] == len(parts) and stats['wholeFiles'] == 0
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_concepts_of_one_group_cost_one_request(self, page_ready: Page):
+        """The test packs hold two concepts to a group."""
+        result = page_ready.evaluate("""async () => {
+            const hook = window._packTestHook;
+            const manifest = await (await fetch('data/manifest.json')).json();
+            const index = await (await fetch('data/' + manifest.packs.concepts.index)).json();
+            const first = index.first[0];
+            const before = hook.stats.rangeRequests;
+            const a = await hook.get('concepts', first);
+            let b = null, other = first;
+            while (b === null && ++other < index.first[1]) b = await hook.get('concepts', other);
+            const afterGroup = hook.stats.rangeRequests;
+            await hook.get('concepts', first);
+            const c = await hook.get('concepts', index.first[1]);
+            return { a: !!a, b: !!b, c: !!c, group: afterGroup - before,
+                     next: hook.stats.rangeRequests - afterGroup,
+                     missing: await hook.get('concepts', 987654321) };
+        }""")
+        assert result == {'a': True, 'b': True, 'c': True, 'group': 1, 'next': 1, 'missing': None}
+
+    def test_small_packs_are_fetched_whole_where_ranges_are_not_served(
+            self, page: Page, http_server_whole_packs):
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, http_server_whole_packs)
+        _search(page, 'dog')
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        assert not any('range' in r.headers for r in requests)
+        stats = page.evaluate('window._packTestHook.stats')
+        assert stats['wholeFiles'] >= 1 and stats['rangeRequests'] == 0
+        expect(page.locator('#data-error')).to_have_count(0)
+
+    def test_a_host_that_ignores_ranges_is_reported(self, page: Page, http_server_without_ranges):
+        _open(page, http_server_without_ranges)
+        _search(page, 'dog')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'does not answer HTTP Range requests', timeout=_SEARCH_TIMEOUT)
+
+    def test_an_open_page_asks_for_a_reload_after_a_redeploy(self, page: Page, http_server_mutable):
+        """A redeploy replaces the packs with ones named for the new build."""
+        url, directory = http_server_mutable
+        _open(page, url)
+        for part in (directory / 'data').glob('concepts-*.gz'):
+            part.unlink()
+
+        _search(page, 'dog')
+
+        banner = page.locator('#data-error')
+        expect(banner).to_contain_text('This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(banner.locator('button', has_text='Reload')).to_be_visible()
+
+    def test_bytes_that_are_not_the_indexed_group_are_refused(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        for part in (directory / 'data').glob('concepts-*.gz'):
+            part.write_bytes(bytes(reversed(part.read_bytes())))
+        _open(page, url)
+
+        _search(page, 'dog')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator(_DOG_DEFINITION)).to_have_count(0)
+
+    def test_a_browser_without_decompression_stream_still_reads_packs(self, page: Page, http_server):
+        urls: list[str] = []
+        page.on('request', lambda request: urls.append(request.url))
+        page.add_init_script('delete window.DecompressionStream;')
+        _open(page, http_server)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert page.evaluate('typeof DecompressionStream') == 'undefined'
+        assert any('fflate' in u for u in urls)
+
+    def test_a_manifest_without_packs_means_the_whole_database(
+            self, page: Page, http_server_unpacked_manifest):
+        """Data from a build before the packs is not read: the page works
+        from the database, as it does with no data/ at all."""
+        urls: list[str] = []
+        page.on('request', lambda request: urls.append(request.url))
+        _open(page, http_server_unpacked_manifest)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is True
+        assert not any('/data/search/' in u or '/data/concepts' in u for u in urls)
+
+    def test_the_data_can_be_on_another_host(self, page: Page, http_server_data_elsewhere):
+        page_url, data_url = http_server_data_elsewhere
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, page_url)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        data = [r.url for r in requests if '/data/' in r.url]
+        assert data and all(u.startswith(data_url) for u in data), data
+        assert any('range' in r.headers for r in requests)
+        expect(page.locator('#data-error')).to_have_count(0)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False

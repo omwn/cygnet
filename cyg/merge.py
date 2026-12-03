@@ -37,6 +37,8 @@ from cyg.lmf import (
     relation_type,
 )
 from cyg.multilex import dc_identifier, encode_for_xml_id, open_xml
+from cyg.pack import FORMAT as PACK_FORMAT
+from cyg.pack import PackLayout, PackWriter
 from cyg.package import package_name
 
 logger = logging.getLogger(__name__)
@@ -2589,8 +2591,9 @@ class MergeBuilder:
 
         return {'shards': len(manifest_shards), 'forms': len(by_form), 'rows': total_rows}
 
-    def write_concept_details(self, out_dir: Path) -> int:
-        """Precompute one JSON file per concept (synset), covering
+    def write_concept_details(self, data_dir: Path, version: str,
+                              layout: PackLayout | None = None) -> dict:
+        """Precompute one JSON record per concept (synset), covering
         everything the live ``queryConcept()``/``querySense()`` functions
         in web/index.html compute via synchronous SQL, so the browser's
         dominant search-and-browse path never needs the full database.
@@ -2611,16 +2614,21 @@ class MergeBuilder:
 
         Generation is set-oriented (a handful of bulk queries grouped in
         Python), not one query per concept -- avoids ~10 round trips x
-        hundreds of thousands of concepts. Output is written to a
-        sibling temp directory and swapped into place atomically on
-        success, so an interrupted build never leaves a partial,
-        inconsistent set of concept files behind.
+        hundreds of thousands of concepts.
+
+        The records go into the ``concepts`` pack (see ``cyg.pack``),
+        keyed by synset rowid: a few files the page reads one small group
+        at a time, where one file per concept was hundreds of thousands
+        of files.
 
         Args:
-            out_dir: Directory to write ``<synset_rowid>.json`` files into.
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which names the pack's files.
+            layout: Group and part sizes of the pack; the defaults if ``None``.
 
         Returns:
-            Number of concept files written.
+            The pack's entry for the build manifest (see
+            ``PackWriter.close()``); ``records`` is the number of concepts.
         """
         lang_code: dict[int, str] = dict(
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
@@ -2657,6 +2665,7 @@ class MergeBuilder:
         for sid, entry_rowid, synset_rowid, sense_index, lang_rowid in self.cur.execute("""
             SELECT s.rowid, s.entry_rowid, s.synset_rowid, s.sense_index, e.language_rowid
             FROM senses s JOIN entries e ON s.entry_rowid = e.rowid
+            ORDER BY s.rowid  -- a concept's senses in a fixed order, whatever the query plan
         """):
             sense_base.setdefault(synset_rowid, []).append(
                 (sid, entry_rowid, sense_index, lang_rowid)
@@ -2758,14 +2767,9 @@ class MergeBuilder:
             r[0] for r in self.cur.execute('SELECT synset_rowid FROM core_synsets')
         }
 
-        out_dir = Path(out_dir)
-        tmp_dir = out_dir.parent / f'.{out_dir.name}.tmp'
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        tmp_dir.mkdir(parents=True)
-
-        n_written = 0
-        for synset_rowid, oc, ili in self.cur.execute('SELECT rowid, pos, ili FROM synsets'):
+        writer = PackWriter(Path(data_dir), 'concepts', version, layout or PackLayout())
+        for synset_rowid, oc, ili in self.cur.execute(
+                'SELECT rowid, pos, ili FROM synsets ORDER BY rowid'):
             senses_out: dict[str, dict] = {}
             s_by_lang: dict[str, list[int]] = {}
             for sid, entry_rowid, sense_index, lang_rowid in sense_base.get(synset_rowid, []):
@@ -2821,23 +2825,13 @@ class MergeBuilder:
                 'ara': arasaac_by_synset.get(synset_rowid) or None,
                 'core': synset_rowid in core_synsets,
             }
-            (tmp_dir / f'{synset_rowid}.json').write_text(
-                json.dumps(concept, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
-            n_written += 1
+            writer.add(synset_rowid, concept)
 
-        if out_dir.exists():
-            old_dir = out_dir.parent / f'.{out_dir.name}.old'
-            if old_dir.exists():
-                shutil.rmtree(old_dir)
-            out_dir.rename(old_dir)
-            tmp_dir.rename(out_dir)
-            shutil.rmtree(old_dir)
-        else:
-            tmp_dir.rename(out_dir)
-
-        return n_written
+        # One file per concept, as builds before the pack wrote them.
+        loose = Path(data_dir) / 'concepts'
+        if loose.is_dir():
+            shutil.rmtree(loose)
+        return writer.close()
 
     def write_labels_index(self, out_dir: Path, bucket_size: int = 20_000) -> int:
         """Precompute a numeric-bucket-sharded, language-aware concept
@@ -3037,7 +3031,8 @@ class MergeBuilder:
         )
         return len(index)
 
-    def write_manifest(self, out_dir: Path, version: str) -> None:
+    def write_manifest(self, out_dir: Path, version: str,
+                       packs: dict[str, dict] | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the one build-version value (see ``build_info``, written
         to both databases by ``finalize()``) plus everything the browser
@@ -3047,10 +3042,16 @@ class MergeBuilder:
         the Wordnets tab, About-page stats, language filters, core-concept
         stars, or translated-definition handling.
 
+        ``packs`` lists the packed data files (see ``cyg.pack``).  The page
+        reads static data only when the manifest has it, and otherwise
+        loads the whole database, as it does with no manifest at all.
+
         Args:
             out_dir: Directory to write ``manifest.json`` into.
             version: The build version string also written to
                 ``build_info`` in both databases.
+            packs: Each pack's manifest entry, by pack name, as
+                ``PackWriter.close()`` returns it.
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -3114,6 +3115,8 @@ class MergeBuilder:
             'hasCoreTable': has_core_table,
             'hasTranslatedFrom': has_translated_from,
         }
+        if packs:
+            manifest['packs'] = {'format': PACK_FORMAT, **packs}
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
