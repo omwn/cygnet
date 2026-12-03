@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release to deploy (default: the latest)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -27,38 +32,55 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
           if [[ -z "$TAG" ]]; then
             TAG=$(gh release view --repo ${{ github.repository }} --json tagName --jq .tagName)
           fi
+          echo "Deploying release $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Cache release databases
-        id: cache-db
-        uses: actions/cache@v4
-        with:
-          path: |
-            web/*.db.gz
-            summaries.tar.gz
-          key: release-db-v2-${{ steps.release.outputs.tag }}
-
+      # Not cached: a release's assets can be replaced under the same tag,
+      # and the site must be the databases and the data of one build.
       - name: Download release assets
-        if: steps.cache-db.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release download ${{ steps.release.outputs.tag }} --repo ${{ github.repository }} \
+          gh release download "$TAG" --repo ${{ github.repository }} \
             --pattern "*.db.gz" --dir web/
-          gh release download ${{ steps.release.outputs.tag }} --repo ${{ github.repository }} \
+          gh release download "$TAG" --repo ${{ github.repository }} \
             --pattern "summaries.tar.gz" --dir .
+          # Releases from before the packed data have no data.tar: the page
+          # then loads the whole database, as it did.
+          if gh release view "$TAG" --repo ${{ github.repository }} --json assets \
+               --jq '.assets[].name' | grep -qx data.tar; then
+            gh release download "$TAG" --repo ${{ github.repository }} \
+              --pattern "data.tar" --dir .
+          else
+            echo "::warning::Release $TAG has no data.tar; the site will load the whole database"
+          fi
 
-      - name: Extract wordnet summaries
-        run: tar xzf summaries.tar.gz -C web/
+      - name: Extract wordnet summaries and static data
+        run: |
+          tar xzf summaries.tar.gz -C web/
+          if [[ -f data.tar ]]; then tar xf data.tar -C web/; fi
+          rm -f summaries.tar.gz data.tar
 
       - name: Compile the page's JSX
         # Visitors then skip Babel's ~4 s compile in the browser
         run: python3 scripts/compile_page.py web/index.html
+
+      - name: Check the size of the site
+        # GitHub Pages allows 1 GB.  Stop well short of it, so the next step
+        # (see "When the total nears 1 GB" in WEB_UI.md) is taken in time.
+        run: |
+          size=$(du -sm web | cut -f1)
+          echo "The site is ${size} MB in $(find web -type f | wc -l) files"
+          if (( size > 900 )); then
+            echo "::error::The site is ${size} MB; GitHub Pages allows 1 GB"
+            exit 1
+          fi
 
       - uses: actions/configure-pages@v5
 
