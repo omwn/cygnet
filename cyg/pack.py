@@ -29,6 +29,7 @@ code point (what ``web/index.html`` calls ``codePointCompare``).
 
 import gzip
 import json
+import os
 import re
 import struct
 import zlib
@@ -38,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FORMAT = 1
+TEMP = '.tmp'  # suffix of a file still being written
 GZIP_HEADER = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff'  # no name, mtime 0, OS unknown
 
 
@@ -148,7 +150,7 @@ class PackWriter:
             file = f'{self.name}-{self.version}-{len(self._parts) + 1:02d}.gz'
             part = {'file': file, 'start': self._offsets[-1], 'bytes': 0}
             self._parts.append(part)
-            self._part = open(self.out_dir / file, 'wb')  # noqa: SIM115 (closed in close())
+            self._part = open(self.out_dir / (file + TEMP), 'wb')  # noqa: SIM115 (closed in close())
         self._part.write(member)
         part['bytes'] += len(member)
         self._first.append(self._group_key)
@@ -159,8 +161,10 @@ class PackWriter:
     def close(self) -> dict:
         """Finish the pack: write the last group and the index.
 
-        Files of the same pack from other builds are removed from the
-        directory.
+        Until now the files have temporary names, so a build that stops
+        part-way leaves the directory's finished pack as it was.  They are
+        renamed here, the index last.  Files of the same pack from other
+        builds, and any left by a build that stopped, are then removed.
 
         Returns:
             What the build manifest records for the pack: ``index`` (the
@@ -176,9 +180,11 @@ class PackWriter:
         index = {'format': FORMAT, 'version': self.version, 'keyType': key_type,
                  'records': self._records, 'first': self._first,
                  'offsets': self._offsets, 'parts': self._parts}
-        (self.out_dir / index_name).write_text(_dumps(index), encoding='utf-8')
+        (self.out_dir / (index_name + TEMP)).write_text(_dumps(index), encoding='utf-8')
         keep = {index_name, *(p['file'] for p in self._parts)}
-        ours = re.compile(rf'{re.escape(self.name)}-[^-]+(-\d+\.gz|\.idx\.json)')
+        for file in sorted(keep, key=lambda f: f == index_name):
+            os.replace(self.out_dir / (file + TEMP), self.out_dir / file)
+        ours = re.compile(rf'{re.escape(self.name)}-[^-]+(-\d+\.gz|\.idx\.json)({re.escape(TEMP)})?')
         for old in self.out_dir.iterdir():
             if ours.fullmatch(old.name) and old.name not in keep:
                 old.unlink()

@@ -163,6 +163,31 @@ def test_files_of_an_older_build_are_removed(tmp_path):
     ]
 
 
+def test_a_build_that_stops_leaves_the_finished_pack_readable(tmp_path):
+    """Even one of the same version: nothing is replaced until close()."""
+    write(tmp_path, [(key, f'first build {key}') for key in range(40)])
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+    stopped = PackWriter(tmp_path, 'things', VERSION, PackLayout(max_records=4))
+    for key in range(40):
+        stopped.add(key, f'second build {key}')
+
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.name in before} == before
+    index = load_index(tmp_path, 'things', VERSION)
+    assert dict(read_pack(tmp_path, index)) == {key: f'first build {key}' for key in range(40)}
+
+
+def test_the_files_of_a_build_that_stopped_are_removed_by_the_next(tmp_path):
+    stopped = PackWriter(tmp_path, 'things', '20250101000000', PackLayout(max_records=4))
+    for key in range(40):
+        stopped.add(key, 'never finished')
+
+    descriptor = write(tmp_path, [(1, 'new')])
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([descriptor['index'], *descriptor['files']])
+    assert pack_get(tmp_path, load_index(tmp_path, 'things', VERSION), 1) == 'new'
+
+
 def test_an_empty_pack_has_an_index_and_no_parts(tmp_path):
     descriptor = write(tmp_path, [])
 
