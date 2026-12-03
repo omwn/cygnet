@@ -24,6 +24,7 @@ Expected search results (exact/glob match on normalized_form):
   "def:animal" + English filter → 2 (en:animal, en:dog)   across 1 language
 """
 
+import json
 import os
 import re
 from pathlib import Path
@@ -31,6 +32,8 @@ from pathlib import Path
 import pytest
 from cygnet_fixtures import cygnet_to_lmf
 from playwright.sync_api import Page, expect
+
+from cyg.pack import load_index, read_pack
 
 _DB_LOAD_TIMEOUT = 60_000   # ms — allow extra time on slower/loaded machines
 _SEARCH_TIMEOUT = 15_000    # ms
@@ -1940,11 +1943,22 @@ class TestDataFilesCarryTheBuildVersion:
         page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
         version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
         data = [u for u in urls if '/data/' in u and not u.split('?')[0].endswith('manifest.json')]
-        packs = [u for u in data if '/data/concepts-' in u]
-        assert any(u.endswith(f'/data/concepts-{version}.idx.json') for u in packs)
-        assert any(u.endswith(f'/data/concepts-{version}-01.gz') for u in packs)
-        assert any('/data/search/' in u for u in data)
+        packs = [u for u in data if re.search(r'/data/[a-z]+-\d+(-\d+\.gz|\.idx\.json)$', u)]
+        for name in ('search', 'concepts'):
+            assert any(u.endswith(f'/data/{name}-{version}.idx.json') for u in packs)
+            assert any(u.endswith(f'/data/{name}-{version}-01.gz') for u in packs)
         assert all(u.endswith(f'?v={version}') for u in data if u not in packs), data
+
+    def test_label_files_are_versioned(self, page_ready: Page):
+        urls: list[str] = []
+        page_ready.on('request', lambda request: urls.append(request.url))
+        _search(page_ready, 'dog')
+        page_ready.locator('a.concept-inner, a[href*="concept"]').first.click()
+        page_ready.wait_for_selector('text=Related Concepts', timeout=_SEARCH_TIMEOUT)
+        page_ready.wait_for_load_state('networkidle')
+        version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
+        labels = [u for u in urls if '/data/labels/' in u]
+        assert labels and all(u.endswith(f'.json?v={version}') for u in labels), labels
 
 
 def _open(page: Page, url: str) -> Page:
@@ -1971,8 +1985,9 @@ class TestPackedConcepts:
         assert all(re.fullmatch(r'bytes=\d+-\d+', r.headers.get('range', '')) for r in parts)
         assert all(r.response().status == 206 for r in parts)
         assert not any('/data/concepts/' in r.url for r in requests)
+        ranged = [r for r in requests if 'range' in r.headers]
         stats = page_ready.evaluate('window._packTestHook.stats')
-        assert stats['rangeRequests'] == len(parts) and stats['wholeFiles'] == 0
+        assert stats['rangeRequests'] == len(ranged) and stats['wholeFiles'] == 0
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_concepts_of_one_group_cost_one_request(self, page_ready: Page):
@@ -2010,10 +2025,13 @@ class TestPackedConcepts:
 
     def test_a_host_that_ignores_ranges_is_reported(self, page: Page, http_server_without_ranges):
         _open(page, http_server_without_ranges)
-        _search(page, 'dog')
+        box = page.locator('input[placeholder*="word"]')
+        box.fill('dog')
+        box.press('Enter')
 
         expect(page.locator('#data-error')).to_contain_text(
             'does not answer HTTP Range requests', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('text=could not be completed')).to_be_visible()
 
     def test_an_open_page_asks_for_a_reload_after_a_redeploy(self, page: Page, http_server_mutable):
         """A redeploy replaces the packs with ones named for the new build."""
@@ -2062,7 +2080,7 @@ class TestPackedConcepts:
 
         expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
         assert page.evaluate('window._dbTestHook.isLoaded()') is True
-        assert not any('/data/search/' in u or '/data/concepts' in u for u in urls)
+        assert not any(re.search(r'/data/(search|concepts|senses|labels)', u) for u in urls)
 
     def test_the_data_can_be_on_another_host(self, page: Page, http_server_data_elsewhere):
         page_url, data_url = http_server_data_elsewhere
@@ -2077,3 +2095,157 @@ class TestPackedConcepts:
         assert any('range' in r.headers for r in requests)
         expect(page.locator('#data-error')).to_have_count(0)
         assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+
+def _pack_keys(directory: Path, name: str) -> list:
+    """The keys of one of a served directory's packs, in order."""
+    manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
+    index = load_index(directory / 'data', name, manifest['version'])
+    return [key for key, _ in read_pack(directory / 'data', index)]
+
+
+class TestPackedSearch:
+    """Search reads the search pack: the group a form is in for an exact
+    search, the run of groups a prefix crosses for ``prefix*``."""
+
+    def test_a_search_is_read_by_range_request(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request))
+        _search(page_ready, 'dog')
+
+        parts = [r for r in requests if re.search(r'/data/search-\d+-\d+\.gz$', r.url)]
+        assert len(parts) == 1
+        assert re.fullmatch(r'bytes=\d+-\d+', parts[0].headers.get('range', ''))
+        assert parts[0].response().status == 206
+        assert not any('/data/search/' in r.url for r in requests)
+
+    @pytest.mark.parametrize('prefix', ['', 'a', 'do', 'dog', 'dogfish', 'r', 'run', 'zz', '!'])
+    def test_a_prefix_finds_its_run_of_forms(self, page_ready: Page, test_db_dir, prefix):
+        """The test packs hold two forms to a group, so runs cross groups."""
+        forms = _pack_keys(test_db_dir, 'search')
+
+        found = page_ready.evaluate(
+            """prefix => window._packTestHook.range('search', prefix, key => key.startsWith(prefix), 1000)
+                   .then(records => records.map(([key]) => key))""", prefix)
+
+        assert found == [form for form in forms if form.startswith(prefix)]
+
+    def test_a_prefix_search_stops_at_its_limit(self, page_ready: Page, test_db_dir):
+        forms = _pack_keys(test_db_dir, 'search')
+
+        found = page_ready.evaluate(
+            "window._packTestHook.range('search', '', () => true, 3).then(records => records.map(([key]) => key))")
+
+        assert found == forms[:3]
+
+    @pytest.mark.parametrize('term', ['animal', 'gleaming', 'glowing', 'dog'])
+    def test_a_search_reads_only_the_concepts_of_its_results(self, page_ready: Page, term):
+        """Not their hypernyms as well, to look for a pictogram to borrow."""
+        _search(page_ready, term)
+        page_ready.locator('.sense-box').first.wait_for(timeout=_SEARCH_TIMEOUT)
+        page_ready.wait_for_load_state('networkidle')
+
+        asked = page_ready.evaluate("window._packTestHook.asked('concepts')")
+        results = page_ready.evaluate(
+            "term => window._packTestHook.get('search', term).then(rows => rows.map(row => row.syn))", term)
+        assert results and set(asked) == set(results)
+
+    def test_result_details_are_read_when_their_rows_near_the_viewport(self, page: Page, http_server):
+        """A window so short that the results start more than two of its
+        heights below it: nothing is read until the reader scrolls."""
+        page.set_viewport_size({'width': 900, 'height': 40})
+        _open(page, http_server)
+
+        _search(page, 'dog*')
+        page.wait_for_load_state('networkidle')
+
+        assert _result_count(page) == 2
+        expect(page.locator('.sense-box strong', has_text='dogfish')).to_have_count(1)
+        assert page.evaluate("window._packTestHook.asked('concepts')") == []
+        expect(page.locator(_DOG_DEFINITION)).to_have_count(0)
+
+        page.locator('.sense-box').last.scroll_into_view_if_needed()
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        results = page.evaluate(
+            "window._packTestHook.range('search', 'dog', key => key.startsWith('dog'), 100)"
+            ".then(forms => forms.flatMap(([, rows]) => rows.map(row => row.syn)))")
+        page.wait_for_load_state('networkidle')
+        assert set(page.evaluate("window._packTestHook.asked('concepts')")) == set(results)
+
+    def test_a_failed_search_is_not_shown_as_no_results(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        _open(page, url)
+        for part in (directory / 'data').glob('search-*.gz'):
+            part.unlink()
+
+        box = page.locator('input[placeholder*="word"]')
+        box.fill('dog')
+        box.press('Enter')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('text=No results found')).to_have_count(0)
+
+    def test_a_sense_link_is_resolved_from_the_sense_pack(self, page: Page, http_server):
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, http_server)
+        sense = page.evaluate("window._packTestHook.get('search', 'dog').then(rows => rows[0].sid)")
+
+        page.goto(f'{http_server}#/search?sense={sense}')
+
+        expect(page.locator('text=Sense not found')).to_have_count(0)
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert any(re.search(r'/data/senses-\d+-\d+\.gz$', r.url) for r in requests)
+        assert not any('/data/sense-index/' in r.url for r in requests)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+
+class TestLabelFiles:
+    """Concept labels are one file per language: a page reads the display
+    language's and English's, not every language's."""
+
+    @staticmethod
+    def _label_files(page: Page, url: str, term: str = 'dog') -> set[str]:
+        files: list[str] = []
+        page.on('request', lambda request: files.append(request.url))
+        _open(page, url)
+        _search(page, term)
+        page.locator('a.concept-inner, a[href*="concept"]').first.click()
+        page.wait_for_selector('text=Related Concepts', timeout=_SEARCH_TIMEOUT)
+        page.wait_for_load_state('networkidle')
+        return {u.split('/data/labels/')[1].split('?')[0] for u in files if '/data/labels/' in u}
+
+    def test_english_reads_the_english_labels(self, page: Page, http_server):
+        files = self._label_files(page, http_server)
+
+        assert 'en.json' in files
+        assert files <= {'en.json', 'fallback.json'}
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_another_display_language_reads_its_own_and_english(
+            self, page: Page, http_server_with_config):
+        files = self._label_files(page, http_server_with_config, 'i3')   # the search language is French too
+
+        assert 'fr.json' in files
+        assert files <= {'fr.json', 'en.json', 'fallback.json'}
+
+    def test_labels_fall_back_from_the_display_language(self, page_ready: Page, test_db_dir):
+        """The requested language, else English, else any language."""
+        labels = test_db_dir / 'data' / 'labels'
+        english = json.loads((labels / 'en.json').read_text())
+        french = json.loads((labels / 'fr.json').read_text())
+        only_english = next(k for k in english if k not in french)
+        both = next(k for k in english if k in french)
+
+        got = page_ready.evaluate(
+            """ids => Promise.all(ids.map(([id, lang]) => getConceptLabelStatic(Number(id), lang)))""",
+            [[both, 'fr'], [only_english, 'fr'], [both, 'ja'], ['987654321', 'en']])
+
+        assert got == [
+            {'form': french[both], 'lang': 'fr'},
+            {'form': english[only_english], 'lang': 'en'},
+            {'form': english[both], 'lang': 'en'},
+            None,
+        ]

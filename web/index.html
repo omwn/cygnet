@@ -120,8 +120,9 @@
         // A manifest counts only if it lists packs in a format this page
         // reads.  Without one (no static data, or data built for another
         // version of the page) the whole database is loaded, as before.
+        const PACKS = ['search', 'concepts', 'senses'];
         const usableManifest = (m) =>
-            (m && m.packs && m.packs.format === PACK_FORMAT && m.packs.concepts) ? m : null;
+            (m && m.packs && m.packs.format === PACK_FORMAT && PACKS.every(name => m.packs[name])) ? m : null;
         const _manifestPromise = _configPromise
             .then(() => {
                 const url = _siteConfig.data?.url;
@@ -139,6 +140,20 @@
         function fetchData(path) {
             return _manifestPromise.then(m =>
                 fetch(DATA_BASE + path + (m?.version ? '?v=' + encodeURIComponent(m.version) : '')));
+        }
+
+        // Python's sorted() orders strings by Unicode code point; JS `<`
+        // compares UTF-16 code units, which disagree for characters outside
+        // the Basic Multilingual Plane. Compare by code point so a pack
+        // lookup matches the order the build wrote the keys in.
+        function codePointCompare(a, b) {
+            const ai = Array.from(a), bi = Array.from(b);
+            const len = Math.min(ai.length, bi.length);
+            for (let i = 0; i < len; i++) {
+                const diff = ai[i].codePointAt(0) - bi[i].codePointAt(0);
+                if (diff !== 0) return diff;
+            }
+            return ai.length - bi.length;
         }
 
         // ---------- Packs ----------
@@ -159,6 +174,7 @@
             constructor(kind, message) { super(message); this.kind = kind; }
         }
         const _packStats = { rangeRequests: 0, wholeFiles: 0, groups: 0 };
+        const _packAsked = {};      // the keys asked for, by pack: for tests
         function reportPackError(err) {
             const kind = err instanceof PackError ? err.kind : 'network';
             window.dispatchEvent(new CustomEvent('cygnet-data-error', { detail: { kind, message: err.message } }));
@@ -301,6 +317,7 @@
         // One record: its value, or null if the pack has no such key.
         // Rejects with a PackError if the data could not be read.
         async function packGet(name, key) {
+            (_packAsked[name] ||= new Set()).add(key);
             await _manifestPromise;
             const state = packState(name);
             if (!state) return null;
@@ -311,65 +328,44 @@
             return json === undefined ? null : JSON.parse(json);
         }
 
-        // Test hook -- lets Playwright tests see how the data was read.
-        window._packTestHook = { stats: _packStats, get: packGet, groupOf: packGroupOf };
-
-        let _searchManifest = null;
-        const _searchManifestPromise = _manifestPromise
-            .then(m => m ? fetch(DATA_BASE + 'search/manifest.json', { cache: 'no-cache' }) : { ok: false })
-            .then(r => r.ok ? r.json() : null)
-            .then(m => { _searchManifest = m; return m; })
-            .catch(() => null);
-
-        const _shardCache = {};
-        function fetchShard(file) {
-            if (!_shardCache[file]) {
-                _shardCache[file] = fetchData('search/' + file)
-                    .then(r => r.ok ? r.json() : {})
-                    .catch(() => ({}));
-            }
-            return _shardCache[file];
-        }
-
-        // Python's sorted() orders strings by Unicode code point; JS `<`
-        // compares UTF-16 code units, which disagree for characters outside
-        // the Basic Multilingual Plane. Compare by code point so shard
-        // lookup matches how the manifest was actually sorted at build time.
-        function codePointCompare(a, b) {
-            const ai = Array.from(a), bi = Array.from(b);
-            const len = Math.min(ai.length, bi.length);
-            for (let i = 0; i < len; i++) {
-                const diff = ai[i].codePointAt(0) - bi[i].codePointAt(0);
-                if (diff !== 0) return diff;
-            }
-            return ai.length - bi.length;
-        }
-
-        // Binary-search the search-index manifest for the index of the
-        // single shard an exact term (or the start of a glob prefix) falls
-        // in -- the rightmost shard whose `first` is <= term.
-        function findShardIndexForTerm(term) {
-            if (!_searchManifest || _searchManifest.shards.length === 0) return null;
-            const shards = _searchManifest.shards;
-            let lo = 0, hi = shards.length - 1, resultIdx = 0;
-            while (lo <= hi) {
-                const mid = (lo + hi) >> 1;
-                if (codePointCompare(shards[mid].first, term) <= 0) {
-                    resultIdx = mid;
-                    lo = mid + 1;
-                } else {
-                    hi = mid - 1;
+        // The records whose keys start at `start` and go on for as long as
+        // keep(key) holds, in key order, as [key, value] pairs; at most
+        // `limit` of them.  keep() must hold for one unbroken run of keys
+        // from `start`, as "starts with this prefix" does.
+        async function packRange(name, start, keep, limit) {
+            await _manifestPromise;
+            const state = packState(name);
+            if (!state) return [];
+            const index = await packIndex(state);
+            const cmp = index.keyType === 'str' ? codePointCompare : (a, b) => a - b;
+            const found = [];
+            let g = Math.max(0, packGroupOf(index, start));
+            while (g < index.first.length) {
+                // This group, and the next ones the run is known to reach
+                // (their first key is in it), read together.
+                const batch = [g];
+                while (batch.length < PACK_MAX_REQUESTS && g + batch.length < index.first.length
+                       && keep(index.first[g + batch.length])) batch.push(g + batch.length);
+                const groups = await Promise.all(batch.map(n => packGroup(state, index, n)));
+                for (const records of groups) {
+                    for (const [key, json] of records) {
+                        if (cmp(key, start) < 0) continue;
+                        if (!keep(key) || found.length >= limit) return found;
+                        found.push([key, JSON.parse(json)]);
+                    }
                 }
+                g += batch.length;
             }
-            return resultIdx;
+            return found;
         }
 
-        function findShardForTerm(term) {
-            const idx = findShardIndexForTerm(term);
-            return idx === null ? null : _searchManifest.shards[idx];
-        }
+        // Test hook -- lets Playwright tests see how the data was read.
+        window._packTestHook = {
+            stats: _packStats, get: packGet, range: packRange, groupOf: packGroupOf,
+            asked: name => [...(_packAsked[name] || [])],
+        };
 
-        // Compact shard row -> the full field names performSearch() consumes.
+        // Compact search row -> the full field names performSearch() consumes.
         function adaptStaticSearchRow(row) {
             return {
                 sense_id: row.sid, synset_id: row.syn, lemma: row.l,
@@ -377,55 +373,35 @@
             };
         }
 
+        // The search pack is keyed by normalized form; a form's record is
+        // the list of its matches.  Both searches reject with a PackError if
+        // the data could not be read: that is not "no results".
         async function searchWordformStatic(term) {
-            await _searchManifestPromise;
-            const normalized = remove_accents(term.toLowerCase());
-            const shard = findShardForTerm(normalized);
-            if (!shard) return [];
-            const data = await fetchShard(shard.file);
-            const rows = data[normalized] || [];
-            return rows.map(adaptStaticSearchRow);
+            const rows = await packGet('search', remove_accents(term.toLowerCase()));
+            return (rows || []).map(adaptStaticSearchRow);
         }
 
         // A literal prefix with exactly one trailing '*' and no other
-        // wildcards (e.g. "hot*") is servable from the alphabetic-range
-        // search shards without loading the full DB -- leading wildcards,
-        // '?', or an infix '*' still need loadMainDb() (out of scope here,
-        // same as def: search). Returns the normalized prefix, or null if
-        // `term` isn't this shape.
+        // wildcards (e.g. "hot*") is servable from the search pack without
+        // loading the full DB -- leading wildcards, '?', or an infix '*'
+        // still need loadMainDb() (same as def: search). Returns the
+        // normalized prefix, or null if `term` isn't this shape.
         function staticGlobPrefix(term) {
             if (!/^[^*?]+\*$/.test(term)) return null;
             return remove_accents(term.slice(0, -1).toLowerCase());
         }
 
-        // Every shard whose range can hold a form starting with `prefix`
-        // forms one contiguous run starting at the shard found for `prefix`
-        // itself -- walk forward until a shard's `first` is both greater
-        // than `prefix` and not itself prefixed by it, which proves (by the
-        // same ordering the manifest was built with) that no later shard
-        // can contain a match either.
+        // The forms that start with `prefix` are one run of the pack's keys,
+        // which are in code-point order.
+        const GLOB_MAX_ROWS = 2000;
         async function searchGlobStatic(prefix) {
-            await _searchManifestPromise;
-            if (!_searchManifest || _searchManifest.shards.length === 0) return [];
-            const shards = _searchManifest.shards;
-            const startIdx = findShardIndexForTerm(prefix);
-            const matching = [];
-            for (let i = startIdx; i < shards.length; i++) {
-                const s = shards[i];
-                if (codePointCompare(s.first, prefix) > 0 && !s.first.startsWith(prefix)) break;
-                matching.push(s);
-            }
-            const datas = await Promise.all(matching.map(s => fetchShard(s.file)));
+            const forms = await packRange('search', prefix, key => key.startsWith(prefix), GLOB_MAX_ROWS);
             const rows = [];
-            for (const data of datas) {
-                for (const form of Object.keys(data).sort(codePointCompare)) {
-                    if (!form.startsWith(prefix)) continue;
-                    rows.push(...data[form]);
-                    if (rows.length >= 2000) break;
-                }
-                if (rows.length >= 2000) break;
+            for (const [, matches] of forms) {
+                rows.push(...matches);
+                if (rows.length >= GLOB_MAX_ROWS) break;
             }
-            return rows.slice(0, 2000).map(adaptStaticSearchRow);
+            return rows.slice(0, GLOB_MAX_ROWS).map(adaptStaticSearchRow);
         }
 
         let _iliIndexPromise = null;
@@ -451,31 +427,42 @@
             }));
         }
 
-        // Numeric-bucket-sharded like the sense index -- the client already
-        // has the numeric synset_rowid from the URL/relation, so no manifest
-        // lookup is needed, just arithmetic on the bucket size the build
-        // used (write_labels_index()'s default).
-        const _labelsBucketCache = {};
-        function fetchLabelsBucket(bucket) {
-            if (!_labelsBucketCache[bucket]) {
-                _labelsBucketCache[bucket] = fetchData(`labels/${bucket}.json`)
-                    .then(r => r.ok ? r.json() : {})
-                    .catch(() => ({}));
+        // Labels are one file per language, a map from synset rowid to that
+        // language's label, plus fallback.json: [language, label] for each
+        // concept with no English label (write_labels_index() in
+        // cyg/merge.py).  manifest.labels lists the languages with a file.
+        const _labelFiles = {};
+        function fetchLabels(name) {
+            if (!_labelFiles[name]) {
+                _labelFiles[name] = fetchData(`labels/${name}.json`)
+                    .then(r => { if (!r.ok) throw new Error(`labels/${name}.json: HTTP ${r.status}`); return r.json(); })
+                    .catch(err => {
+                        // Not kept: the next label asked for tries again.
+                        delete _labelFiles[name];
+                        reportPackError(new PackError('network', err.message));
+                        return null;
+                    });
             }
-            return _labelsBucketCache[bucket];
+            return _labelFiles[name];
         }
 
-        // Static equivalent of getConceptLabel() -- same requested-language
-        // -> English -> any-language-fallback resolution, but reading the
-        // precomputed fallback rather than guessing from object key order.
+        // Static equivalent of getConceptLabel(): the requested language,
+        // else English, else the concept's label in any language.  Resolves
+        // to null if the concept has no label, undefined if a file could
+        // not be read.
         async function getConceptLabelStatic(synsetRowid, lang = 'en') {
-            const bucket = Math.floor(synsetRowid / 20000);
-            const data = await fetchLabelsBucket(bucket);
-            const entry = data[String(synsetRowid)];
-            if (!entry) return null;
-            if (entry.byLang[lang]) return { form: entry.byLang[lang], lang };
-            if (lang !== 'en' && entry.byLang.en) return { form: entry.byLang.en, lang: 'en' };
-            return entry.fallback ? { form: entry.fallback.label, lang: entry.fallback.lang } : null;
+            await _manifestPromise;
+            const key = String(synsetRowid);
+            const languages = _manifest?.labels || [];
+            for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+                if (!languages.includes(l)) continue;
+                const labels = await fetchLabels(l);
+                if (!labels) return undefined;
+                if (labels[key] !== undefined) return { form: labels[key], lang: l };
+            }
+            const fallback = await fetchLabels('fallback');
+            if (!fallback) return undefined;
+            return fallback[key] ? { form: fallback[key][1], lang: fallback[key][0] } : null;
         }
 
         // Build-time storage shapes (cr/sr) carry a raw relation_types.type
@@ -515,7 +502,7 @@
                 oc: concept.oc, ili: concept.ili, d: concept.d, dr: concept.dr,
                 dtf: concept.dtf, da: concept.da, s: concept.s,
                 cr: concept.cr ? concept.cr.map(adaptRelation) : undefined,
-                ara: concept.ara, core: concept.core, senses,
+                ara: concept.ara, arv: concept.arv, core: concept.core, senses,
             };
         }
 
@@ -530,21 +517,49 @@
                 if (concept === undefined) return undefined;
                 return concept?.senses?.[String(senseRowid)] || null;
             }
-            const bucket = Math.floor(senseRowid / 20000);
+            let synsetId;
             try {
-                const r = await fetchData(`sense-index/${bucket}.json`);
-                if (!r.ok) return null;
-                const data = await r.json();
-                const synsetId = data[String(senseRowid)];
-                if (synsetId == null) return null;
-                return getSenseStatic(senseRowid, synsetId);
-            } catch (_) {
-                return null;
+                synsetId = await packGet('senses', Number(senseRowid));
+            } catch (err) {
+                reportPackError(err);
+                return undefined;
             }
+            return synsetId == null ? null : getSenseStatic(senseRowid, synsetId);
         }
 
         // Test hook -- lets Playwright assert the full DB was never loaded.
         window._dbTestHook = { isLoaded: () => _db !== null };
+
+        // A <div> that calls onNear once, when it first comes within two
+        // screens of the viewport.  Search results use it to read a row's
+        // details only when the row is about to be seen: a search can have
+        // thousands of results, and from static data each concept is a
+        // request.
+        const _whenNear = new Map();
+        const _nearViewport = typeof IntersectionObserver === 'undefined' ? null
+            : new IntersectionObserver(entries => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const onNear = _whenNear.get(entry.target);
+                    _whenNear.delete(entry.target);
+                    _nearViewport.unobserve(entry.target);
+                    if (onNear) onNear();
+                }
+            }, { rootMargin: '200% 0px' });
+
+        function NearViewport({ onNear, children, ...props }) {
+            const element = useRef(null);
+            const latest = useRef(onNear);
+            latest.current = onNear;
+            useEffect(() => {
+                const el = element.current;
+                if (!_nearViewport) { latest.current(); return undefined; }
+                _whenNear.set(el, () => latest.current());
+                _nearViewport.observe(el);
+                return () => { _whenNear.delete(el); _nearViewport.unobserve(el); };
+            }, []);
+            return <div ref={element} {...props}>{children}</div>;
+        }
 
         // The Publications tab lists one entry per distinct citation, with
         // every wordnet that gives it: the OMW kinship and pronoun lexicons
@@ -1317,6 +1332,8 @@
             const [selectedSense, setSelectedSense] = useState(null);
             const [view, setView] = useState('search');
             const [loadingResults, setLoadingResults] = useState(false);
+            // The last search could not be read (see PackError): not the same as no results.
+            const [searchFailed, setSearchFailed] = useState(false);
             const [loadedSenses, setLoadedSenses] = useState({});
             const [loadedConcepts, setLoadedConcepts] = useState({});
             const [loadedLabels, setLoadedLabels] = useState({});
@@ -1674,6 +1691,7 @@
                 const key = `${conceptId}-${lang}`;
                 if (loadedLabels[key] !== undefined) return loadedLabels[key];
                 getConceptLabelStatic(parseInt(conceptId), lang).then(result => {
+                    if (result === undefined) return;   // not read; a later call tries again
                     setLoadedLabels(prev => prev[key] !== undefined ? prev : { ...prev, [key]: result });
                 });
                 return null;
@@ -1749,8 +1767,10 @@
             // Priority: direct image > hypernym > eq_synonym > similar.
             const getArasaacFallback = (concept) => {
                 const directIds = concept?.ara;
-                let fallbackIds = null;
-                if (!directIds && concept?.cr) {
+                // Static data has the borrowed pictogram worked out (arv):
+                // finding it here would read every hypernym of every result.
+                let fallbackIds = (!directIds && concept?.arv) || null;
+                if (!directIds && _db && concept?.cr) {
                     for (const types of [['hyp', 'ihyp'], ['eqs'], ['sim']]) {
                         for (const rel of concept.cr) {
                             if (types.includes(rel.t)) {
@@ -2128,6 +2148,7 @@
                 if (!term?.trim() || !dbReady) return;
                 const requestId = ++searchRequestIdRef.current;
                 setLoadingResults(true);
+                setSearchFailed(false);
 
                 // Defer query so the spinner renders before the (potentially slow) SQL runs
                 setTimeout(async () => {
@@ -2161,9 +2182,20 @@
                     // from before static-mode support existed.
                     results = mode === 'ili' ? searchByIli(t) : mode === 'glob' ? searchGlob(t) : searchWordform(t);
                 } else {
-                    results = mode === 'exact' ? await searchWordformStatic(t)
-                        : mode === 'ili' ? await searchByIliStatic(t)
-                        : await searchGlobStatic(globPrefix);
+                    try {
+                        results = mode === 'exact' ? await searchWordformStatic(t)
+                            : mode === 'ili' ? await searchByIliStatic(t)
+                            : await searchGlobStatic(globPrefix);
+                    } catch (err) {
+                        // Not "no results": say why, and show no result list.
+                        reportPackError(err);
+                        if (searchRequestIdRef.current === requestId) {
+                            setSearchFailed(true);
+                            setLoadingResults(false);
+                        }
+                        return;
+                    }
+                    if (searchRequestIdRef.current !== requestId) return; // superseded while reading
                 }
                 const senseMap = {};
 
@@ -2194,7 +2226,10 @@
                     setSynonymsCollapsed(prev => ({ ...prev, [sense]: false }));
                 }
 
-                // Load full sense data in background (batched)
+                // With the database loaded, read every result's full sense
+                // now, in batches.  From static data a result's details are
+                // read when its row nears the viewport (loadResultGroup()).
+                if (!_db) return;
                 const senseIds = Object.keys(senseMap);
                 const BATCH_SIZE = 50;
                 let i = 0;
@@ -2202,38 +2237,16 @@
                     if (searchRequestIdRef.current !== requestId) return; // superseded by a newer search
                     if (i >= senseIds.length) return;
                     const batch = senseIds.slice(i, i + BATCH_SIZE);
-                    if (_db) {
-                        // Live-DB path, byte-for-byte the original synchronous
-                        // code -- no new await point, so existing timing-
-                        // sensitive tests (e.g. rapid-search race handling)
-                        // see identical behavior to before this static-mode
-                        // support was added.
-                        setLoadedSenses(prev => {
-                            const updates = {};
-                            batch.forEach(sid => {
-                                const full = querySense(parseInt(sid));
-                                if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
-                            });
-                            return { ...prev, ...updates };
+                    setLoadedSenses(prev => {
+                        const updates = {};
+                        batch.forEach(sid => {
+                            const full = querySense(parseInt(sid));
+                            if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
                         });
-                        i += BATCH_SIZE;
-                        if (i < senseIds.length) setTimeout(loadBatch, 0);
-                    } else {
-                        // Static mode: async fetch-and-cache.
-                        Promise.all(batch.map(sid => getSenseStatic(parseInt(sid), senseMap[sid]?.c))).then(fulls => {
-                            if (searchRequestIdRef.current !== requestId) return; // superseded while awaiting
-                            setLoadedSenses(prev => {
-                                const updates = {};
-                                batch.forEach((sid, idx) => {
-                                    const full = fulls[idx];
-                                    if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
-                                });
-                                return { ...prev, ...updates };
-                            });
-                            i += BATCH_SIZE;
-                            if (i < senseIds.length) setTimeout(loadBatch, 0);
-                        });
-                    }
+                        return { ...prev, ...updates };
+                    });
+                    i += BATCH_SIZE;
+                    if (i < senseIds.length) setTimeout(loadBatch, 0);
                 };
                 setTimeout(loadBatch, 0);
                 }, 0); // end deferred search
@@ -2258,6 +2271,23 @@
                     performSearch(currentSearch, languageFilter, posFilter, senseFilter);
                 }
             }, [dbReady]);
+
+            // Static data: read the concept of one group of result rows, and
+            // with it the full senses the rows show.  Called when the group
+            // nears the viewport.
+            const loadResultGroup = (group) => {
+                if (_db || group.conceptId == null) return;
+                loadConcept(group.conceptId);
+                Promise.all(group.senses.map(sense => getSenseStatic(parseInt(sense.id), group.conceptId))).then(fulls => {
+                    setLoadedSenses(prev => {
+                        const updates = {};
+                        group.senses.forEach((sense, n) => {
+                            if (fulls[n]) updates[sense.id] = { ...fulls[n], matched_rank: prev[sense.id]?.matched_rank };
+                        });
+                        return { ...prev, ...updates };
+                    });
+                });
+            };
 
             const getFilteredWordforms = () => {
                 if (!currentSearch) return [];
@@ -2374,10 +2404,25 @@
 
             const renderDefinitionWithLinks = (definitionText, annotations) => {
                 if (!annotations || annotations.length === 0) return definitionText;
-                annotations.forEach(ann => {
-                    const sid = ann.s.toString();
-                    if (!loadedSenses[sid]) loadSenseData(sid);
-                });
+                // A link needs the lemma of the sense it points to.  With the
+                // database loaded that is read now.  From static data each
+                // one would be a request for another concept, for every link
+                // in every definition shown: it is read when the link is
+                // followed.
+                if (_db) {
+                    annotations.forEach(ann => {
+                        const sid = ann.s.toString();
+                        if (!loadedSenses[sid]) loadSenseData(sid);
+                    });
+                }
+                const followLink = (e, sid) => {
+                    e.stopPropagation();
+                    const known = loadedSenses[sid];
+                    if (known?.l) { handleWordformClickWithSense(known.l, sid); return; }
+                    getSenseStatic(parseInt(sid)).then(sense => {
+                        if (sense?.l) handleWordformClickWithSense(sense.l, sid);
+                    });
+                };
                 const parts = [];
                 let lastIndex = 0;
                 const sorted = [...annotations].sort((a, b) => a.so - b.so);
@@ -2387,10 +2432,10 @@
                     }
                     const text = definitionText.substring(ann.so, ann.eo);
                     const linkedSense = loadedSenses[ann.s.toString()];
-                    if (linkedSense?.l) {
+                    if (linkedSense?.l || !_db) {
                         parts.push(
                             <button key={`link-${idx}`}
-                                onClick={(e) => { e.stopPropagation(); handleWordformClickWithSense(linkedSense.l, ann.s.toString()); }}
+                                onClick={(e) => followLink(e, ann.s.toString())}
                                 className="text-indigo-600 hover:underline cursor-pointer"
                             >{text}</button>
                         );
@@ -2872,7 +2917,9 @@
             filteredResults.forEach(sense => {
                 const lang = sense.lg;
                 const conceptId = sense.c?.toString();
-                const concept = conceptId ? (getConceptData(conceptId) || loadConcept(conceptId)) : null;
+                // From static data the concept is read when its row nears
+                // the viewport; the search row already has the POS.
+                const concept = conceptId ? (getConceptData(conceptId) || (_db ? loadConcept(conceptId) : null)) : null;
                 const pos = concept?.oc || sense.ontological_category || 'UNK';
                 if (!groupedByLanguageAndPos[lang]) groupedByLanguageAndPos[lang] = {};
                 if (!groupedByLanguageAndPos[lang][pos]) groupedByLanguageAndPos[lang][pos] = [];
@@ -3219,11 +3266,15 @@
                                             </div>
                                         )}
 
-                                        {!loadingResults && currentSearch && filteredResults.length === 0 && (
+                                        {!loadingResults && currentSearch && searchFailed && (
+                                            <div className="text-center py-8"><p className="text-slate-600">The search for <span className="font-mono">{currentSearch}</span> could not be completed.</p></div>
+                                        )}
+
+                                        {!loadingResults && currentSearch && !searchFailed && filteredResults.length === 0 && (
                                             <div className="text-center py-8"><p className="text-slate-600">No results found for <span className="font-mono">{currentSearch}</span></p></div>
                                         )}
 
-                                        {!loadingResults && currentSearch && filteredResults.length > 0 && (() => {
+                                        {!loadingResults && currentSearch && !searchFailed && filteredResults.length > 0 && (() => {
                                             const nLangs = Object.keys(groupedByLanguageAndPos).length;
                                             const showHint = filteredResults.length > 100 && (languageFilter.size === 0 || posFilter.size === 0);
                                             return (<>
@@ -3269,7 +3320,8 @@
                                                                                 {groups.map((group, idx) => {
                                                                                     const concept = getConceptData(group.conceptId);
                                                                                     return (
-                                                                                        <div key={idx} className="sr-group space-y-2">
+                                                                                        <NearViewport key={`${searchRequestIdRef.current}-${group.conceptId}`}
+                                                                                            onNear={() => loadResultGroup(group)} className="sr-group space-y-2">
                                                                                             {group.senses.map(sense => {
                                                                                                 const synonyms = [];
                                                                                                 if (concept?.s?.[lang]) {
@@ -3389,7 +3441,7 @@
                                                                                                     </div>
                                                                                                 );
                                                                                             })}
-                                                                                        </div>
+                                                                                        </NearViewport>
                                                                                     );
                                                                                 })}
                                                                             </div>
