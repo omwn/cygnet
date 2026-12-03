@@ -290,6 +290,36 @@ MIN_ENGLISH_COPY_WORDS = 2
 # Utilities
 # ---------------------------------------------------------------------------
 
+# Static data layouts (see cyg.pack).  A search group holds the forms of
+# about 32 KB of match rows, whatever their number; a group of the sense
+# index is some 4,000 "sense<TAB>synset" lines.
+SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
+SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
+# A language code that can name a labels file, <code>.json.
+LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
+
+
+# A concept with no pictogram of its own shows that of a related concept,
+# marked as indirect: the first of its hypernyms that has one, else of its
+# equivalent synonyms, else of its similar concepts.
+PICTOGRAM_VIA = (('hypernym', 'instance_hypernym'), ('eq_synonym',), ('similar',))
+
+
+def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> list[int] | None:
+    """The pictograms a concept borrows from a related one, or ``None``."""
+    for types in PICTOGRAM_VIA:
+        for relation in relations:
+            if relation['type'] in types and relation['to'] in pictograms:
+                return pictograms[relation['to']]
+    return None
+
+
+def _remove_loose(directory: Path) -> None:
+    """Remove a directory of per-record files, written before the packs."""
+    if directory.is_dir():
+        shutil.rmtree(directory)
+
+
 def remove_accents(text: str) -> str:
     """Strip combining diacritics for accent-insensitive search."""
     if text.isascii():
@@ -2508,31 +2538,37 @@ class MergeBuilder:
         self.cur.execute('DROP TABLE _sum_senses')
         return n_written
 
-    def write_search_index(self, out_dir: Path, n_shards: int = 500) -> dict:
-        """Precompute a static word-search index for the browser's
-        dominant search path, sharded by alphabetic range of
-        ``normalized_form`` so a glob query only needs to fetch the
-        shards whose range overlaps its prefix.
+    def write_search_index(self, data_dir: Path, version: str,
+                           layout: PackLayout | None = None) -> dict:
+        """Precompute the word-search index: the ``search`` pack (see
+        ``cyg.pack``), keyed by ``normalized_form``.
 
-        Each shard is a JSON object keyed by ``normalized_form``, whose
-        values are compact match rows (see ``adaptStaticSearchRow()`` in
-        web/index.html for the read-time adapter back to
-        ``performSearch()``'s full field names): ``sid`` (sense rowid),
-        ``syn`` (synset rowid), ``lg`` (language code), ``pos``, ``ind``
-        (sense_index), ``l`` (lemma), ``rk`` (rank).
+        A key's value is the list of its matches, as compact rows (see
+        ``adaptStaticSearchRow()`` in web/index.html for the read-time
+        adapter back to ``performSearch()``'s full field names): ``sid``
+        (sense rowid), ``syn`` (synset rowid), ``lg`` (language code),
+        ``pos``, ``ind`` (sense_index), ``l`` (lemma), ``rk`` (rank).
 
-        A shard boundary only ever falls *between* distinct
-        ``normalized_form`` keys -- never splits one form's match list.
+        Keys are in code-point order, so the forms that start with a
+        prefix are one run of records: an exact search reads one group,
+        and ``prefix*`` reads the groups that run crosses.
 
         Args:
-            out_dir: Directory to write shard files and manifest.json into.
-            n_shards: Target shard count (actual count may differ
-                slightly to avoid splitting a form's matches).
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``SEARCH_LAYOUT`` if ``None``.
 
         Returns:
-            Stats dict with ``shards``, ``forms``, and ``rows`` counts.
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            the number of match rows added as ``rows``.
         """
-        rows = self.cur.execute("""
+        writer = PackWriter(Path(data_dir), 'search', version, layout or SEARCH_LAYOUT)
+        form: str | None = None
+        matches: list[dict] = []
+        total_rows = 0
+        # SQLite's default collation compares UTF-8 bytes, which is
+        # code-point order: the order the pack's keys must be in.
+        for norm_form, sid, syn, lg, pos, ind, lemma, rank in self.cur.execute("""
             SELECT f.normalized_form, s.rowid, syn.rowid, l.code, syn.pos,
                    s.sense_index, f.form, f.rank
             FROM forms f
@@ -2540,56 +2576,22 @@ class MergeBuilder:
             JOIN senses s ON s.entry_rowid = e.rowid
             JOIN synsets syn ON s.synset_rowid = syn.rowid
             JOIN languages l ON e.language_rowid = l.rowid
-            ORDER BY f.normalized_form
-        """).fetchall()
-
-        by_form: dict[str, list[dict]] = {}
-        for norm_form, sid, syn, lg, pos, ind, lemma, rank in rows:
-            by_form.setdefault(norm_form, []).append({
+            ORDER BY f.normalized_form, s.rowid, f.rank, f.rowid
+        """):
+            if norm_form != form:
+                if matches:
+                    writer.add(form, matches)
+                form, matches = norm_form, []
+            matches.append({
                 'sid': sid, 'syn': syn, 'lg': lg, 'pos': pos,
                 'ind': ind, 'l': lemma, 'rk': rank,
             })
+            total_rows += 1
+        if matches:
+            writer.add(form, matches)
 
-        total_rows = len(rows)
-        target_per_shard = max(1, total_rows // n_shards) if by_form else 1
-
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for stale in out_dir.glob('*.json'):
-            stale.unlink()
-
-        manifest_shards: list[dict] = []
-        shard_idx = 0
-        current: dict[str, list[dict]] = {}
-        current_rows = 0
-
-        def flush() -> None:
-            nonlocal shard_idx, current, current_rows
-            if not current:
-                return
-            fname = f'{shard_idx:04d}.json'
-            (out_dir / fname).write_text(
-                json.dumps(current, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
-            manifest_shards.append({'first': next(iter(current)), 'file': fname})
-            shard_idx += 1
-            current = {}
-            current_rows = 0
-
-        for form in sorted(by_form):
-            current[form] = by_form[form]
-            current_rows += len(by_form[form])
-            if current_rows >= target_per_shard:
-                flush()
-        flush()
-
-        (out_dir / 'manifest.json').write_text(
-            json.dumps({'shards': manifest_shards}, ensure_ascii=False, separators=(',', ':')),
-            encoding='utf-8',
-        )
-
-        return {'shards': len(manifest_shards), 'forms': len(by_form), 'rows': total_rows}
+        _remove_loose(Path(data_dir) / 'search')
+        return {**writer.close(), 'rows': total_rows}
 
     def write_concept_details(self, data_dir: Path, version: str,
                               layout: PackLayout | None = None) -> dict:
@@ -2615,6 +2617,10 @@ class MergeBuilder:
         Generation is set-oriented (a handful of bulk queries grouped in
         Python), not one query per concept -- avoids ~10 round trips x
         hundreds of thousands of concepts.
+
+        A concept with no pictogram (``ara``) may have ``arv``, the
+        pictograms of a related concept (see ``PICTOGRAM_VIA``), so the
+        page need not read its hypernyms to find one.
 
         The records go into the ``concepts`` pack (see ``cyg.pack``),
         keyed by synset rowid: a few files the page reads one small group
@@ -2825,120 +2831,109 @@ class MergeBuilder:
                 'ara': arasaac_by_synset.get(synset_rowid) or None,
                 'core': synset_rowid in core_synsets,
             }
+            if not concept['ara']:
+                borrowed = _pictograms_via(concept['cr'] or [], arasaac_by_synset)
+                if borrowed:
+                    concept['arv'] = borrowed
             writer.add(synset_rowid, concept)
 
         # One file per concept, as builds before the pack wrote them.
-        loose = Path(data_dir) / 'concepts'
-        if loose.is_dir():
-            shutil.rmtree(loose)
+        _remove_loose(Path(data_dir) / 'concepts')
         return writer.close()
 
-    def write_labels_index(self, out_dir: Path, bucket_size: int = 20_000) -> int:
-        """Precompute a numeric-bucket-sharded, language-aware concept
-        label index, so rendering a relation list never needs one fetch
-        per related concept just to show its display label.
+    def write_labels_index(self, out_dir: Path) -> list[str]:
+        """Precompute concept labels, one file per language, so a list of
+        related concepts can show their names without fetching each one.
 
-        Each concept's entry stores every language's rank-0 lemma
-        (``byLang``) plus an explicit precomputed fallback
-        (``fallback``), reproducing ``getConceptLabel()``'s live
-        requested-language -> English -> any-language rule (lowest
-        ``sense_index`` across *all* of that concept's senses) --
-        a bare ``{lang: label}`` map can't reproduce that fallback
-        deterministically, since JS object key order isn't a reliable
-        stand-in for "lowest sense_index across languages".
+        ``<language>.json`` maps a synset rowid to that language's label
+        for the concept: the rank-0 lemma of its sense with the lowest
+        ``sense_index``.  The page shows the label in the display
+        language, else the English one, else the concept's label in any
+        language, as ``getConceptLabel()`` does on the live database.
+        The last comes from ``fallback.json``, which maps a synset rowid
+        to ``[language, label]`` for every concept with no English label
+        (one with an English label never needs it).
+
+        A page so reads the files of the display language and of English,
+        and not the labels of every other language.
 
         Args:
-            out_dir: Directory to write ``<bucket>.json`` files into.
-            bucket_size: Number of synset rowids per bucket
-                (bucket = synset_rowid // bucket_size).
+            out_dir: Directory to write the files into (``web/data/labels``).
 
         Returns:
-            Number of distinct concepts indexed.
+            The codes of the languages that have a file, sorted.
+
+        Raises:
+            ValueError: If a language code cannot be a file name.
         """
         lang_code: dict[int, str] = dict(
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
 
-        # Rank-0 forms per sense, ordered by sense_index so the first
-        # row seen per (synset, language) and per synset overall are
-        # exactly getConceptLabel()'s requested-language and
-        # any-language picks.
-        rows = self.cur.execute("""
-            SELECT s.synset_rowid, e.language_rowid, f.form, s.sense_index
+        # Ordered by sense_index, so the first row seen for a (synset,
+        # language) and for a synset are getConceptLabel()'s
+        # requested-language and any-language picks.
+        by_lang: dict[str, dict[int, str]] = {}
+        fallback: dict[int, list[str]] = {}
+        for synset_rowid, lang_rowid, form in self.cur.execute("""
+            SELECT s.synset_rowid, e.language_rowid, f.form
             FROM senses s
             JOIN entries e ON s.entry_rowid = e.rowid
             JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
-            ORDER BY s.synset_rowid, s.sense_index
-        """).fetchall()
-
-        by_lang: dict[int, dict[str, str]] = {}
-        fallback: dict[int, dict] = {}
-        for synset_rowid, lang_rowid, form, _sense_index in rows:
+            ORDER BY s.synset_rowid, s.sense_index, s.rowid
+        """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
                 continue
-            lang_map = by_lang.setdefault(synset_rowid, {})
-            if lang not in lang_map:
-                lang_map[lang] = form
-            if synset_rowid not in fallback:
-                fallback[synset_rowid] = {'lang': lang, 'label': form}
+            by_lang.setdefault(lang, {}).setdefault(synset_rowid, form)
+            fallback.setdefault(synset_rowid, [lang, form])
 
-        buckets: dict[int, dict[str, dict]] = {}
-        for synset_rowid in by_lang:
-            bucket = synset_rowid // bucket_size
-            buckets.setdefault(bucket, {})[str(synset_rowid)] = {
-                'byLang': by_lang[synset_rowid],
-                'fallback': fallback[synset_rowid],
-            }
+        for lang in by_lang:
+            if not LABEL_FILE_LANGUAGE.fullmatch(lang) or lang == 'fallback':
+                raise ValueError(f'language code {lang!r} cannot name a labels file')
+        english = by_lang.get('en', {})
+        files = {lang: labels for lang, labels in by_lang.items()}
+        files['fallback'] = {
+            synset_rowid: label for synset_rowid, label in fallback.items()
+            if synset_rowid not in english
+        }
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
-        for bucket, entries in buckets.items():
-            (out_dir / f'{bucket}.json').write_text(
-                json.dumps(entries, ensure_ascii=False, separators=(',', ':')),
+        for name, labels in files.items():
+            (out_dir / f'{name}.json').write_text(
+                json.dumps(labels, ensure_ascii=False, separators=(',', ':')),
                 encoding='utf-8',
             )
 
-        return len(by_lang)
+        return sorted(by_lang)
 
-    def write_sense_index(self, out_dir: Path, bucket_size: int = 20_000) -> int:
-        """Precompute a numeric-bucket-sharded sense_rowid -> synset_rowid
-        index, for the one remaining case that needs it: a direct
-        ``#/search?sense=<id>`` URL with no concept ID already in hand.
-        Ordinary search results and sense-relation entries both already
-        carry their owning concept id directly, so this stays off the
-        hot render path.
+    def write_sense_index(self, data_dir: Path, version: str,
+                          layout: PackLayout | None = None) -> dict:
+        """Precompute the sense rowid -> synset rowid index, as the
+        ``senses`` pack (see ``cyg.pack``), for the one case that needs
+        it: a direct ``#/search?sense=<id>`` URL with no concept ID
+        already in hand.  Search results and sense-relation entries both
+        carry their owning concept id, so this stays off the hot render
+        path.
 
         Args:
-            out_dir: Directory to write ``<bucket>.json`` files into.
-            bucket_size: Number of sense rowids per bucket
-                (bucket = sense_rowid // bucket_size).
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``SENSES_LAYOUT`` if ``None``.
 
         Returns:
-            Number of senses indexed.
+            The pack's manifest entry (see ``PackWriter.close()``).
         """
-        buckets: dict[int, dict[str, int]] = {}
-        n = 0
+        writer = PackWriter(Path(data_dir), 'senses', version, layout or SENSES_LAYOUT)
         for sense_rowid, synset_rowid in self.cur.execute(
-            'SELECT rowid, synset_rowid FROM senses'
+            'SELECT rowid, synset_rowid FROM senses ORDER BY rowid'
         ):
-            bucket = sense_rowid // bucket_size
-            buckets.setdefault(bucket, {})[str(sense_rowid)] = synset_rowid
-            n += 1
-
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for stale in out_dir.glob('*.json'):
-            stale.unlink()
-        for bucket, entries in buckets.items():
-            (out_dir / f'{bucket}.json').write_text(
-                json.dumps(entries, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
-
-        return n
+            writer.add(sense_rowid, synset_rowid)
+        _remove_loose(Path(data_dir) / 'sense-index')
+        return writer.close()
 
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/
@@ -3032,7 +3027,8 @@ class MergeBuilder:
         return len(index)
 
     def write_manifest(self, out_dir: Path, version: str,
-                       packs: dict[str, dict] | None = None) -> None:
+                       packs: dict[str, dict] | None = None,
+                       labels: list[str] | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the one build-version value (see ``build_info``, written
         to both databases by ``finalize()``) plus everything the browser
@@ -3052,6 +3048,8 @@ class MergeBuilder:
                 ``build_info`` in both databases.
             packs: Each pack's manifest entry, by pack name, as
                 ``PackWriter.close()`` returns it.
+            labels: The languages that have a labels file, as
+                ``write_labels_index()`` returns them.
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -3117,6 +3115,8 @@ class MergeBuilder:
         }
         if packs:
             manifest['packs'] = {'format': PACK_FORMAT, **packs}
+        if labels is not None:
+            manifest['labels'] = labels
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)

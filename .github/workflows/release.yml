@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # to start the Pages deployment once the release exists
 
 jobs:
   tests:
@@ -54,6 +55,14 @@ jobs:
       - name: Package wordnet summaries
         run: tar czf web/summaries.tar.gz -C web summaries
 
+      - name: Package the static data
+        # The files the page reads in place of the databases: the manifest
+        # and what it names (packs, labels, the ILI index).  Not compressed
+        # again: the packs already are.
+        run: |
+          python3 scripts/data_files.py web/data | tar -cf web/data.tar -C web -T -
+          ls -l web/data.tar
+
       - name: Set release tag
         id: tag
         run: |
@@ -70,7 +79,7 @@ jobs:
           TAG="${{ steps.tag.outputs.value }}"
           if gh release view "$TAG" &>/dev/null; then
             echo "Release $TAG already exists, uploading assets only"
-            gh release upload "$TAG" web/cygnet.db.gz web/provenance.db.gz web/summaries.tar.gz web/lmf/*.tar.gz --clobber
+            gh release upload "$TAG" web/cygnet.db.gz web/provenance.db.gz web/summaries.tar.gz web/data.tar web/lmf/*.tar.gz --clobber
           else
             gh release create "$TAG" \
               --title "Cygnet $TAG" \
@@ -79,6 +88,17 @@ jobs:
               web/cygnet.db.gz \
               web/provenance.db.gz \
               web/summaries.tar.gz \
+              web/data.tar \
               web/lmf/*.tar.gz
           fi
+
+      - name: Deploy the site with this release
+        # A release made with this workflow's token does not start other
+        # workflows, so the Pages deployment is started here, by name.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run pages.yml \
+            --ref "${{ github.event.repository.default_branch }}" \
+            -f tag="${{ steps.tag.outputs.value }}"
 

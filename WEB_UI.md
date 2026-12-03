@@ -16,21 +16,46 @@ For local development, all three files must be in `web/` and the page must be se
 
 ### Static data (`web/data/`)
 
-The build also writes precomputed files to `web/data/`, and with them the page searches and shows concepts without loading a database.  `data/manifest.json` lists them.  The page has two modes:
+The build also writes precomputed files to `web/data/`, and with them the page searches and shows concepts without loading a database:
+
+| File | Contents | Read |
+|---|---|---|
+| `manifest.json` | The build version, languages, resources, counts, and the names of the files below (`packs`, `labels`) | first, on every visit |
+| `search-<version>-NN.gz` + `.idx.json` | The **search** pack: normalized form → its matches | one group per exact search; the run of groups a prefix crosses for `prefix*` |
+| `concepts-<version>-NN.gz` + `.idx.json` | The **concepts** pack: synset rowid → everything the concept view shows | one group per concept shown |
+| `senses-<version>-NN.gz` + `.idx.json` | The **senses** pack: sense rowid → synset rowid | only for a `#/search?sense=<id>` link |
+| `labels/<language>.json` | synset rowid → the concept's label in that language | the display language's and English's, whole, on first use |
+| `labels/fallback.json` | synset rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
+| `ili-index.json` | ILI → synset rowid | whole, on the first ILI search |
+
+The page has two modes:
 
 | `data/manifest.json` | Mode |
 |---|---|
-| has a `packs` section in a format the page reads | **static**: search and concept views read `data/`; a database is loaded only for the features that still need one (`def:` search, globs other than `prefix*`, the path finder, sources) |
-| missing, or without `packs` (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
+| lists the three packs, in a format the page reads | **static**: search and concept views read `data/`; a database is loaded only for the features that still need one (`def:` search, globs other than `prefix*`, the path finder, sources) |
+| missing, or without them (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
 
 `local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
 
+In static mode the page reads as little as it can.  A result row's concept is read when the row comes within two screens of the viewport (`NearViewport`), not for every result of the search.  A concept record carries what would otherwise need other concepts: the pictogram it borrows from a hypernym (`arv`), and the lemma and concept of each sense relation's target.  A link inside a definition reads its target when it is followed.
+
+#### Releasing and deploying
+
+`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar` beside its databases and refuses to deploy a site over 900 MB.
+
+#### When the total nears 1 GB
+
+GitHub Pages allows 1 GB a site, and the data grows with every wordnet.  In order:
+
+1. Take the databases off the site once no feature of the page needs them (they stay release downloads).
+2. Serve `data/` from another host and point `data.url` at it.  It must send `Access-Control-Allow-Origin` and answer `Range` requests; parts are about 16 MB, so they fit hosts with a per-file limit.
+
 #### Packs
 
-A concept is not a file of its own (there are hundreds of thousands).  Concepts are in a **pack**, written by `cyg/pack.py` and read by `packGet()` in `index.html`:
+A concept is not a file of its own (there are hundreds of thousands), nor is a search form.  They are in **packs**, written by `cyg/pack.py` and read by `packGet()` and `packRange()` in `index.html`:
 
 - A **record** is one line: the key as JSON, a tab, the value as JSON.
-- A **group** is up to 16 consecutive records (or about 48 KB), compressed as one gzip member.
+- A **group** is a run of consecutive records, compressed as one gzip member: up to 16 concepts (or about 48 KB); the search forms of about 32 KB of matches; some 4,000 senses.
 - A **part** is a file of whole groups, at most about 16 MB: `concepts-<version>-01.gz`, `-02.gz`, ...  The parts in order are an ordinary multi-member gzip file, so `zcat concepts-*-??.gz` prints every record.
 - The **index**, `concepts-<version>.idx.json`, has the first key of each group (`first`), where each group starts and ends (`offsets`, counted through the parts laid end to end; group *g* is bytes `offsets[g]` up to but not including `offsets[g+1]`), and each part's `file`, `start` and `bytes`.  `keyType` says whether keys are integers, compared as numbers, or strings, compared by code point.
 - `manifest.json` → `packs.<name>` gives the pack's `index`, `files`, total `bytes` and `records`; `packs.format` is the format number (1).
@@ -43,7 +68,7 @@ Three things can go wrong, and each shows a message at the top of the page:
 - **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 4 MB) is fetched whole and needs no range support, which covers small wordnets on any host.
 - **A request failed**: the record is not cached as missing, and is fetched again when next needed.
 
-Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`) and its counters (`stats`).
+Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`) and the keys asked for (`asked(pack)`).
 
 ---
 

@@ -231,25 +231,27 @@ def main() -> None:
     build_version = datetime.now(UTC).strftime('%Y%m%d%H%M%S')
     data_dir = db_path.parent / 'data'
 
-    print('\nPhase 9: Writing search index...')
-    idx_stats = builder.write_search_index(data_dir / 'search')
-    print(f'  {idx_stats["shards"]:,} shard(s), {idx_stats["forms"]:,} forms, '
-          f'{idx_stats["rows"]:,} rows written')
+    def written(pack: dict) -> str:
+        return (f'{pack["records"]:,} record(s) in {len(pack["files"])} file(s), '
+                f'{pack["bytes"] / 1e6:,.0f} MB')
+
+    print('\nPhase 9: Writing the search pack...')
+    packs = {'search': builder.write_search_index(data_dir, build_version)}
+    print(f'  {written(packs["search"])}; {packs["search"]["rows"]:,} match(es)')
 
     print('\nPhase 10: Writing the concepts pack...')
-    packs = {'concepts': builder.write_concept_details(data_dir, build_version)}
-    print(f'  {packs["concepts"]["records"]:,} concept(s) in '
-          f'{len(packs["concepts"]["files"])} file(s), '
-          f'{packs["concepts"]["bytes"] / 1e6:,.0f} MB')
+    packs['concepts'] = builder.write_concept_details(data_dir, build_version)
+    print(f'  {written(packs["concepts"])}')
 
     print('\nPhase 11: Writing labels, sense, and ILI indexes...')
-    n_labels = builder.write_labels_index(data_dir / 'labels')
-    n_senses = builder.write_sense_index(data_dir / 'sense-index')
+    label_languages = builder.write_labels_index(data_dir / 'labels')
+    packs['senses'] = builder.write_sense_index(data_dir, build_version)
     n_ilis = builder.write_ili_index(data_dir)
-    print(f'  {n_labels:,} label(s), {n_senses:,} sense(s), {n_ilis:,} ILI(s) indexed')
+    print(f'  labels in {len(label_languages)} language(s); senses: '
+          f'{written(packs["senses"])}; {n_ilis:,} ILI(s) indexed')
 
     print('\nPhase 12: Writing build manifest...')
-    builder.write_manifest(data_dir, build_version, packs)
+    builder.write_manifest(data_dir, build_version, packs, label_languages)
     print(f'  build version {build_version}')
 
     print('\nPhase 13: Writing per-resource provenance databases...')

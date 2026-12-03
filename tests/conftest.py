@@ -199,14 +199,16 @@ def build_test_db(db_path: Path, prov_path: Path,
 
     build_version = '20260101000000'
     data_dir = db_path.parent / 'data'
-    b.write_search_index(data_dir / 'search')
-    # Two concepts to a group, so the page's tests cross group boundaries.
-    packs = {'concepts': b.write_concept_details(
-        data_dir, build_version, PackLayout(max_records=2))}
-    b.write_labels_index(data_dir / 'labels')
-    b.write_sense_index(data_dir / 'sense-index')
+    # A few records to a group, so the page's tests cross group boundaries.
+    small = PackLayout(max_records=2)
+    packs = {
+        'search': b.write_search_index(data_dir, build_version, small),
+        'concepts': b.write_concept_details(data_dir, build_version, small),
+        'senses': b.write_sense_index(data_dir, build_version, small),
+    }
+    labels = b.write_labels_index(data_dir / 'labels')
     b.write_ili_index(data_dir)
-    b.write_manifest(data_dir, build_version, packs)
+    b.write_manifest(data_dir, build_version, packs, labels)
     b.write_resource_provenance(db_path.parent / 'provenance', build_version)
 
     b.finalize(db_path, prov_path, build_version)

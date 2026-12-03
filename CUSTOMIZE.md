@@ -322,7 +322,18 @@ cp "$CYGNET_WORK/web/cygnet.db.gz"       "$PROJECT_DIR/docs/mywn.db.gz"
 cp "$CYGNET_WORK/web/provenance.db.gz"   "$PROJECT_DIR/docs/mywn-provenance.db.gz"
 rm -rf "$PROJECT_DIR/docs/summaries"
 cp -r "$CYGNET_WORK/web/summaries"       "$PROJECT_DIR/docs/summaries"
+rm -rf "$PROJECT_DIR/docs/data"
+cp -r "$CYGNET_WORK/web/data"            "$PROJECT_DIR/docs/data"
 ```
+
+The last two lines copy the **static data** (`web/data/`): the search index,
+the concepts and the labels, precomputed so that the page can search and show
+concepts without downloading the database first.  For one wordnet it is a
+dozen or so small files, named for the build, which you can commit like
+`docs/summaries/`.  It is optional: without `docs/data/` the page loads the
+whole database before the first search, as it always did.  Copy it together
+with the databases of the same build, never on its own.  `WEB_UI.md` describes
+the files.
 
 The `--work-dir` flag tells cygnet's pipeline to use that directory for
 intermediate files instead of cygnet's own `bin/` and `web/`.  Cygnet also
@@ -414,8 +425,8 @@ docs/*.db.gz
 ```
 
 Commit `docs/index.html`, `docs/relations.json`, `docs/omw-logo.svg`,
-`docs/local.json`, and `docs/summaries/` — these are small and needed for
-GitHub Pages to serve the UI. `docs/summaries/` holds one small precomputed
+`docs/local.json`, `docs/summaries/` and `docs/data/` — these are small and
+needed for GitHub Pages to serve the UI. `docs/summaries/` holds one small precomputed
 JSON file per wordnet (powers the Wordnets tab's detail view); regenerate and
 re-commit it along with the databases whenever you rebuild.
 
