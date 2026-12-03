@@ -6,13 +6,23 @@ pre-synth file (cyg.clean), one per source, in bin/cygnets_presynth.
 
 import dataclasses
 import json
+import multiprocessing
+import os
 import sys
 import tomllib
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from cyg import cili, clean, linker, lmf, multilex
 from cyg.cili import CiliIndex
-from cyg.clean import CHANGED_SUFFIX, CleanOptions, LmfCleaner, validate_lmf
+from cyg.clean import (
+    CHANGED_SUFFIX,
+    CleanOptions,
+    CleanResult,
+    LmfCleaner,
+    clean_source,
+    validate_lmf,
+)
 from cyg.lmf import DIRECTION_SWAP_CONFIG_FILENAME, load_direction_swap_config
 from cyg.multilex import (
     SharedConcepts,
@@ -45,6 +55,10 @@ CLEANER_SOURCES = (
     multilex.__file__,
     __file__,
 )
+
+# Sources cleaned at once by default.  Each worker holds its own spaCy or
+# UDPipe pipeline (plWordNet's takes over 1 GB), so not one per core.
+DEFAULT_JOBS = min(8, os.cpu_count() or 1)
 
 # Some hosts (e.g. SADiLaR's DSpace bitstream URLs) put no filename in the
 # URL at all — it's just ".../download" — so the extracted content's actual
@@ -251,6 +265,7 @@ def clean_all(
     output_dir="bin/cygnets_presynth",
     all_languages=False,
     validate=False,
+    jobs=1,
 ) -> int:
     """Clean every source listed in wordnets.toml into WN-LMF (cyg.clean).
 
@@ -265,6 +280,9 @@ def clean_all(
         output_dir: Where the cleaned files, logs and manifest go.
         all_languages: Keep 'mul' members in every language.
         validate: Check each cleaned file with wn (slow for big files).
+        jobs: How many sources to clean at once, each in its own process.
+            The concepts files of the 'mul' releases are cleaned first, one
+            at a time, as their members Require the versions they get.
 
     Returns:
         The number of sources that failed.
@@ -303,11 +321,13 @@ def clean_all(
     print()
 
     counts = {"cleaned": 0, "unchanged": 0, "reused": 0, "errors": 0}
-    planned: list[str] = []
+    total = len(xml_files)
+    planned_at: dict[int, str] = {}   # position in xml_files -> output name
+    todo: list[tuple[int, Path, str]] = []   # (position, source, lexicon id)
     for i, xml_file in enumerate(xml_files, 1):
-        print(f"[{i}/{len(xml_files)}] {xml_file.name}...")
         header = read_lexicon_header(xml_file)
         if header.id is None or header.version is None:
+            print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Skipping {xml_file.name} (could not read the Lexicon header)")
             counts["errors"] += 1
             continue
@@ -319,26 +339,35 @@ def clean_all(
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
         if output_name in reusable and (output_path / output_name).exists():
+            print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Reusing {output_name}")
             counts["reused"] += 1
-            planned.append(output_name)
+            planned_at[i] = output_name
             _note_concept_version(output_path / output_name, concept_versions)
             continue
+        todo.append((i, xml_file, header.id))
+
+    def options_for(xml_file: Path, lexicon_id: str) -> CleanOptions:
         options = dataclasses.replace(
             file_options.get(xml_file, CleanOptions()),
-            direction_swaps=swaps.get(header.id, frozenset()),
-            swap_stats=swap_stats.get(header.id, {}),
+            direction_swaps=swaps.get(lexicon_id, frozenset()),
+            swap_stats=swap_stats.get(lexicon_id, {}),
         )
         if options.requires and options.requires[0] in concept_versions:
             options = dataclasses.replace(
                 options, requires=(options.requires[0], concept_versions[options.requires[0]]))
-        try:
-            result = LmfCleaner(xml_file, cili, options).clean(output_path)
-        except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
-            print(f"  Error cleaning {xml_file.name}: {e}")
+        return options
+
+    def record(i: int, xml_file: Path,
+               outcome: tuple[CleanResult, list[str], list[str]] | Exception) -> None:
+        """Print and count what cleaning one source gave."""
+        if isinstance(outcome, Exception):
+            print(f"  Error cleaning {xml_file.name}: {outcome}")
             counts["errors"] += 1
-            continue
-        planned.append(result.output.name)
+            print()
+            return
+        result, errors, warnings = outcome
+        planned_at[i] = result.output.name
         _note_concept_version(result.output, concept_versions)
         if result.changed:
             changes = json.loads(result.log.read_text(encoding="utf-8"))["changes"]
@@ -348,15 +377,47 @@ def clean_all(
         else:
             print(f"  Unchanged: {result.output.name}")
             counts["unchanged"] += 1
-        if validate:
-            errors, warnings = validate_lmf(result.output)
-            for line in warnings:
-                print(f"  wn warning {line}")
-            for line in errors:
-                print(f"  wn ERROR {line}")
-            if errors:
-                counts["errors"] += 1
+        for line in warnings:
+            print(f"  wn warning {line}")
+        for line in errors:
+            print(f"  wn ERROR {line}")
+        if errors:
+            counts["errors"] += 1
         print()
+
+    # In this process, one at a time: everything if jobs is 1, and otherwise
+    # the concepts files, whose cleaned versions their members Require.
+    here = [t for t in todo if jobs <= 1 or _is_concepts_file(file_options.get(t[1]))]
+    for i, xml_file, lexicon_id in here:
+        print(f"[{i}/{total}] {xml_file.name}...")
+        try:
+            result = LmfCleaner(xml_file, cili, options_for(xml_file, lexicon_id)).clean(output_path)
+            outcome = (result, *(validate_lmf(result.output) if validate else ([], [])))
+        except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
+            outcome = e
+        record(i, xml_file, outcome)
+
+    # The rest in worker processes, the largest first: the slowest source
+    # sets how long the step takes, so it must not wait for a free worker.
+    rest = sorted((t for t in todo if t not in here), key=lambda t: -t[1].stat().st_size)
+    if rest:
+        workers = min(jobs, len(rest))
+        print(f"Cleaning {len(rest)} files in {workers} processes\n")
+        with ProcessPoolExecutor(max_workers=workers,
+                                 mp_context=multiprocessing.get_context("spawn")) as pool:
+            futures = {
+                pool.submit(clean_source, xml_file, Path(cili_file),
+                            options_for(xml_file, lexicon_id), output_path, validate): (i, xml_file)
+                for i, xml_file, lexicon_id in rest}
+            for future in as_completed(futures):
+                i, xml_file = futures[future]
+                print(f"[{i}/{total}] {xml_file.name}...")
+                try:
+                    outcome = future.result()
+                except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
+                    outcome = e
+                record(i, xml_file, outcome)
+    planned = [planned_at[i] for i in sorted(planned_at)]
 
     write_manifest(output_path, planned, cleaner_hash)
 
@@ -391,6 +452,13 @@ def main():
         action="store_true",
         help="keep 'mul' member lexicons in every language (for local builds)",
     )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=DEFAULT_JOBS,
+        help="sources to clean at once, each in its own process "
+             f"(default {DEFAULT_JOBS}; 1 for no worker processes)",
+    )
     args = parser.parse_args()
     errors = clean_all(
         cili_file=args.cili_file,
@@ -399,6 +467,7 @@ def main():
         output_dir=args.output_dir,
         all_languages=args.all_languages,
         validate=args.validate,
+        jobs=args.jobs,
     )
     sys.exit(1 if errors else 0)
 

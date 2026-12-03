@@ -16,10 +16,14 @@ model, which tokenizes but gives no lemmas.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import sys
+import tempfile
 from collections import OrderedDict
+from collections.abc import Iterator
+from pathlib import Path
 
 import langcodes
 import nltk
@@ -85,6 +89,29 @@ def at_token_boundaries(text: str, start: int, end: int) -> bool:
 # than 'news'.  All other languages follow {lang}_core_news_sm.
 _SPACY_WEB_LANGS = {'en', 'zh'}
 _SPACY_FALLBACK = 'xx_sent_ud_sm'
+
+
+@contextlib.contextmanager
+def _download_lock() -> Iterator[None]:
+    """Let one process at a time download and install a model.
+
+    Sources are cleaned in parallel (Step 2), and two workers may want
+    the same model: a second install of a wheel, or a read of a half
+    downloaded UDPipe file, must not happen.  The lock is a file lock,
+    held across processes; where there is no fcntl (Windows) nothing is
+    locked.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    with open(Path(tempfile.gettempdir()) / 'cygnet-model-download.lock', 'w') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def model_language(lang: str) -> str:
@@ -223,6 +250,13 @@ class ExampleLinker:
         installed = set(spacy.util.get_installed_models())
 
         def _download_and_load(name: str):
+            with _download_lock():
+                try:   # another process may have installed it meanwhile
+                    return spacy.load(name, disable=disable)
+                except OSError:
+                    return _download(name)
+
+        def _download(name: str):
             logger.info(f"  Downloading spaCy model '{name}'...")
             try:
                 version = get_version(name, get_compatibility())
@@ -280,11 +314,12 @@ class ExampleLinker:
             return None
         logger.info(f"  Loading UDPipe model '{UDPIPE_MODELS[code]}'...")
         try:
-            try:
-                path = spacy_udpipe.utils.get_path(code)
-            except Exception:  # noqa: BLE001  (spacy-udpipe raises a bare Exception)
-                spacy_udpipe.download(code)
-                path = spacy_udpipe.utils.get_path(code)
+            with _download_lock():
+                try:
+                    path = spacy_udpipe.utils.get_path(code)
+                except Exception:  # noqa: BLE001  (spacy-udpipe raises a bare Exception)
+                    spacy_udpipe.download(code)
+                    path = spacy_udpipe.utils.get_path(code)
             try:
                 nlp = spacy_udpipe.load(code)
             except ImportError:

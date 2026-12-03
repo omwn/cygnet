@@ -408,3 +408,25 @@ def test_manifest_round_trip(tmp_path):
     write_manifest(tmp_path, ["a-1.xml"])
     assert read_manifest(tmp_path) == ["a-1.xml"]
     assert read_manifest_converter(tmp_path) is None
+
+
+def test_batch_in_worker_processes_matches_one_at_a_time(tmp_path):
+    """--jobs: the real cleaner run in worker processes writes the same
+    files, manifest and sources as one at a time, and members still
+    Require the version their concepts file was cleaned to."""
+    cili_text = ("ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
+                 "i100\t1\t\tpwn-3.0:00000001-n\td\n")
+    outputs = {}
+    for jobs in (1, 3):
+        work = tmp_path / f"jobs{jobs}"
+        work.mkdir()
+        raw, toml = _raw_release(work)
+        cili = _write(work / "cili.tsv", cili_text)
+        out = work / "presynth"
+        errors = batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
+                                 output_dir=out, jobs=jobs)
+        assert errors == 0
+        outputs[jobs] = {p.name: p.read_bytes() for p in sorted(out.iterdir())
+                         if p.suffix in (".xml", ".json") and not p.name.endswith("_log.json")}
+    assert len(outputs[1]) > 2
+    assert outputs[3] == outputs[1]
