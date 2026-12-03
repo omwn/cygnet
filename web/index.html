@@ -1942,7 +1942,13 @@
             }, [provLoading]);
 
             useEffect(() => {
-                localStorage.setItem('definitionLanguage', definitionLanguage);
+                // Kept once the reader has chosen one: the default (local.json's
+                // displayLanguage, else English) is not a choice, and saving it
+                // on a first visit would stop displayLanguage from applying.
+                const siteDefault = _siteConfig.displayLanguage || 'en';
+                if (definitionLanguage !== siteDefault || localStorage.getItem('definitionLanguage') !== null) {
+                    localStorage.setItem('definitionLanguage', definitionLanguage);
+                }
                 _relLang = definitionLanguage;
                 setRelConfigLoaded(v => v + 1);
             }, [definitionLanguage]);

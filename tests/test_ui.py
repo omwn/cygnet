@@ -1463,6 +1463,19 @@ class TestLocalJsonConfig:
         assert _language_count(page_with_config) == 1
         expect(page_with_config.locator('.sense-box', has_text='chien')).to_be_visible()
 
+    def test_display_language_applies_on_a_first_visit(self, page_with_config: Page):
+        """displayLanguage:'fr' is the display language of a reader who has
+        not chosen one, and is not saved as if they had."""
+        expect(page_with_config.locator('button[title="Change display language"]')).to_contain_text('French')
+        assert page_with_config.evaluate("localStorage.getItem('definitionLanguage')") is None
+
+    def test_a_chosen_display_language_outlives_the_configured_one(self, page_with_config: Page):
+        page_with_config.evaluate("localStorage.setItem('definitionLanguage', 'en')")
+        page_with_config.reload()
+        page_with_config.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        expect(page_with_config.locator('button[title="Change display language"]')).to_contain_text('English')
+
     def test_url_param_overrides_search_language(
         self, page: Page, http_server_with_config
     ):
