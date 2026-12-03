@@ -24,6 +24,8 @@ ru = ["pymorphy3"]
 th = ["pythainlp"]
 vi = ["pyvi"]
 ko = ["natto-py"]
+# World maps of wordnets (scripts/wnmap.py)
+maps = ["geopandas", "matplotlib", "babel"]
 # Convenience group for all Python-installable language extras:
 nlp-languages = ["sudachipy", "sudachidict_core", "jieba", "pymorphy3", "pythainlp", "pyvi", "natto-py"]
 
@@ -42,6 +44,7 @@ addopts = "-n 4"
 
 [dependency-groups]
 dev = [
+    "babel",
     "pytest-playwright>=0.6",
     "pytest-xdist>=3.8.0",
     "pytest>=8.4.2",
