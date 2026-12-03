@@ -1340,6 +1340,61 @@
             return rows.length ? rows[0].item_rowid : null;
         }
 
+        // ---------- Sources and original ids, from static data ----------
+        // The sources pack (write_sources() in cyg/merge.py) has one record
+        // per concept: the sources of everything shown while that concept
+        // is open.  A source is a number, its place in the pack's `names`.
+        const hasSourcesPack = () => !!_manifest?.packs?.sources;
+        const SOURCES_RETRY_MS = 10000;
+        const _sourceRecords = new Map();   // synset rowid -> its record ({} if it has none)
+        const _sourceRequests = new Map();  // synset rowid -> the read on its way
+        const _sourceFailures = new Map();  // synset rowid -> when its read last failed
+
+        // Reads a concept's record, once; 'cygnet-sources' says it is in.
+        function fetchSources(synsetRowid) {
+            if (_sourceRecords.has(synsetRowid) || _sourceRequests.has(synsetRowid)) return;
+            if (Date.now() - (_sourceFailures.get(synsetRowid) || 0) < SOURCES_RETRY_MS) return;
+            _sourceRequests.set(synsetRowid, packGet('sources', synsetRowid)
+                .then(record => {
+                    _sourceRecords.set(synsetRowid, record || {});
+                    window.dispatchEvent(new Event('cygnet-sources'));
+                })
+                .catch(err => {
+                    _sourceFailures.set(synsetRowid, Date.now());
+                    reportPackError(err);
+                })
+                .finally(() => _sourceRequests.delete(synsetRowid)));
+        }
+
+        // Static equivalent of queryProvenance(), for an item shown while
+        // the concept `owner` is open: the concept itself, one of its senses
+        // or definitions, or the target of one of its relations.  Asks for
+        // the record and returns [] until it is in.
+        function sourcesFromPack(tableName, itemRowid, owner) {
+            const record = _sourceRecords.get(owner);
+            if (!record) { fetchSources(owner); return []; }
+            const numbers = tableName === 'definitions' ? record.d?.[itemRowid]
+                : tableName === 'senses' ? (record.n?.[itemRowid] ?? record.t?.[itemRowid])
+                : tableName === 'synsets' ? (itemRowid === owner ? record.s : record.r?.[itemRowid])
+                : null;
+            const names = _manifest.packs.sources.names;
+            return (numbers || []).filter(n => names[n])
+                .map(n => ({ code: names[n][0], version: names[n][1] }));
+        }
+
+        // The ids pack (write_original_ids()): original id -> { resource
+        // code: synset rowid }.  Static equivalent of the two lookups below:
+        // the resource asked for, else the one the id begins with, else any.
+        function conceptOfOriginalId(found, originalId, wn) {
+            const code = (wn && wn in found) ? wn : (resourceForId(found, originalId, null) ?? Object.keys(found)[0]);
+            return found[code] ?? null;
+        }
+
+        async function findSynsetByOriginalIdStatic(originalId, wn) {
+            const found = await packGet('ids', originalId);
+            return found ? conceptOfOriginalId(found, originalId, wn) : null;
+        }
+
         // Per-resource provenance (databases.provenance.byResource): a
         // directory with index.json and one small <resource>.db.gz each,
         // written by MergeBuilder.write_resource_provenance(). An id link
@@ -2086,9 +2141,18 @@
                 }
             }, [loadConcept, loadConceptRelations, categorizeRelations]);
 
+            // With a sources pack, Show sources needs no database.
             useEffect(() => {
-                if (dbReady && showProvenance && !_provDb && !provLoading) loadProvenanceDb();
+                if (dbReady && showProvenance && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
             }, [dbReady]);
+
+            // A concept's sources arrived: draw them.
+            const [, setSourcesRead] = useState(0);
+            useEffect(() => {
+                const onSources = () => setSourcesRead(n => n + 1);
+                window.addEventListener('cygnet-sources', onSources);
+                return () => window.removeEventListener('cygnet-sources', onSources);
+            }, []);
 
             const loadProvenanceDb = useCallback(async () => {
                 if (_provDb || provLoading) return;
@@ -2292,8 +2356,9 @@
             }, [dbReady, loadConceptWithRelations, loadSenseData]);
 
             // #/search?id=<original synset id>[&wn=<resource>]: find the synset
-            // in the provenance DB, and show it as an ordinary concept URL. The
-            // resource's own small DB is tried first, if the site has them;
+            // and show it as an ordinary concept URL.  The static data's ids
+            // pack answers with one read.  Without it the provenance DB does:
+            // the resource's own small DB is tried first, if the site has them;
             // otherwise, or if it is not there, the whole provenance DB is loaded.
             useEffect(() => {
                 if (!pendingOriginalId || !dbReady) return;
@@ -2307,6 +2372,26 @@
                     setView('concept');
                     loadConceptWithRelations(cid);
                 };
+                if (_manifest?.packs?.ids) {
+                    // Static data: one read from the ids pack, no database.
+                    let cancelled = false;
+                    findSynsetByOriginalIdStatic(id, wn).then(rowid => {
+                        if (cancelled) return;
+                        setPendingOriginalId(null);
+                        if (rowid === null) {
+                            console.warn('No synset with original id:', id);
+                            setView('search');
+                        } else {
+                            show(rowid);
+                        }
+                    }, err => {
+                        if (cancelled) return;
+                        reportPackError(err);
+                        setPendingOriginalId(null);
+                        setView('search');
+                    });
+                    return () => { cancelled = true; };
+                }
                 if (!triedByResource && _siteConfig.databases?.provenance?.byResource) {
                     let cancelled = false;
                     findSynsetInResourceProvenance(id, wn).then(rowid => {
@@ -2681,9 +2766,16 @@
                 return parts;
             };
 
+            // The sources of an item of the concept that is open: from the
+            // provenance database if it is loaded, else from the sources pack.
+            const sourcesReady = provenanceReady || hasSourcesPack();
+            const sourcesOf = (tableName, itemRowid) => _provDb
+                ? queryProvenance(tableName, itemRowid)
+                : sourcesFromPack(tableName, itemRowid, parseInt(selectedConcept));
+
             const renderProvenance = (tableName, itemRowid) => {
-                if (!showProvenance || !provenanceReady) return null;
-                const rows = queryProvenance(tableName, itemRowid);
+                if (!showProvenance || !sourcesReady) return null;
+                const rows = sourcesOf(tableName, itemRowid);
                 if (rows.length === 0) return null;
                 return (
                     <span className="text-xs text-slate-500 ml-1">
@@ -2701,8 +2793,8 @@
             };
 
             const renderCompactProvenance = (tableName, rowid) => {
-                if (!showProvenance || !provenanceReady || !rowid) return null;
-                const rows = queryProvenance(tableName, rowid);
+                if (!showProvenance || !sourcesReady || !rowid) return null;
+                const rows = sourcesOf(tableName, rowid);
                 if (rows.length === 0) return null;
                 const first = rows[0];
                 const rest = rows.slice(1);
@@ -3326,7 +3418,7 @@
                                                                 onChange={e => {
                                                                     setShowProvenance(e.target.checked);
                                                                     localStorage.setItem('showProvenance', e.target.checked);
-                                                                    if (e.target.checked && !_provDb && !provLoading) loadProvenanceDb();
+                                                                    if (e.target.checked && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
                                                                 }}
                                                                 className="cursor-pointer" />
                                                             <span className="text-sm text-slate-600">Show sources</span>

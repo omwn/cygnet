@@ -260,6 +260,14 @@ def main() -> None:
           f'{len(files["definitions"])} language(s), '
           f'{sum(files["definitions"].values()) / 1e6:.1f} MB compressed')
 
+    print('\nPhase 11c: Writing the sources and original-id packs...')
+    packs['sources'] = builder.write_sources(data_dir, build_version)
+    packs['ids'] = builder.write_original_ids(data_dir, build_version)
+    print(f'  sources of {packs["sources"]["records"]:,} concept(s), '
+          f'{packs["sources"]["bytes"] / 1e6:.1f} MB, from {len(packs["sources"]["names"])} '
+          f'wordnet(s); {packs["ids"]["records"]:,} original id(s), '
+          f'{packs["ids"]["bytes"] / 1e6:.1f} MB')
+
     print('\nPhase 12: Writing build manifest...')
     builder.write_manifest(data_dir, build_version, packs, files)
     print(f'  build version {build_version}')

@@ -30,6 +30,8 @@
 
   "displayLanguage": "en",
 
+  "data": { "wholeFileMax": 1048576 },
+
   "repository": "https://github.com/omwn/cygnet",
 
   "about": {

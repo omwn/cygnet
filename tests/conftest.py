@@ -205,6 +205,8 @@ def build_test_db(db_path: Path, prov_path: Path,
         'search': b.write_search_index(data_dir, build_version, small),
         'concepts': b.write_concept_details(data_dir, build_version, small),
         'senses': b.write_sense_index(data_dir, build_version, small),
+        'sources': b.write_sources(data_dir, build_version, small),
+        'ids': b.write_original_ids(data_dir, build_version, small),
     }
     files = {
         'labels': b.write_labels_index(data_dir / 'labels'),
@@ -479,16 +481,56 @@ def http_server_data_elsewhere(test_db_dir, tmp_path_factory):
     data_server.shutdown()
 
 
+def _without_source_packs(directory: Path) -> None:
+    """Take the sources and ids packs out of a served directory, as data
+    written by a build from before them: sources and id links then come
+    from the provenance databases."""
+    manifest_path = directory / 'data' / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    for name in ('sources', 'ids'):
+        entry = manifest['packs'].pop(name)
+        for file in (entry['index'], *entry['files']):
+            (directory / 'data' / file).unlink()
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.fixture(scope='session')
+def http_server_database_provenance(test_db_dir, tmp_path_factory):
+    """HTTP server whose static data has no sources or ids pack."""
+    own_dir = tmp_path_factory.mktemp('serve_database_provenance')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _without_source_packs(own_dir)
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture()
+def http_server_mutable_database_provenance(test_db_dir, tmp_path_factory):
+    """As http_server_mutable, with no sources or ids pack.
+
+    Yields (url, directory).
+    """
+    own_dir = tmp_path_factory.mktemp('serve_mutable_database_provenance')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _without_source_packs(own_dir)
+    server, url = _start_server(str(own_dir))
+    yield url, own_dir
+    server.shutdown()
+
+
 @pytest.fixture(scope='session')
 def http_server_with_stale_split(test_db_dir, tmp_path_factory):
     """HTTP server whose per-resource provenance index is from another build.
 
     The split index's version no longer matches manifest.json's, as when a
     browser holds files from before a redeploy; the UI must fall back to
-    the whole provenance DB rather than use them.
+    the whole provenance DB rather than use them.  (The static data has no
+    ids pack, which would answer first.)
     """
     stale_dir = tmp_path_factory.mktemp('serve_stale_split')
     _copy_serve_dir(test_db_dir, stale_dir)
+    _without_source_packs(stale_dir)
     index_path = stale_dir / 'provenance' / 'index.json'
     index = json.loads(index_path.read_text())
     index['version'] = 'stale-build'

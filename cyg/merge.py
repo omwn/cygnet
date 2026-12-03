@@ -301,6 +301,10 @@ MIN_ENGLISH_COPY_WORDS = 2
 # index is some 4,000 "sense<TAB>synset" lines.
 SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
 SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
+IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
+
+# The tables whose items the page shows the sources of.
+SOURCE_TABLES = ('synsets', 'senses', 'definitions')
 # A language code that can name a labels file, <code>.json.
 LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
 
@@ -318,6 +322,31 @@ def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> 
             if relation['type'] in types and relation['to'] in pictograms:
                 return pictograms[relation['to']]
     return None
+
+
+class _Runs:
+    """Rows ``(key, value)`` in key order, handed out one key at a time."""
+
+    def __init__(self, rows: Iterable[tuple]) -> None:
+        self._groups = itertools.groupby(rows, key=lambda row: row[0])
+        self._next = next(self._groups, None)
+
+    def take(self, key: int) -> list:
+        """Return the values of a key.
+
+        Args:
+            key: The key; larger than every key asked for before.
+
+        Returns:
+            The key's values in row order; empty if it has no rows.
+        """
+        while self._next is not None and self._next[0] < key:
+            self._next = next(self._groups, None)
+        if self._next is None or self._next[0] != key:
+            return []
+        values = [value for _, value in self._next[1]]
+        self._next = next(self._groups, None)
+        return values
 
 
 def _replace_versioned(directory: Path, name: str, pattern: str, data: bytes) -> None:
@@ -3131,6 +3160,125 @@ class MergeBuilder:
             (out_dir / f'{lang}.json').write_bytes(data)
             sizes[lang] = len(gzip.compress(data, 6))
         return sizes
+
+    def _item_sources(self, table: str,
+                      names: dict[tuple[str, str | None], int]) -> dict[int, tuple[int, ...]]:
+        """Return the sources of each item of a table, from the provenance.
+
+        Args:
+            table: The table's name, as in ``prov_tables``.
+            names: ``(resource code, version)`` -> its number.  Sources not
+                yet in it are added, numbered in the order they are met.
+
+        Returns:
+            Item rowid -> the numbers of its sources, each once, in the
+            order they were recorded.
+        """
+        self._flush_prov()
+        found = self.prov_cur.execute('SELECT rowid FROM prov_tables WHERE name = ?', (table,)).fetchone()
+        if found is None:
+            return {}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        rows = self.prov_cur.execute(
+            'SELECT item_rowid, resource_rowid, version FROM provenance '
+            'WHERE table_rowid = ? ORDER BY item_rowid, rowid', found)
+        shared: dict[tuple[int, ...], tuple[int, ...]] = {}
+        sources: dict[int, tuple[int, ...]] = {}
+        for item, group in itertools.groupby(rows, key=lambda row: row[0]):
+            numbers = tuple(dict.fromkeys(
+                names.setdefault((codes[resource], version), len(names))
+                for _, resource, version in group))
+            sources[item] = shared.setdefault(numbers, numbers)
+        return sources
+
+    def write_sources(self, data_dir: Path, version: str,
+                      layout: PackLayout | None = None) -> dict:
+        """Write which wordnets each concept's parts come from, as the
+        ``sources`` pack (see ``cyg.pack``), for the page's *Show sources*.
+
+        A record has everything the page shows sources for while one
+        concept is open, so that it needs no other::
+
+            {"s": [0],                the concept's own sources
+             "n": {"<sense>": [0, 3]},        its senses'
+             "d": {"<definition>": [0]},      its definitions'
+             "r": {"<synset>": [1]},  the concepts its relations point to
+             "t": {"<sense>": [2]}}   the senses its senses' relations point to
+
+        A source is a number: its place in the ``names`` the manifest
+        entry carries, each a ``[resource code, version]`` pair.  A part
+        with nothing in it is left out, and so is a concept with no part.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; the defaults if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
+        """
+        names: dict[tuple[str, str | None], int] = {}
+        of = {table: self._item_sources(table, names) for table in SOURCE_TABLES}
+        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM synset_relations '
+                   'ORDER BY source_rowid, target_rowid')
+        sense_targets = ('SELECT DISTINCT s.synset_rowid, sr.target_rowid '
+                         'FROM sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
+                         'ORDER BY s.synset_rowid, sr.target_rowid')
+        parts = [
+            ('n', 'senses', 'SELECT synset_rowid, rowid FROM senses ORDER BY synset_rowid, rowid'),
+            ('d', 'definitions', 'SELECT synset_rowid, rowid FROM definitions ORDER BY synset_rowid, rowid'),
+            ('r', 'synsets', targets),
+            ('t', 'senses', sense_targets),
+        ]
+        runs = [(key, of[table], _Runs(self.conn.cursor().execute(query)))
+                for key, table, query in parts]
+        writer = PackWriter(Path(data_dir), 'sources', version, layout)
+        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM synsets ORDER BY rowid'):
+            record: dict[str, object] = {}
+            if synset in of['synsets']:
+                record['s'] = of['synsets'][synset]
+            for key, sources, items in runs:
+                found = {item: sources[item] for item in items.take(synset) if item in sources}
+                if found:
+                    record[key] = found
+            if record:
+                writer.add(synset, record)
+        return {**writer.close(), 'names': [list(name) for name in names]}
+
+    def write_original_ids(self, data_dir: Path, version: str,
+                           layout: PackLayout | None = None) -> dict:
+        """Write the ids the source wordnets gave their synsets, as the
+        ``ids`` pack (see ``cyg.pack``): original id -> ``{resource code:
+        synset rowid}``.  A ``#/search?id=<original id>`` link, which stays
+        valid across builds, is resolved with it.
+
+        Only ids of concepts that are in the database are written.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``IDS_LAYOUT`` if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``).
+        """
+        self._flush_prov()
+        existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        by_id: dict[str, dict[str, int]] = {}
+        for original_id, resource, synset in self.prov_cur.execute("""
+            SELECT p.original_id, p.resource_rowid, p.item_rowid
+            FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
+            WHERE t.name = 'synsets' AND p.original_id IS NOT NULL AND p.original_id != ''
+            ORDER BY p.rowid
+        """):
+            if synset in existing:
+                by_id.setdefault(original_id, {}).setdefault(codes[resource], synset)
+        writer = PackWriter(Path(data_dir), 'ids', version, layout or IDS_LAYOUT)
+        for original_id in sorted(by_id):
+            writer.add(original_id, by_id[original_id])
+        return writer.close()
 
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/

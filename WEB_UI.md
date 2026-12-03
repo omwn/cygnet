@@ -30,12 +30,14 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 | `forms-<version>.txt.gz` | Every normalized form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
 | `definitions/<language>.json` | synset rowid → the concept's definition in that language (several joined by a newline) | whole, for each language a `def:` search looks in |
 | `graph-<version>.bin.gz` | Every concept and its relations, as flat arrays (`cyg/graph.py` describes them) | whole (about 4 MB), the first time a path is asked for |
+| `sources-<version>-NN.gz` + `.idx.json` | The **sources** pack: synset rowid → the wordnets the concept, its senses, its definitions and its relations' targets come from | one group per concept opened, only with *Show sources* on |
+| `ids-<version>-NN.gz` + `.idx.json` | The **ids** pack: a source wordnet's synset id → `{resource: synset rowid}` | one group for a `#/search?id=<original id>` link |
 
 The page has two modes:
 
 | `data/manifest.json` | Mode |
 |---|---|
-| lists the three packs, in a format the page reads | **static**: every search, the concept views and the path finder read `data/`; the main database is never loaded, and the provenance database only for *Show sources* and `?id=` links |
+| lists the three packs, in a format the page reads | **static**: everything the page shows is read from `data/`, and no database is loaded |
 | missing, or without them (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
 
 `local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
@@ -52,15 +54,23 @@ The search pack answers an exact form and a `prefix*`, which is a run of its key
 
 A manifest from a build before these files has no `forms`, `definitions` or `graph` entry; the page then loads the main database for that feature, as it did.
 
+#### Sources and original ids
+
+*Show sources* names the wordnets an item comes from.  A sources record has all of them for one open concept (`write_sources()` in `cyg/merge.py` gives its layout), so opening a concept costs one more read, and none when *Show sources* is off.  A source is a number: its place in `packs.sources.names` in the manifest, a list of `[resource, version]` pairs.  A read that fails is reported and tried again no sooner than 10 seconds later.
+
+A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findSynsetByOriginalIdStatic()`): the resource named by `wn`, else the one the id begins with, else the first.  Only ids of concepts that are in the build are in the pack; a synset id is recorded for the wordnet that first brought the concept in.
+
+Without these two packs (an older build) the page loads the provenance database, or a resource's own small one (`databases.provenance.byResource`), as it did.
+
 #### Releasing and deploying
 
-`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, leaves `cygnet.db.gz` off the site when the manifest lists the form list, the definitions and the relation graph (no feature of the page loads it then; it stays a release download), and refuses to deploy a site over 900 MB.
+`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, then downloads a database only if the manifest shows the page would need it: `cygnet.db.gz` without the form list, the definitions and the relation graph; `provenance.db.gz` without the sources and ids packs.  With all of them the site has no database (both stay release downloads).  It refuses to deploy a site over 900 MB.
 
 #### When the total nears 1 GB
 
 GitHub Pages allows 1 GB a site, and the data grows with every wordnet.  In order:
 
-1. Take the databases off the site once no feature of the page needs them (they stay release downloads).  Done for the main database; the provenance database is still needed for *Show sources* and `?id=` links.
+1. Take the databases off the site once no feature of the page needs them (they stay release downloads).  Done: the site is `data/`, the summaries and the page.
 2. Serve `data/` from another host and point `data.url` at it.  It must send `Access-Control-Allow-Origin` and answer `Range` requests; parts are about 16 MB, so they fit hosts with a per-file limit.
 
 #### Packs

@@ -216,7 +216,7 @@ The header has two sides that are independently customisable:
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `databases.provenance.byResource` | — | Directory (relative to `index.html`) of per-resource provenance DBs, as `build.sh` writes them to `web/provenance/`. Links by original id (`#/search?id=<synset id>`) then fetch only that resource's DB instead of the whole provenance DB (see below) |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
-| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host |
+| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host. Cygnet's own site, on a host that answers `Range`, sets 1 MiB, so that a link by original id reads a few KB of its 2 MB ids pack |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |
@@ -332,10 +332,10 @@ so that the page can search, show concepts and find paths without downloading
 the database.  For one wordnet it is a few dozen small files, named for the
 build, which you can commit like `docs/summaries/`.  It is optional: without
 `docs/data/` the page loads the whole database before the first search, as it
-always did.  With it, the page never loads the main database (`mywn.db.gz`),
-so that file need not be served beside the page: it can be a release download
-only.  The provenance database is still read, for *Show sources*.  Copy the
-static data together with the databases of the same build, never on its own.  `WEB_UI.md` describes
+always did.  With it, the page loads no database: `mywn.db.gz` and
+`mywn-provenance.db.gz` need not be served beside the page, and can be release
+downloads only.  If you do serve them, copy the static data together with the
+databases of the same build, never on its own.  `WEB_UI.md` describes
 the files.
 
 The `--work-dir` flag tells cygnet's pipeline to use that directory for
@@ -378,6 +378,10 @@ cp -r "$CYGNET_WORK/web/provenance"      "$PROJECT_DIR/docs/provenance"
 The resource is the longest resource code the id starts with (LMF ids begin
 with their lexicon's id); give it explicitly with `&wn=<resource code>` if the
 ids do not.  If the id is not found there, the whole provenance DB is loaded.
+
+With the static data (`docs/data/`, above) none of this is needed: the link is
+resolved from the data's ids pack with one small read, and `&wn=` only chooses
+between wordnets that use the same id.
 
 The split files are only used alongside the main DB from the same build:
 each one's `version` (recorded in `web/provenance/index.json`) is checked
