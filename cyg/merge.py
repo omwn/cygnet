@@ -2214,6 +2214,34 @@ class MergeBuilder:
         )
         return len(rows)
 
+    def load_arasaac(self, mapping_path: Path) -> int:
+        """Populate the arasaac table: the pictogram of each synset whose
+        ILI has one.
+
+        This must run before write_concept_details(), which copies the
+        pictogram ids into the concept files the web UI reads.
+
+        Args:
+            mapping_path: data/araasac-ili.json, {ILI: {lemma: [ARASAAC
+                pictogram ids]}}; the first id of an ILI is used.
+
+        Returns:
+            The number of synsets given a pictogram; 0 if the file is missing.
+        """
+        if not mapping_path.exists():
+            logger.warning('ARASAAC mapping not found: %s', mapping_path)
+            return 0
+        with open(mapping_path, encoding='utf-8') as f:
+            raw = json.load(f)
+        first_id = {ili: next((ids[0] for ids in by_lemma.values() if ids), None)
+                    for ili, by_lemma in raw.items()}
+        rows = [(rowid, first_id[ili]) for rowid, ili in self.cur.execute(
+                    'SELECT rowid, ili FROM synsets WHERE ili IS NOT NULL')
+                if first_id.get(ili) is not None]
+        self.cur.execute('DELETE FROM arasaac')
+        self.cur.executemany('INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows)
+        return len(rows)
+
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
         sources_path: Path | None = None,
