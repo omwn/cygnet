@@ -16,6 +16,29 @@
     <style>
         body { font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
         .sense-box:has(.concept-inner:hover) { background-color: transparent !important; }
+        /* Compact results (Settings): more words on a screen.  The rules are
+           !important because they override Tailwind utilities on the same
+           elements, whatever order the stylesheets load in. */
+        .compact-view > * + * { margin-top: 0.5rem !important; }
+        .compact-view .sr-lang-head { padding: 0.375rem 0.75rem !important; }
+        .compact-view .sr-lang-name { font-size: 1rem !important; line-height: 1.25rem !important; }
+        .compact-view .sr-lang-body { padding: 0 0.75rem 0.5rem !important; }
+        .compact-view .sr-lang-body > * + * { margin-top: 0.25rem !important; }
+        .compact-view .sr-pos-head { padding: 0.125rem 0 !important; }
+        .compact-view .sr-pos-head h4 { font-size: 0.875rem !important; line-height: 1.25rem !important; }
+        .compact-view .sr-rows { margin-top: 0 !important; }
+        .compact-view .sr-rows > * + *, .compact-view .sr-group > * + * { margin-top: 0 !important; }
+        .compact-view .sense-box { padding: 0 0.25rem !important; }
+        .compact-view .sr-lemma { padding: 0.125rem 0 !important; }
+        .compact-view .sr-lemma strong, .compact-view .sr-def { font-size: 0.875rem !important; line-height: 1.25rem !important; }
+        .compact-view .sr-lemma > div { display: inline !important; margin: 0 0 0 0.5rem !important; }
+        .compact-view .concept-inner { padding: 0.125rem 0.375rem !important; }
+        .compact-view .sr-pos { display: none; }   /* the group heading gives the part of speech */
+        /* Pictograms are one size on every row, like the other repeated
+           parts of a row: a little taller than a line, so a one-line row
+           that has one grows slightly and nothing else changes. */
+        .compact-view .sr-picto-link { align-self: center; flex: 0 0 auto; }
+        .compact-view .sr-picto { height: 1.75rem !important; width: 1.75rem !important; }
         @keyframes tooltip-in {
             from { opacity: 0; transform: scale(0.96); }
             to   { opacity: 1; transform: scale(1); }
@@ -96,6 +119,15 @@
             .then(m => { _manifest = m; return m; })
             .catch(() => null);
 
+        // Every other data file is fetched with the build's version in its
+        // URL.  A browser may then keep the files as long as it likes and
+        // still never mixes those of two builds: a concept's rowid names
+        // another concept in the next build.
+        function fetchData(path) {
+            return _manifestPromise.then(m =>
+                fetch(DATA_BASE + path + (m?.version ? '?v=' + encodeURIComponent(m.version) : '')));
+        }
+
         let _searchManifest = null;
         const _searchManifestPromise = fetch(DATA_BASE + 'search/manifest.json', { cache: 'no-cache' })
             .then(r => r.ok ? r.json() : null)
@@ -105,7 +137,7 @@
         const _shardCache = {};
         function fetchShard(file) {
             if (!_shardCache[file]) {
-                _shardCache[file] = fetch(DATA_BASE + 'search/' + file)
+                _shardCache[file] = fetchData('search/' + file)
                     .then(r => r.ok ? r.json() : {})
                     .catch(() => ({}));
             }
@@ -212,7 +244,7 @@
         let _iliIndexPromise = null;
         function fetchIliIndex() {
             if (!_iliIndexPromise) {
-                _iliIndexPromise = fetch(DATA_BASE + 'ili-index.json')
+                _iliIndexPromise = fetchData('ili-index.json')
                     .then(r => r.ok ? r.json() : {})
                     .catch(() => ({}));
             }
@@ -239,7 +271,7 @@
         const _labelsBucketCache = {};
         function fetchLabelsBucket(bucket) {
             if (!_labelsBucketCache[bucket]) {
-                _labelsBucketCache[bucket] = fetch(DATA_BASE + `labels/${bucket}.json`)
+                _labelsBucketCache[bucket] = fetchData(`labels/${bucket}.json`)
                     .then(r => r.ok ? r.json() : {})
                     .catch(() => ({}));
             }
@@ -271,7 +303,7 @@
         function fetchConceptStatic(id) {
             const key = String(id);
             if (!_conceptCache[key]) {
-                _conceptCache[key] = fetch(DATA_BASE + 'concepts/' + key + '.json')
+                _conceptCache[key] = fetchData('concepts/' + key + '.json')
                     .then(r => r.ok ? r.json() : null)
                     .catch(() => null);
             }
@@ -307,7 +339,7 @@
             }
             const bucket = Math.floor(senseRowid / 20000);
             try {
-                const r = await fetch(DATA_BASE + `sense-index/${bucket}.json`);
+                const r = await fetchData(`sense-index/${bucket}.json`);
                 if (!r.ok) return null;
                 const data = await r.json();
                 const synsetId = data[String(senseRowid)];
@@ -1067,6 +1099,9 @@
             );
             const [showPronunciation, setShowPronunciation] = useState(() =>
                 localStorage.getItem('showPronunciation') !== 'false'
+            );
+            const [compactView, setCompactView] = useState(() =>
+                localStorage.getItem('compactView') === 'true'
             );
             const [selectedWordnet, setSelectedWordnet] = useState(null);
             const [wordnetSummary, setWordnetSummary] = useState(null);
@@ -2216,7 +2251,7 @@
                 );
             };
 
-            const hasActiveSettings = definitionLanguage !== 'en' || !showPronunciation || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
+            const hasActiveSettings = definitionLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
 
             // Concept graph
             const relationsMap = relatedConcepts[selectedConcept];
@@ -2779,6 +2814,12 @@
                                                                 className="cursor-pointer" />
                                                             <span className="text-sm text-slate-600">Show pronunciation</span>
                                                         </label>
+                                                        <label className="flex items-center gap-2 cursor-pointer">
+                                                            <input type="checkbox" checked={compactView}
+                                                                onChange={e => { setCompactView(e.target.checked); localStorage.setItem('compactView', e.target.checked); }}
+                                                                className="cursor-pointer" />
+                                                            <span className="text-sm text-slate-600">Compact results</span>
+                                                        </label>
                                                         <div className="flex items-center gap-2">
                                                             <label className="text-sm text-slate-600 whitespace-nowrap">Related concepts</label>
                                                             <select value={relationsView}
@@ -2962,18 +3003,18 @@
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className="space-y-6 mt-2">
+                                            <div className={`space-y-6 mt-2 ${compactView ? 'compact-view' : ''}`}>
                                                 {Object.entries(groupedByLanguageAndPos)
                                                     .sort(([a], [b]) => getLangName(a).localeCompare(getLangName(b)))
                                                     .map(([lang, posByLang]) => (
                                                     <div key={lang} className="bg-white rounded-2xl border border-slate-200 shadow-sm">
                                                         <button onClick={() => toggleSection(`lang-${lang}`)}
-                                                            className="w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 rounded-t-2xl">
-                                                            <h3 className="text-lg font-semibold text-slate-800" title={getLangFullName(lang)}>{getLangName(lang)}</h3>
+                                                            className="sr-lang-head w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 rounded-t-2xl">
+                                                            <h3 className="sr-lang-name text-lg font-semibold text-slate-800" title={getLangFullName(lang)}>{getLangName(lang)}</h3>
                                                             <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`lang-${lang}`]} className="w-4 h-4" /></span>
                                                         </button>
                                                         {!collapsedSections[`lang-${lang}`] && (
-                                                            <div className="px-4 pb-4 space-y-4">
+                                                            <div className="sr-lang-body px-4 pb-4 space-y-4">
                                                                 {Object.entries(posByLang)
                                                                     .sort(([a], [b]) => {
                                                                         const order = ['NOUN','VERB','ADJ','ADV','CONJ','ADP','NREF','UNK'];
@@ -2983,17 +3024,17 @@
                                                                     <div key={pos} className="pl-1">
                                                                         {!senseFilter && (
                                                                             <button onClick={() => toggleSection(`pos-${lang}-${pos}`)}
-                                                                                className="w-full flex items-center justify-between py-2 hover:bg-slate-50">
+                                                                                className="sr-pos-head w-full flex items-center justify-between py-2 hover:bg-slate-50">
                                                                                 <h4 className="font-semibold text-slate-700">{getPosName(pos, true)}</h4>
                                                                                 <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`pos-${lang}-${pos}`]} className="w-3.5 h-3.5" /></span>
                                                                             </button>
                                                                         )}
                                                                         {(!collapsedSections[`pos-${lang}-${pos}`] || senseFilter) && (
-                                                                            <div className="space-y-3 mt-2">
+                                                                            <div className="sr-rows space-y-3 mt-2">
                                                                                 {groups.map((group, idx) => {
                                                                                     const concept = getConceptData(group.conceptId);
                                                                                     return (
-                                                                                        <div key={idx} className="space-y-2">
+                                                                                        <div key={idx} className="sr-group space-y-2">
                                                                                             {group.senses.map(sense => {
                                                                                                 const synonyms = [];
                                                                                                 if (concept?.s?.[lang]) {
@@ -3015,7 +3056,7 @@
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
                                                                                                         <div className="flex items-start justify-between gap-2">
                                                                                                             <div className="flex-grow flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-2 min-w-0">
-                                                                                                                <div className="flex-shrink-0 py-1">
+                                                                                                                <div className="sr-lemma flex-shrink-0 py-1">
                                                                                                                     <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
                                                                                                                     {renderPronunciations(sense.p)}
                                                                                                                 </div>
@@ -3025,20 +3066,22 @@
                                                                                                                     onMouseLeave={hideTooltip}
                                                                                                                     style={{textDecoration:'none',color:'inherit'}}
                                                                                                                     className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer w-full min-w-0 sm:flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                                                                                                                    <span className="text-base flex-1 break-words leading-6">
+                                                                                                                    <span className="sr-def text-base flex-1 break-words leading-6">
                                                                                                                         {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), definitionLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={definitionLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
-                                                                                                                        <span className="text-slate-600 italic">{getPosName(pos)}</span>
-                                                                                                                        {' · '}<span className="text-slate-700">{definition}</span>{<LangBadge lang={defLang} currentLang={definitionLanguage} />}
+                                                                                                                        {/* sr-pos: hidden in the compact view, but only under a POS heading */}
+                                                                                                                        <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{getPosName(pos)}</span>{' · '}</span>
+                                                                                                                        <span className="text-slate-700">{definition}</span>{<LangBadge lang={defLang} currentLang={definitionLanguage} />}
                                                                                                                     </span>
                                                                                                                     {(() => {
                                                                                                                         const { ids, isIndirect } = getArasaacFallback(concept);
                                                                                                                         const araId = ids?.[0];
                                                                                                                         if (!araId) return null;
-                                                                                                                        const imgClass = `h-12 w-12 object-contain rounded bg-white flex-shrink-0 ${isIndirect ? 'border-2 border-dashed border-slate-400' : 'border border-slate-200'}`;
+                                                                                                                        const imgClass = `sr-picto h-12 w-12 object-contain rounded bg-white flex-shrink-0 ${isIndirect ? 'border-2 border-dashed border-slate-400' : 'border border-slate-200'}`;
                                                                                                                         return (
                                                                                                                             <a href={`https://arasaac.org/pictograms/en/${araId}`}
                                                                                                                                 target="_blank" rel="noopener noreferrer"
                                                                                                                                 onClick={e => e.stopPropagation()}
+                                                                                                                                className="sr-picto-link"
                                                                                                                                 title="ARASAAC pictogram">
                                                                                                                                 <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
                                                                                                                                     alt="" className={imgClass}
