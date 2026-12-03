@@ -1859,3 +1859,53 @@ class TestProvenanceDedup:
             has=page.locator('button', has_text='wn-fr:1.0')).last
         expect(french.locator('button', has_text='wn-fr:1.0')).to_have_count(
             1, timeout=_DB_LOAD_TIMEOUT)
+
+
+class TestCompactResults:
+    """Settings → Compact results: search results take less room, so more
+    words fit on a screen."""
+
+    def _row_height(self, page: Page) -> float:
+        return page.locator('.sense-box').first.bounding_box()['height']
+
+    def test_compact_results_are_shorter_and_remembered(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('.compact-view')).to_have_count(0)
+        expect(page_ready.locator('.sense-box .sr-pos').first).to_be_visible()
+        normal = self._row_height(page_ready)
+
+        page_ready.locator('button[title="Settings"]').click()
+        page_ready.locator('label', has_text='Compact results').locator('input').check()
+        expect(page_ready.locator('.compact-view')).to_have_count(1)
+        assert self._row_height(page_ready) < normal
+        # The part of speech is on the group's heading, so not on each row
+        expect(page_ready.locator('.sense-box .sr-pos').first).not_to_be_visible()
+        expect(page_ready.locator('.sr-pos-head').first).to_be_visible()
+        assert page_ready.evaluate("localStorage.getItem('compactView')") == 'true'
+
+        # The choice is kept across a reload
+        page_ready.reload()
+        _search(page_ready, 'dog')
+        expect(page_ready.locator('.compact-view')).to_have_count(1)
+
+        page_ready.locator('button[title="Settings"]').click()
+        page_ready.locator('label', has_text='Compact results').locator('input').uncheck()
+        expect(page_ready.locator('.compact-view')).to_have_count(0)
+        assert self._row_height(page_ready) == normal
+
+
+class TestDataFilesCarryTheBuildVersion:
+    """Data files are fetched with the build's version in the URL, so a
+    browser's cached files from an earlier build are never used."""
+
+    def test_concept_and_search_files_are_versioned(self, page_ready: Page):
+        urls: list[str] = []
+        page_ready.on('request', lambda request: urls.append(request.url))
+        _search(page_ready, 'dog')
+        page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
+        version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
+        data = [u for u in urls if '/data/' in u and not u.split('?')[0].endswith('manifest.json')]
+        assert any('/data/concepts/' in u for u in data)
+        assert any('/data/search/' in u for u in data)
+        assert all(u.endswith(f'?v={version}') for u in data), data
