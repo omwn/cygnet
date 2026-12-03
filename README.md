@@ -245,6 +245,25 @@ uv run pytest tests/ -v
 The suite runs on 4 workers by default (pytest-xdist, set in `pyproject.toml`);
 add `-n 0` to run serially, e.g. when debugging a single test.
 
+The core tests take about 20 seconds; the UI tests take several minutes.
+To run only the core tests:
+
+```bash
+uv run pytest tests/ -q --ignore=tests/test_ui.py
+```
+
+GitHub Actions (`.github/workflows/tests.yml`) runs the full suite on every
+push to `main` and every pull request, and before each release build.
+
+A pre-push hook in `scripts/hooks/` runs the core tests before each push,
+and the UI tests as well when the push changes `web/`, `cyg/merge.py` or the
+test fixtures (`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
+once per clone:
+
+```bash
+git config core.hooksPath scripts/hooks
+```
+
 ---
 
 ## Releases

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run the tests before a push: the core tests always (about 20 s), and the
+# Playwright UI tests (several minutes) only if the push changes the web UI
+# or the test database it reads.  CI runs the full suite on every push to
+# main and every pull request.
+#
+# Install once per clone:  git config core.hooksPath scripts/hooks
+# Run the UI tests anyway: CYGNET_UI_TESTS=1 git push
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Paths whose changes can break the UI tests
+UI_PATHS='^(web/|tests/test_ui\.py|tests/conftest\.py|tests/wordnets/|cyg/merge\.py)'
+ZERO=0000000000000000000000000000000000000000
+
+# git gives one line per ref pushed: local_ref local_sha remote_ref remote_sha
+changed=''
+while read -r _ local_sha _ remote_sha; do
+    [[ $local_sha == "$ZERO" ]] && continue          # deleting a branch
+    if [[ $remote_sha == "$ZERO" ]]; then            # new branch
+        base=$(git merge-base "$local_sha" origin/main 2>/dev/null || true)
+    else
+        base=$remote_sha
+    fi
+    if [[ -z $base ]] || ! git cat-file -e "$base" 2>/dev/null; then
+        changed+=$'web/\n'                           # unknown base: test it all
+    else
+        changed+=$(git diff --name-only "$base" "$local_sha")$'\n'
+    fi
+done
+
+if [[ ${CYGNET_UI_TESTS:-0} == 1 ]] || grep -Eq "$UI_PATHS" <<< "$changed"; then
+    echo "Running all tests before push..."
+    uv run pytest tests/ -q
+else
+    echo "Running core tests before push (no UI changes; CI runs the UI tests)..."
+    uv run pytest tests/ -q --ignore=tests/test_ui.py
+fi

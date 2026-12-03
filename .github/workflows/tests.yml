@@ -1,0 +1,46 @@
+name: Tests
+
+# The full suite, on every push to main and every pull request.  The core
+# tests and the Playwright UI tests run as separate jobs, so a core failure
+# shows within a minute.  release.yml calls this workflow before building.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Core tests
+        run: uv run pytest tests/ -q --ignore=tests/test_ui.py
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: |
+          uv sync
+          uv run playwright install --with-deps chromium
+
+      - name: UI tests
+        run: uv run pytest tests/test_ui.py -q
