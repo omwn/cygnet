@@ -52,7 +52,13 @@ def _fake_spacy(monkeypatch, installed: set[str], published: set[str]) -> list[s
     monkeypatch.setattr(download, "get_compatibility", lambda: {name: ["1.0"] for name in published})
     monkeypatch.setattr(download, "get_version", lambda name, compat: "1.0")
     monkeypatch.setattr("subprocess.run", lambda cmd, **kw: downloaded.append(cmd[-1].split("/")[-2]))
-    monkeypatch.setattr(spacy, "load", lambda name, disable=(): f"<{name}>")
+
+    def load(name, disable=()):
+        if name not in installed and f"{name}-1.0" not in downloaded:
+            raise OSError(f"{name} is not installed")
+        return f"<{name}>"
+
+    monkeypatch.setattr(spacy, "load", load)
     return downloaded
 
 
@@ -169,3 +175,13 @@ def test_token_candidates_ignore_arabic_marks_and_take_the_norm():
     linker = ExampleLinker("arb")
     assert "بنت" in linker.token_candidates("بِنْتٌ", "")
     assert linker.token_candidates("よく", "よい", "良い") >= {"よく", "よい", "良い"}
+
+
+def test_model_another_process_installed_is_not_downloaded_again(monkeypatch):
+    """Two workers want the same model: the one that waited for the lock
+    finds it installed and loads it."""
+    downloaded = _fake_spacy(monkeypatch, set(), {"fi_core_news_sm"})
+    downloaded.append("fi_core_news_sm-1.0")   # as the other process did meanwhile
+    linker = ExampleLinker("fi")
+    assert linker._load_spacy_model(["fi_core_news_sm"], []) == "<fi_core_news_sm>"
+    assert downloaded == ["fi_core_news_sm-1.0"]

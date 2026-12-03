@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import functools
 import html
 import json
 import logging
@@ -1009,6 +1010,36 @@ class LmfCleaner:
             else:
                 elem.append(rel)
         return self._serialize(elem)
+
+
+@functools.cache
+def _cili_index(cili_file: Path) -> CiliIndex:
+    """The CILI index of a release file, read once per process."""
+    return CiliIndex.from_tsv(cili_file)
+
+
+def clean_source(source: Path, cili_file: Path, options: CleanOptions | None,
+                 out_dir: Path, validate: bool = False
+                 ) -> tuple[CleanResult, list[str], list[str]]:
+    """Clean one source, as a task for a pool of worker processes.
+
+    Everything it takes and returns can be pickled, and the CILI index is
+    read from its file once in each worker.
+
+    Args:
+        source: The source WN-LMF file.
+        cili_file: The CILI release file (cili.tsv).
+        options: How the source is cleaned beyond the defaults.
+        out_dir: Where the cleaned file and its log go.
+        validate: Check the cleaned file with wn (validate_lmf()).
+
+    Returns:
+        (what was written, wn's errors, wn's warnings); the lists are
+        empty unless *validate* is set.
+    """
+    result = LmfCleaner(source, _cili_index(Path(cili_file)), options).clean(out_dir)
+    errors, warnings = validate_lmf(result.output) if validate else ([], [])
+    return result, errors, warnings
 
 
 def validate_lmf(path: Path, fatal: str = 'E', ignore: tuple[str, ...] = ('W404',)
