@@ -896,6 +896,21 @@
             }
         }
 
+        // The subtype columns of a relation table, as a SELECT list.  A
+        // database built before subtypes were stored has no such columns;
+        // it reads as having no subtypes, so an older build keeps working
+        // under a newer page.
+        const _subtypeColumns = {};
+        function subtypeColumns(table) {
+            if (_db && !(table in _subtypeColumns)) {
+                const names = cachedExec('SELECT name FROM pragma_table_info(?)', [table]).map(r => r.name);
+                _subtypeColumns[table] = names.includes('subtype')
+                    ? 'sr.subtype, sr.subtype_label'
+                    : 'NULL AS subtype, NULL AS subtype_label';
+            }
+            return _subtypeColumns[table] || 'NULL AS subtype, NULL AS subtype_label';
+        }
+
         // Language code to name mapping (built from DB)
         let _langNames = {};
         let _langRowidToCode = {};
@@ -1046,7 +1061,7 @@
             // Get sense relations
             const senseRels = cachedExec(`
                 SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       sr.subtype, sr.subtype_label
+                       ${subtypeColumns('sense_relations')}
                 FROM sense_relations sr
                 JOIN relation_types rt ON sr.type_rowid = rt.rowid
                 WHERE sr.source_rowid = ?
@@ -1130,7 +1145,7 @@
             // Get concept relations
             const rels = cachedExec(`
                 SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       sr.subtype, sr.subtype_label
+                       ${subtypeColumns('synset_relations')}
                 FROM synset_relations sr
                 JOIN relation_types rt ON sr.type_rowid = rt.rowid
                 WHERE sr.source_rowid = ?

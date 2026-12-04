@@ -610,6 +610,32 @@ def http_server_with_only_a_broken_db(test_db_dir, tmp_path_factory):
 
 
 @pytest.fixture(scope='session')
+def http_server_with_database_before_subtypes(test_db_dir, tmp_path_factory):
+    """A site as built before relation subtypes were stored: a database
+    whose relation tables have no subtype columns, and no static data, so
+    the page reads everything from that database."""
+    old_dir = tmp_path_factory.mktemp('serve_before_subtypes')
+    _copy_serve_dir(test_db_dir, old_dir, skip={'data'})
+    raw_path = old_dir / 'cygnet.db'
+    raw_path.write_bytes(gzip.decompress((old_dir / 'cygnet.db.gz').read_bytes()))
+    conn = sqlite3.connect(raw_path)
+    for table in ('synset_relations', 'sense_relations'):
+        conn.executescript(f'''
+            CREATE TABLE before_subtypes AS
+                SELECT rowid AS rowid, source_rowid, target_rowid, type_rowid FROM {table};
+            DROP TABLE {table};
+            ALTER TABLE before_subtypes RENAME TO {table};
+        ''')
+    conn.commit()
+    conn.close()
+    (old_dir / 'cygnet.db.gz').write_bytes(gzip.compress(raw_path.read_bytes()))
+    raw_path.unlink()
+    server, url = _start_server(str(old_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
 def http_server_with_broken_relations_json(test_db_dir, tmp_path_factory):
     """HTTP server whose relations.json is a 404 — confirms the app falls
     back to raw relation names instead of crashing or silently absorbing
