@@ -1382,17 +1382,45 @@
                 .map(n => ({ code: names[n][0], version: names[n][1] }));
         }
 
-        // The ids pack (write_original_ids()): original id -> { resource
-        // code: synset rowid }.  Static equivalent of the two lookups below:
-        // the resource asked for, else the one the id begins with, else any.
+        // The ids pack (write_original_ids()).  A key is an original id
+        // without "<wordnet>-", or the whole id if it does not begin so.  A
+        // record has one item per concept: [synset rowid, the wordnets whose
+        // id is "<wordnet>-<key>", those whose id is the key as it stands],
+        // a wordnet being its place in the pack's `names`.  Rowid 0: the
+        // build left the synset out.
+        // Returns { resource code: synset rowid or 0 } for the wordnets that
+        // have a synset called originalId.
+        async function wordnetsOfOriginalId(originalId) {
+            const names = _manifest.packs.ids.names;
+            const tries = [{ key: originalId, whole: true }];
+            names.forEach((code, n) => {
+                if (originalId.startsWith(code + '-') && originalId.length > code.length + 1) {
+                    tries.push({ key: originalId.slice(code.length + 1), n });
+                }
+            });
+            const records = await Promise.all(tries.map(t => packGet('ids', t.key)));
+            const found = {};
+            tries.forEach((t, i) => {
+                for (const [rowid, stripped, whole = []] of records[i] || []) {
+                    for (const n of (t.whole ? whole : stripped.filter(m => m === t.n))) {
+                        found[names[n]] ??= rowid;
+                    }
+                }
+            });
+            return found;
+        }
+
+        // Static equivalent of the lookup above: the resource asked for, else
+        // the one the id begins with, else any.  Returns { wordnet, rowid },
+        // rowid being 0 for a synset the build left out, or null if no
+        // wordnet has the id.
         function conceptOfOriginalId(found, originalId, wn) {
             const code = (wn && wn in found) ? wn : (resourceForId(found, originalId, null) ?? Object.keys(found)[0]);
-            return found[code] ?? null;
+            return code === undefined ? null : { wordnet: code, rowid: found[code] };
         }
 
         async function findSynsetByOriginalIdStatic(originalId, wn) {
-            const found = await packGet('ids', originalId);
-            return found ? conceptOfOriginalId(found, originalId, wn) : null;
+            return conceptOfOriginalId(await wordnetsOfOriginalId(originalId), originalId, wn);
         }
 
         // The resource to look in, of those `index` has as keys: wn if given,
@@ -1508,6 +1536,9 @@
             const [provLoading, setProvLoading] = useState(false);
             const [provError, setProvError] = useState(null);
             const [pendingOriginalId, setPendingOriginalId] = useState(null);
+            // An id link that opened nothing: { id, wordnet }, the wordnet whose
+            // synset the build left out, or null if no wordnet has the id.
+            const [idNote, setIdNote] = useState(null);
             const [showProvenance, setShowProvenance] = useState(() =>
                 localStorage.getItem('showProvenance') === 'true'
             );
@@ -2254,6 +2285,7 @@
                         setPosFilter(urlPos);
                         setSenseFilter(urlSenseFilter);
                         setSynonymsCollapsed({});
+                        setIdNote(null);
 
                         if (urlId) {
                             // Resolved by the pendingOriginalId effect below.
@@ -2318,14 +2350,14 @@
                 if (_manifest?.packs?.ids) {
                     // Static data: one read from the ids pack, no database.
                     let cancelled = false;
-                    findSynsetByOriginalIdStatic(id, wn).then(rowid => {
+                    findSynsetByOriginalIdStatic(id, wn).then(hit => {
                         if (cancelled) return;
                         setPendingOriginalId(null);
-                        if (rowid === null) {
-                            console.warn('No synset with original id:', id);
-                            setView('search');
+                        if (hit?.rowid) {
+                            show(hit.rowid);
                         } else {
-                            show(rowid);
+                            setIdNote({ id, wordnet: hit?.wordnet ?? null });
+                            setView('search');
                         }
                     }, err => {
                         if (cancelled) return;
@@ -2348,7 +2380,7 @@
                 const rowid = findSynsetByOriginalId(id);
                 setPendingOriginalId(null);
                 if (rowid === null) {
-                    console.warn('No synset with original id:', id);
+                    setIdNote({ id, wordnet: null });
                     setView('search');
                     return;
                 }
@@ -2371,6 +2403,7 @@
                 setLoadingResults(true);
                 setSearchFailed(false);
                 setSearchNote(null);
+                setIdNote(null);
 
                 // Defer query so the spinner renders before the (potentially slow) SQL runs
                 setTimeout(async () => {
@@ -3499,6 +3532,13 @@
                                 )}
                                 {view === 'search' && dbReady && (
                                     <div className="mb-8">
+                                        {idNote && (
+                                            <div id="id-note" className="mb-4 text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                                {idNote.wordnet
+                                                    ? <span>The synset <span className="font-mono">{idNote.id}</span> of <span className="font-mono">{idNote.wordnet}</span> is not shown: it has no definition, and concepts without one are left out.</span>
+                                                    : <span>No synset has the id <span className="font-mono">{idNote.id}</span>.</span>}
+                                            </div>
+                                        )}
                                         {senseFilter && (
                                             <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded p-4">
                                                 <div className="flex items-center justify-between">

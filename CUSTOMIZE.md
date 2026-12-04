@@ -215,7 +215,7 @@ The header has two sides that are independently customisable:
 | `databases.provenance.description` | — | One-line description shown in About tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
-| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host. Cygnet's own site, on a host that answers `Range`, sets 1 MiB, so that a link by original id reads a few KB of its 2 MB ids pack |
+| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host. Cygnet's own site, on a host that answers `Range`, sets 1 MiB |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |
@@ -357,16 +357,19 @@ summary page in the UI offers for download beside the original release
 
 ### Links by original id
 
-`#/search?id=<synset id>` opens the synset that its source wordnet gave that
-id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike `#/search?concept=<rowid>`,
-it survives rebuilds, so use it for links from outside, such as a CILI
-proposal's `dc:source`.
+`#/search?id=<synset id>` opens the concept of the synset that a source
+wordnet gave that id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike
+`#/search?concept=<rowid>`, it survives rebuilds, so use it for links from
+outside, such as a CILI proposal's `dc:source`.  Any wordnet's id for the
+synset works, not only that of the wordnet that first brought the concept in.
 
 With the static data (`docs/data/`, above) the link is resolved from the
-data's ids pack with one small read.  If several wordnets use the same id, the
-one the id begins with is taken (LMF ids begin with their lexicon's id); name
-another with `&wn=<resource code>`.  Without the static data the page loads
-the whole provenance database to resolve the link.
+data's ids pack with one or two small reads.  If several wordnets use the same
+id, the one the id begins with is taken (LMF ids begin with their lexicon's
+id); name another with `&wn=<resource code>`.  A synset that is not in the
+build, because its concept has no definition in any language, gives a message
+that says so.  Without the static data the page loads the whole provenance
+database to resolve the link.
 
 ---
 

@@ -439,9 +439,17 @@ Lookup table for the `cygnet.db` table names that can have provenance.
 CREATE TABLE prov_tables (
     rowid INTEGER PRIMARY KEY,
     name  TEXT NOT NULL UNIQUE   -- "synsets", "entries", "senses", "definitions",
-                                 -- "examples", "sense_relations", "synset_relations"
+                                 -- "examples", "sense_relations", "synset_relations",
+                                 -- "synset_ids" (see below)
 );
 ```
+
+`synset_ids` is not a table of `cygnet.db`.  A concept's `synsets` row names
+the wordnet that brought the concept in, with that wordnet's synset id.  Each
+other wordnet with a synset for the same concept (the same ILI, say) has a
+`synset_ids` row: `item_rowid` is the concept's `synsets.rowid` and
+`original_id` that wordnet's synset id.  The two together give every source
+synset id of a concept.
 
 ### provenance
 
@@ -467,12 +475,12 @@ by Cygnet carry no provenance).
 ### Provenance query example
 
 ```sql
--- Which wordnets contributed to synset rowid 35549?
+-- Which wordnets have a synset for the concept with rowid 35549?
 SELECT pr.code, p.version, p.original_id
 FROM provenance p
 JOIN prov_tables pt  ON p.table_rowid    = pt.rowid
 JOIN prov_resources pr ON p.resource_rowid = pr.rowid
-WHERE pt.name = 'synsets' AND p.item_rowid = 35549;
+WHERE pt.name IN ('synsets', 'synset_ids') AND p.item_rowid = 35549;
 ```
 
 ```

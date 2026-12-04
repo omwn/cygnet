@@ -265,8 +265,8 @@ def main() -> None:
     packs['ids'] = builder.write_original_ids(data_dir, build_version)
     print(f'  sources of {packs["sources"]["records"]:,} concept(s), '
           f'{packs["sources"]["bytes"] / 1e6:.1f} MB, from {len(packs["sources"]["names"])} '
-          f'wordnet(s); {packs["ids"]["records"]:,} original id(s), '
-          f'{packs["ids"]["bytes"] / 1e6:.1f} MB')
+          f'wordnet(s); synset ids of {len(packs["ids"]["names"])} wordnet(s) under '
+          f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
 
     print('\nPhase 12: Writing build manifest...')
     builder.write_manifest(data_dir, build_version, packs, files)

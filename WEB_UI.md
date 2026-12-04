@@ -58,7 +58,9 @@ A manifest from a build before these files has no `forms`, `definitions` or `gra
 
 *Show sources* names the wordnets an item comes from.  A sources record has all of them for one open concept (`write_sources()` in `cyg/merge.py` gives its layout), so opening a concept costs one more read, and none when *Show sources* is off.  A source is a number: its place in `packs.sources.names` in the manifest, a list of `[resource, version]` pairs.  A read that fails is reported and tried again no sooner than 10 seconds later.
 
-A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findSynsetByOriginalIdStatic()`): the resource named by `wn`, else the one the id begins with, else the first.  Only ids of concepts that are in the build are in the pack; a synset id is recorded for the wordnet that first brought the concept in.
+A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findSynsetByOriginalIdStatic()`), which has the id every wordnet gave each of its synsets.  Most ids begin with their wordnet's id, and many wordnets share the rest (`omw-fr-00001740-a`, `wnja-00001740-a`), so the key is the id without `<wordnet>-`, or the whole id if it does not begin so.  A record has one item per concept: `[synset rowid, [wordnets whose id is <wordnet>-<key>], [wordnets whose id is the key itself]]`, a wordnet being its place in `packs.ids.names` and the last list left out when empty.  The page reads the record of the whole id and that of the rest after each wordnet id the link begins with, and takes the resource named by `wn`, else the one the id begins with, else the first.
+
+A synset rowid of 0 means the build left the concept out: it has no definition in any language (`cascade_delete()`).  The page then says so, naming the wordnet, and it says when no wordnet has the id.
 
 Without these two packs (an older build) the page loads the provenance database, as it did.
 

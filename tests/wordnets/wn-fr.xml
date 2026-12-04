@@ -12,5 +12,6 @@
       <Sense id="sense.chien" synset="cili.i3"/>
     </LexicalEntry>
     <Synset id="cili.i3" ili="i3" partOfSpeech="u"/>
+    <Synset id="wn-fr-sans-definition-n" ili="" partOfSpeech="n"/>
   </Lexicon>
 </LexicalResource>

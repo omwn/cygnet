@@ -305,6 +305,11 @@ IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
 
 # The tables whose items the page shows the sources of.
 SOURCE_TABLES = ('synsets', 'senses', 'definitions')
+# The provenance "table" of a synset that joined a concept another wordnet
+# had already brought in: the row keeps the synset's id, and item_rowid is
+# the concept's rowid.  The wordnet that brought the concept in has an
+# ordinary 'synsets' row, and only that one is shown as the concept's source.
+SYNSET_IDS = 'synset_ids'
 # A language code that can name a labels file, <code>.json.
 LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
 
@@ -684,6 +689,9 @@ class MergeBuilder:
         self._synset_rowid_to_ili: dict[int, str] = {}
         self._sense_rowid_to_id: dict[int, str] = {}
 
+        # (resource code, synset id) of every synset id in the provenance
+        self._synset_ids: set[tuple[str, str]] = set()
+
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
         # dc:identifier -> concept id, for the "mul" lexicons (share_concepts())
@@ -855,6 +863,7 @@ class MergeBuilder:
         self.synset_id_to_rowid[cid] = rowid
         self._synset_rowid_to_ili[rowid] = cid
         self.n_prov += self._insert_prov('synsets', rowid, prov)
+        self._synset_ids.update((resource, original_id) for resource, _version, original_id in prov)
         self.n_synsets += 1
 
     def _add_lexeme(
@@ -1575,7 +1584,8 @@ class MergeBuilder:
 
     def _index_lmf_synsets(self, xml_file: Path) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
         """First pass over an LMF file: record each lexicon's header and
-        create its concepts (see lmf_concept_index()).
+        create its concepts (see lmf_concept_index()).  A synset whose
+        concept is there already leaves its id (see SYNSET_IDS).
 
         Args:
             xml_file: The LMF file.
@@ -1594,8 +1604,13 @@ class MergeBuilder:
                 logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
                             lexicon['id'], lexicon['linked'])
         for sid, (cid, pos, i) in index.items():
+            resource = lexicons[i]['id']
+            prov = [(resource, lexicons[i]['version'], sid)]
             if cid not in self.synset_id_to_rowid:
-                self._add_concept(cid, pos, [(lexicons[i]['id'], lexicons[i]['version'], sid)])
+                self._add_concept(cid, pos, prov)
+            elif (resource, sid) not in self._synset_ids:
+                self._synset_ids.add((resource, sid))
+                self.n_prov += self._insert_prov(SYNSET_IDS, self.synset_id_to_rowid[cid], prov)
         return lexicons, index
 
     def _lmf_entry(self, elem, state: '_LmfFileState') -> None:
@@ -3249,11 +3264,21 @@ class MergeBuilder:
     def write_original_ids(self, data_dir: Path, version: str,
                            layout: PackLayout | None = None) -> dict:
         """Write the ids the source wordnets gave their synsets, as the
-        ``ids`` pack (see ``cyg.pack``): original id -> ``{resource code:
-        synset rowid}``.  A ``#/search?id=<original id>`` link, which stays
-        valid across builds, is resolved with it.
+        ``ids`` pack (see ``cyg.pack``).  A ``#/search?id=<original id>``
+        link, which stays valid across builds, is resolved with it.
 
-        Only ids of concepts that are in the database are written.
+        Most ids begin with their wordnet's id, and many wordnets share
+        the rest (``omw-fr-00001740-a``, ``wnja-00001740-a``).  The key is
+        therefore the id without ``<wordnet>-``, or the whole id if it does
+        not begin so, and a record says whose id it is::
+
+            "00001740-a": [[<concept>, [3, 17], [0]], ...]
+
+        one item per concept: the wordnets whose id is ``<wordnet>-<key>``,
+        then (if any) those whose id is the key as it stands.  A wordnet is
+        a number, its place in the ``names`` the manifest entry carries.
+        The concept is its synset rowid, or 0 if the build left it out
+        (cascade_delete(): it has no definition).
 
         Args:
             data_dir: The static data directory (``web/data``).
@@ -3261,24 +3286,38 @@ class MergeBuilder:
             layout: Group and part sizes; ``IDS_LAYOUT`` if ``None``.
 
         Returns:
-            The pack's manifest entry (see ``PackWriter.close()``).
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
         """
         self._flush_prov()
         existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
         codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
-        by_id: dict[str, dict[str, int]] = {}
+        names: dict[str, int] = {}
+        rows: list[tuple[str, bool, int, int]] = []  # key, whole, wordnet, concept
         for original_id, resource, synset in self.prov_cur.execute("""
             SELECT p.original_id, p.resource_rowid, p.item_rowid
             FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
-            WHERE t.name = 'synsets' AND p.original_id IS NOT NULL AND p.original_id != ''
+            WHERE t.name IN ('synsets', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
             ORDER BY p.rowid
-        """):
-            if synset in existing:
-                by_id.setdefault(original_id, {}).setdefault(codes[resource], synset)
+        """, (SYNSET_IDS,)):
+            code = codes[resource]
+            rest = original_id.removeprefix(f'{code}-')
+            whole = rest == original_id or not rest
+            rows.append((original_id if whole else rest, whole,
+                         names.setdefault(code, len(names)), synset if synset in existing else 0))
+        # A stable sort: of two concepts a wordnet gave one id, the first stays.
+        rows.sort(key=lambda row: row[:3])
         writer = PackWriter(Path(data_dir), 'ids', version, layout or IDS_LAYOUT)
-        for original_id in sorted(by_id):
-            writer.add(original_id, by_id[original_id])
-        return writer.close()
+        for key, group in itertools.groupby(rows, key=lambda row: row[0]):
+            concepts: dict[int, tuple[list[int], list[int]]] = {}
+            seen: set[tuple[bool, int]] = set()
+            for _key, whole, wordnet, concept in group:
+                if (whole, wordnet) not in seen:
+                    seen.add((whole, wordnet))
+                    concepts.setdefault(concept, ([], []))[whole].append(wordnet)
+            writer.add(key, [[concept, stripped, *([whole] if whole else [])]
+                             for concept, (stripped, whole) in sorted(concepts.items())])
+        return {**writer.close(), 'names': list(names)}
 
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/

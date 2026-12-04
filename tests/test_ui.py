@@ -24,6 +24,7 @@ Expected search results (exact/glob match on normalized_form):
   "def:animal" + English filter → 2 (en:animal, en:dog)   across 1 language
 """
 
+import gzip
 import itertools
 import json
 import os
@@ -576,38 +577,79 @@ class TestOriginalIdLink:
         assert '#/search?concept=' in page.url
 
     def test_every_original_id_gives_the_databases_concept(self, page_ready: Page, test_db_dir, tmp_path):
-        expected = dict(_provenance(test_db_dir, tmp_path).execute(
-            "SELECT p.original_id, p.item_rowid FROM provenance p "
-            "JOIN prov_tables t ON t.rowid = p.table_rowid WHERE t.name = 'synsets'").fetchall())
+        """Each wordnet's id for a synset: the concept it is in, or 0 if
+        the build left the concept out."""
+        prov = _provenance(test_db_dir, tmp_path)
+        (tmp_path / 'cygnet.db').write_bytes(gzip.decompress((test_db_dir / 'cygnet.db.gz').read_bytes()))
+        prov.execute('ATTACH ? AS main_db', (str(tmp_path / 'cygnet.db'),))
+        recorded = prov.execute(
+            "SELECT p.original_id, r.code, CASE WHEN s.rowid IS NULL THEN 0 ELSE p.item_rowid END "
+            "FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid "
+            "JOIN prov_resources r ON r.rowid = p.resource_rowid "
+            "LEFT JOIN main_db.synsets s ON s.rowid = p.item_rowid "
+            "WHERE t.name IN ('synsets', 'synset_ids')").fetchall()
 
         found = page_ready.evaluate(
-            "ids => Promise.all(ids.map(id => findSynsetByOriginalIdStatic(id, null)))", list(expected))
+            "ids => Promise.all(ids.map(([id, wn]) => findSynsetByOriginalIdStatic(id, wn)))",
+            [[original, code] for original, code, _rowid in recorded])
 
-        assert len(expected) > 3 and found == list(expected.values())
+        assert found == [{'wordnet': code, 'rowid': rowid} for _original, code, rowid in recorded]
+        assert {code for _o, code, _r in recorded} == {'wn-en', 'wn-fr'}
+        assert 0 in {rowid for _o, _c, rowid in recorded}
+
+    def test_the_id_of_a_synset_that_joined_a_concept(self, page: Page, http_server):
+        """wn-fr's cili.i3 joined the dog concept that wn-en brought in."""
+        page.goto(http_server + '#/search?id=cili.i3')
+        page.wait_for_selector(
+            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
+        )
+        expect(page.locator('text=⟪i3⟫')).to_be_visible()
 
     def test_the_wordnet_named_is_preferred(self, page_ready: Page):
         """An id that several wordnets use: &wn= chooses; without it, the
         wordnet the id begins with; else the first."""
         pick = "([id, wn]) => conceptOfOriginalId({ 'wn-en': 11, 'wn': 22, 'other': 33 }, id, wn)"
 
-        assert page_ready.evaluate(pick, ['wn-en-dog', 'other']) == 33
-        assert page_ready.evaluate(pick, ['wn-en-dog', None]) == 11      # the longest that fits
-        assert page_ready.evaluate(pick, ['wn-dog', 'not-a-wordnet']) == 22
-        assert page_ready.evaluate(pick, ['dog', None]) == 11
+        assert page_ready.evaluate(pick, ['wn-en-dog', 'other']) == {'wordnet': 'other', 'rowid': 33}
+        assert page_ready.evaluate(pick, ['wn-en-dog', None])['rowid'] == 11      # the longest that fits
+        assert page_ready.evaluate(pick, ['wn-dog', 'not-a-wordnet'])['rowid'] == 22
+        assert page_ready.evaluate(pick, ['dog', None])['rowid'] == 11
+        assert page_ready.evaluate("conceptOfOriginalId({}, 'dog', null)") is None
 
     def test_an_unknown_wordnet_or_id(self, page_ready: Page):
         dog = page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'wn-en')")
 
-        assert dog is not None
+        assert dog['wordnet'] == 'wn-en' and dog['rowid'] > 0
         assert page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
         assert page_ready.evaluate("findSynsetByOriginalIdStatic('no-such-synset', null)") is None
+        # The rest of an id is not an id: 'sans-definition-n' is only wn-fr's with its prefix.
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('sans-definition-n', null)") is None
+
+    def test_a_synset_that_was_left_out_says_why(self, page: Page, http_server):
+        """wn-fr-sans-definition-n has no definition, so its concept is not in the build."""
+        page.goto(http_server + '#/search?id=wn-fr-sans-definition-n')
+
+        note = page.locator('#id-note')
+        expect(note).to_contain_text('wn-fr-sans-definition-n', timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('of wn-fr is not shown: it has no definition')
+        expect(page.locator('text=All forms expressing this concept')).not_to_be_visible()
 
     def test_unknown_id_stays_on_search(self, page: Page, http_server):
         page.goto(http_server + '#/search?id=no-such-synset')
-        page.wait_for_selector('input[placeholder^="word, hot*"]', timeout=_DB_LOAD_TIMEOUT)
+
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page.locator('text=All forms expressing this concept')
         ).not_to_be_visible()
+
+    def test_the_note_goes_with_the_next_search(self, page: Page, http_server):
+        page.goto(http_server + '#/search?id=no-such-synset')
+        expect(page.locator('#id-note')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+        _search(page, 'dog')
+
+        expect(page.locator('#id-note')).to_have_count(0)
 
 
 class TestOriginalIdLinkFromTheDatabase:
@@ -637,7 +679,8 @@ class TestOriginalIdLinkFromTheDatabase:
 
     def test_unknown_id_stays_on_search(self, page: Page, http_server_database_provenance):
         page.goto(http_server_database_provenance + '#/search?id=no-such-synset')
-        page.wait_for_selector('input[placeholder^="word, hot*"]', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page.locator('text=All forms expressing this concept')
         ).not_to_be_visible()
@@ -2271,7 +2314,6 @@ class TestLabelFiles:
 
 def _provenance(directory: Path, tmp_path: Path):
     """A served directory's provenance database, opened from a copy."""
-    import gzip
     import sqlite3
     (tmp_path / 'provenance.db').write_bytes(gzip.decompress((directory / 'provenance.db.gz').read_bytes()))
     return sqlite3.connect(tmp_path / 'provenance.db')
