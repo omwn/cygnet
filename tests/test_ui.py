@@ -565,7 +565,7 @@ class TestOriginalIdLink:
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert not any('.db' in u or '/provenance/' in u for u in fetched)
+        assert not any('.db' in u for u in fetched)
         assert len([u for u in fetched if re.search(r'/data/ids-\d+-\d+\.gz$', u)]) == 1
 
     def test_id_link_becomes_concept_url(self, page: Page, http_server):
@@ -602,6 +602,13 @@ class TestOriginalIdLink:
         assert page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
         assert page_ready.evaluate("findSynsetByOriginalIdStatic('no-such-synset', null)") is None
 
+    def test_unknown_id_stays_on_search(self, page: Page, http_server):
+        page.goto(http_server + '#/search?id=no-such-synset')
+        page.wait_for_selector('input[placeholder^="word, hot*"]', timeout=_DB_LOAD_TIMEOUT)
+        expect(
+            page.locator('text=All forms expressing this concept')
+        ).not_to_be_visible()
+
 
 class TestOriginalIdLinkFromTheDatabase:
     """The same links where the static data has no ids pack."""
@@ -613,60 +620,24 @@ class TestOriginalIdLinkFromTheDatabase:
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
 
-    def test_wn_link_uses_resource_provenance_only(self, page: Page, http_server_database_provenance):
-        """With &wn=, only that resource's small provenance DB is fetched."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
-        assert not any(u.endswith('/provenance.db.gz') for u in fetched)
-
-    def test_split_from_another_build_is_not_used(
-        self, page: Page, http_server_with_stale_split
+    @pytest.mark.parametrize('link', ['oewn-dog-n', 'oewn-dog-n&wn=wn-en'])
+    def test_id_link_reads_the_provenance_database(
+        self, page: Page, http_server_database_provenance, link
     ):
-        """A split index whose version differs from manifest.json's is skipped."""
+        """With or without &wn=, the whole provenance database answers."""
         fetched = []
         page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_with_stale_split + '#/search?id=oewn-dog-n&wn=wn-en')
+        page.goto(http_server_database_provenance + '#/search?id=' + link)
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert not any('/provenance/wn-en.db.gz' in u for u in fetched)
         assert any(u.endswith('/provenance.db.gz') for u in fetched)
+        assert not any('/provenance/' in u for u in fetched)
 
-    def test_failed_index_fetch_is_retried(self, page: Page, http_server_database_provenance):
-        """A failed index.json fetch is not remembered: the next link retries."""
-        page.route('**/provenance/index.json', lambda route: route.abort(), times=1)
-        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_database_provenance + '#/search?q=dog')
-        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_url('**/#/search?concept=*', timeout=_DB_LOAD_TIMEOUT)
-        assert any(u.endswith('/provenance/index.json') for u in fetched)
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
-
-    def test_id_without_resource_prefix_falls_back(self, page: Page, http_server_database_provenance):
-        """oewn-dog-n names no resource (it is in wn-en): use the whole DB."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        assert any(u.endswith('/provenance.db.gz') for u in fetched)
-
-    def test_unknown_id_stays_on_search(self, page: Page, http_server):
-        page.goto(http_server + '#/search?id=no-such-synset')
-        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+    def test_unknown_id_stays_on_search(self, page: Page, http_server_database_provenance):
+        page.goto(http_server_database_provenance + '#/search?id=no-such-synset')
+        page.wait_for_selector('input[placeholder^="word, hot*"]', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page.locator('text=All forms expressing this concept')
         ).not_to_be_visible()

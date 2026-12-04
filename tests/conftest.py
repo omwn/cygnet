@@ -216,7 +216,6 @@ def build_test_db(db_path: Path, prov_path: Path,
     }
     b.write_ili_index(data_dir)
     b.write_manifest(data_dir, build_version, packs, files)
-    b.write_resource_provenance(db_path.parent / 'provenance', build_version)
 
     b.finalize(db_path, prov_path, build_version)
     for path in (db_path, prov_path):
@@ -258,15 +257,10 @@ def test_db_dir(tmp_path_factory):
     shutil.copy(prov_path.with_suffix('.db.gz'), serve_dir / 'provenance.db.gz')
     shutil.copytree(db_path.parent / 'summaries', serve_dir / 'summaries')
     shutil.copytree(db_path.parent / 'data', serve_dir / 'data')
-    shutil.copytree(db_path.parent / 'provenance', serve_dir / 'provenance')
-    databases = {
-        **_DEFAULT_DATABASES,
-        'provenance': {**_DEFAULT_DATABASES['provenance'], 'byResource': 'provenance/'},
-    }
     (serve_dir / 'local.json').write_text(json.dumps({
         'title': 'Cygnet',
         'icon': '🦢',
-        'databases': databases,
+        'databases': _DEFAULT_DATABASES,
         # Read even these small packs by Range request, as large ones are.
         'data': {'wholeFileMax': 0},
         'repository': 'https://github.com/example/test-wordnet/',
@@ -516,27 +510,6 @@ def http_server_mutable_database_provenance(test_db_dir, tmp_path_factory):
     _without_source_packs(own_dir)
     server, url = _start_server(str(own_dir))
     yield url, own_dir
-    server.shutdown()
-
-
-@pytest.fixture(scope='session')
-def http_server_with_stale_split(test_db_dir, tmp_path_factory):
-    """HTTP server whose per-resource provenance index is from another build.
-
-    The split index's version no longer matches manifest.json's, as when a
-    browser holds files from before a redeploy; the UI must fall back to
-    the whole provenance DB rather than use them.  (The static data has no
-    ids pack, which would answer first.)
-    """
-    stale_dir = tmp_path_factory.mktemp('serve_stale_split')
-    _copy_serve_dir(test_db_dir, stale_dir)
-    _without_source_packs(stale_dir)
-    index_path = stale_dir / 'provenance' / 'index.json'
-    index = json.loads(index_path.read_text())
-    index['version'] = 'stale-build'
-    index_path.write_text(json.dumps(index))
-    server, url = _start_server(str(stale_dir))
-    yield url
     server.shutdown()
 
 

@@ -60,7 +60,7 @@ A manifest from a build before these files has no `forms`, `definitions` or `gra
 
 A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findSynsetByOriginalIdStatic()`): the resource named by `wn`, else the one the id begins with, else the first.  Only ids of concepts that are in the build are in the pack; a synset id is recorded for the wordnet that first brought the concept in.
 
-Without these two packs (an older build) the page loads the provenance database, or a resource's own small one (`databases.provenance.byResource`), as it did.
+Without these two packs (an older build) the page loads the provenance database, as it did.
 
 #### Releasing and deploying
 
@@ -141,7 +141,7 @@ Key `useEffect` hooks (in order):
 3. **DB init** — runs on mount; awaits `_configPromise`, loads sql.js, fetches/decompresses the DB (with IndexedDB caching keyed by filename + mtime), sets up the DB
 4. **Provenance DB** — loads provenance DB on demand when user clicks "Load provenance data"
 5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters
-6. **Original-id links** — `#/search?id=<synset id>` finds the synset whose source wordnet gave it that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. If the site sets `databases.provenance.byResource`, it first fetches just that resource's own small DB (named by `&wn=`, or the longest resource code the id starts with), validated against `manifest.json`'s build version rather than the main DB's (so it never needs to load the main DB); it falls back to loading the whole provenance DB if the id isn't there, or if the split files are from another build. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
+6. **Original-id links** — `#/search?id=<synset id>` finds the synset whose source wordnet gave it that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. The ids pack answers with one read (above); without it the whole provenance DB is loaded. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
 
 ---
 

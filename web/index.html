@@ -1395,26 +1395,9 @@
             return found ? conceptOfOriginalId(found, originalId, wn) : null;
         }
 
-        // Per-resource provenance (databases.provenance.byResource): a
-        // directory with index.json and one small <resource>.db.gz each,
-        // written by MergeBuilder.write_resource_provenance(). An id link
-        // then needs only the database of the resource it names, not the
-        // whole provenance DB. Validated against manifest.json's build
-        // version (already fetched) rather than the main DB's, since the
-        // dominant path never loads the main DB at all.
-        let _provIndexPromise = null;
-        const _resourceProvDbs = {};
-
-        async function fetchGzipDb(url) {
-            await ensureSqlJs();
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status}`);
-            const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-            return new _SQL.Database(new Uint8Array(await new Response(stream).arrayBuffer()));
-        }
-
-        // The resource to look in: wn if given, else the longest resource code
-        // that originalId starts with (LMF ids begin with their lexicon's id).
+        // The resource to look in, of those `index` has as keys: wn if given,
+        // else the longest resource code that originalId starts with (LMF ids
+        // begin with their lexicon's id).
         function resourceForId(index, originalId, wn) {
             if (wn) return index[wn] ? wn : null;
             let best = null;
@@ -1424,45 +1407,6 @@
                 }
             }
             return best;
-        }
-
-        async function findSynsetInResourceProvenance(originalId, wn) {
-            let dir = _siteConfig.databases?.provenance?.byResource;
-            if (!dir) return null;
-            if (!dir.endsWith('/')) dir += '/';
-            const buildVersion = _manifest?.version;
-            if (!buildVersion) return null;
-            let code = null;
-            try {
-                if (!_provIndexPromise) {
-                    // Revalidate, so an index.json cached from an earlier build isn't used.
-                    _provIndexPromise = fetch(DB_BASE + dir + 'index.json', { cache: 'no-cache' })
-                        .then(r => {
-                            if (!r.ok) throw new Error(`Failed to fetch index.json: ${r.status}`);
-                            return r.json();
-                        });
-                }
-                const index = await _provIndexPromise;
-                if (index.version !== buildVersion || !index.resources) return null;
-                code = resourceForId(index.resources, originalId, wn);
-                if (!code) return null;
-                if (!_resourceProvDbs[code]) {
-                    // The build version in the URL keeps cached files of earlier builds out.
-                    _resourceProvDbs[code] = fetchGzipDb(
-                        `${DB_BASE}${dir}${index.resources[code].file}?v=${buildVersion}`);
-                }
-                const db = await _resourceProvDbs[code];
-                const bi = db.exec('SELECT version FROM build_info');
-                if (!bi.length || bi[0].values[0][0] !== buildVersion) return null;
-                const res = db.exec(SYNSET_BY_ORIGINAL_ID, [originalId]);
-                return res.length && res[0].values.length ? res[0].values[0][0] : null;
-            } catch (e) {
-                // Forget the failure, so the next link tries again.
-                _provIndexPromise = null;
-                if (code) delete _resourceProvDbs[code];
-                console.warn('Per-resource provenance lookup failed:', e);
-                return null;
-            }
         }
 
         // Per-resource summary stats are precomputed at build time (see
@@ -2357,12 +2301,11 @@
 
             // #/search?id=<original synset id>[&wn=<resource>]: find the synset
             // and show it as an ordinary concept URL.  The static data's ids
-            // pack answers with one read.  Without it the provenance DB does:
-            // the resource's own small DB is tried first, if the site has them;
-            // otherwise, or if it is not there, the whole provenance DB is loaded.
+            // pack answers with one read.  Without it the whole provenance DB
+            // is loaded.
             useEffect(() => {
                 if (!pendingOriginalId || !dbReady) return;
-                const { id, wn, triedByResource } = pendingOriginalId;
+                const { id, wn } = pendingOriginalId;
                 const show = (rowid) => {
                     const cid = String(rowid);
                     window.history.replaceState({}, '', '#/search?concept=' + cid);
@@ -2389,19 +2332,6 @@
                         reportPackError(err);
                         setPendingOriginalId(null);
                         setView('search');
-                    });
-                    return () => { cancelled = true; };
-                }
-                if (!triedByResource && _siteConfig.databases?.provenance?.byResource) {
-                    let cancelled = false;
-                    findSynsetInResourceProvenance(id, wn).then(rowid => {
-                        if (cancelled) return;
-                        if (rowid !== null) {
-                            setPendingOriginalId(null);
-                            show(rowid);
-                        } else {
-                            setPendingOriginalId({ id, wn, triedByResource: true });
-                        }
                     });
                     return () => { cancelled = true; };
                 }
