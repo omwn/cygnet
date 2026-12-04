@@ -662,11 +662,12 @@ class TestOriginalIdLinkFromTheDatabase:
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
 
-    @pytest.mark.parametrize('link', ['oewn-dog-n', 'oewn-dog-n&wn=wn-en'])
+    @pytest.mark.parametrize('link', ['oewn-dog-n', 'oewn-dog-n&wn=wn-en', 'cili.i3'])
     def test_id_link_reads_the_provenance_database(
         self, page: Page, http_server_database_provenance, link
     ):
-        """With or without &wn=, the whole provenance database answers."""
+        """With or without &wn=, the whole provenance database answers;
+        cili.i3 is the id of a synset (wn-fr's) that joined the concept."""
         fetched = []
         page.on('request', lambda r: fetched.append(r.url))
         page.goto(http_server_database_provenance + '#/search?id=' + link)

@@ -1330,11 +1330,13 @@
             `SELECT p.item_rowid
              FROM provenance p
              JOIN prov_tables pt ON p.table_rowid = pt.rowid
-             WHERE pt.name = 'synsets' AND p.original_id = ?
+             WHERE pt.name IN ('synsets', 'synset_ids') AND p.original_id = ?
              LIMIT 1`;
 
         // Rowid of the synset a source wordnet called originalId (its LMF
-        // synset id), so that links stay stable across rebuilds.
+        // synset id), so that links stay stable across rebuilds.  The id is
+        // in a 'synsets' row if the wordnet brought the concept in, and in a
+        // 'synset_ids' row if its synset joined one that was there.
         function findSynsetByOriginalId(originalId) {
             const rows = cachedExecProv(SYNSET_BY_ORIGINAL_ID, [originalId]);
             return rows.length ? rows[0].item_rowid : null;
