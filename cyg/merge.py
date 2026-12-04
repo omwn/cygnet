@@ -691,6 +691,10 @@ class MergeBuilder:
 
         # (resource code, synset id) of every synset id in the provenance
         self._synset_ids: set[tuple[str, str]] = set()
+        # Rowids of what cascade_delete() removed because a concept had no
+        # definition, by table; the wordnet summaries say what each lost.
+        self.left_out: dict[str, set[int]] = {
+            'synsets': set(), 'senses': set(), 'synset_relations': set()}
 
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
@@ -1873,23 +1877,39 @@ class MergeBuilder:
             )
         return identical_count, len(variants) - identical_count
 
+    def _leave_out(self, table: str, where: str) -> int:
+        """Delete the rows of a table that match, remembering their rowids
+        in ``left_out``.
+
+        Args:
+            table: 'synsets', 'senses' or 'synset_relations'.
+            where: The SQL condition for a row to go.
+
+        Returns:
+            The number of rows deleted.
+        """
+        gone = {rowid for (rowid,) in self.cur.execute(f'SELECT rowid FROM {table} WHERE {where}')}
+        self.cur.execute(f'DELETE FROM {table} WHERE {where}')
+        self.left_out[table] |= gone
+        return len(gone)
+
     def cascade_delete(self) -> dict[str, int]:
-        """Remove synsets with no definitions and cascade to dependent rows."""
+        """Remove synsets with no definitions and cascade to dependent rows.
+
+        Returns:
+            The number of rows removed, by table.  The rowids of the
+            synsets, senses and synset relations removed stay in
+            ``left_out``, for write_wordnet_summaries().
+        """
         counts: dict[str, int] = {}
 
         # Synsets with no definitions
-        self.cur.execute("""
-            DELETE FROM synsets
-            WHERE rowid NOT IN (SELECT synset_rowid FROM definitions)
-        """)
-        counts['synsets'] = self.cur.rowcount
+        counts['synsets'] = self._leave_out(
+            'synsets', 'rowid NOT IN (SELECT synset_rowid FROM definitions)')
 
         # Senses pointing to deleted synsets
-        self.cur.execute("""
-            DELETE FROM senses
-            WHERE synset_rowid NOT IN (SELECT rowid FROM synsets)
-        """)
-        counts['senses'] = self.cur.rowcount
+        counts['senses'] = self._leave_out(
+            'senses', 'synset_rowid NOT IN (SELECT rowid FROM synsets)')
 
         # Sense relations referencing deleted senses
         self.cur.execute("""
@@ -1900,12 +1920,9 @@ class MergeBuilder:
         counts['sense_relations'] = self.cur.rowcount
 
         # Synset relations referencing deleted synsets
-        self.cur.execute("""
-            DELETE FROM synset_relations
-            WHERE source_rowid NOT IN (SELECT rowid FROM synsets)
-               OR target_rowid NOT IN (SELECT rowid FROM synsets)
-        """)
-        counts['synset_relations'] = self.cur.rowcount
+        counts['synset_relations'] = self._leave_out(
+            'synset_relations', 'source_rowid NOT IN (SELECT rowid FROM synsets) '
+            'OR target_rowid NOT IN (SELECT rowid FROM synsets)')
 
         # Sense_examples and annotations referencing deleted senses
         self.cur.execute("""
@@ -2357,6 +2374,41 @@ class MergeBuilder:
         self.cur.executemany('INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows)
         return len(rows)
 
+    def _left_out_by_resource(self) -> dict[str, dict[str, int]]:
+        """What each wordnet lost when cascade_delete() removed the concepts
+        that have no definition.
+
+        Returns:
+            {resource code: {'synsets': its synsets that were removed,
+            'ofSynsets': all its synsets, 'relations': the synset relations
+            it states that were removed with them}}, for the wordnets that
+            lost a synset.
+        """
+        if not self.left_out['synsets']:
+            return {}
+        self._flush_prov()
+        lost: dict[str, dict[str, int]] = {}
+        gone = self.left_out['synsets']
+        for code, synset in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
+            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+        ):
+            counts = lost.setdefault(code, {'synsets': 0, 'ofSynsets': 0, 'relations': 0})
+            counts['ofSynsets'] += 1
+            counts['synsets'] += synset in gone
+        lost = {code: counts for code, counts in lost.items() if counts['synsets']}
+        gone = self.left_out['synset_relations']
+        for code, relation in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'WHERE p.table_rowid = ?', (self._prov_table_rowid('synset_relations'),),
+        ):
+            if code in lost and relation in gone:
+                lost[code]['relations'] += 1
+        return lost
+
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
         sources_path: Path | None = None,
@@ -2390,6 +2442,12 @@ class MergeBuilder:
                 summary gets ``sourceUrl``, the release its project
                 published, and ``lmfFile``, the archive Step 8 packages
                 its cleaned file as, for the download links.
+
+        A wordnet that lost synsets to cascade_delete() (their concepts
+        have no definition) gets ``leftOut``: how many of its synsets
+        (``synsets`` of ``ofSynsets``), of its senses (``senses`` of
+        ``ofSenses``) and of the synset relations it states (``relations``)
+        are not in the build.
 
         Returns:
             Number of summary files written.
@@ -2438,7 +2496,7 @@ class MergeBuilder:
         # One pass over each provenance subset, grouped by resource in
         # Python -- avoids re-scanning provenance.db once per resource
         # (there is no index on resource_rowid).
-        resource_senses: dict[str, list[int]] = {}
+        resource_senses: dict[str, set[int]] = {}
         for code, item_rowid in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
@@ -2458,6 +2516,7 @@ class MergeBuilder:
             'SELECT r.code, l.code FROM resources r '
             'LEFT JOIN languages l ON l.rowid = r.language_rowid'
         ).fetchall())
+        left_out = self._left_out_by_resource()
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -2597,6 +2656,10 @@ class MergeBuilder:
                 'senseRelDist': sense_rel_dist,
                 'directionSwaps': direction_swaps_by_code.get(code, []),
             }
+            if code in left_out:
+                lost_senses = len(sense_rowids & self.left_out['senses'])
+                summary['leftOut'] = {**left_out[code], 'senses': lost_senses,
+                                      'ofSenses': len(sense_rowids)}
             if code in sources:
                 summary['sourceUrl'] = sources[code].get('url')
                 summary['lmfFile'] = package_name(sources[code]['file'])
