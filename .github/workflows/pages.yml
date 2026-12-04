@@ -42,13 +42,11 @@ jobs:
 
       # Not cached: a release's assets can be replaced under the same tag,
       # and the site must be the databases and the data of one build.
-      - name: Download release assets
+      - name: Download the summaries and the static data
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release download "$TAG" --repo ${{ github.repository }} \
-            --pattern "*.db.gz" --dir web/
           gh release download "$TAG" --repo ${{ github.repository }} \
             --pattern "summaries.tar.gz" --dir .
           # Releases from before the packed data have no data.tar: the page
@@ -67,17 +65,29 @@ jobs:
           if [[ -f data.tar ]]; then tar xf data.tar -C web/; fi
           rm -f summaries.tar.gz data.tar
 
-      - name: Leave the main database off the site when the page does not need it
-        # With the form list, the definitions and the relation graph in the
-        # static data, no feature of the page loads the main database.  It
-        # stays a release download (the About tab links to the release).
+      - name: Download the databases the page still needs
+        # The page loads a database only for what the static data lacks:
+        # the main one without the form list, the definitions and the
+        # relation graph; the provenance one without the sources and ids
+        # packs.  Both stay release downloads (the About tab links there).
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
+          manifest=web/data/manifest.json
+          has() { [[ -f "$manifest" ]] && jq -e "$1" "$manifest" > /dev/null; }
           main=$(jq -r '.databases.main.filename // "cygnet.db.gz"' web/local.json)
-          if jq -e '.packs and .graph and .forms and .definitions' web/data/manifest.json > /dev/null 2>&1; then
-            rm -f "web/$main"
-            echo "The static data is complete: $main is not deployed"
-          else
-            echo "::warning::The static data lacks the graph, form list or definitions; deploying $main"
+          provenance=$(jq -r '.databases.provenance.filename // "provenance.db.gz"' web/local.json)
+          needed=()
+          has '.packs and .graph and .forms and .definitions' || needed+=("$main")
+          has '.packs.sources and .packs.ids' || needed+=("$provenance")
+          for file in "${needed[@]}"; do
+            echo "::warning::The static data of $TAG is incomplete; deploying $file"
+            gh release download "$TAG" --repo ${{ github.repository }} \
+              --pattern "$file" --dir web/
+          done
+          if (( ${#needed[@]} == 0 )); then
+            echo "The static data is complete: no database is deployed"
           fi
 
       - name: Compile the page's JSX

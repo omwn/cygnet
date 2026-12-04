@@ -1330,36 +1330,104 @@
             `SELECT p.item_rowid
              FROM provenance p
              JOIN prov_tables pt ON p.table_rowid = pt.rowid
-             WHERE pt.name = 'synsets' AND p.original_id = ?
+             WHERE pt.name IN ('synsets', 'synset_ids') AND p.original_id = ?
              LIMIT 1`;
 
         // Rowid of the synset a source wordnet called originalId (its LMF
-        // synset id), so that links stay stable across rebuilds.
+        // synset id), so that links stay stable across rebuilds.  The id is
+        // in a 'synsets' row if the wordnet brought the concept in, and in a
+        // 'synset_ids' row if its synset joined one that was there.
         function findSynsetByOriginalId(originalId) {
             const rows = cachedExecProv(SYNSET_BY_ORIGINAL_ID, [originalId]);
             return rows.length ? rows[0].item_rowid : null;
         }
 
-        // Per-resource provenance (databases.provenance.byResource): a
-        // directory with index.json and one small <resource>.db.gz each,
-        // written by MergeBuilder.write_resource_provenance(). An id link
-        // then needs only the database of the resource it names, not the
-        // whole provenance DB. Validated against manifest.json's build
-        // version (already fetched) rather than the main DB's, since the
-        // dominant path never loads the main DB at all.
-        let _provIndexPromise = null;
-        const _resourceProvDbs = {};
+        // ---------- Sources and original ids, from static data ----------
+        // The sources pack (write_sources() in cyg/merge.py) has one record
+        // per concept: the sources of everything shown while that concept
+        // is open.  A source is a number, its place in the pack's `names`.
+        const hasSourcesPack = () => !!_manifest?.packs?.sources;
+        const SOURCES_RETRY_MS = 10000;
+        const _sourceRecords = new Map();   // synset rowid -> its record ({} if it has none)
+        const _sourceRequests = new Map();  // synset rowid -> the read on its way
+        const _sourceFailures = new Map();  // synset rowid -> when its read last failed
 
-        async function fetchGzipDb(url) {
-            await ensureSqlJs();
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status}`);
-            const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-            return new _SQL.Database(new Uint8Array(await new Response(stream).arrayBuffer()));
+        // Reads a concept's record, once; 'cygnet-sources' says it is in.
+        function fetchSources(synsetRowid) {
+            if (_sourceRecords.has(synsetRowid) || _sourceRequests.has(synsetRowid)) return;
+            if (Date.now() - (_sourceFailures.get(synsetRowid) || 0) < SOURCES_RETRY_MS) return;
+            _sourceRequests.set(synsetRowid, packGet('sources', synsetRowid)
+                .then(record => {
+                    _sourceRecords.set(synsetRowid, record || {});
+                    window.dispatchEvent(new Event('cygnet-sources'));
+                })
+                .catch(err => {
+                    _sourceFailures.set(synsetRowid, Date.now());
+                    reportPackError(err);
+                })
+                .finally(() => _sourceRequests.delete(synsetRowid)));
         }
 
-        // The resource to look in: wn if given, else the longest resource code
-        // that originalId starts with (LMF ids begin with their lexicon's id).
+        // Static equivalent of queryProvenance(), for an item shown while
+        // the concept `owner` is open: the concept itself, one of its senses
+        // or definitions, or the target of one of its relations.  Asks for
+        // the record and returns [] until it is in.
+        function sourcesFromPack(tableName, itemRowid, owner) {
+            const record = _sourceRecords.get(owner);
+            if (!record) { fetchSources(owner); return []; }
+            const numbers = tableName === 'definitions' ? record.d?.[itemRowid]
+                : tableName === 'senses' ? (record.n?.[itemRowid] ?? record.t?.[itemRowid])
+                : tableName === 'synsets' ? (itemRowid === owner ? record.s : record.r?.[itemRowid])
+                : null;
+            const names = _manifest.packs.sources.names;
+            return (numbers || []).filter(n => names[n])
+                .map(n => ({ code: names[n][0], version: names[n][1] }));
+        }
+
+        // The ids pack (write_original_ids()).  A key is an original id
+        // without "<wordnet>-", or the whole id if it does not begin so.  A
+        // record has one item per concept: [synset rowid, the wordnets whose
+        // id is "<wordnet>-<key>", those whose id is the key as it stands],
+        // a wordnet being its place in the pack's `names`.  Rowid 0: the
+        // build left the synset out.
+        // Returns { resource code: synset rowid or 0 } for the wordnets that
+        // have a synset called originalId.
+        async function wordnetsOfOriginalId(originalId) {
+            const names = _manifest.packs.ids.names;
+            const tries = [{ key: originalId, whole: true }];
+            names.forEach((code, n) => {
+                if (originalId.startsWith(code + '-') && originalId.length > code.length + 1) {
+                    tries.push({ key: originalId.slice(code.length + 1), n });
+                }
+            });
+            const records = await Promise.all(tries.map(t => packGet('ids', t.key)));
+            const found = {};
+            tries.forEach((t, i) => {
+                for (const [rowid, stripped, whole = []] of records[i] || []) {
+                    for (const n of (t.whole ? whole : stripped.filter(m => m === t.n))) {
+                        found[names[n]] ??= rowid;
+                    }
+                }
+            });
+            return found;
+        }
+
+        // Static equivalent of the lookup above: the resource asked for, else
+        // the one the id begins with, else any.  Returns { wordnet, rowid },
+        // rowid being 0 for a synset the build left out, or null if no
+        // wordnet has the id.
+        function conceptOfOriginalId(found, originalId, wn) {
+            const code = (wn && wn in found) ? wn : (resourceForId(found, originalId, null) ?? Object.keys(found)[0]);
+            return code === undefined ? null : { wordnet: code, rowid: found[code] };
+        }
+
+        async function findSynsetByOriginalIdStatic(originalId, wn) {
+            return conceptOfOriginalId(await wordnetsOfOriginalId(originalId), originalId, wn);
+        }
+
+        // The resource to look in, of those `index` has as keys: wn if given,
+        // else the longest resource code that originalId starts with (LMF ids
+        // begin with their lexicon's id).
         function resourceForId(index, originalId, wn) {
             if (wn) return index[wn] ? wn : null;
             let best = null;
@@ -1369,45 +1437,6 @@
                 }
             }
             return best;
-        }
-
-        async function findSynsetInResourceProvenance(originalId, wn) {
-            let dir = _siteConfig.databases?.provenance?.byResource;
-            if (!dir) return null;
-            if (!dir.endsWith('/')) dir += '/';
-            const buildVersion = _manifest?.version;
-            if (!buildVersion) return null;
-            let code = null;
-            try {
-                if (!_provIndexPromise) {
-                    // Revalidate, so an index.json cached from an earlier build isn't used.
-                    _provIndexPromise = fetch(DB_BASE + dir + 'index.json', { cache: 'no-cache' })
-                        .then(r => {
-                            if (!r.ok) throw new Error(`Failed to fetch index.json: ${r.status}`);
-                            return r.json();
-                        });
-                }
-                const index = await _provIndexPromise;
-                if (index.version !== buildVersion || !index.resources) return null;
-                code = resourceForId(index.resources, originalId, wn);
-                if (!code) return null;
-                if (!_resourceProvDbs[code]) {
-                    // The build version in the URL keeps cached files of earlier builds out.
-                    _resourceProvDbs[code] = fetchGzipDb(
-                        `${DB_BASE}${dir}${index.resources[code].file}?v=${buildVersion}`);
-                }
-                const db = await _resourceProvDbs[code];
-                const bi = db.exec('SELECT version FROM build_info');
-                if (!bi.length || bi[0].values[0][0] !== buildVersion) return null;
-                const res = db.exec(SYNSET_BY_ORIGINAL_ID, [originalId]);
-                return res.length && res[0].values.length ? res[0].values[0][0] : null;
-            } catch (e) {
-                // Forget the failure, so the next link tries again.
-                _provIndexPromise = null;
-                if (code) delete _resourceProvDbs[code];
-                console.warn('Per-resource provenance lookup failed:', e);
-                return null;
-            }
         }
 
         // Per-resource summary stats are precomputed at build time (see
@@ -1509,6 +1538,9 @@
             const [provLoading, setProvLoading] = useState(false);
             const [provError, setProvError] = useState(null);
             const [pendingOriginalId, setPendingOriginalId] = useState(null);
+            // An id link that opened nothing: { id, wordnet }, the wordnet whose
+            // synset the build left out, or null if no wordnet has the id.
+            const [idNote, setIdNote] = useState(null);
             const [showProvenance, setShowProvenance] = useState(() =>
                 localStorage.getItem('showProvenance') === 'true'
             );
@@ -2086,9 +2118,18 @@
                 }
             }, [loadConcept, loadConceptRelations, categorizeRelations]);
 
+            // With a sources pack, Show sources needs no database.
             useEffect(() => {
-                if (dbReady && showProvenance && !_provDb && !provLoading) loadProvenanceDb();
+                if (dbReady && showProvenance && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
             }, [dbReady]);
+
+            // A concept's sources arrived: draw them.
+            const [, setSourcesRead] = useState(0);
+            useEffect(() => {
+                const onSources = () => setSourcesRead(n => n + 1);
+                window.addEventListener('cygnet-sources', onSources);
+                return () => window.removeEventListener('cygnet-sources', onSources);
+            }, []);
 
             const loadProvenanceDb = useCallback(async () => {
                 if (_provDb || provLoading) return;
@@ -2246,6 +2287,7 @@
                         setPosFilter(urlPos);
                         setSenseFilter(urlSenseFilter);
                         setSynonymsCollapsed({});
+                        setIdNote(null);
 
                         if (urlId) {
                             // Resolved by the pendingOriginalId effect below.
@@ -2292,12 +2334,12 @@
             }, [dbReady, loadConceptWithRelations, loadSenseData]);
 
             // #/search?id=<original synset id>[&wn=<resource>]: find the synset
-            // in the provenance DB, and show it as an ordinary concept URL. The
-            // resource's own small DB is tried first, if the site has them;
-            // otherwise, or if it is not there, the whole provenance DB is loaded.
+            // and show it as an ordinary concept URL.  The static data's ids
+            // pack answers with one read.  Without it the whole provenance DB
+            // is loaded.
             useEffect(() => {
                 if (!pendingOriginalId || !dbReady) return;
-                const { id, wn, triedByResource } = pendingOriginalId;
+                const { id, wn } = pendingOriginalId;
                 const show = (rowid) => {
                     const cid = String(rowid);
                     window.history.replaceState({}, '', '#/search?concept=' + cid);
@@ -2307,16 +2349,23 @@
                     setView('concept');
                     loadConceptWithRelations(cid);
                 };
-                if (!triedByResource && _siteConfig.databases?.provenance?.byResource) {
+                if (_manifest?.packs?.ids) {
+                    // Static data: one read from the ids pack, no database.
                     let cancelled = false;
-                    findSynsetInResourceProvenance(id, wn).then(rowid => {
+                    findSynsetByOriginalIdStatic(id, wn).then(hit => {
                         if (cancelled) return;
-                        if (rowid !== null) {
-                            setPendingOriginalId(null);
-                            show(rowid);
+                        setPendingOriginalId(null);
+                        if (hit?.rowid) {
+                            show(hit.rowid);
                         } else {
-                            setPendingOriginalId({ id, wn, triedByResource: true });
+                            setIdNote({ id, wordnet: hit?.wordnet ?? null });
+                            setView('search');
                         }
+                    }, err => {
+                        if (cancelled) return;
+                        reportPackError(err);
+                        setPendingOriginalId(null);
+                        setView('search');
                     });
                     return () => { cancelled = true; };
                 }
@@ -2333,7 +2382,7 @@
                 const rowid = findSynsetByOriginalId(id);
                 setPendingOriginalId(null);
                 if (rowid === null) {
-                    console.warn('No synset with original id:', id);
+                    setIdNote({ id, wordnet: null });
                     setView('search');
                     return;
                 }
@@ -2356,6 +2405,7 @@
                 setLoadingResults(true);
                 setSearchFailed(false);
                 setSearchNote(null);
+                setIdNote(null);
 
                 // Defer query so the spinner renders before the (potentially slow) SQL runs
                 setTimeout(async () => {
@@ -2681,9 +2731,16 @@
                 return parts;
             };
 
+            // The sources of an item of the concept that is open: from the
+            // provenance database if it is loaded, else from the sources pack.
+            const sourcesReady = provenanceReady || hasSourcesPack();
+            const sourcesOf = (tableName, itemRowid) => _provDb
+                ? queryProvenance(tableName, itemRowid)
+                : sourcesFromPack(tableName, itemRowid, parseInt(selectedConcept));
+
             const renderProvenance = (tableName, itemRowid) => {
-                if (!showProvenance || !provenanceReady) return null;
-                const rows = queryProvenance(tableName, itemRowid);
+                if (!showProvenance || !sourcesReady) return null;
+                const rows = sourcesOf(tableName, itemRowid);
                 if (rows.length === 0) return null;
                 return (
                     <span className="text-xs text-slate-500 ml-1">
@@ -2701,8 +2758,8 @@
             };
 
             const renderCompactProvenance = (tableName, rowid) => {
-                if (!showProvenance || !provenanceReady || !rowid) return null;
-                const rows = queryProvenance(tableName, rowid);
+                if (!showProvenance || !sourcesReady || !rowid) return null;
+                const rows = sourcesOf(tableName, rowid);
                 if (rows.length === 0) return null;
                 const first = rows[0];
                 const rest = rows.slice(1);
@@ -3326,7 +3383,7 @@
                                                                 onChange={e => {
                                                                     setShowProvenance(e.target.checked);
                                                                     localStorage.setItem('showProvenance', e.target.checked);
-                                                                    if (e.target.checked && !_provDb && !provLoading) loadProvenanceDb();
+                                                                    if (e.target.checked && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
                                                                 }}
                                                                 className="cursor-pointer" />
                                                             <span className="text-sm text-slate-600">Show sources</span>
@@ -3477,6 +3534,13 @@
                                 )}
                                 {view === 'search' && dbReady && (
                                     <div className="mb-8">
+                                        {idNote && (
+                                            <div id="id-note" className="mb-4 text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                                {idNote.wordnet
+                                                    ? <span>The synset <span className="font-mono">{idNote.id}</span> of <span className="font-mono">{idNote.wordnet}</span> is not shown: it has no definition, and concepts without one are left out.</span>
+                                                    : <span>No synset has the id <span className="font-mono">{idNote.id}</span>.</span>}
+                                            </div>
+                                        )}
                                         {senseFilter && (
                                             <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded p-4">
                                                 <div className="flex items-center justify-between">

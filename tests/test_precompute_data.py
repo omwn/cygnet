@@ -21,7 +21,7 @@ import pytest
 from conftest import wn_xml
 
 from cyg.graph import REVERSED, read_relation_graph, shortest_path
-from cyg.merge import _pictograms_via
+from cyg.merge import SYNSET_IDS, _pictograms_via
 from cyg.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
@@ -581,6 +581,157 @@ class TestWriteDefinitions:
 
         with pytest.raises(ValueError, match='cannot name a definitions file'):
             builder_precompute.write_definitions(tmp_path / 'definitions')
+
+
+class TestWriteSources:
+    """The sources pack: what *Show sources* reads for a concept."""
+
+    def _rowid(self, builder, query: str) -> int:
+        return builder.cur.execute(query).fetchone()[0]
+
+    def test_a_record_has_the_sources_of_the_concept_and_its_parts(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        dog_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                   "WHERE f.form = 'dog'")
+        chien_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                     "WHERE f.form = 'chien'")
+        animal_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                      "WHERE f.form = 'animal'")
+        dog_definition = self._rowid(b, f'SELECT rowid FROM definitions WHERE synset_rowid = {b.dog_rowid}')
+
+        entry = b.write_sources(tmp_path, VERSION)
+
+        # The French sense is recorded under the wordnet's French lexicon.
+        assert sorted(entry['names']) == [['wn-a', '1.0'], ['wn-a-fr', '1.0']]
+        a, fr = entry['names'].index(['wn-a', '1.0']), entry['names'].index(['wn-a-fr', '1.0'])
+        assert entry['records'] == 2
+        assert _pack(tmp_path, 'sources')[b.dog_rowid] == {
+            's': [a],
+            'n': {str(dog_sense): [a], str(chien_sense): [fr]},
+            'd': {str(dog_definition): [a]},
+            'r': {str(b.animal_rowid): [a]},
+            't': {str(animal_sense): [a]},
+        }
+
+    def test_a_part_with_nothing_in_it_is_left_out(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute('DELETE FROM synset_relations')
+        builder_precompute.cur.execute('DELETE FROM sense_relations')
+
+        builder_precompute.write_sources(tmp_path, VERSION)
+
+        assert sorted(_pack(tmp_path, 'sources')[builder_precompute.animal_rowid]) == ['d', 'n', 's']
+
+    def test_an_item_of_two_wordnets_lists_both_once(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'b-dog'), ('wn-b', '2.0', 'b-hound'),
+                                               ('wn-c', None, None)])
+
+        entry = b.write_sources(tmp_path, VERSION)
+
+        numbers = [entry['names'].index(name) for name in (['wn-a', '1.0'], ['wn-b', '2.0'], ['wn-c', None])]
+        assert _pack(tmp_path, 'sources')[b.dog_rowid]['s'] == numbers
+        assert _pack(tmp_path, 'sources')[b.animal_rowid]['r'] == {str(b.dog_rowid): numbers}
+
+    def test_a_concept_with_no_recorded_source_has_no_record(self, builder_precompute, tmp_path):
+        builder_precompute._flush_prov()
+        builder_precompute.prov_cur.execute('DELETE FROM provenance')
+
+        entry = builder_precompute.write_sources(tmp_path, VERSION)
+
+        assert entry['records'] == 0 and entry['names'] == []
+
+
+def _original_ids(data_dir: Path, entry: dict) -> dict[tuple[str, str], int]:
+    """The ids pack spelled out: (wordnet, original id) -> concept."""
+    ids = {}
+    for key, concepts in _pack(data_dir, 'ids').items():
+        for concept, stripped, *whole in concepts:
+            ids.update({(entry['names'][n], f"{entry['names'][n]}-{key}"): concept for n in stripped})
+            ids.update({(entry['names'][n], key): concept for n in (whole[0] if whole else [])})
+    return ids
+
+
+class TestWriteOriginalIds:
+    """The ids pack: what a ``?id=`` link is resolved with."""
+
+    def test_every_recorded_id_gives_its_concept(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-dog'), ('wn-c', '1.0', 'chien')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        recorded = {(code, original): rowid for code, original, rowid in b.prov_cur.execute(
+            "SELECT r.code, p.original_id, p.item_rowid FROM provenance p "
+            "JOIN prov_tables t ON t.rowid = p.table_rowid JOIN prov_resources r ON r.rowid = p.resource_rowid "
+            "WHERE t.name IN ('synsets', 'synset_ids')")}
+        assert len(recorded) == 4 and _original_ids(tmp_path, entry) == recorded
+        assert sorted(entry['names']) == ['wn-a', 'wn-b', 'wn-c']
+        assert load_index(tmp_path, 'ids', VERSION)['keyType'] == 'str'
+
+    def test_wordnets_share_the_key_their_ids_end_in(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.animal_rowid, [('pwn', '3.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-0042-n'), ('wn-c', '1.0', 'wn-c-0042-n')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        pwn, wn_b, wn_c, wn_d = (entry['names'].index(code) for code in ('pwn', 'wn-b', 'wn-c', 'wn-d'))
+        assert _pack(tmp_path, 'ids')['0042-n'] == sorted(
+            [[b.animal_rowid, [wn_d], [pwn]], [b.dog_rowid, sorted([wn_b, wn_c])]])
+
+    def test_an_id_that_does_not_begin_with_its_wordnet_is_keyed_whole(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-c-dog'), ('wn-b', '2.0', 'wn-b-')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        wn_b = entry['names'].index('wn-b')
+        ids = _pack(tmp_path, 'ids')
+        assert ids['wn-c-dog'] == [[b.dog_rowid, [], [wn_b]]]
+        assert ids['wn-b-'] == [[b.dog_rowid, [], [wn_b]]]
+
+    def test_a_concept_that_was_left_out_is_0(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', 987654, [('wn-b', '2.0', 'wn-b-gone')])
+        b._insert_prov(SYNSET_IDS, 987654, [('wn-c', '1.0', 'wn-c-gone')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert _pack(tmp_path, 'ids')['gone'] == [
+            [0, sorted(entry['names'].index(code) for code in ('wn-b', 'wn-c'))]]
+
+    def test_only_synset_ids_are_written(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', ''), ('wn-b', '2.0', None)])
+        b._insert_prov('senses', b.dog_rowid, [('wn-b', '2.0', 'a-sense')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert {original for _code, original in _original_ids(tmp_path, entry)}.isdisjoint({'', 'a-sense'})
+        assert 'wn-b' not in entry['names']
+
+    def test_an_id_a_wordnet_gave_two_concepts_keeps_the_first(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+        b._insert_prov(SYNSET_IDS, b.animal_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert _pack(tmp_path, 'ids')['twice'] == [[b.dog_rowid, [entry['names'].index('wn-b')]]]
+
+    def test_keys_are_in_code_point_order(self, builder_precompute, tmp_path):
+        ids = ['b', 'B', 'é', 'a-1', 'a 1', '\U0001f415', '\uffee', 'tab\there']
+        builder_precompute._insert_prov(
+            'synsets', builder_precompute.dog_rowid, [('wn-b', '2.0', original) for original in ids])
+
+        entry = builder_precompute.write_original_ids(tmp_path, VERSION, PackLayout(max_records=2))
+
+        index = load_index(tmp_path, 'ids', VERSION)
+        keys = [key for key, _ in read_pack(tmp_path, index)]
+        assert keys == sorted(keys) and set(ids) <= set(keys)
+        for original in ids:
+            assert pack_get(tmp_path, index, original) == [
+                [builder_precompute.dog_rowid, [], [entry['names'].index('wn-b')]]]
 
 
 class TestWriteIliIndex:

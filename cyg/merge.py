@@ -301,6 +301,15 @@ MIN_ENGLISH_COPY_WORDS = 2
 # index is some 4,000 "sense<TAB>synset" lines.
 SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
 SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
+IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
+
+# The tables whose items the page shows the sources of.
+SOURCE_TABLES = ('synsets', 'senses', 'definitions')
+# The provenance "table" of a synset that joined a concept another wordnet
+# had already brought in: the row keeps the synset's id, and item_rowid is
+# the concept's rowid.  The wordnet that brought the concept in has an
+# ordinary 'synsets' row, and only that one is shown as the concept's source.
+SYNSET_IDS = 'synset_ids'
 # A language code that can name a labels file, <code>.json.
 LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
 
@@ -318,6 +327,31 @@ def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> 
             if relation['type'] in types and relation['to'] in pictograms:
                 return pictograms[relation['to']]
     return None
+
+
+class _Runs:
+    """Rows ``(key, value)`` in key order, handed out one key at a time."""
+
+    def __init__(self, rows: Iterable[tuple]) -> None:
+        self._groups = itertools.groupby(rows, key=lambda row: row[0])
+        self._next = next(self._groups, None)
+
+    def take(self, key: int) -> list:
+        """Return the values of a key.
+
+        Args:
+            key: The key; larger than every key asked for before.
+
+        Returns:
+            The key's values in row order; empty if it has no rows.
+        """
+        while self._next is not None and self._next[0] < key:
+            self._next = next(self._groups, None)
+        if self._next is None or self._next[0] != key:
+            return []
+        values = [value for _, value in self._next[1]]
+        self._next = next(self._groups, None)
+        return values
 
 
 def _replace_versioned(directory: Path, name: str, pattern: str, data: bytes) -> None:
@@ -655,6 +689,9 @@ class MergeBuilder:
         self._synset_rowid_to_ili: dict[int, str] = {}
         self._sense_rowid_to_id: dict[int, str] = {}
 
+        # (resource code, synset id) of every synset id in the provenance
+        self._synset_ids: set[tuple[str, str]] = set()
+
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
         # dc:identifier -> concept id, for the "mul" lexicons (share_concepts())
@@ -826,6 +863,7 @@ class MergeBuilder:
         self.synset_id_to_rowid[cid] = rowid
         self._synset_rowid_to_ili[rowid] = cid
         self.n_prov += self._insert_prov('synsets', rowid, prov)
+        self._synset_ids.update((resource, original_id) for resource, _version, original_id in prov)
         self.n_synsets += 1
 
     def _add_lexeme(
@@ -1546,7 +1584,8 @@ class MergeBuilder:
 
     def _index_lmf_synsets(self, xml_file: Path) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
         """First pass over an LMF file: record each lexicon's header and
-        create its concepts (see lmf_concept_index()).
+        create its concepts (see lmf_concept_index()).  A synset whose
+        concept is there already leaves its id (see SYNSET_IDS).
 
         Args:
             xml_file: The LMF file.
@@ -1565,8 +1604,13 @@ class MergeBuilder:
                 logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
                             lexicon['id'], lexicon['linked'])
         for sid, (cid, pos, i) in index.items():
+            resource = lexicons[i]['id']
+            prov = [(resource, lexicons[i]['version'], sid)]
             if cid not in self.synset_id_to_rowid:
-                self._add_concept(cid, pos, [(lexicons[i]['id'], lexicons[i]['version'], sid)])
+                self._add_concept(cid, pos, prov)
+            elif (resource, sid) not in self._synset_ids:
+                self._synset_ids.add((resource, sid))
+                self.n_prov += self._insert_prov(SYNSET_IDS, self.synset_id_to_rowid[cid], prov)
         return lexicons, index
 
     def _lmf_entry(self, elem, state: '_LmfFileState') -> None:
@@ -3132,6 +3176,149 @@ class MergeBuilder:
             sizes[lang] = len(gzip.compress(data, 6))
         return sizes
 
+    def _item_sources(self, table: str,
+                      names: dict[tuple[str, str | None], int]) -> dict[int, tuple[int, ...]]:
+        """Return the sources of each item of a table, from the provenance.
+
+        Args:
+            table: The table's name, as in ``prov_tables``.
+            names: ``(resource code, version)`` -> its number.  Sources not
+                yet in it are added, numbered in the order they are met.
+
+        Returns:
+            Item rowid -> the numbers of its sources, each once, in the
+            order they were recorded.
+        """
+        self._flush_prov()
+        found = self.prov_cur.execute('SELECT rowid FROM prov_tables WHERE name = ?', (table,)).fetchone()
+        if found is None:
+            return {}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        rows = self.prov_cur.execute(
+            'SELECT item_rowid, resource_rowid, version FROM provenance '
+            'WHERE table_rowid = ? ORDER BY item_rowid, rowid', found)
+        shared: dict[tuple[int, ...], tuple[int, ...]] = {}
+        sources: dict[int, tuple[int, ...]] = {}
+        for item, group in itertools.groupby(rows, key=lambda row: row[0]):
+            numbers = tuple(dict.fromkeys(
+                names.setdefault((codes[resource], version), len(names))
+                for _, resource, version in group))
+            sources[item] = shared.setdefault(numbers, numbers)
+        return sources
+
+    def write_sources(self, data_dir: Path, version: str,
+                      layout: PackLayout | None = None) -> dict:
+        """Write which wordnets each concept's parts come from, as the
+        ``sources`` pack (see ``cyg.pack``), for the page's *Show sources*.
+
+        A record has everything the page shows sources for while one
+        concept is open, so that it needs no other::
+
+            {"s": [0],                the concept's own sources
+             "n": {"<sense>": [0, 3]},        its senses'
+             "d": {"<definition>": [0]},      its definitions'
+             "r": {"<synset>": [1]},  the concepts its relations point to
+             "t": {"<sense>": [2]}}   the senses its senses' relations point to
+
+        A source is a number: its place in the ``names`` the manifest
+        entry carries, each a ``[resource code, version]`` pair.  A part
+        with nothing in it is left out, and so is a concept with no part.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; the defaults if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
+        """
+        names: dict[tuple[str, str | None], int] = {}
+        of = {table: self._item_sources(table, names) for table in SOURCE_TABLES}
+        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM synset_relations '
+                   'ORDER BY source_rowid, target_rowid')
+        sense_targets = ('SELECT DISTINCT s.synset_rowid, sr.target_rowid '
+                         'FROM sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
+                         'ORDER BY s.synset_rowid, sr.target_rowid')
+        parts = [
+            ('n', 'senses', 'SELECT synset_rowid, rowid FROM senses ORDER BY synset_rowid, rowid'),
+            ('d', 'definitions', 'SELECT synset_rowid, rowid FROM definitions ORDER BY synset_rowid, rowid'),
+            ('r', 'synsets', targets),
+            ('t', 'senses', sense_targets),
+        ]
+        runs = [(key, of[table], _Runs(self.conn.cursor().execute(query)))
+                for key, table, query in parts]
+        writer = PackWriter(Path(data_dir), 'sources', version, layout)
+        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM synsets ORDER BY rowid'):
+            record: dict[str, object] = {}
+            if synset in of['synsets']:
+                record['s'] = of['synsets'][synset]
+            for key, sources, items in runs:
+                found = {item: sources[item] for item in items.take(synset) if item in sources}
+                if found:
+                    record[key] = found
+            if record:
+                writer.add(synset, record)
+        return {**writer.close(), 'names': [list(name) for name in names]}
+
+    def write_original_ids(self, data_dir: Path, version: str,
+                           layout: PackLayout | None = None) -> dict:
+        """Write the ids the source wordnets gave their synsets, as the
+        ``ids`` pack (see ``cyg.pack``).  A ``#/search?id=<original id>``
+        link, which stays valid across builds, is resolved with it.
+
+        Most ids begin with their wordnet's id, and many wordnets share
+        the rest (``omw-fr-00001740-a``, ``wnja-00001740-a``).  The key is
+        therefore the id without ``<wordnet>-``, or the whole id if it does
+        not begin so, and a record says whose id it is::
+
+            "00001740-a": [[<concept>, [3, 17], [0]], ...]
+
+        one item per concept: the wordnets whose id is ``<wordnet>-<key>``,
+        then (if any) those whose id is the key as it stands.  A wordnet is
+        a number, its place in the ``names`` the manifest entry carries.
+        The concept is its synset rowid, or 0 if the build left it out
+        (cascade_delete(): it has no definition).
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``IDS_LAYOUT`` if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
+        """
+        self._flush_prov()
+        existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        names: dict[str, int] = {}
+        rows: list[tuple[str, bool, int, int]] = []  # key, whole, wordnet, concept
+        for original_id, resource, synset in self.prov_cur.execute("""
+            SELECT p.original_id, p.resource_rowid, p.item_rowid
+            FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
+            WHERE t.name IN ('synsets', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
+            ORDER BY p.rowid
+        """, (SYNSET_IDS,)):
+            code = codes[resource]
+            rest = original_id.removeprefix(f'{code}-')
+            whole = rest == original_id or not rest
+            rows.append((original_id if whole else rest, whole,
+                         names.setdefault(code, len(names)), synset if synset in existing else 0))
+        # A stable sort: of two concepts a wordnet gave one id, the first stays.
+        rows.sort(key=lambda row: row[:3])
+        writer = PackWriter(Path(data_dir), 'ids', version, layout or IDS_LAYOUT)
+        for key, group in itertools.groupby(rows, key=lambda row: row[0]):
+            concepts: dict[int, tuple[list[int], list[int]]] = {}
+            seen: set[tuple[bool, int]] = set()
+            for _key, whole, wordnet, concept in group:
+                if (whole, wordnet) not in seen:
+                    seen.add((whole, wordnet))
+                    concepts.setdefault(concept, ([], []))[whole].append(wordnet)
+            writer.add(key, [[concept, stripped, *([whole] if whole else [])]
+                             for concept, (stripped, whole) in sorted(concepts.items())])
+        return {**writer.close(), 'names': list(names)}
+
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/
         ``cili.i123`` search queries. Small enough (one entry per
@@ -3153,72 +3340,6 @@ class MergeBuilder:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / 'ili-index.json').write_text(
             json.dumps(index, ensure_ascii=False, separators=(',', ':')),
-            encoding='utf-8',
-        )
-        return len(index)
-
-    def write_resource_provenance(self, out_dir: Path, version: str) -> int:
-        """Split provenance.db into one small gzipped database per resource.
-
-        A ``#/search?id=<original_id>`` link needs only the provenance rows
-        of the one resource that id came from, not the whole provenance
-        database (most of it Princeton and OEWN). Each split file carries
-        the same schema as provenance.db (rowids preserved, so queries
-        written for it work unchanged) plus its own ``build_info``, stamped
-        with *version* -- the same string written to ``manifest.json`` by
-        ``write_manifest()`` -- so the browser can validate a split file
-        against the already-fetched manifest without loading the main
-        database just to check it.
-
-        Args:
-            out_dir: Directory to write ``<resource_code>.db.gz`` files and
-                ``index.json`` into.
-            version: Build version string, also written to this file's
-                ``build_info`` table (see ``finalize()``).
-
-        Returns:
-            Number of resource databases written.
-        """
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for stale in out_dir.glob('*.db.gz'):
-            stale.unlink()
-
-        tables = self.prov_cur.execute(
-            'SELECT rowid, name FROM prov_tables'
-        ).fetchall()
-        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources'))
-
-        rows_by_resource = self.prov_cur.execute("""
-            SELECT rowid, table_rowid, item_rowid, resource_rowid, version, original_id
-            FROM provenance
-            ORDER BY resource_rowid
-        """)
-        index: dict[str, dict] = {}
-        for res_rowid, group in itertools.groupby(rows_by_resource, key=lambda row: row[3]):
-            rows = list(group)
-            code = codes[res_rowid]
-            db_path = out_dir / f'{code}.db'
-            dst = sqlite3.connect(db_path)
-            dst.executescript(PROV_SCHEMA)
-            dst.execute(
-                'INSERT INTO prov_resources (rowid, code) VALUES (?, ?)', (res_rowid, code))
-            dst.executemany(
-                'INSERT INTO prov_tables (rowid, name) VALUES (?, ?)', tables)
-            dst.executemany('INSERT INTO provenance VALUES (?, ?, ?, ?, ?, ?)', rows)
-            dst.execute('INSERT INTO build_info (version) VALUES (?)', (version,))
-            dst.commit()
-            dst.execute('VACUUM')
-            dst.close()
-            gz_path = Path(f'{db_path}.gz')
-            with open(db_path, 'rb') as fin, gzip.open(gz_path, 'wb', 9) as fout:
-                shutil.copyfileobj(fin, fout)
-            db_path.unlink()
-            index[code] = {'file': f'{code}.db.gz', 'rows': len(rows)}
-
-        (out_dir / 'index.json').write_text(
-            json.dumps({'version': version, 'resources': dict(sorted(index.items()))},
-                       ensure_ascii=False, separators=(',', ':')),
             encoding='utf-8',
         )
         return len(index)

@@ -24,6 +24,7 @@ Expected search results (exact/glob match on normalized_form):
   "def:animal" + English filter → 2 (en:animal, en:dog)   across 1 language
 """
 
+import gzip
 import itertools
 import json
 import os
@@ -505,7 +506,8 @@ class TestConceptNavigation:
 # ---------------------------------------------------------------------------
 
 class TestProvenanceDbCache:
-    """The browser caches provenance.db.gz in IndexedDB. Provenance rows
+    """Without a sources and an ids pack (data from an older build), the
+    page loads the provenance database, and caches it in IndexedDB. Provenance rows
     point at rowids that change with every build, so a cached copy from
     before a redeploy must be dropped once the server's file changes, or
     every item is labelled with another build's sources (2026-11-09: the
@@ -532,18 +534,18 @@ class TestProvenanceDbCache:
         return gets
 
     def test_unchanged_provenance_db_is_served_from_cache(
-        self, page: Page, http_server_mutable
+        self, page: Page, http_server_mutable_database_provenance
     ):
-        url, _directory = http_server_mutable
+        url, _directory = http_server_mutable_database_provenance
         first = self._open_with_provenance(page, url)
         assert any(u.endswith('/provenance.db.gz') for u in first)
         second = self._open_with_provenance(page, url)
         assert not any(u.endswith('/provenance.db.gz') for u in second)
 
     def test_changed_provenance_db_is_fetched_again(
-        self, page: Page, http_server_mutable
+        self, page: Page, http_server_mutable_database_provenance
     ):
-        url, directory = http_server_mutable
+        url, directory = http_server_mutable_database_provenance
         self._open_with_provenance(page, url)
         prov = directory / 'provenance.db.gz'
         later = prov.stat().st_mtime + 120  # a redeploy: new Last-Modified
@@ -553,13 +555,19 @@ class TestProvenanceDbCache:
 
 
 class TestOriginalIdLink:
+    """``#/search?id=<original synset id>``: from the ids pack."""
+
     def test_id_link_opens_concept(self, page: Page, http_server):
-        """#/search?id=oewn-dog-n opens dog (i3) via the provenance DB."""
+        """#/search?id=oewn-dog-n opens dog (i3), and reads no database."""
+        fetched = []
+        page.on('request', lambda r: fetched.append(r.url))
         page.goto(http_server + '#/search?id=oewn-dog-n')
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
+        assert not any('.db' in u for u in fetched)
+        assert len([u for u in fetched if re.search(r'/data/ids-\d+-\d+\.gz$', u)]) == 1
 
     def test_id_link_becomes_concept_url(self, page: Page, http_server):
         page.goto(http_server + '#/search?id=oewn-dog-n')
@@ -568,60 +576,112 @@ class TestOriginalIdLink:
         )
         assert '#/search?concept=' in page.url
 
-    def test_wn_link_uses_resource_provenance_only(self, page: Page, http_server):
-        """With &wn=, only that resource's small provenance DB is fetched."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
+    def test_every_original_id_gives_the_databases_concept(self, page_ready: Page, test_db_dir, tmp_path):
+        """Each wordnet's id for a synset: the concept it is in, or 0 if
+        the build left the concept out."""
+        prov = _provenance(test_db_dir, tmp_path)
+        (tmp_path / 'cygnet.db').write_bytes(gzip.decompress((test_db_dir / 'cygnet.db.gz').read_bytes()))
+        prov.execute('ATTACH ? AS main_db', (str(tmp_path / 'cygnet.db'),))
+        recorded = prov.execute(
+            "SELECT p.original_id, r.code, CASE WHEN s.rowid IS NULL THEN 0 ELSE p.item_rowid END "
+            "FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid "
+            "JOIN prov_resources r ON r.rowid = p.resource_rowid "
+            "LEFT JOIN main_db.synsets s ON s.rowid = p.item_rowid "
+            "WHERE t.name IN ('synsets', 'synset_ids')").fetchall()
+
+        found = page_ready.evaluate(
+            "ids => Promise.all(ids.map(([id, wn]) => findSynsetByOriginalIdStatic(id, wn)))",
+            [[original, code] for original, code, _rowid in recorded])
+
+        assert found == [{'wordnet': code, 'rowid': rowid} for _original, code, rowid in recorded]
+        assert {code for _o, code, _r in recorded} == {'wn-en', 'wn-fr'}
+        assert 0 in {rowid for _o, _c, rowid in recorded}
+
+    def test_the_id_of_a_synset_that_joined_a_concept(self, page: Page, http_server):
+        """wn-fr's cili.i3 joined the dog concept that wn-en brought in."""
+        page.goto(http_server + '#/search?id=cili.i3')
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
-        assert not any(u.endswith('/provenance.db.gz') for u in fetched)
 
-    def test_split_from_another_build_is_not_used(
-        self, page: Page, http_server_with_stale_split
-    ):
-        """A split index whose version differs from manifest.json's is skipped."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_with_stale_split + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert not any('/provenance/wn-en.db.gz' in u for u in fetched)
-        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+    def test_the_wordnet_named_is_preferred(self, page_ready: Page):
+        """An id that several wordnets use: &wn= chooses; without it, the
+        wordnet the id begins with; else the first."""
+        pick = "([id, wn]) => conceptOfOriginalId({ 'wn-en': 11, 'wn': 22, 'other': 33 }, id, wn)"
 
-    def test_failed_index_fetch_is_retried(self, page: Page, http_server):
-        """A failed index.json fetch is not remembered: the next link retries."""
-        page.route('**/provenance/index.json', lambda route: route.abort(), times=1)
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?q=dog')
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_url('**/#/search?concept=*', timeout=_DB_LOAD_TIMEOUT)
-        assert any(u.endswith('/provenance/index.json') for u in fetched)
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
+        assert page_ready.evaluate(pick, ['wn-en-dog', 'other']) == {'wordnet': 'other', 'rowid': 33}
+        assert page_ready.evaluate(pick, ['wn-en-dog', None])['rowid'] == 11      # the longest that fits
+        assert page_ready.evaluate(pick, ['wn-dog', 'not-a-wordnet'])['rowid'] == 22
+        assert page_ready.evaluate(pick, ['dog', None])['rowid'] == 11
+        assert page_ready.evaluate("conceptOfOriginalId({}, 'dog', null)") is None
 
-    def test_id_without_resource_prefix_falls_back(self, page: Page, http_server):
-        """oewn-dog-n names no resource (it is in wn-en): use the whole DB."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?id=oewn-dog-n')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+    def test_an_unknown_wordnet_or_id(self, page_ready: Page):
+        dog = page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'wn-en')")
+
+        assert dog['wordnet'] == 'wn-en' and dog['rowid'] > 0
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('no-such-synset', null)") is None
+        # The rest of an id is not an id: 'sans-definition-n' is only wn-fr's with its prefix.
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('sans-definition-n', null)") is None
+
+    def test_a_synset_that_was_left_out_says_why(self, page: Page, http_server):
+        """wn-fr-sans-definition-n has no definition, so its concept is not in the build."""
+        page.goto(http_server + '#/search?id=wn-fr-sans-definition-n')
+
+        note = page.locator('#id-note')
+        expect(note).to_contain_text('wn-fr-sans-definition-n', timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('of wn-fr is not shown: it has no definition')
+        expect(page.locator('text=All forms expressing this concept')).not_to_be_visible()
 
     def test_unknown_id_stays_on_search(self, page: Page, http_server):
         page.goto(http_server + '#/search?id=no-such-synset')
-        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
+        expect(
+            page.locator('text=All forms expressing this concept')
+        ).not_to_be_visible()
+
+    def test_the_note_goes_with_the_next_search(self, page: Page, http_server):
+        page.goto(http_server + '#/search?id=no-such-synset')
+        expect(page.locator('#id-note')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+        _search(page, 'dog')
+
+        expect(page.locator('#id-note')).to_have_count(0)
+
+
+class TestOriginalIdLinkFromTheDatabase:
+    """The same links where the static data has no ids pack."""
+
+    def test_id_link_opens_concept(self, page: Page, http_server_database_provenance):
+        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n')
+        page.wait_for_selector(
+            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
+        )
+        expect(page.locator('text=⟪i3⟫')).to_be_visible()
+
+    @pytest.mark.parametrize('link', ['oewn-dog-n', 'oewn-dog-n&wn=wn-en', 'cili.i3'])
+    def test_id_link_reads_the_provenance_database(
+        self, page: Page, http_server_database_provenance, link
+    ):
+        """With or without &wn=, the whole provenance database answers;
+        cili.i3 is the id of a synset (wn-fr's) that joined the concept."""
+        fetched = []
+        page.on('request', lambda r: fetched.append(r.url))
+        page.goto(http_server_database_provenance + '#/search?id=' + link)
+        page.wait_for_selector(
+            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
+        )
+        expect(page.locator('text=⟪i3⟫')).to_be_visible()
+        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+        assert not any('/provenance/' in u for u in fetched)
+
+    def test_unknown_id_stays_on_search(self, page: Page, http_server_database_provenance):
+        page.goto(http_server_database_provenance + '#/search?id=no-such-synset')
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page.locator('text=All forms expressing this concept')
         ).not_to_be_visible()
@@ -2253,6 +2313,13 @@ class TestLabelFiles:
         ]
 
 
+def _provenance(directory: Path, tmp_path: Path):
+    """A served directory's provenance database, opened from a copy."""
+    import sqlite3
+    (tmp_path / 'provenance.db').write_bytes(gzip.decompress((directory / 'provenance.db.gz').read_bytes()))
+    return sqlite3.connect(tmp_path / 'provenance.db')
+
+
 def _search_pack(directory: Path) -> dict:
     """A served directory's search pack: normalized form -> its matches."""
     manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
@@ -2477,3 +2544,78 @@ class TestPathFinderWithoutTheDatabase:
         page.locator('button', has_text='Find path').click()
 
         expect(page.locator('#data-error')).to_contain_text('This site has been updated', timeout=_SEARCH_TIMEOUT)
+
+
+class TestSourcesWithoutTheDatabase:
+    """*Show sources* reads the open concept's record from the sources
+    pack (write_sources() in cyg/merge.py)."""
+
+    def _open_dog_with_sources(self, page: Page, url: str) -> list:
+        requests = []
+        page.on('request', lambda request: requests.append(request.url))
+        page.add_init_script("localStorage.setItem('showProvenance', 'true')")
+        page.goto(url + '#/search?id=oewn-dog-n')
+        page.wait_for_selector('text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT)
+        return requests
+
+    def test_sources_are_shown_and_no_database_read(self, page: Page, http_server):
+        requests = self._open_dog_with_sources(page, http_server)
+
+        french = page.locator('span', has=page.locator('button', has_text='chien')).filter(
+            has=page.locator('button', has_text='wn-fr:1.0')).last
+        expect(french.locator('button', has_text='wn-fr:1.0')).to_have_count(1, timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('button', has_text='wn-en:1.0').first).to_be_visible()
+        assert not any('.db' in u for u in requests)
+        assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
+
+    def test_every_source_is_the_databases(self, page_ready: Page, test_db_dir, tmp_path):
+        """Each concept's own sources, its senses', its definitions' and
+        its relation targets', against the provenance database."""
+        prov = _provenance(test_db_dir, tmp_path)
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        records = dict(read_pack(test_db_dir / 'data', load_index(test_db_dir / 'data', 'sources', manifest['version'])))
+        asked = []
+        for synset, record in records.items():
+            asked.append(['synsets', synset, synset])
+            for key, table in (('n', 'senses'), ('d', 'definitions'), ('r', 'synsets'), ('t', 'senses')):
+                asked.extend([table, int(item), synset] for item in record.get(key, {}))
+
+        found = page_ready.evaluate("""async asked => {
+            for (const [, , owner] of asked) fetchSources(owner);
+            while (asked.some(([, , owner]) => !_sourceRecords.has(owner))) await new Promise(r => setTimeout(r, 20));
+            return asked.map(([table, item, owner]) => sourcesFromPack(table, item, owner).map(s => [s.code, s.version]));
+        }""", asked)
+
+        assert len(asked) > 20
+        for (table, item, _owner), sources in zip(asked, found, strict=True):
+            expected = prov.execute(
+                'SELECT DISTINCT pr.code, p.version FROM provenance p '
+                'JOIN prov_tables pt ON p.table_rowid = pt.rowid '
+                'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+                'WHERE pt.name = ? AND p.item_rowid = ?', (table, item)).fetchall()
+            assert sorted(map(tuple, sources)) == sorted(expected) and expected, (table, item)
+
+    def test_turning_sources_on_reads_only_the_open_concept(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        page_ready.wait_for_selector('text=All forms expressing this concept', timeout=_SEARCH_TIMEOUT)
+        assert page_ready.evaluate("window._packTestHook.asked('sources')") == []
+
+        page_ready.locator('button[title="Settings"]').click()
+        page_ready.locator('label', has_text='Show sources').locator('input').check()
+
+        expect(page_ready.locator('button', has_text='wn-en:1.0').first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert len(page_ready.evaluate("window._packTestHook.asked('sources')")) == 1
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_read_that_fails_is_reported_and_not_repeated_at_once(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        for part in (directory / 'data').glob('sources-*.gz'):
+            part.unlink()
+
+        requests = self._open_dog_with_sources(page, url)
+
+        expect(page.locator('#data-error')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        page.wait_for_timeout(1000)
+        assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
+        expect(page.locator('text=All forms expressing this concept')).to_be_visible()

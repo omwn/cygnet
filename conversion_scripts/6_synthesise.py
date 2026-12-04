@@ -260,14 +260,17 @@ def main() -> None:
           f'{len(files["definitions"])} language(s), '
           f'{sum(files["definitions"].values()) / 1e6:.1f} MB compressed')
 
+    print('\nPhase 11c: Writing the sources and original-id packs...')
+    packs['sources'] = builder.write_sources(data_dir, build_version)
+    packs['ids'] = builder.write_original_ids(data_dir, build_version)
+    print(f'  sources of {packs["sources"]["records"]:,} concept(s), '
+          f'{packs["sources"]["bytes"] / 1e6:.1f} MB, from {len(packs["sources"]["names"])} '
+          f'wordnet(s); synset ids of {len(packs["ids"]["names"])} wordnet(s) under '
+          f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
+
     print('\nPhase 12: Writing build manifest...')
     builder.write_manifest(data_dir, build_version, packs, files)
     print(f'  build version {build_version}')
-
-    print('\nPhase 13: Writing per-resource provenance databases...')
-    n_prov = builder.write_resource_provenance(
-        db_path.parent / 'provenance', build_version)
-    print(f'  {n_prov:,} resource database(s) written')
 
     print('\nFinalising...')
     builder.finalize(db_path, prov_db_path, build_version)

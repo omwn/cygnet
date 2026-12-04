@@ -214,9 +214,8 @@ The header has two sides that are independently customisable:
 | `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
 | `databases.provenance.description` | — | One-line description shown in About tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
-| `databases.provenance.byResource` | — | Directory (relative to `index.html`) of per-resource provenance DBs, as `build.sh` writes them to `web/provenance/`. Links by original id (`#/search?id=<synset id>`) then fetch only that resource's DB instead of the whole provenance DB (see below) |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
-| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host |
+| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host. Cygnet's own site, on a host that answers `Range`, sets 1 MiB |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |
@@ -332,10 +331,10 @@ so that the page can search, show concepts and find paths without downloading
 the database.  For one wordnet it is a few dozen small files, named for the
 build, which you can commit like `docs/summaries/`.  It is optional: without
 `docs/data/` the page loads the whole database before the first search, as it
-always did.  With it, the page never loads the main database (`mywn.db.gz`),
-so that file need not be served beside the page: it can be a release download
-only.  The provenance database is still read, for *Show sources*.  Copy the
-static data together with the databases of the same build, never on its own.  `WEB_UI.md` describes
+always did.  With it, the page loads no database: `mywn.db.gz` and
+`mywn-provenance.db.gz` need not be served beside the page, and can be release
+downloads only.  If you do serve them, copy the static data together with the
+databases of the same build, never on its own.  `WEB_UI.md` describes
 the files.
 
 The `--work-dir` flag tells cygnet's pipeline to use that directory for
@@ -356,40 +355,21 @@ none) as `$CYGNET_WORK/web/lmf/mywn-VERSION.tar.gz`, which the wordnet's
 summary page in the UI offers for download beside the original release
 (see `lmf.url` in the field reference).
 
-### Links by original id, and per-resource provenance
+### Links by original id
 
-`#/search?id=<synset id>` opens the synset that its source wordnet gave that
-id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike `#/search?concept=<rowid>`,
-it survives rebuilds, so use it for links from outside, such as a CILI
-proposal's `dc:source`.  Resolving it needs provenance, and the whole
-provenance DB is large (mostly Princeton and OEWN).  `build.sh` therefore also
-writes `web/provenance/`, with one small DB per resource and an `index.json`.
-To use them, copy the directory and set `byResource`:
+`#/search?id=<synset id>` opens the concept of the synset that a source
+wordnet gave that id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike
+`#/search?concept=<rowid>`, it survives rebuilds, so use it for links from
+outside, such as a CILI proposal's `dc:source`.  Any wordnet's id for the
+synset works, not only that of the wordnet that first brought the concept in.
 
-```bash
-rm -rf "$PROJECT_DIR/docs/provenance"
-cp -r "$CYGNET_WORK/web/provenance"      "$PROJECT_DIR/docs/provenance"
-```
-
-```json
-"provenance": { "filename": "mywn-provenance.db.gz", "byResource": "provenance/" }
-```
-
-The resource is the longest resource code the id starts with (LMF ids begin
-with their lexicon's id); give it explicitly with `&wn=<resource code>` if the
-ids do not.  If the id is not found there, the whole provenance DB is loaded.
-
-The split files are only used alongside the main DB from the same build:
-each one's `version` (recorded in `web/provenance/index.json`) is checked
-against `manifest.json`'s build version, so the page never needs to load the
-main DB just to validate a split file, and a split file from an older build
-is ignored (falling back to the whole provenance DB) rather than used.
-Always deploy `provenance/` together with the rest of `web/data/`.
-
-A release may have at most 1,000 assets, so attach the directory as a single
-archive (`tar -cf mywn-provenance-by-resource.tar -C docs provenance`) and
-extract it in the Pages workflow after downloading the databases
-(`tar -xf mywn-provenance-by-resource.tar -C docs`).
+With the static data (`docs/data/`, above) the link is resolved from the
+data's ids pack with one or two small reads.  If several wordnets use the same
+id, the one the id begins with is taken (LMF ids begin with their lexicon's
+id); name another with `&wn=<resource code>`.  A synset that is not in the
+build, because its concept has no definition in any language, gives a message
+that says so.  Without the static data the page loads the whole provenance
+database to resolve the link.
 
 ---
 

@@ -419,6 +419,17 @@ class TestSidecars:
         # i50 has no definition in the TSV, so cascade_delete() removed it
         assert db.execute("SELECT COUNT(*) FROM synsets WHERE ili = 'i50'").fetchone()[0] == 0
 
+    def test_a_synset_that_joins_a_concept_leaves_its_id(self, db):
+        rowid = _synset(db, 'i3')
+        assert _prov(db, 'synsets', rowid) == [('pwn', '3.0', '02084071-n')]
+        assert _prov(db, 'synset_ids', rowid) == [('lmf-xx', '1.0', 'xx-dog')]
+
+    def test_a_synset_that_brings_its_concept_in_is_recorded_once(self, db):
+        local = [rowid for (rowid,) in db.execute('SELECT rowid FROM synsets WHERE ili IS NULL')]
+        assert local
+        for rowid in local:
+            assert len(_prov(db, 'synsets', rowid)) == 1 and _prov(db, 'synset_ids', rowid) == []
+
     def test_wordnet_definition_joins_cilis_as_provenance(self, db):
         rows = db.execute('''SELECT pr.code FROM definitions d
             JOIN languages l ON l.rowid = d.language_rowid
@@ -450,6 +461,28 @@ class TestSidecars:
         assert [(ili, text, src) for ili, text, src in rows if ili is None] == [
             (None, 'a local concept', 'xx')]
         assert any(ili == 'i3' for ili, _t, _s in rows)
+
+
+_PWN = _MUL_HEADER + """<Lexicon id="pwn" label="PWN" language="en" email="e" license="l" version="3.0" url="u">
+  <Synset id="00001740-n" ili="i1" partOfSpeech="n"/>
+  <Synset id="pwn-organism" ili="i2" partOfSpeech="n"/>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+def test_an_id_cili_recorded_for_a_wordnet_is_not_recorded_again(tmp_path):
+    """CILI's concepts carry PWN's synset ids; PWN's own file then joins them."""
+    (tmp_path / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
+    (tmp_path / 'pwn-3.0.xml').write_text(_PWN, encoding='utf-8')
+
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [tmp_path / 'cili.tsv', tmp_path / 'pwn-3.0.xml'])
+
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    conn.execute(f"ATTACH '{tmp_path / 'p.db'}' AS p")
+    assert _prov(conn, 'synsets', _synset(conn, 'i1')) == [('pwn', '3.0', '00001740-n')]
+    assert _prov(conn, 'synset_ids', _synset(conn, 'i1')) == []
+    assert _prov(conn, 'synset_ids', _synset(conn, 'i2')) == [('pwn', '3.0', 'pwn-organism')]
 
 
 _DEPENDENT = _MUL_HEADER + """<Lexicon id="dep" label="Depends on OEWN" language="xx" email="e" license="l" version="1.0" url="u">
