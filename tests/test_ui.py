@@ -1661,6 +1661,39 @@ class TestWordnetSummary:
         ).to_be_visible(timeout=5_000)
 
 
+class TestWordnetSummaryLeftOut:
+    """A wordnet's page says what the build left out of it."""
+
+    def test_a_wordnet_with_an_undefined_synset_says_so(self, page: Page, http_server):
+        """wn-fr has two synsets; wn-fr-sans-definition-n has no definition."""
+        page.goto(http_server + '#/wordnet/wn-fr')
+
+        note = page.locator('[data-testid="wordnet-left-out"]')
+        expect(note).to_contain_text("1 of this wordnet's 2 synsets are not in", timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('they have no definition in any language')
+        expect(note).not_to_contain_text('With them go')
+
+    def test_a_wordnet_that_lost_nothing_has_no_note(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
+            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="wordnet-left-out"]')).to_have_count(0)
+
+    def test_what_went_with_the_synsets_is_one_sentence(self, page_ready: Page):
+        said = page_ready.evaluate("""() => [
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 1234, ofSenses: 5000, relations: 77 }),
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 3 }),
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+        ]""")
+
+        assert said == [
+            ' With them go 1,234 of its 5,000 senses and 77 of the synset relations it states.',
+            ' With them go 3 of the synset relations it states.',
+            '',
+        ]
+
+
 class TestWordnetSummaryDetailedStats:
     """Wordnet summary page — detailed stats (pos/ILI coverage, example
     lemmas, relation-type distributions).

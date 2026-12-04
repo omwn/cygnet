@@ -75,6 +75,80 @@ def _write_and_load(builder, out_dir: Path) -> dict:
     return json.loads((out_dir / 'wn-a.json').read_text())
 
 
+# A third concept with a word and a hypernym but no definition: the build
+# leaves it out (cascade_delete()), with its sense and its relation.
+_UNDEFINED = """\
+<Concept id="cili.ghost" ontological_category="NOUN" status="1">
+  <Provenance resource="wn-a" version="1.0"/>
+</Concept>
+<Lexeme id="lex.en.ghost" language="en" grammatical_category="NOUN">
+  <Wordform form="ghost"/>
+  <Provenance resource="wn-a" version="1.0"/>
+</Lexeme>
+<Sense id="sense.ghost" signifier="lex.en.ghost" signified="cili.ghost">
+  <Provenance resource="wn-a" version="1.0"/>
+</Sense>
+<ConceptRelation relation_type="hypernym" source="cili.ghost" target="cili.animal">
+  <Provenance resource="wn-a" version="1.0"/>
+</ConceptRelation>
+"""
+
+
+class TestLeftOut:
+    """What a wordnet loses with its concepts that have no definition."""
+
+    def test_a_wordnet_that_lost_nothing_has_no_entry(self, builder_summaries, tmp_path):
+        assert 'leftOut' not in _write_and_load(builder_summaries, tmp_path / 'summaries')
+
+    def test_synsets_senses_and_relations_left_out_are_counted(self, builder, tmp_path):
+        (tmp_path / 'wn.xml').write_text(wn_xml('wn-a', _SUMMARY_BODY + _UNDEFINED))
+        builder.process_file(tmp_path / 'wn.xml')
+        builder.create_indexes()
+        builder.merge_case_variants()
+        removed = builder.cascade_delete()
+        builder.remove_orphans()
+        builder.compute_sense_indices()
+        builder.insert_resources()
+
+        summary = _write_and_load(builder, tmp_path / 'summaries')
+
+        assert (removed['synsets'], removed['senses']) == (1, 1)
+        assert summary['leftOut'] == {
+            'synsets': 1, 'ofSynsets': 3, 'senses': 1, 'ofSenses': 3, 'relations': 1}
+        assert {r['pos']: r['cnt'] for r in summary['posStats']} == {'NOUN': 2}
+
+    def test_a_synset_that_joined_a_concept_counts_for_its_wordnet(self, builder, tmp_path):
+        """wn-b has no definition of its own for its second synset, which
+        no other wordnet defines either; its first joined wn-a's concept."""
+        (tmp_path / 'a.xml').write_text(wn_xml('wn-a', _SUMMARY_BODY))
+        (tmp_path / 'b.xml').write_text(wn_xml('wn-b', """\
+            <Concept id="cili.dog" ontological_category="NOUN" status="1">
+              <Provenance resource="wn-b" version="1.0"/>
+            </Concept>
+            <Concept id="cili.ghost" ontological_category="NOUN" status="1">
+              <Provenance resource="wn-b" version="1.0"/>
+            </Concept>
+            <Lexeme id="lex.fr.chien" language="fr" grammatical_category="NOUN">
+              <Wordform form="chien"/>
+              <Provenance resource="wn-b" version="1.0"/>
+            </Lexeme>
+            <Sense id="sense.chien" signifier="lex.fr.chien" signified="cili.dog">
+              <Provenance resource="wn-b" version="1.0"/>
+            </Sense>
+        """, language='fr'))
+        for name in ('a.xml', 'b.xml'):
+            builder.process_file(tmp_path / name)
+        builder.create_indexes()
+        builder.cascade_delete()
+        builder.insert_resources()
+
+        builder.write_wordnet_summaries(tmp_path / 'summaries')
+
+        lost = json.loads((tmp_path / 'summaries' / 'wn-b.json').read_text())['leftOut']
+        assert lost == {'synsets': 1, 'ofSynsets': 2, 'senses': 0, 'ofSenses': 1, 'relations': 0}
+        assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
+
+
 class TestWriteWordnetSummaries:
     def test_source_url_and_archive_name_come_from_sources_json(self, builder_summaries, tmp_path):
         sources = tmp_path / 'sources.json'
