@@ -1380,6 +1380,25 @@ def _open_concept_text_view(page: Page, term: str) -> None:
     page.locator('button', has_text='Text').click()
 
 
+class TestDatabaseBeforeSubtypes:
+    """A newer page over a database built before relation subtypes were
+    stored (a site that updates the page and not its data)."""
+
+    def test_relations_show_without_subtype_columns(
+            self, page: Page, http_server_with_database_before_subtypes):
+        """The concept view lists sense and concept relations, with no SQL error."""
+        errors = []
+        page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        page.goto(http_server_with_database_before_subtypes)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _open_concept_text_view(page, 'gleaming')
+        expect(page.locator('span.italic', has_text='opposite')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        page.go_back()
+        _open_concept_text_view(page, 'dog')
+        expect(page.locator('text=class hypernym').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        assert not [e for e in errors if 'SQL error' in e]
+
+
 class TestSenseRelations:
     """Sense-level relations (antonym gleaming ↔ glowing) appear in the UI."""
 
