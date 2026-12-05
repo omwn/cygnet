@@ -7,6 +7,7 @@ import functools
 import http.server
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tarfile
@@ -299,6 +300,34 @@ def test_a_download_that_answers_is_saved(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "got.xml").read_text() == _lexicon("1.0")
+
+
+def test_a_relative_work_dir_is_relative_to_where_the_build_started(tmp_path):
+    """It used to be resolved inside the Cygnet clone.  The build is stopped
+    at its first download or Python step by stand-ins for curl and uv."""
+    name = f"cygnet-work-dir-test-{os.getpid()}"
+    started = tmp_path / "site"
+    (started / name).mkdir(parents=True)
+    (started / name / "wordnets.toml").write_text("")
+    stand_ins = tmp_path / "bin"
+    stand_ins.mkdir()
+    for tool in ("curl", "uv"):
+        (stand_ins / tool).write_text("#!/usr/bin/env bash\nexit 1\n")
+        (stand_ins / tool).chmod(0o755)
+    in_clone = _BUILD_SH.parent / name
+
+    try:
+        result = subprocess.run(
+            ["bash", str(_BUILD_SH), "--work-dir", name], cwd=started, capture_output=True,
+            text=True, timeout=120, check=False,
+            env={**os.environ, "PATH": f"{stand_ins}{os.pathsep}{os.environ['PATH']}"})
+
+        assert result.returncode != 0          # stopped by the stand-ins
+        assert (started / name / "bin" / "raw_wns").is_dir()
+        assert not in_clone.exists()
+    finally:
+        if in_clone.exists():
+            shutil.rmtree(in_clone)
 
 
 # bash 4 features that bash 3.2 (the version macOS ships) rejects.

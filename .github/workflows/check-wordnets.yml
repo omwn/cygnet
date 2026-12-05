@@ -25,6 +25,10 @@ permissions:
 
 jobs:
   check:
+    # Only where the wordnets are maintained: a fork has no translation
+    # baseline of its own and may have issues turned off, so the daily run
+    # there could only fail.
+    if: github.repository == 'omwn/cygnet'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -334,6 +334,16 @@ rm -rf "$PROJECT_DIR/docs/data"
 cp -r "$CYGNET_WORK/web/data"            "$PROJECT_DIR/docs/data"
 ```
 
+Step 2 puts your own XML in the work directory before the build.  That is
+kept only when `wordnets.toml` gives the wordnet as a single `.xml` file of
+the same name.  If it gives an archive (`.tar.xz`), the build downloads the
+archive again and replaces the file you put there.  To build from a file or
+archive on disk, give its path in `wordnets.toml` as a `file://` URL: a
+relative path is relative to the work directory.
+
+`--work-dir` may be relative: it is relative to the directory the build is
+started from.
+
 The last two lines copy the **static data** (`web/data/`): the search index,
 the concepts, the labels, the definitions and the relation graph, precomputed
 so that the page can search, show concepts and find paths without downloading
