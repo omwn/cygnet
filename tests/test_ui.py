@@ -1167,7 +1167,8 @@ class TestUrlParams:
         """Selecting a language filter writes search_lang=xx to the URL hash."""
         _search(page_ready, 'dog')
         self._open_settings(page_ready)
-        page_ready.locator('label').filter(has_text='English').click()
+        # the language filter's checkbox, not the header's display-language menu
+        page_ready.locator('label:not([data-testid="display-language"])').filter(has_text='English').click()
         page_ready.wait_for_timeout(300)
         assert 'search_lang=en' in page_ready.url
 
@@ -1178,11 +1179,11 @@ class TestUrlParams:
 # ---------------------------------------------------------------------------
 
 class TestDisplayLanguageHeaderBadge:
+    _BADGE = '[data-testid="display-language"]'
+
     def test_badge_shows_english_by_default(self, page_ready: Page):
         """The header badge shows 'English' before any language is chosen."""
-        expect(
-            page_ready.locator('button[title="Change display language"]')
-        ).to_contain_text('English')
+        expect(page_ready.locator(self._BADGE)).to_contain_text('English')
 
     def test_badge_updates_after_changing_display_language(self, page_ready: Page):
         """Changing 'Display results in' to French updates the header badge."""
@@ -1190,14 +1191,85 @@ class TestDisplayLanguageHeaderBadge:
         page_ready.wait_for_selector('text=Display results in', timeout=5_000)
         page_ready.locator('label:has-text("Display results in") + select, '
                             'label:has-text("Display results in") ~ select').first.select_option('fr')
-        expect(
-            page_ready.locator('button[title="Change display language"]')
-        ).to_contain_text('French')
+        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
 
-    def test_badge_click_opens_settings_panel(self, page_ready: Page):
-        """Clicking the badge opens the same Settings panel as the gear icon."""
-        page_ready.locator('button[title="Change display language"]').click()
+    def test_badge_is_a_menu_of_display_languages(self, page_ready: Page):
+        """The badge changes the display language itself: choosing French
+        there shows French, records it in the address, and does not open
+        the Settings panel."""
+        menu = page_ready.locator(f'{self._BADGE} select')
+        offered = menu.locator('option').all_inner_texts()
+
+        menu.select_option('fr')
+
+        assert offered[0] == 'English' and 'French' in offered
+        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
+        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+        page_ready.wait_for_function("location.hash.includes('display_lang=fr')", timeout=5_000)
+
+    def test_a_click_on_the_badge_lands_on_its_menu(self, page_ready: Page):
+        """The menu covers the whole badge, so a click anywhere on it opens
+        the menu and nothing else."""
+        hit = page_ready.evaluate("""() => {
+            const box = document.querySelector('[data-testid="display-language"]').getBoundingClientRect();
+            return [0.1, 0.5, 0.9].map(f =>
+                document.elementFromPoint(box.left + box.width * f, box.top + box.height / 2).tagName);
+        }""")
+
+        assert hit == ['SELECT', 'SELECT', 'SELECT']
+        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+
+    def test_the_settings_panel_has_the_same_menu(self, page_ready: Page):
+        page_ready.locator(f'{self._BADGE} select').select_option('fr')
+        page_ready.locator('button[title="Settings"]').click()
         page_ready.wait_for_selector('text=Display results in', timeout=5_000)
+
+        in_settings = page_ready.locator('label:has-text("Display results in") + select, '
+                                         'label:has-text("Display results in") ~ select').first
+        expect(in_settings).to_have_value('fr')
+        assert (in_settings.locator('option').all_inner_texts()
+                == page_ready.locator(f'{self._BADGE} select option').all_inner_texts())
+
+
+class TestHeaderTabs:
+    """The four tabs stay on one line: beside the search box on a wide
+    screen, above it on a narrower one."""
+
+    _MEASURE = """() => {
+        const tabs = document.querySelector('[data-testid="tabs"]');
+        const search = document.querySelector('input[placeholder*="word"]').getBoundingClientRect();
+        return {
+            tops: [...tabs.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)),
+            tabsRight: tabs.getBoundingClientRect().right, tabsBottom: tabs.getBoundingClientRect().bottom,
+            searchLeft: search.left, searchTop: search.top, searchWidth: search.width,
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+    }"""
+
+    @pytest.mark.parametrize('width', [640, 768, 900, 1024, 1280])
+    def test_tabs_are_on_one_line_and_nothing_overflows(self, page_ready: Page, width):
+        page_ready.set_viewport_size({'width': width, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert len(header['tops']) == 4 and len(set(header['tops'])) == 1
+        assert header['overflow'] == 0
+        assert header['searchWidth'] >= 250
+
+    def test_tabs_are_beside_the_search_box_on_a_wide_screen(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 1280, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert header['tabsRight'] <= header['searchLeft']
+        assert header['searchTop'] < header['tabsBottom']
+
+    def test_tabs_are_above_the_search_box_on_a_narrower_screen(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 800, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert header['tabsBottom'] <= header['searchTop']
 
 
 # ---------------------------------------------------------------------------
@@ -1547,7 +1619,7 @@ class TestLocalJsonConfig:
     def test_display_language_applies_on_a_first_visit(self, page_with_config: Page):
         """displayLanguage:'fr' is the display language of a reader who has
         not chosen one, and is not saved as if they had."""
-        expect(page_with_config.locator('button[title="Change display language"]')).to_contain_text('French')
+        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('French')
         assert page_with_config.evaluate("localStorage.getItem('definitionLanguage')") is None
 
     def test_a_chosen_display_language_outlives_the_configured_one(self, page_with_config: Page):
@@ -1555,7 +1627,7 @@ class TestLocalJsonConfig:
         page_with_config.reload()
         page_with_config.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
 
-        expect(page_with_config.locator('button[title="Change display language"]')).to_contain_text('English')
+        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('English')
 
     def test_url_param_overrides_search_language(
         self, page: Page, http_server_with_config
