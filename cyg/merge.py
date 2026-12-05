@@ -2335,6 +2335,11 @@ class MergeBuilder:
                     'WHERE code = ?',
                     (synsets, len(sense_rowids), code),
                 )
+        for code, synset_rowids in self._concept_lexicon_synsets(resource_senses).items():
+            self.cur.execute(
+                'UPDATE resources SET synset_count = ?, sense_count = 0 WHERE code = ?',
+                (len(synset_rowids), code),
+            )
 
         # Insert or update CILI resource with synset_count = all ILI-mapped concepts.
         # CILI may already appear in self._resources (from the XML header), so use
@@ -2407,6 +2412,37 @@ class MergeBuilder:
         self.cur.execute('DELETE FROM arasaac')
         self.cur.executemany('INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows)
         return len(rows)
+
+    def _concept_lexicon_synsets(self, with_senses: Collection[str]) -> dict[str, set[int]]:
+        """The concepts of the concepts lexicons: those of language "mul",
+        which state concepts for their member lexicons and have no senses
+        of their own, so nothing counted through senses finds them.
+
+        Args:
+            with_senses: Codes of the resources that have senses.
+
+        Returns:
+            {resource code: rowids of the synsets in the build that the
+            lexicon has a synset for}, for each "mul" resource without
+            senses.
+        """
+        codes = {code for (code,) in self.cur.execute(
+            'SELECT r.code FROM resources r JOIN languages l ON l.rowid = r.language_rowid '
+            "WHERE l.code = 'mul'")} - set(with_senses)
+        if not codes:
+            return {}
+        self._flush_prov()
+        kept = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        found: dict[str, set[int]] = {code: set() for code in codes}
+        for code, synset in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
+            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+        ):
+            if code in found and synset in kept:
+                found[code].add(synset)
+        return found
 
     def _left_out_by_resource(self) -> dict[str, dict[str, int]]:
         """What each wordnet lost when cascade_delete() removed the concepts
@@ -2562,20 +2598,35 @@ class MergeBuilder:
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
+        # The resource being summarised: its senses, and its synsets (those
+        # of its senses, or what a concepts lexicon states: it has no senses).
         self.cur.execute('CREATE TEMP TABLE _sum_senses (id INTEGER PRIMARY KEY)')
+        self.cur.execute('CREATE TEMP TABLE _sum_synsets (id INTEGER PRIMARY KEY)')
+        concept_lexicons = self._concept_lexicon_synsets(resource_senses)
+        resource_senses.update((code, set()) for code in concept_lexicons)
         n_written = 0
 
         for code, sense_rowids in resource_senses.items():
             self.cur.execute('DELETE FROM _sum_senses')
+            self.cur.execute('DELETE FROM _sum_synsets')
             self.cur.executemany(
                 'INSERT OR IGNORE INTO _sum_senses VALUES (?)',
                 [(r,) for r in sense_rowids],
             )
+            if code in concept_lexicons:
+                self.cur.executemany(
+                    'INSERT OR IGNORE INTO _sum_synsets VALUES (?)',
+                    [(r,) for r in concept_lexicons[code]],
+                )
+            else:
+                self.cur.execute(
+                    'INSERT OR IGNORE INTO _sum_synsets '
+                    'SELECT DISTINCT s.synset_rowid FROM senses s '
+                    'WHERE s.rowid IN (SELECT id FROM _sum_senses)')
 
             pos_rows = self.cur.execute("""
                 WITH src AS (
-                    SELECT DISTINCT s.synset_rowid
-                    FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
+                    SELECT id AS synset_rowid FROM _sum_synsets
                 )
                 SELECT syn.pos, COUNT(*) AS cnt,
                        SUM(CASE WHEN syn.ili IS NOT NULL THEN 1 ELSE 0 END) AS with_ili
@@ -2628,8 +2679,7 @@ class MergeBuilder:
 
             rel_rows = self.cur.execute(f"""
                 WITH src AS (
-                    SELECT DISTINCT s.synset_rowid
-                    FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
+                    SELECT id AS synset_rowid FROM _sum_synsets
                 ),
                 rels AS (
                     SELECT rt.type, sr.source_rowid, sr.target_rowid,
@@ -2714,6 +2764,7 @@ class MergeBuilder:
             n_written += 1
 
         self.cur.execute('DROP TABLE _sum_senses')
+        self.cur.execute('DROP TABLE _sum_synsets')
         return n_written
 
     def write_search_index(self, data_dir: Path, version: str,

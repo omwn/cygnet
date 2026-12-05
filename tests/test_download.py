@@ -3,15 +3,21 @@
 The functions are taken from build.sh itself and run on file:// sources, so
 nothing is fetched from the network.
 """
+import functools
+import http.server
+import os
 import re
+import socket
 import subprocess
 import tarfile
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 _BUILD_SH = Path(__file__).parent.parent / "build.sh"
-_FUNCTIONS = ("raw_rename", "index_of", "get_wordnet_urls", "download_standalone",
+_FUNCTIONS = ("fetch_url", "raw_rename", "index_of", "get_wordnet_urls", "download_standalone",
               "direct_xml_name", "fetch_wordnet", "all_present", "extras_present",
               "download_wordnets")
 
@@ -231,6 +237,68 @@ def test_renamed_member_recorded_under_new_name(work):
 
     assert _raw_names(work) == ["odenet.xml"]
     assert "odenet already present, skipping" in result.stdout
+
+
+def _fetch(url: str, dest: Path, stall: int = 1) -> tuple[subprocess.CompletedProcess, float]:
+    """Run build.sh's fetch_url on url, with no retries.
+
+    Returns:
+        The finished process and how many seconds it took.
+    """
+    script = f'set -uo pipefail\n{_function_source("fetch_url")}fetch_url "{dest}" "{url}"\n'
+    started = time.monotonic()
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=60, check=False,
+        env={**os.environ, "CYGNET_DOWNLOAD_STALL": str(stall), "CYGNET_DOWNLOAD_RETRIES": "0"})
+    return result, time.monotonic() - started
+
+
+@pytest.fixture()
+def stalled_server():
+    """A local server that starts an answer and then sends nothing more."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    held: list[socket.socket] = []
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _addr = listener.accept()
+            except OSError:
+                return
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nstart")
+            held.append(conn)
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{listener.getsockname()[1]}/wordnet.xml"
+    listener.close()
+    for conn in held:
+        conn.close()
+
+
+def test_a_download_that_stalls_fails(stalled_server, tmp_path):
+    """A server that goes quiet ends the download; it used to hang the build."""
+    result, seconds = _fetch(stalled_server, tmp_path / "wordnet.xml")
+
+    assert result.returncode != 0
+    assert seconds < 30
+
+
+def test_a_download_that_answers_is_saved(tmp_path):
+    served = tmp_path / "served"
+    served.mkdir()
+    (served / "wordnet.xml").write_text(_lexicon("1.0"))
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        result, _seconds = _fetch(f"http://127.0.0.1:{server.server_address[1]}/wordnet.xml",
+                                  tmp_path / "got.xml")
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "got.xml").read_text() == _lexicon("1.0")
 
 
 # bash 4 features that bash 3.2 (the version macOS ships) rejects.

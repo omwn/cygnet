@@ -163,7 +163,7 @@
         // HTTP Range request for its group.  The build version is part of
         // every file name, so a page left open across a redeploy gets a 404,
         // never another build's bytes.
-        const PACK_WHOLE_FILE_MAX = 4 * 1024 * 1024;   // smaller packs are fetched whole
+        const PACK_WHOLE_FILE_MAX = 1024 * 1024;   // smaller packs are fetched whole
         const PACK_MAX_REQUESTS = 8;                   // range requests in flight
         const PACK_CACHED_GROUPS = 500;
         const INFLATER_URL = 'https://unpkg.com/fflate@0.8.2/umd/index.js';
@@ -1722,11 +1722,12 @@
                     setWordnetSummary(_summaryCache[selectedWordnet]);
                     return;
                 }
+                // null while the summary is being fetched, false if there is none
                 let cancelled = false;
                 setWordnetSummary(null);
                 fetch(`summaries/${selectedWordnet}.json`)
-                    .then(r => r.ok ? r.json() : null)
-                    .catch(e => { console.warn('wordnet summary fetch failed:', e); return null; })
+                    .then(r => r.ok ? r.json() : false)
+                    .catch(e => { console.warn('wordnet summary fetch failed:', e); return false; })
                     .then(data => {
                         _summaryCache[selectedWordnet] = data;
                         if (!cancelled) setWordnetSummary(data);
@@ -4731,6 +4732,11 @@
                                                 </div>
                                             ))}
                                         </div>
+                                        {summary === false && (
+                                            <p className="text-sm text-slate-600" data-testid="wordnet-no-summary">
+                                                This build has no further details for this wordnet (its parts of speech, relations and example words).
+                                            </p>
+                                        )}
                                         {summary?.posStats && (
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                                             <table className="w-full text-sm">

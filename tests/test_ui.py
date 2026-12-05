@@ -1699,6 +1699,23 @@ class TestWordnetSummaryLeftOut:
             'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
         expect(page.locator('[data-testid="wordnet-left-out"]')).to_have_count(0)
 
+    def test_a_wordnet_without_a_summary_says_there_are_no_details(self, page: Page, http_server):
+        page.route('**/summaries/wn-en.json*', lambda route: route.fulfill(status=404, body='Not found'))
+
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        summary = page.locator('[data-testid="wordnet-summary"]')
+        expect(summary.locator('[data-testid="wordnet-no-summary"]')).to_contain_text(
+            'no further details for this wordnet', timeout=_DB_LOAD_TIMEOUT)
+        expect(summary).not_to_contain_text('Semantic relations')
+
+    def test_a_wordnet_with_a_summary_does_not_say_so(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
+            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="wordnet-no-summary"]')).to_have_count(0)
+
     def test_what_went_with_the_synsets_is_one_sentence(self, page_ready: Page):
         said = page_ready.evaluate("""() => [
             leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 1234, ofSenses: 5000, relations: 77 }),
@@ -2176,6 +2193,11 @@ class TestPackedConcepts:
         stats = page.evaluate('window._packTestHook.stats')
         assert stats['wholeFiles'] >= 1 and stats['rangeRequests'] == 0
         expect(page.locator('#data-error')).to_have_count(0)
+
+    def test_a_pack_over_one_megabyte_is_read_in_parts_by_default(self, page_ready: Page):
+        """A small site's first search then costs a few requests, not its
+        whole search and concept packs."""
+        assert page_ready.evaluate('PACK_WHOLE_FILE_MAX') == 1024 * 1024
 
     def test_a_host_that_ignores_ranges_is_reported(self, page: Page, http_server_without_ranges):
         _open(page, http_server_without_ranges)
