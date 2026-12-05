@@ -145,6 +145,9 @@ class TestFixtureEndToEnd:
         dog = tree.find('.//Synset[@id="xx-dog"]')
         assert [e.text for e in dog.iter('Example')] == ['Tämä esimerkki jää synsetille.']
         assert log['statistics']['examples']['left_on_synset'] == 1
+        lost = log['left_out']['lmf-xx']
+        assert lost['examples_without_sense'] == 1
+        assert lost['examples'] == log['statistics']['examples']['total_found']
 
     def test_output_validates_with_wn(self, cleaned):
         result, _tree, _log = cleaned
@@ -238,6 +241,40 @@ class TestTrimming:
         assert list(tree.iter('SynsetRelation')) == [] and list(tree.iter('SenseRelation')) == []
         assert log['low_confidence_skipped'] == {'synsets': 1, 'senses': 1, 'definitions': 1,
                                                  'relations': 1}
+        assert log['left_out'] == {'tt': {
+            'synsets': 3, 'senses': 3, 'examples': 0,
+            'low_confidence': {'synsets': 1, 'senses_of_synsets': 0, 'senses': 1,
+                               'definitions': 1, 'relations': 1},
+            'examples_without_sense': 0}}
+
+    def test_senses_of_a_low_confidence_synset_are_counted_with_it(self, tmp_path):
+        text = _lexicon(
+            _entry('e1', 'w', _sense('s1', 'y1') + _sense('s2', 'y2'))
+            + _entry('e2', 'v', _sense('s3', 'y2'))
+            + _synset('y1', 'i1', '    <Definition language="tt">keep</Definition>\n')
+            + _synset('y2', 'i2', '    <Definition language="tt">gone</Definition>\n',
+                      attrs=' confidenceScore="0.5"'))
+        _r, tree, log = _clean(tmp_path, text)
+        assert [s.get('id') for s in tree.iter('Sense')] == ['s1']
+        low = log['left_out']['tt']['low_confidence']
+        assert (low['synsets'], low['senses_of_synsets'], low['senses']) == (1, 2, 0)
+
+    def test_what_is_left_out_is_counted_for_each_lexicon(self, tmp_path):
+        one = _lexicon(_entry('e1', 'w', _sense('s1', 'y1', attrs=' confidenceScore="0.3"')
+                              + _sense('s2', 'y1'))
+                       + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        two = ('<Lexicon id="uu" label="Other" language="tt" email="e" '
+               'license="https://creativecommons.org/licenses/by/4.0/" version="1.0" url="u">\n'
+               + _entry('f1', 'x', _sense('t1', 'z1'))
+               + _synset('z1', 'i2', '    <Definition language="tt" confidenceScore="0.2">d</Definition>\n')
+               + '</Lexicon>\n')
+        text = one.replace('</LexicalResource>', two + '</LexicalResource>')
+        _r, _tree, log = _clean(tmp_path, text)
+        lost = log['left_out']
+        assert lost['tt']['senses'] == 2 and lost['tt']['low_confidence']['senses'] == 1
+        assert lost['tt']['low_confidence']['definitions'] == 0
+        assert lost['uu']['senses'] == 1 and lost['uu']['low_confidence']['senses'] == 0
+        assert lost['uu']['low_confidence']['definitions'] == 1
 
     def test_repeated_and_unknown_ilis_are_cleared(self, tmp_path):
         text = _lexicon(

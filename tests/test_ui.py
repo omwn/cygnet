@@ -1712,6 +1712,46 @@ class TestWordnetSummaryLeftOut:
             '',
         ]
 
+    def test_what_the_cleaning_left_out_is_a_sentence_each(self, page_ready: Page):
+        said = page_ready.evaluate("""() => [
+            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 65858, ofSynsets: 92492,
+                                              sensesOfSynsets: 94974, senses: 0, ofSenses: 149045,
+                                              definitions: 0, relations: 0 } }),
+            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 0, ofSynsets: 67509,
+                                              sensesOfSynsets: 0, senses: 196, ofSenses: 148771,
+                                              definitions: 1, relations: 566 },
+                             examples: 17313, ofExamples: 35359 }),
+            cleaningLosses({ examples: 1, ofExamples: 1 }),
+            cleaningLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+        ]""")
+
+        low = 'Left out because the source gives them a confidence score below 0.6: '
+        assert said == [
+            [low + '65,858 of its 92,492 synsets (with 94,974 senses).'],
+            [low + '196 of its 148,771 senses, 1 definition and 566 relations.',
+             ("17,313 of the source's 35,359 examples are not shown: they are given for a synset, "
+              "and none of the synset's words could be found in them.")],
+            [("1 of the source's 1 example is not shown: it is given for a synset, "
+              "and none of the synset's words could be found in it.")],
+            [],
+        ]
+
+    def test_a_wordnet_that_lost_only_examples_says_so(self, page: Page, http_server):
+        """wn-en has every synset in the build; here its summary also says
+        that the cleaning left examples on their synsets."""
+        def with_examples_left_out(route):
+            summary = route.fetch().json()
+            summary['leftOut'] = {'examples': 3, 'ofExamples': 7}
+            route.fulfill(json=summary)
+        page.route('**/summaries/wn-en.json*', with_examples_left_out)
+
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        note = page.locator('[data-testid="wordnet-left-out"]')
+        expect(note).to_contain_text("3 of the source's 7 examples are not shown", timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('The counts above are of what is included.')
+        expect(note).not_to_contain_text('they have no definition')
+
 
 class TestWordnetSummaryDetailedStats:
     """Wordnet summary page — detailed stats (pos/ILI coverage, example

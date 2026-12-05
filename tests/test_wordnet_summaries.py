@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
+from cyg.merge import cleaning_losses
+
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource.
 # A SenseRelation and an annotated Example exercise the remaining fields.
 _SUMMARY_BODY = """\
@@ -147,6 +149,75 @@ class TestLeftOut:
         lost = json.loads((tmp_path / 'summaries' / 'wn-b.json').read_text())['leftOut']
         assert lost == {'synsets': 1, 'ofSynsets': 2, 'senses': 0, 'ofSenses': 1, 'relations': 0}
         assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
+
+
+# A lexicon's entry in a cleaning log's left_out (see cyg.clean.LmfCleaner).
+_CLEANED_OUT = {'synsets': 90, 'senses': 150, 'examples': 40,
+                'low_confidence': {'synsets': 60, 'senses_of_synsets': 95, 'senses': 2,
+                                   'definitions': 3, 'relations': 4},
+                'examples_without_sense': 17}
+
+
+class TestCleaningLosses:
+    """What the cleaner left out of a wordnet, from the log beside its file."""
+
+    def _sources(self, tmp_path: Path, log: dict | None) -> Path:
+        sources = tmp_path / 'sources.json'
+        sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a.xml',
+                                                'extras': 'wn-a', 'requires': None}}))
+        if log is not None:
+            (tmp_path / 'wn-a-1.0_log.json').write_text(json.dumps(log))
+        return sources
+
+    def test_low_confidence_and_examples_go_in_the_summary(self, builder_summaries, tmp_path):
+        sources = self._sources(tmp_path, {'left_out': {'wn-a': _CLEANED_OUT, 'other': _CLEANED_OUT}})
+
+        builder_summaries.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+
+        summary = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
+        assert summary['leftOut'] == {
+            'lowConfidence': {'threshold': 0.6, 'synsets': 60, 'ofSynsets': 90, 'sensesOfSynsets': 95,
+                              'senses': 2, 'ofSenses': 150, 'definitions': 3, 'relations': 4},
+            'examples': 17, 'ofExamples': 40}
+
+    def test_a_log_with_nothing_left_out_adds_nothing(self, builder_summaries, tmp_path):
+        nothing = {'synsets': 90, 'senses': 150, 'examples': 40,
+                   'low_confidence': {'synsets': 0, 'senses_of_synsets': 0, 'senses': 0,
+                                      'definitions': 0, 'relations': 0},
+                   'examples_without_sense': 0}
+        sources = self._sources(tmp_path, {'left_out': {'wn-a': nothing}})
+
+        builder_summaries.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+
+        assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
+
+    def test_a_missing_or_older_log_adds_nothing(self, builder_summaries, tmp_path):
+        builder_summaries.write_wordnet_summaries(
+            tmp_path / 'none', sources_path=self._sources(tmp_path, None))
+        builder_summaries.write_wordnet_summaries(
+            tmp_path / 'older', sources_path=self._sources(tmp_path, {'format': 'wn-lmf-1.4'}))
+
+        assert 'leftOut' not in json.loads((tmp_path / 'none' / 'wn-a.json').read_text())
+        assert 'leftOut' not in json.loads((tmp_path / 'older' / 'wn-a.json').read_text())
+
+    def test_they_are_added_to_what_the_no_definition_rule_left_out(self, builder, tmp_path):
+        (tmp_path / 'wn.xml').write_text(wn_xml('wn-a', _SUMMARY_BODY + _UNDEFINED))
+        builder.process_file(tmp_path / 'wn.xml')
+        builder.create_indexes()
+        builder.cascade_delete()
+        builder.insert_resources()
+        only_examples = {'synsets': 3, 'senses': 3, 'examples': 5, 'low_confidence': {},
+                         'examples_without_sense': 1}
+        sources = self._sources(tmp_path, {'left_out': {'wn-a': only_examples}})
+
+        builder.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+
+        lost = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())['leftOut']
+        assert lost['synsets'] == 1 and lost['examples'] == 1 and lost['ofExamples'] == 5
+        assert 'lowConfidence' not in lost
+
+    def test_no_record_is_no_loss(self):
+        assert cleaning_losses({}) == {}
 
 
 class TestWriteWordnetSummaries:
