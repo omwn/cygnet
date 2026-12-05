@@ -1680,6 +1680,48 @@ class TestWordnetSummary:
         ).to_be_visible(timeout=5_000)
 
 
+class TestLicenceLinks:
+    """A licence given by name, not by address, links to the page that describes it."""
+
+    _WORDNET_LICENCE = 'https://omwn.org/doc/wordnet-licence.html'
+
+    def test_an_address_is_itself_and_a_name_has_a_page_or_none(self, page_ready: Page):
+        urls = page_ready.evaluate("""() => [
+            licenceUrl('https://creativecommons.org/licenses/by/4.0/'),
+            licenceUrl('wordnet'), licenceUrl('WordNet '), licenceUrl('GPL-3'), licenceUrl(null),
+        ]""")
+
+        assert urls == ['https://creativecommons.org/licenses/by/4.0/',
+                        self._WORDNET_LICENCE, self._WORDNET_LICENCE, None, None]
+
+    def test_the_wordnet_licence_is_linked_in_the_table_and_on_the_page(self, page: Page, http_server):
+        """wn-fr gives its licence as "wordnet", wn-en as a name we have no page for."""
+        def with_named_licences(route):
+            manifest = route.fetch().json()
+            for resource in manifest['resources']:
+                if resource['code'] == 'wn-fr':
+                    resource['licence'] = 'wordnet'
+                elif resource['code'] == 'wn-en':
+                    resource['licence'] = 'GPL-3'
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json*', with_named_licences)
+        page.goto(http_server)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        page.locator('button', has_text='Wordnets').click()
+        page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
+        french = page.locator('tr', has_text='Test French WordNet')
+        english = page.locator('tr', has_text='Test English WordNet')
+
+        expect(french.locator('td a', has_text='WordNet').last).to_have_attribute('href', self._WORDNET_LICENCE)
+        expect(english.locator('td', has_text='GPL-3').last).to_be_visible()
+        expect(english.locator('td a', has_text='GPL-3')).to_have_count(0)
+
+        french.locator('button[title="Show wordnet summary"]').click()
+        licence = page.locator('[data-testid="wordnet-summary"] dd a', has_text='wordnet')
+        expect(licence).to_have_attribute('href', self._WORDNET_LICENCE)
+
+
 class TestWordnetSummaryLeftOut:
     """A wordnet's page says what the build left out of it."""
 
