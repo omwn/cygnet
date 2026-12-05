@@ -144,6 +144,7 @@ class _Synset:
     kept: bool
     identifier: str | None
     language: str           # the lexicon's language, for definitions without one
+    lexicon: str            # the id of the lexicon it is in
     senses: list[str] = field(default_factory=list)   # surviving sense ids
 
 
@@ -162,6 +163,7 @@ class _Sense:
     entry: str
     synset: str
     survivor: str | None    # this id, the sense it collapses into, or None
+    lexicon: str            # the id of the lexicon it is in
 
 
 @dataclass(slots=True)
@@ -201,6 +203,10 @@ class LmfCleaner:
         self.changes: dict[str, int] = defaultdict(int)
         # Pass A results
         self.lexicons: list[dict] = []          # one dict of header facts per Lexicon
+        # lexicon id -> what its source has and what of that is left out
+        # (see _new_left_out()); _lost is the record of the lexicon being read
+        self.left_out: dict[str, dict] = {}
+        self._lost: dict = self._new_left_out()
         self.synsets: dict[str, _Synset] = {}
         self.entries: dict[str, _Entry] = {}
         self.senses: dict[str, _Sense] = {}
@@ -282,6 +288,21 @@ class LmfCleaner:
             },
         }
 
+    @staticmethod
+    def _new_left_out() -> dict:
+        """One lexicon's entry in the log's ``left_out``: what its source
+        has (``synsets``, ``senses``, ``examples`` that are not blank,
+        whatever became of the synset or sense they are under) and what of
+        that a build does not show.  ``low_confidence`` counts the
+        elements below CONFIDENCE_THRESHOLD (``senses_of_synsets`` are the
+        senses that went with such a synset); ``examples_without_sense``
+        are the synset examples no sense could be found for, which stay on
+        the synset and are not merged."""
+        return {'synsets': 0, 'senses': 0, 'examples': 0,
+                'low_confidence': {'synsets': 0, 'senses_of_synsets': 0, 'senses': 0,
+                                   'definitions': 0, 'relations': 0},
+                'examples_without_sense': 0}
+
     def _changed(self, what: str, n: int = 1) -> None:
         self.changes[what] += n
 
@@ -314,6 +335,7 @@ class LmfCleaner:
                 shutil.copyfileobj(src, dst)
         self.log['unchanged'] = not changed
         self.log['changes'] = dict(sorted(self.changes.items()))
+        self.log['left_out'] = self.left_out
         self.log['output'] = output.name
         log_file = log_path(output)
         log_file.write_text(json.dumps(self.log, indent=2, ensure_ascii=False),
@@ -385,16 +407,20 @@ class LmfCleaner:
         info = {'id': lexicon_id, 'version': elem.get('version'), 'language': language,
                 'attrs': attrs, 'tag': elem.tag}
         self.lexicons.append(info)
+        self._lost = self.left_out.setdefault(lexicon_id, self._new_left_out())
         return info
 
     def _index_synset(self, elem: etree._Element, lexicon: dict) -> None:
         sid = elem.get('id')
         kept = not below_confidence_threshold(elem)
+        self._lost['synsets'] += 1
+        self._lost['examples'] += self._examples_in(elem)
         if not kept:
             self.log['low_confidence_skipped']['synsets'] += 1
+            self._lost['low_confidence']['synsets'] += 1
             self._changed('synsets.low_confidence')
         info = _Synset(sid, elem.get('ili') or '', elem.get('partOfSpeech') or '', kept,
-                       dc_identifier(elem), lexicon['language'])
+                       dc_identifier(elem), lexicon['language'], lexicon['id'])
         self.synsets[sid] = info
         if not kept:
             return
@@ -403,6 +429,7 @@ class LmfCleaner:
             norm = normalise_text(text)
             if below_confidence_threshold(definition):
                 self.log['low_confidence_skipped']['definitions'] += 1
+                self._lost['low_confidence']['definitions'] += 1
                 self._changed('definitions.low_confidence')
             elif not norm:
                 self.log['blank_removed']['definitions'] += 1
@@ -430,8 +457,15 @@ class LmfCleaner:
             self.synset_examples.append((sid, n, norm))
             n += 1
 
+    @staticmethod
+    def _examples_in(elem: etree._Element) -> int:
+        """How many Examples that are not blank a Synset or Sense has."""
+        return sum(1 for example in elem.iterchildren('Example') if normalise_text(example.text or ''))
+
     def _relation(self, rel: etree._Element) -> _Relation:
         kept = not below_confidence_threshold(rel)
+        if not kept:
+            self._lost['low_confidence']['relations'] += 1
         attrs = {k: v for k, v in rel.attrib.items() if k not in _REL_KEEP}
         return _Relation(rel.get('relType') or '', dc_attr(rel, 'type'),
                          rel.get('target') or '', attrs or None, kept)
@@ -497,10 +531,13 @@ class LmfCleaner:
     def _index_sense(self, sense: etree._Element, entry: _Entry) -> None:
         sid = sense.get('id')
         synset = sense.get('synset') or ''
-        info = _Sense(sid, entry.id, synset, None)
+        info = _Sense(sid, entry.id, synset, None, self.lexicons[-1]['id'])
         self.senses[sid] = info
+        self._lost['senses'] += 1
+        self._lost['examples'] += self._examples_in(sense)
         if below_confidence_threshold(sense):
             self.log['low_confidence_skipped']['senses'] += 1
+            self._lost['low_confidence']['senses'] += 1
             self._changed('senses.low_confidence')
             return
         if not synset:
@@ -602,6 +639,7 @@ class LmfCleaner:
                 sense.survivor = None
             elif not synset.kept:
                 self.log['synset_not_found']['count'] += 1
+                self.left_out[sense.lexicon]['low_confidence']['senses_of_synsets'] += 1
                 self._changed('senses.synset_dropped')
                 sense.survivor = None
             elif sense.survivor == sense.id:
@@ -752,6 +790,7 @@ class LmfCleaner:
                             {'text': text, 'candidate_wordforms': [f for _s, f in candidates]})
                     if is_synset:
                         stats['left_on_synset'] += 1
+                        self.left_out[self.synsets[owner].lexicon]['examples_without_sense'] += 1
                     continue
                 sense, a, b = located
                 stats['processed'] += 1

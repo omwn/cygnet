@@ -27,6 +27,7 @@ from cyg.graph import MAGIC as GRAPH_MAGIC
 from cyg.graph import REVERSED as GRAPH_REVERSED
 from cyg.lmf import (
     CONCEPT_FORWARD_OF_INVERSE,
+    CONFIDENCE_THRESHOLD,
     INVERSE_CONCEPT_RELATIONS,
     INVERSE_SENSE_RELATIONS,
     LEXICON_TAGS,
@@ -46,6 +47,7 @@ from cyg.multilex import dc_identifier, encode_for_xml_id, open_xml
 from cyg.pack import FORMAT as PACK_FORMAT
 from cyg.pack import PackLayout, PackWriter, gzip_member
 from cyg.package import package_name
+from cyg.presynth import read_left_out
 
 logger = logging.getLogger(__name__)
 
@@ -599,6 +601,38 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = (),
                 lexicons[-1]['linked'] += 1
             index[elem.get('id')] = (cid, pos_label(elem.get('partOfSpeech')), len(lexicons) - 1)
     return lexicons, index
+
+
+def cleaning_losses(record: Mapping) -> dict:
+    """What the cleaner left out of a lexicon, as a wordnet summary says it.
+
+    Args:
+        record: The lexicon's entry in its cleaning log's ``left_out`` (see
+            cyg.clean.LmfCleaner), or {} if there is none.
+
+    Returns:
+        ``lowConfidence`` if anything was dropped for a confidence score
+        under CONFIDENCE_THRESHOLD: the ``threshold``, the ``synsets`` of
+        the source's ``ofSynsets``, the ``sensesOfSynsets`` that went with
+        them, the ``senses`` of its ``ofSenses`` dropped for their own
+        score, and the ``definitions`` and ``relations``.  ``examples`` of
+        ``ofExamples`` if examples were left on a synset because no sense
+        could be found for them.  {} if neither.
+    """
+    losses: dict = {}
+    low = record.get('low_confidence', {})
+    if any(low.values()):
+        losses['lowConfidence'] = {
+            'threshold': CONFIDENCE_THRESHOLD,
+            'synsets': low.get('synsets', 0), 'ofSynsets': record.get('synsets', 0),
+            'sensesOfSynsets': low.get('senses_of_synsets', 0),
+            'senses': low.get('senses', 0), 'ofSenses': record.get('senses', 0),
+            'definitions': low.get('definitions', 0), 'relations': low.get('relations', 0),
+        }
+    if record.get('examples_without_sense'):
+        losses['examples'] = record['examples_without_sense']
+        losses['ofExamples'] = record.get('examples', 0)
+    return losses
 
 
 class _LmfFileState:
@@ -2443,11 +2477,16 @@ class MergeBuilder:
                 published, and ``lmfFile``, the archive Step 8 packages
                 its cleaned file as, for the download links.
 
-        A wordnet that lost synsets to cascade_delete() (their concepts
-        have no definition) gets ``leftOut``: how many of its synsets
-        (``synsets`` of ``ofSynsets``), of its senses (``senses`` of
-        ``ofSenses``) and of the synset relations it states (``relations``)
-        are not in the build.
+        A wordnet the build leaves something out of gets ``leftOut``.  If
+        it lost synsets to cascade_delete() (their concepts have no
+        definition): how many of its synsets (``synsets`` of
+        ``ofSynsets``), of its senses (``senses`` of ``ofSenses``) and of
+        the synset relations it states (``relations``) are not in the
+        build.  From the cleaning log beside its file, where sources_path
+        is given: ``lowConfidence``, what the cleaner dropped for a
+        confidence score under ``threshold``, and ``examples`` of
+        ``ofExamples``, the examples no sense could be found for (see
+        cleaning_losses()).
 
         Returns:
             Number of summary files written.
@@ -2517,6 +2556,7 @@ class MergeBuilder:
             'LEFT JOIN languages l ON l.rowid = r.language_rowid'
         ).fetchall())
         left_out = self._left_out_by_resource()
+        cleaned_out = read_left_out(sources_path.parent, sources) if sources else {}
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -2656,10 +2696,14 @@ class MergeBuilder:
                 'senseRelDist': sense_rel_dist,
                 'directionSwaps': direction_swaps_by_code.get(code, []),
             }
+            not_included: dict = {}
             if code in left_out:
                 lost_senses = len(sense_rowids & self.left_out['senses'])
-                summary['leftOut'] = {**left_out[code], 'senses': lost_senses,
-                                      'ofSenses': len(sense_rowids)}
+                not_included = {**left_out[code], 'senses': lost_senses,
+                                'ofSenses': len(sense_rowids)}
+            not_included.update(cleaning_losses(cleaned_out.get(code, {})))
+            if not_included:
+                summary['leftOut'] = not_included
             if code in sources:
                 summary['sourceUrl'] = sources[code].get('url')
                 summary['lmfFile'] = package_name(sources[code]['file'])

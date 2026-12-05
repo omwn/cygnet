@@ -1449,6 +1449,38 @@
             return parts.length ? ` With them go ${parts.join(' and ')}.` : '';
         }
 
+        // What the cleaning of a wordnet's source left out (lowConfidence
+        // and examples in the leftOut of its summary file): a list of
+        // sentences, empty if nothing was.
+        function cleaningLosses(lost) {
+            const n = x => (x || 0).toLocaleString();
+            const count = (x, one, many) => `${n(x)} ${x === 1 ? one : many}`;
+            const said = [];
+            const low = lost.lowConfidence;
+            if (low) {
+                const parts = [];
+                if (low.synsets) {
+                    parts.push(`${n(low.synsets)} of its ${count(low.ofSynsets, 'synset', 'synsets')}`
+                        + (low.sensesOfSynsets ? ` (with ${count(low.sensesOfSynsets, 'sense', 'senses')})` : ''));
+                }
+                if (low.senses) parts.push(`${n(low.senses)} of its ${count(low.ofSenses, 'sense', 'senses')}`);
+                if (low.definitions) parts.push(count(low.definitions, 'definition', 'definitions'));
+                if (low.relations) parts.push(count(low.relations, 'relation', 'relations'));
+                if (parts.length) {
+                    const list = parts.length > 1
+                        ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+                    said.push(`Left out because the source gives them a confidence score below ${low.threshold}: ${list}.`);
+                }
+            }
+            if (lost.examples) {
+                const [are, they, them] = lost.examples === 1 ? ['is', 'it is', 'it'] : ['are', 'they are', 'them'];
+                said.push(`${n(lost.examples)} of the source's ${count(lost.ofExamples, 'example', 'examples')} `
+                    + `${are} not shown: ${they} given for a synset, and none of the synset's words `
+                    + `could be found in ${them}.`);
+            }
+            return said;
+        }
+
         // The resource to look in, of those `index` has as keys: wn if given,
         // else the longest resource code that originalId starts with (LMF ids
         // begin with their lexicon's id).
@@ -4810,15 +4842,21 @@
                                         </div>
                                     )}
 
-                                    {summary?.leftOut?.synsets > 0 && (
+                                    {summary?.leftOut && (summary.leftOut.synsets > 0 || cleaningLosses(summary.leftOut).length > 0) && (
                                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 sm:p-6 shadow-sm" data-testid="wordnet-left-out">
                                             <h3 className="text-base font-semibold text-slate-900 mb-1">Not included</h3>
-                                            <p className="text-sm text-slate-800">
-                                                {summary.leftOut.synsets.toLocaleString()} of this wordnet's {summary.leftOut.ofSynsets.toLocaleString()} synsets
-                                                are not in {siteName || 'Cygnet'}: they have no definition in any language (and no ILI
-                                                link to take one from), and concepts without a definition are left
-                                                out.{leftOutLosses(summary.leftOut)} The counts above are of what is included.
-                                            </p>
+                                            <div className="text-sm text-slate-800 space-y-2">
+                                                {summary.leftOut.synsets > 0 && (
+                                                    <p>
+                                                        {summary.leftOut.synsets.toLocaleString()} of this wordnet's {summary.leftOut.ofSynsets.toLocaleString()} synsets
+                                                        are not in {siteName || 'Cygnet'}: they have no definition in any language (and no ILI
+                                                        link to take one from), and concepts without a definition are left
+                                                        out.{leftOutLosses(summary.leftOut)}
+                                                    </p>
+                                                )}
+                                                {cleaningLosses(summary.leftOut).map((sentence, i) => <p key={i}>{sentence}</p>)}
+                                                <p>The counts above are of what is included.</p>
+                                            </div>
                                         </div>
                                     )}
 
