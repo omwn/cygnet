@@ -147,7 +147,7 @@ class TestFixtureEndToEnd:
         assert log['statistics']['examples']['left_on_synset'] == 1
         lost = log['left_out']['lmf-xx']
         assert lost['examples_without_sense'] == 1
-        assert lost['examples'] == log['statistics']['examples']['total_found']
+        assert lost['examples'] == len(etree.parse(str(_WORDNETS / 'lmf-xx.xml')).findall('.//Example'))
 
     def test_output_validates_with_wn(self, cleaned):
         result, _tree, _log = cleaned
@@ -258,6 +258,19 @@ class TestTrimming:
         assert [s.get('id') for s in tree.iter('Sense')] == ['s1']
         low = log['left_out']['tt']['low_confidence']
         assert (low['synsets'], low['senses_of_synsets'], low['senses']) == (1, 2, 0)
+
+    def test_an_example_under_a_low_confidence_element_is_one_of_the_sources(self, tmp_path):
+        text = _lexicon(
+            _entry('e1', 'w', _sense('s1', 'y1')
+                   + _sense('s2', 'y1', '      <Example>w once</Example>\n', attrs=' confidenceScore="0.3"'))
+            + _synset('y1', 'i1', '    <Definition language="tt">keep</Definition>\n')
+            + _synset('y2', 'i2', '    <Definition language="tt">gone</Definition>\n'
+                                  '    <Example>w twice</Example>\n    <Example> </Example>\n',
+                      attrs=' confidenceScore="0.5"'))
+        _r, tree, log = _clean(tmp_path, text)
+        assert list(tree.iter('Example')) == []
+        assert log['left_out']['tt']['examples'] == 2
+        assert log['left_out']['tt']['examples_without_sense'] == 0
 
     def test_what_is_left_out_is_counted_for_each_lexicon(self, tmp_path):
         one = _lexicon(_entry('e1', 'w', _sense('s1', 'y1', attrs=' confidenceScore="0.3"')

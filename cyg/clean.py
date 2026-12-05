@@ -291,8 +291,9 @@ class LmfCleaner:
     @staticmethod
     def _new_left_out() -> dict:
         """One lexicon's entry in the log's ``left_out``: what its source
-        has (``synsets``, ``senses``, ``examples`` that are not blank) and
-        what of that a build does not show.  ``low_confidence`` counts the
+        has (``synsets``, ``senses``, ``examples`` that are not blank,
+        whatever became of the synset or sense they are under) and what of
+        that a build does not show.  ``low_confidence`` counts the
         elements below CONFIDENCE_THRESHOLD (``senses_of_synsets`` are the
         senses that went with such a synset); ``examples_without_sense``
         are the synset examples no sense could be found for, which stay on
@@ -413,6 +414,7 @@ class LmfCleaner:
         sid = elem.get('id')
         kept = not below_confidence_threshold(elem)
         self._lost['synsets'] += 1
+        self._lost['examples'] += self._examples_in(elem)
         if not kept:
             self.log['low_confidence_skipped']['synsets'] += 1
             self._lost['low_confidence']['synsets'] += 1
@@ -452,9 +454,13 @@ class LmfCleaner:
                 self._changed('examples.blank')
                 continue
             self._note_normalised(text, norm, 'examples')
-            self._lost['examples'] += 1
             self.synset_examples.append((sid, n, norm))
             n += 1
+
+    @staticmethod
+    def _examples_in(elem: etree._Element) -> int:
+        """How many Examples that are not blank a Synset or Sense has."""
+        return sum(1 for example in elem.iterchildren('Example') if normalise_text(example.text or ''))
 
     def _relation(self, rel: etree._Element) -> _Relation:
         kept = not below_confidence_threshold(rel)
@@ -528,6 +534,7 @@ class LmfCleaner:
         info = _Sense(sid, entry.id, synset, None, self.lexicons[-1]['id'])
         self.senses[sid] = info
         self._lost['senses'] += 1
+        self._lost['examples'] += self._examples_in(sense)
         if below_confidence_threshold(sense):
             self.log['low_confidence_skipped']['senses'] += 1
             self._lost['low_confidence']['senses'] += 1
@@ -548,7 +555,6 @@ class LmfCleaner:
                 self._changed('examples.blank')
                 continue
             self._note_normalised(text, norm, 'examples')
-            self._lost['examples'] += 1
             self.sense_examples.append((sid, n, norm))
             given = parse_note(example.get('note')).get('offsets')
             if given is not None:
