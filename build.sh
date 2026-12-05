@@ -85,12 +85,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 # --- Setup ---
+# A relative --work-dir is relative to where the build was started, so
+# resolve it before changing to the project directory.
+if [[ -n "$WORK_DIR" ]]; then
+    mkdir -p "$WORK_DIR"
+    WORK_DIR="$(cd "$WORK_DIR" && pwd)"
+fi
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
 if [[ -n "$WORK_DIR" ]]; then
-    mkdir -p "$WORK_DIR"
-    DATA_DIR="$(cd "$WORK_DIR" && pwd)"
+    DATA_DIR="$WORK_DIR"
     # Tests test the cygnet database, not an external work dir.
     DO_TESTS=false
     # Use the caller's wordnets.toml if present; otherwise seed from project.
