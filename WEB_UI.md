@@ -90,7 +90,7 @@ To read a record the page finds its group in the index, fetches that group's byt
 Three things can go wrong, and each shows a message at the top of the page:
 
 - **The site was rebuilt while the page was open.**  The build version is in every file name, so the old files are gone (404), never replaced by another build's bytes: the page asks for a reload.
-- **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 4 MB) is fetched whole and needs no range support, which covers small wordnets on any host.
+- **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 1 MB) is fetched whole and needs no range support.  A site on a host that does not answer `Range` sets it above the size of its largest pack.
 - **A request failed**: the record is not cached as missing, and is fetched again when next needed.
 
 Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`), the keys asked for (`asked(pack)`), and the caps on what one search reads (`limits`).

@@ -225,7 +225,7 @@ The header has two sides that are independently customisable:
 | `databases.provenance.description` | — | One-line description shown in About tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
-| `data.wholeFileMax` | `4194304` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request, so a small wordnet works on any host. Cygnet's own site, on a host that answers `Range`, sets 1 MiB |
+| `data.wholeFileMax` | `1048576` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request; larger ones are read in parts. GitHub Pages answers `Range`. On a host that does not, set this above the size of your largest pack (`data/manifest.json` lists them), so that every pack is fetched whole |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |

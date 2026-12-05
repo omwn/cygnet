@@ -1,6 +1,7 @@
 """Tests for MergeBuilder.process_lmf_file(): merging a WN-LMF file
 directly, alongside the Cygnet XML fixtures (tests/wordnets/lmf-xx.xml)."""
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -275,6 +276,22 @@ class TestMulRelease:
         rows = _prov(mul_db, 'synsets', mul_db.execute(
             "SELECT synset_rowid FROM definitions WHERE definition = 'father'").fetchone()[0])
         assert rows == [('kin', '0.2', 'kin-Fa')]
+
+    def test_the_concepts_lexicon_counts_its_concepts(self, mul_db):
+        """It has no senses, so its concepts are counted from its synsets."""
+        counts = {code: (synsets, senses) for code, synsets, senses in mul_db.execute(
+            'SELECT code, synset_count, sense_count FROM resources')}
+        assert counts['kin'] == (2, 0)
+        assert counts['kin-fi'] == (2, 2)
+
+    def test_the_concepts_lexicon_has_a_summary(self, mul_db):
+        db_file = Path(mul_db.execute('PRAGMA database_list').fetchone()[2])
+        summary = json.loads((db_file.parent / 'summaries' / 'kin.json').read_text(encoding='utf-8'))
+        assert summary['posStats'] == [{'pos': 'NOUN', 'cnt': 2, 'withIli': 0}]
+        # a symmetric relation is stored in both directions
+        assert [(r['type'], r['cnt']) for r in summary['relDist']] == [('antonym', 2)]
+        assert summary['examples'] == [] and summary['exCount'] == 0
+        assert summary['defCount'] == 2
 
 
 # A release that holds the concepts alone: 'Pa' has an ILI, the others none.

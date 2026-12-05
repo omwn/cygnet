@@ -432,7 +432,7 @@ def http_server_without_ranges(test_db_dir, tmp_path_factory):
 @pytest.fixture(scope='session')
 def http_server_whole_packs(test_db_dir, tmp_path_factory):
     """The same host without ranges, serving a site whose packs are small
-    enough to fetch whole (the page's default for packs under 4 MB)."""
+    enough to fetch whole (the page's default for packs under 1 MB)."""
     own_dir = tmp_path_factory.mktemp('serve_whole_packs')
     _copy_serve_dir(test_db_dir, own_dir)
     _local_json(own_dir, data={})
