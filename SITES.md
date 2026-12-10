@@ -10,6 +10,7 @@
 | [OMW Kinship](https://omwn.org/omw-kinship/) | [omwn/omw-kinship](https://github.com/omwn/omw-kinship) (`main`) | mul | Francis Bond | Francis Bond | A 'mul' release built with --all-languages. v0.1 is a draft: synset ids may still change. |
 | [OMW Pronouns](https://omwn.org/omw-pronoun/) | [omwn/omw-pronoun](https://github.com/omwn/omw-pronoun) (`main`) | mul | Francis Bond | Francis Bond | A 'mul' release built with --all-languages. v0.1 is a draft: synset ids may still change. |
 | [Chinese Open Wordnet](https://bond-lab.github.io/cow/search/) | [bond-lab/cow](https://github.com/bond-lab/cow) (`master`) | cmn-Hans | Francis Bond | Francis Bond | The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt. |
+| [Wordnet Bahasa](https://bond-lab.github.io/Bahasa-Wordnet/search/) | [bond-lab/Bahasa-Wordnet](https://github.com/bond-lab/Bahasa-Wordnet) (`master`) | zsm, id | Francis Bond | Francis Bond | The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt. |
 | [Japanese Wordnet](https://bond-lab.github.io/wnja/search/) | [bond-lab/wnja](https://github.com/bond-lab/wnja) (`master`) | ja, en | Francis Bond | Francis Bond | The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt. |
 | [OpenWordnet-PT](https://own-pt.github.io/openWordnet-PT/) | [own-pt/openWordnet-PT](https://github.com/own-pt/openWordnet-PT) (`master`) | pt | Alexandre Rademaker, Valeria de Paiva | Francis Bond | Deployed by a Pages workflow on each release. The local clone's origin is the omwn/openWordnet-PT fork; open update PRs against own-pt, adding --head omwn:cygnet-$C to gh pr create. |
 
@@ -96,6 +97,19 @@ git add docs/search/index.html docs/search/relations.json
 git commit -m "Update web UI from cygnet ($C)"
 git push -u origin HEAD
 gh pr create -R bond-lab/cow --base master --fill
+```
+
+### Wordnet Bahasa
+
+```bash
+cd ~/git/Bahasa-Wordnet
+git switch master && git pull
+git switch -c "cygnet-$C"
+cp ~/git/cygnet/web/index.html ~/git/cygnet/web/relations.json docs/search/
+git add docs/search/index.html docs/search/relations.json
+git commit -m "Update web UI from cygnet ($C)"
+git push -u origin HEAD
+gh pr create -R bond-lab/Bahasa-Wordnet --base master --fill
 ```
 
 ### Japanese Wordnet
