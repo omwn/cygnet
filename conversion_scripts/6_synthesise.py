@@ -231,29 +231,46 @@ def main() -> None:
     build_version = datetime.now(UTC).strftime('%Y%m%d%H%M%S')
     data_dir = db_path.parent / 'data'
 
-    print('\nPhase 9: Writing search index...')
-    idx_stats = builder.write_search_index(data_dir / 'search')
-    print(f'  {idx_stats["shards"]:,} shard(s), {idx_stats["forms"]:,} forms, '
-          f'{idx_stats["rows"]:,} rows written')
+    def written(pack: dict) -> str:
+        return (f'{pack["records"]:,} record(s) in {len(pack["files"])} file(s), '
+                f'{pack["bytes"] / 1e6:,.0f} MB')
 
-    print('\nPhase 10: Writing concept detail files...')
-    n_concepts = builder.write_concept_details(data_dir / 'concepts')
-    print(f'  {n_concepts:,} concept(s) written')
+    print('\nPhase 9: Writing the search pack...')
+    packs = {'search': builder.write_search_index(data_dir, build_version)}
+    print(f'  {written(packs["search"])}; {packs["search"]["rows"]:,} match(es)')
+
+    print('\nPhase 10: Writing the concepts pack...')
+    packs['concepts'] = builder.write_concept_details(data_dir, build_version)
+    print(f'  {written(packs["concepts"])}')
 
     print('\nPhase 11: Writing labels, sense, and ILI indexes...')
-    n_labels = builder.write_labels_index(data_dir / 'labels')
-    n_senses = builder.write_sense_index(data_dir / 'sense-index')
+    files: dict[str, object] = {'labels': builder.write_labels_index(data_dir / 'labels')}
+    packs['senses'] = builder.write_sense_index(data_dir, build_version)
     n_ilis = builder.write_ili_index(data_dir)
-    print(f'  {n_labels:,} label(s), {n_senses:,} sense(s), {n_ilis:,} ILI(s) indexed')
+    print(f'  labels in {len(files["labels"])} language(s); senses: '
+          f'{written(packs["senses"])}; {n_ilis:,} ILI(s) indexed')
+
+    print('\nPhase 11b: Writing the relation graph, form list and definitions...')
+    files['graph'] = builder.write_relation_graph(data_dir, build_version)
+    files['forms'] = builder.write_forms_list(data_dir, build_version)
+    files['definitions'] = builder.write_definitions(data_dir / 'definitions')
+    print(f'  graph: {files["graph"]["nodes"]:,} concept(s), {files["graph"]["links"]:,} link(s), '
+          f'{files["graph"]["bytes"] / 1e6:.1f} MB; {files["forms"]["forms"]:,} form(s), '
+          f'{files["forms"]["bytes"] / 1e6:.1f} MB; definitions in '
+          f'{len(files["definitions"])} language(s), '
+          f'{sum(files["definitions"].values()) / 1e6:.1f} MB compressed')
+
+    print('\nPhase 11c: Writing the sources and original-id packs...')
+    packs['sources'] = builder.write_sources(data_dir, build_version)
+    packs['ids'] = builder.write_original_ids(data_dir, build_version)
+    print(f'  sources of {packs["sources"]["records"]:,} concept(s), '
+          f'{packs["sources"]["bytes"] / 1e6:.1f} MB, from {len(packs["sources"]["names"])} '
+          f'wordnet(s); synset ids of {len(packs["ids"]["names"])} wordnet(s) under '
+          f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
 
     print('\nPhase 12: Writing build manifest...')
-    builder.write_manifest(data_dir, build_version)
+    builder.write_manifest(data_dir, build_version, packs, files)
     print(f'  build version {build_version}')
-
-    print('\nPhase 13: Writing per-resource provenance databases...')
-    n_prov = builder.write_resource_provenance(
-        db_path.parent / 'provenance', build_version)
-    print(f'  {n_prov:,} resource database(s) written')
 
     print('\nFinalising...')
     builder.finalize(db_path, prov_db_path, build_version)

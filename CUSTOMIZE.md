@@ -15,14 +15,24 @@ The end result is:
 
 - `docs/index.html` — the Cygnet web UI, branded for your project
 - `docs/local.json` — your site config
-- `docs/relations.json`, `docs/omw-logo.svg` — supporting UI files
-- Two gzipped SQLite databases attached to a GitHub release:
+- `docs/relations.json` — the relation names and colours
+- `docs/data/` and `docs/summaries/` — the **static data** the page reads:
+  the search index, the concepts, the definitions, the relation graph and
+  one summary per wordnet, precomputed by the build
+- Two gzipped SQLite databases attached to a GitHub release, for people who
+  want to query the data themselves (from Python, say):
   - `myproject.db.gz` — main lexical database
   - `myproject-provenance.db.gz` — per-row source attribution
 
-The databases are large — they are attached to a GitHub release rather than
-committed to the repo.  The Pages deployment step (or a local build) places
-them in `docs/` alongside `index.html`, where the browser loads them.
+With the static data beside it, the page downloads no database: a search
+reads a few kilobytes.  The databases are large, so they are attached to a
+GitHub release rather than committed, and the About tab links to them there.
+
+A site without `docs/data/` still works: the page then downloads the whole
+database from beside `index.html` before the first search, as it did before
+the static data existed.  A newer page reads a database built by an older
+Cygnet, so such a site can update the page alone.  Static data is tied more
+closely to the page: rebuild it with the Cygnet version the page comes from.
 
 ---
 
@@ -214,7 +224,8 @@ The header has two sides that are independently customisable:
 | `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
 | `databases.provenance.description` | — | One-line description shown in About tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
-| `databases.provenance.byResource` | — | Directory (relative to `index.html`) of per-resource provenance DBs, as `build.sh` writes them to `web/provenance/`. Links by original id (`#/search?id=<synset id>`) then fetch only that resource's DB instead of the whole provenance DB (see below) |
+| `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
+| `data.wholeFileMax` | `1048576` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request; larger ones are read in parts. GitHub Pages answers `Range`. On a host that does not, set this above the size of your largest pack (`data/manifest.json` lists them), so that every pack is fetched whole |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
 | `logo.src` | — | Image path (relative to `index.html`) or URL |
 | `logo.url` | — | Link URL; omit to render image without a hyperlink |
@@ -314,13 +325,38 @@ bash "$CYGNET_DIR/build.sh" --work-dir "$CYGNET_WORK"
 mkdir -p "$PROJECT_DIR/docs"
 cp "$CYGNET_DIR/web/index.html"          "$PROJECT_DIR/docs/"
 cp "$CYGNET_DIR/web/relations.json"      "$PROJECT_DIR/docs/"
-cp "$CYGNET_DIR/web/omw-logo.svg"        "$PROJECT_DIR/docs/" 2>/dev/null || true
 cp "$PROJECT_DIR/etc/local.json"         "$PROJECT_DIR/docs/"
 cp "$CYGNET_WORK/web/cygnet.db.gz"       "$PROJECT_DIR/docs/mywn.db.gz"
 cp "$CYGNET_WORK/web/provenance.db.gz"   "$PROJECT_DIR/docs/mywn-provenance.db.gz"
 rm -rf "$PROJECT_DIR/docs/summaries"
 cp -r "$CYGNET_WORK/web/summaries"       "$PROJECT_DIR/docs/summaries"
+rm -rf "$PROJECT_DIR/docs/data"
+cp -r "$CYGNET_WORK/web/data"            "$PROJECT_DIR/docs/data"
 ```
+
+Step 2 puts your own XML in the work directory before the build.  That is
+kept only when `wordnets.toml` gives the wordnet as a single `.xml` file of
+the same name.  If it gives an archive (`.tar.xz`), the build downloads the
+archive again and replaces the file you put there.  To build from a file or
+archive on disk, give its path in `wordnets.toml` as a `file://` URL: a
+relative path is relative to the work directory.
+
+`--work-dir` may be relative: it is relative to the directory the build is
+started from.
+
+The last two lines copy the **static data** (`web/data/`): the search index,
+the concepts, the labels, the definitions and the relation graph, precomputed
+so that the page can search, show concepts and find paths without downloading
+the database.  It is a few dozen files, named for the build.  Their size
+follows the wordnets in the build, and the English base is most of it: OEWN
+with one wordnet of 67,000 synsets gives 65 MB in 26 files, the largest 16 MB.
+See Step 6 for whether to commit it.  It is optional: without
+`docs/data/` the page loads the whole database before the first search, as it
+always did.  With it, the page loads no database: `mywn.db.gz` and
+`mywn-provenance.db.gz` need not be served beside the page, and can be release
+downloads only.  If you do serve them, copy the static data together with the
+databases of the same build, never on its own.  `WEB_UI.md` describes
+the files.
 
 The `--work-dir` flag tells cygnet's pipeline to use that directory for
 intermediate files instead of cygnet's own `bin/` and `web/`.  Cygnet also
@@ -340,40 +376,21 @@ none) as `$CYGNET_WORK/web/lmf/mywn-VERSION.tar.gz`, which the wordnet's
 summary page in the UI offers for download beside the original release
 (see `lmf.url` in the field reference).
 
-### Links by original id, and per-resource provenance
+### Links by original id
 
-`#/search?id=<synset id>` opens the synset that its source wordnet gave that
-id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike `#/search?concept=<rowid>`,
-it survives rebuilds, so use it for links from outside, such as a CILI
-proposal's `dc:source`.  Resolving it needs provenance, and the whole
-provenance DB is large (mostly Princeton and OEWN).  `build.sh` therefore also
-writes `web/provenance/`, with one small DB per resource and an `index.json`.
-To use them, copy the directory and set `byResource`:
+`#/search?id=<synset id>` opens the concept of the synset that a source
+wordnet gave that id (e.g. `#/search?id=omw-kin-Fa-Br-So`).  Unlike
+`#/search?concept=<rowid>`, it survives rebuilds, so use it for links from
+outside, such as a CILI proposal's `dc:source`.  Any wordnet's id for the
+synset works, not only that of the wordnet that first brought the concept in.
 
-```bash
-rm -rf "$PROJECT_DIR/docs/provenance"
-cp -r "$CYGNET_WORK/web/provenance"      "$PROJECT_DIR/docs/provenance"
-```
-
-```json
-"provenance": { "filename": "mywn-provenance.db.gz", "byResource": "provenance/" }
-```
-
-The resource is the longest resource code the id starts with (LMF ids begin
-with their lexicon's id); give it explicitly with `&wn=<resource code>` if the
-ids do not.  If the id is not found there, the whole provenance DB is loaded.
-
-The split files are only used alongside the main DB from the same build:
-each one's `version` (recorded in `web/provenance/index.json`) is checked
-against `manifest.json`'s build version, so the page never needs to load the
-main DB just to validate a split file, and a split file from an older build
-is ignored (falling back to the whole provenance DB) rather than used.
-Always deploy `provenance/` together with the rest of `web/data/`.
-
-A release may have at most 1,000 assets, so attach the directory as a single
-archive (`tar -cf mywn-provenance-by-resource.tar -C docs provenance`) and
-extract it in the Pages workflow after downloading the databases
-(`tar -xf mywn-provenance-by-resource.tar -C docs`).
+With the static data (`docs/data/`, above) the link is resolved from the
+data's ids pack with one or two small reads.  If several wordnets use the same
+id, the one the id begins with is taken (LMF ids begin with their lexicon's
+id); name another with `&wn=<resource code>`.  A synset that is not in the
+build, because its concept has no definition in any language, gives a message
+that says so.  Without the static data the page loads the whole provenance
+database to resolve the link.
 
 ---
 
@@ -392,9 +409,10 @@ After running `bash build.sh`, start the server with:
 bash run.sh
 ```
 
-The terminal prints a URL like `http://localhost:8801`.  Open it in a browser —
-the UI reads `docs/local.json` and loads `docs/mywn.db.gz` directly from the
-local server.
+The terminal prints a URL like `http://localhost:8801`.  Open it in a browser:
+the UI reads `docs/local.json` and the static data in `docs/data/`.  Use this
+server and not `python3 -m http.server`: the page reads the larger data files
+in parts, with HTTP `Range` requests, which the plain server does not answer.
 
 ---
 
@@ -411,11 +429,25 @@ external/
 docs/*.db.gz
 ```
 
-Commit `docs/index.html`, `docs/relations.json`, `docs/omw-logo.svg`,
-`docs/local.json`, and `docs/summaries/` — these are small and needed for
-GitHub Pages to serve the UI. `docs/summaries/` holds one small precomputed
-JSON file per wordnet (powers the Wordnets tab's detail view); regenerate and
-re-commit it along with the databases whenever you rebuild.
+Commit `docs/index.html`, `docs/relations.json`, `docs/local.json` and any
+logo you name in `local.json`: these are small and needed for GitHub Pages to
+serve the UI.
+
+`docs/summaries/` (one small JSON file per wordnet, for the Wordnets tab) and
+`docs/data/` must also reach the site, and change completely with every
+build.  There are two ways:
+
+- **Commit them**, if they are small (check with `du -sh docs/data`).  Each
+  rebuild then adds their full size to the repository's history.
+- **Attach them to the release** and unpack them when the site is deployed,
+  if they are tens of megabytes.  Add `docs/data/` and `docs/summaries/` to
+  `.gitignore`, and deploy with a GitHub Actions workflow instead of *Deploy
+  from a branch* (Step 7).  Cygnet does this: its
+  [`release.yml`](.github/workflows/release.yml) attaches `data.tar` and
+  `summaries.tar.gz`, and its [`pages.yml`](.github/workflows/pages.yml)
+  downloads and unpacks them into the directory it publishes.
+
+Either way, regenerate both whenever you rebuild, together with the page.
 
 ---
 
@@ -426,17 +458,19 @@ re-commit it along with the databases whenever you rebuild.
 3. Select branch `main` (or `master`) and folder **`/docs`**.
 4. Click **Save**.
 
-GitHub will publish `https://<org>.github.io/<repo>/` within a minute.  The UI
-will load but show an error fetching the database until you complete the next
-step.
+GitHub will publish `https://<org>.github.io/<repo>/` within a minute.  If
+`docs/data/` is committed the site is complete.  If you attach the static data
+to the release instead (Step 6), choose **GitHub Actions** as the source and
+deploy with a workflow that unpacks it.
 
 ---
 
 ## Step 8 — Create a GitHub release and attach the databases
 
-The UI reads `databases.main.filename` and `databases.provenance.filename` to
-decide which database files to load (from the same directory as `index.html`).
-These same entries drive the About-tab download links.
+The databases are for download: the About tab links to the `url` of
+`databases.main` and `databases.provenance` in `local.json`.  The page itself
+loads `databases.main.filename` and `databases.provenance.filename`, from the
+same directory as `index.html`, only when the site has no static data.
 
 ### Option A — release manually via the CLI
 
@@ -490,12 +524,15 @@ Open `https://<org>.github.io/<repo>/` in a browser.
 - The page should show your project name and branding.
 - The About tab should list your databases with the correct filenames and URLs.
 - Clicking the download links should reach the release assets.
-- The browser will fetch and decompress the database automatically on first
-  load, then cache it in IndexedDB for subsequent visits.
+- A search should answer at once.  In the browser's network panel you should
+  see requests under `data/` and none for a `.db.gz` file.  If the page says
+  it is downloading the database, `data/manifest.json` is not being served.
 
-If the old Cygnet databases appear instead of yours, the browser has cached an
-older version.  The cache is invalidated automatically when the DB filename or
-server modification time changes.  You can also force a reset via
+A site without static data fetches and decompresses the database on first
+load, then caches it in IndexedDB.  If the old Cygnet databases appear instead
+of yours there, the browser has cached an older version.  The cache is
+invalidated automatically when the DB filename or server modification time
+changes.  You can also force a reset via
 **About → Cache → Clear cached database**.
 
 ---

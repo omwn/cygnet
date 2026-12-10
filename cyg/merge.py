@@ -8,10 +8,13 @@ import gzip
 import itertools
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
+import sys
 import unicodedata
+from array import array
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
@@ -19,8 +22,12 @@ import langcodes
 from lxml import etree as ET
 
 from cyg.cili import read_cili_tsv
+from cyg.graph import FORMAT as GRAPH_FORMAT
+from cyg.graph import MAGIC as GRAPH_MAGIC
+from cyg.graph import REVERSED as GRAPH_REVERSED
 from cyg.lmf import (
     CONCEPT_FORWARD_OF_INVERSE,
+    CONFIDENCE_THRESHOLD,
     INVERSE_CONCEPT_RELATIONS,
     INVERSE_SENSE_RELATIONS,
     LEXICON_TAGS,
@@ -37,7 +44,10 @@ from cyg.lmf import (
     relation_type,
 )
 from cyg.multilex import dc_identifier, encode_for_xml_id, open_xml
+from cyg.pack import FORMAT as PACK_FORMAT
+from cyg.pack import PackLayout, PackWriter, gzip_member
 from cyg.package import package_name
+from cyg.presynth import read_left_out
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +298,91 @@ MIN_ENGLISH_COPY_WORDS = 2
 # Utilities
 # ---------------------------------------------------------------------------
 
+# Static data layouts (see cyg.pack).  A search group holds the forms of
+# about 32 KB of match rows, whatever their number; a group of the sense
+# index is some 4,000 "sense<TAB>synset" lines.
+SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
+SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
+IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
+
+# The tables whose items the page shows the sources of.
+SOURCE_TABLES = ('synsets', 'senses', 'definitions')
+# The provenance "table" of a synset that joined a concept another wordnet
+# had already brought in: the row keeps the synset's id, and item_rowid is
+# the concept's rowid.  The wordnet that brought the concept in has an
+# ordinary 'synsets' row, and only that one is shown as the concept's source.
+SYNSET_IDS = 'synset_ids'
+# A language code that can name a labels file, <code>.json.
+LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
+
+
+# A concept with no pictogram of its own shows that of a related concept,
+# marked as indirect: the first of its hypernyms that has one, else of its
+# equivalent synonyms, else of its similar concepts.
+PICTOGRAM_VIA = (('hypernym', 'instance_hypernym'), ('eq_synonym',), ('similar',))
+
+
+def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> list[int] | None:
+    """The pictograms a concept borrows from a related one, or ``None``."""
+    for types in PICTOGRAM_VIA:
+        for relation in relations:
+            if relation['type'] in types and relation['to'] in pictograms:
+                return pictograms[relation['to']]
+    return None
+
+
+class _Runs:
+    """Rows ``(key, value)`` in key order, handed out one key at a time."""
+
+    def __init__(self, rows: Iterable[tuple]) -> None:
+        self._groups = itertools.groupby(rows, key=lambda row: row[0])
+        self._next = next(self._groups, None)
+
+    def take(self, key: int) -> list:
+        """Return the values of a key.
+
+        Args:
+            key: The key; larger than every key asked for before.
+
+        Returns:
+            The key's values in row order; empty if it has no rows.
+        """
+        while self._next is not None and self._next[0] < key:
+            self._next = next(self._groups, None)
+        if self._next is None or self._next[0] != key:
+            return []
+        values = [value for _, value in self._next[1]]
+        self._next = next(self._groups, None)
+        return values
+
+
+def _replace_versioned(directory: Path, name: str, pattern: str, data: bytes) -> None:
+    """Write a file named for its build, and remove those of other builds.
+
+    The file has a temporary name until it is whole, so a build that
+    stops leaves no half-written file under a name the page would read.
+
+    Args:
+        directory: Where the file goes.
+        name: The file's name, with the build version in it.
+        pattern: A glob for the same file of any build.
+        data: The file's contents.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / (name + '.tmp')
+    temporary.write_bytes(data)
+    os.replace(temporary, directory / name)
+    for other in directory.glob(pattern):
+        if other.name != name:
+            other.unlink()
+
+
+def _remove_loose(directory: Path) -> None:
+    """Remove a directory of per-record files, written before the packs."""
+    if directory.is_dir():
+        shutil.rmtree(directory)
+
+
 def remove_accents(text: str) -> str:
     """Strip combining diacritics for accent-insensitive search."""
     if text.isascii():
@@ -508,6 +603,38 @@ def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = (),
     return lexicons, index
 
 
+def cleaning_losses(record: Mapping) -> dict:
+    """What the cleaner left out of a lexicon, as a wordnet summary says it.
+
+    Args:
+        record: The lexicon's entry in its cleaning log's ``left_out`` (see
+            cyg.clean.LmfCleaner), or {} if there is none.
+
+    Returns:
+        ``lowConfidence`` if anything was dropped for a confidence score
+        under CONFIDENCE_THRESHOLD: the ``threshold``, the ``synsets`` of
+        the source's ``ofSynsets``, the ``sensesOfSynsets`` that went with
+        them, the ``senses`` of its ``ofSenses`` dropped for their own
+        score, and the ``definitions`` and ``relations``.  ``examples`` of
+        ``ofExamples`` if examples were left on a synset because no sense
+        could be found for them.  {} if neither.
+    """
+    losses: dict = {}
+    low = record.get('low_confidence', {})
+    if any(low.values()):
+        losses['lowConfidence'] = {
+            'threshold': CONFIDENCE_THRESHOLD,
+            'synsets': low.get('synsets', 0), 'ofSynsets': record.get('synsets', 0),
+            'sensesOfSynsets': low.get('senses_of_synsets', 0),
+            'senses': low.get('senses', 0), 'ofSenses': record.get('senses', 0),
+            'definitions': low.get('definitions', 0), 'relations': low.get('relations', 0),
+        }
+    if record.get('examples_without_sense'):
+        losses['examples'] = record['examples_without_sense']
+        losses['ofExamples'] = record.get('examples', 0)
+    return losses
+
+
 class _LmfFileState:
     """What process_lmf_file() carries through one file."""
 
@@ -595,6 +722,13 @@ class MergeBuilder:
         # Reverse maps for human-readable conflict log messages
         self._synset_rowid_to_ili: dict[int, str] = {}
         self._sense_rowid_to_id: dict[int, str] = {}
+
+        # (resource code, synset id) of every synset id in the provenance
+        self._synset_ids: set[tuple[str, str]] = set()
+        # Rowids of what cascade_delete() removed because a concept had no
+        # definition, by table; the wordnet summaries say what each lost.
+        self.left_out: dict[str, set[int]] = {
+            'synsets': set(), 'senses': set(), 'synset_relations': set()}
 
         # Resource metadata collected from file root attributes
         self._resources: dict[str, dict] = {}
@@ -767,6 +901,7 @@ class MergeBuilder:
         self.synset_id_to_rowid[cid] = rowid
         self._synset_rowid_to_ili[rowid] = cid
         self.n_prov += self._insert_prov('synsets', rowid, prov)
+        self._synset_ids.update((resource, original_id) for resource, _version, original_id in prov)
         self.n_synsets += 1
 
     def _add_lexeme(
@@ -1487,7 +1622,8 @@ class MergeBuilder:
 
     def _index_lmf_synsets(self, xml_file: Path) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
         """First pass over an LMF file: record each lexicon's header and
-        create its concepts (see lmf_concept_index()).
+        create its concepts (see lmf_concept_index()).  A synset whose
+        concept is there already leaves its id (see SYNSET_IDS).
 
         Args:
             xml_file: The LMF file.
@@ -1506,8 +1642,13 @@ class MergeBuilder:
                 logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
                             lexicon['id'], lexicon['linked'])
         for sid, (cid, pos, i) in index.items():
+            resource = lexicons[i]['id']
+            prov = [(resource, lexicons[i]['version'], sid)]
             if cid not in self.synset_id_to_rowid:
-                self._add_concept(cid, pos, [(lexicons[i]['id'], lexicons[i]['version'], sid)])
+                self._add_concept(cid, pos, prov)
+            elif (resource, sid) not in self._synset_ids:
+                self._synset_ids.add((resource, sid))
+                self.n_prov += self._insert_prov(SYNSET_IDS, self.synset_id_to_rowid[cid], prov)
         return lexicons, index
 
     def _lmf_entry(self, elem, state: '_LmfFileState') -> None:
@@ -1770,23 +1911,39 @@ class MergeBuilder:
             )
         return identical_count, len(variants) - identical_count
 
+    def _leave_out(self, table: str, where: str) -> int:
+        """Delete the rows of a table that match, remembering their rowids
+        in ``left_out``.
+
+        Args:
+            table: 'synsets', 'senses' or 'synset_relations'.
+            where: The SQL condition for a row to go.
+
+        Returns:
+            The number of rows deleted.
+        """
+        gone = {rowid for (rowid,) in self.cur.execute(f'SELECT rowid FROM {table} WHERE {where}')}
+        self.cur.execute(f'DELETE FROM {table} WHERE {where}')
+        self.left_out[table] |= gone
+        return len(gone)
+
     def cascade_delete(self) -> dict[str, int]:
-        """Remove synsets with no definitions and cascade to dependent rows."""
+        """Remove synsets with no definitions and cascade to dependent rows.
+
+        Returns:
+            The number of rows removed, by table.  The rowids of the
+            synsets, senses and synset relations removed stay in
+            ``left_out``, for write_wordnet_summaries().
+        """
         counts: dict[str, int] = {}
 
         # Synsets with no definitions
-        self.cur.execute("""
-            DELETE FROM synsets
-            WHERE rowid NOT IN (SELECT synset_rowid FROM definitions)
-        """)
-        counts['synsets'] = self.cur.rowcount
+        counts['synsets'] = self._leave_out(
+            'synsets', 'rowid NOT IN (SELECT synset_rowid FROM definitions)')
 
         # Senses pointing to deleted synsets
-        self.cur.execute("""
-            DELETE FROM senses
-            WHERE synset_rowid NOT IN (SELECT rowid FROM synsets)
-        """)
-        counts['senses'] = self.cur.rowcount
+        counts['senses'] = self._leave_out(
+            'senses', 'synset_rowid NOT IN (SELECT rowid FROM synsets)')
 
         # Sense relations referencing deleted senses
         self.cur.execute("""
@@ -1797,12 +1954,9 @@ class MergeBuilder:
         counts['sense_relations'] = self.cur.rowcount
 
         # Synset relations referencing deleted synsets
-        self.cur.execute("""
-            DELETE FROM synset_relations
-            WHERE source_rowid NOT IN (SELECT rowid FROM synsets)
-               OR target_rowid NOT IN (SELECT rowid FROM synsets)
-        """)
-        counts['synset_relations'] = self.cur.rowcount
+        counts['synset_relations'] = self._leave_out(
+            'synset_relations', 'source_rowid NOT IN (SELECT rowid FROM synsets) '
+            'OR target_rowid NOT IN (SELECT rowid FROM synsets)')
 
         # Sense_examples and annotations referencing deleted senses
         self.cur.execute("""
@@ -2181,6 +2335,11 @@ class MergeBuilder:
                     'WHERE code = ?',
                     (synsets, len(sense_rowids), code),
                 )
+        for code, synset_rowids in self._concept_lexicon_synsets(resource_senses).items():
+            self.cur.execute(
+                'UPDATE resources SET synset_count = ?, sense_count = 0 WHERE code = ?',
+                (len(synset_rowids), code),
+            )
 
         # Insert or update CILI resource with synset_count = all ILI-mapped concepts.
         # CILI may already appear in self._resources (from the XML header), so use
@@ -2254,6 +2413,72 @@ class MergeBuilder:
         self.cur.executemany('INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows)
         return len(rows)
 
+    def _concept_lexicon_synsets(self, with_senses: Collection[str]) -> dict[str, set[int]]:
+        """The concepts of the concepts lexicons: those of language "mul",
+        which state concepts for their member lexicons and have no senses
+        of their own, so nothing counted through senses finds them.
+
+        Args:
+            with_senses: Codes of the resources that have senses.
+
+        Returns:
+            {resource code: rowids of the synsets in the build that the
+            lexicon has a synset for}, for each "mul" resource without
+            senses.
+        """
+        codes = {code for (code,) in self.cur.execute(
+            'SELECT r.code FROM resources r JOIN languages l ON l.rowid = r.language_rowid '
+            "WHERE l.code = 'mul'")} - set(with_senses)
+        if not codes:
+            return {}
+        self._flush_prov()
+        kept = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        found: dict[str, set[int]] = {code: set() for code in codes}
+        for code, synset in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
+            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+        ):
+            if code in found and synset in kept:
+                found[code].add(synset)
+        return found
+
+    def _left_out_by_resource(self) -> dict[str, dict[str, int]]:
+        """What each wordnet lost when cascade_delete() removed the concepts
+        that have no definition.
+
+        Returns:
+            {resource code: {'synsets': its synsets that were removed,
+            'ofSynsets': all its synsets, 'relations': the synset relations
+            it states that were removed with them}}, for the wordnets that
+            lost a synset.
+        """
+        if not self.left_out['synsets']:
+            return {}
+        self._flush_prov()
+        lost: dict[str, dict[str, int]] = {}
+        gone = self.left_out['synsets']
+        for code, synset in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
+            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+        ):
+            counts = lost.setdefault(code, {'synsets': 0, 'ofSynsets': 0, 'relations': 0})
+            counts['ofSynsets'] += 1
+            counts['synsets'] += synset in gone
+        lost = {code: counts for code, counts in lost.items() if counts['synsets']}
+        gone = self.left_out['synset_relations']
+        for code, relation in self.prov_cur.execute(
+            'SELECT pr.code, p.item_rowid FROM provenance p '
+            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+            'WHERE p.table_rowid = ?', (self._prov_table_rowid('synset_relations'),),
+        ):
+            if code in lost and relation in gone:
+                lost[code]['relations'] += 1
+        return lost
+
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
         sources_path: Path | None = None,
@@ -2287,6 +2512,17 @@ class MergeBuilder:
                 summary gets ``sourceUrl``, the release its project
                 published, and ``lmfFile``, the archive Step 8 packages
                 its cleaned file as, for the download links.
+
+        A wordnet the build leaves something out of gets ``leftOut``.  If
+        it lost synsets to cascade_delete() (their concepts have no
+        definition): how many of its synsets (``synsets`` of
+        ``ofSynsets``), of its senses (``senses`` of ``ofSenses``) and of
+        the synset relations it states (``relations``) are not in the
+        build.  From the cleaning log beside its file, where sources_path
+        is given: ``lowConfidence``, what the cleaner dropped for a
+        confidence score under ``threshold``, and ``examples`` of
+        ``ofExamples``, the examples no sense could be found for (see
+        cleaning_losses()).
 
         Returns:
             Number of summary files written.
@@ -2335,7 +2571,7 @@ class MergeBuilder:
         # One pass over each provenance subset, grouped by resource in
         # Python -- avoids re-scanning provenance.db once per resource
         # (there is no index on resource_rowid).
-        resource_senses: dict[str, list[int]] = {}
+        resource_senses: dict[str, set[int]] = {}
         for code, item_rowid in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
@@ -2355,25 +2591,42 @@ class MergeBuilder:
             'SELECT r.code, l.code FROM resources r '
             'LEFT JOIN languages l ON l.rowid = r.language_rowid'
         ).fetchall())
+        left_out = self._left_out_by_resource()
+        cleaned_out = read_left_out(sources_path.parent, sources) if sources else {}
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
+        # The resource being summarised: its senses, and its synsets (those
+        # of its senses, or what a concepts lexicon states: it has no senses).
         self.cur.execute('CREATE TEMP TABLE _sum_senses (id INTEGER PRIMARY KEY)')
+        self.cur.execute('CREATE TEMP TABLE _sum_synsets (id INTEGER PRIMARY KEY)')
+        concept_lexicons = self._concept_lexicon_synsets(resource_senses)
+        resource_senses.update((code, set()) for code in concept_lexicons)
         n_written = 0
 
         for code, sense_rowids in resource_senses.items():
             self.cur.execute('DELETE FROM _sum_senses')
+            self.cur.execute('DELETE FROM _sum_synsets')
             self.cur.executemany(
                 'INSERT OR IGNORE INTO _sum_senses VALUES (?)',
                 [(r,) for r in sense_rowids],
             )
+            if code in concept_lexicons:
+                self.cur.executemany(
+                    'INSERT OR IGNORE INTO _sum_synsets VALUES (?)',
+                    [(r,) for r in concept_lexicons[code]],
+                )
+            else:
+                self.cur.execute(
+                    'INSERT OR IGNORE INTO _sum_synsets '
+                    'SELECT DISTINCT s.synset_rowid FROM senses s '
+                    'WHERE s.rowid IN (SELECT id FROM _sum_senses)')
 
             pos_rows = self.cur.execute("""
                 WITH src AS (
-                    SELECT DISTINCT s.synset_rowid
-                    FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
+                    SELECT id AS synset_rowid FROM _sum_synsets
                 )
                 SELECT syn.pos, COUNT(*) AS cnt,
                        SUM(CASE WHEN syn.ili IS NOT NULL THEN 1 ELSE 0 END) AS with_ili
@@ -2426,8 +2679,7 @@ class MergeBuilder:
 
             rel_rows = self.cur.execute(f"""
                 WITH src AS (
-                    SELECT DISTINCT s.synset_rowid
-                    FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
+                    SELECT id AS synset_rowid FROM _sum_synsets
                 ),
                 rels AS (
                     SELECT rt.type, sr.source_rowid, sr.target_rowid,
@@ -2494,6 +2746,14 @@ class MergeBuilder:
                 'senseRelDist': sense_rel_dist,
                 'directionSwaps': direction_swaps_by_code.get(code, []),
             }
+            not_included: dict = {}
+            if code in left_out:
+                lost_senses = len(sense_rowids & self.left_out['senses'])
+                not_included = {**left_out[code], 'senses': lost_senses,
+                                'ofSenses': len(sense_rowids)}
+            not_included.update(cleaning_losses(cleaned_out.get(code, {})))
+            if not_included:
+                summary['leftOut'] = not_included
             if code in sources:
                 summary['sourceUrl'] = sources[code].get('url')
                 summary['lmfFile'] = package_name(sources[code]['file'])
@@ -2504,33 +2764,40 @@ class MergeBuilder:
             n_written += 1
 
         self.cur.execute('DROP TABLE _sum_senses')
+        self.cur.execute('DROP TABLE _sum_synsets')
         return n_written
 
-    def write_search_index(self, out_dir: Path, n_shards: int = 500) -> dict:
-        """Precompute a static word-search index for the browser's
-        dominant search path, sharded by alphabetic range of
-        ``normalized_form`` so a glob query only needs to fetch the
-        shards whose range overlaps its prefix.
+    def write_search_index(self, data_dir: Path, version: str,
+                           layout: PackLayout | None = None) -> dict:
+        """Precompute the word-search index: the ``search`` pack (see
+        ``cyg.pack``), keyed by ``normalized_form``.
 
-        Each shard is a JSON object keyed by ``normalized_form``, whose
-        values are compact match rows (see ``adaptStaticSearchRow()`` in
-        web/index.html for the read-time adapter back to
-        ``performSearch()``'s full field names): ``sid`` (sense rowid),
-        ``syn`` (synset rowid), ``lg`` (language code), ``pos``, ``ind``
-        (sense_index), ``l`` (lemma), ``rk`` (rank).
+        A key's value is the list of its matches, as compact rows (see
+        ``adaptStaticSearchRow()`` in web/index.html for the read-time
+        adapter back to ``performSearch()``'s full field names): ``sid``
+        (sense rowid), ``syn`` (synset rowid), ``lg`` (language code),
+        ``pos``, ``ind`` (sense_index), ``l`` (lemma), ``rk`` (rank).
 
-        A shard boundary only ever falls *between* distinct
-        ``normalized_form`` keys -- never splits one form's match list.
+        Keys are in code-point order, so the forms that start with a
+        prefix are one run of records: an exact search reads one group,
+        and ``prefix*`` reads the groups that run crosses.
 
         Args:
-            out_dir: Directory to write shard files and manifest.json into.
-            n_shards: Target shard count (actual count may differ
-                slightly to avoid splitting a form's matches).
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``SEARCH_LAYOUT`` if ``None``.
 
         Returns:
-            Stats dict with ``shards``, ``forms``, and ``rows`` counts.
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            the number of match rows added as ``rows``.
         """
-        rows = self.cur.execute("""
+        writer = PackWriter(Path(data_dir), 'search', version, layout or SEARCH_LAYOUT)
+        form: str | None = None
+        matches: list[dict] = []
+        total_rows = 0
+        # SQLite's default collation compares UTF-8 bytes, which is
+        # code-point order: the order the pack's keys must be in.
+        for norm_form, sid, syn, lg, pos, ind, lemma, rank in self.cur.execute("""
             SELECT f.normalized_form, s.rowid, syn.rowid, l.code, syn.pos,
                    s.sense_index, f.form, f.rank
             FROM forms f
@@ -2538,59 +2805,26 @@ class MergeBuilder:
             JOIN senses s ON s.entry_rowid = e.rowid
             JOIN synsets syn ON s.synset_rowid = syn.rowid
             JOIN languages l ON e.language_rowid = l.rowid
-            ORDER BY f.normalized_form
-        """).fetchall()
-
-        by_form: dict[str, list[dict]] = {}
-        for norm_form, sid, syn, lg, pos, ind, lemma, rank in rows:
-            by_form.setdefault(norm_form, []).append({
+            ORDER BY f.normalized_form, s.rowid, f.rank, f.rowid
+        """):
+            if norm_form != form:
+                if matches:
+                    writer.add(form, matches)
+                form, matches = norm_form, []
+            matches.append({
                 'sid': sid, 'syn': syn, 'lg': lg, 'pos': pos,
                 'ind': ind, 'l': lemma, 'rk': rank,
             })
+            total_rows += 1
+        if matches:
+            writer.add(form, matches)
 
-        total_rows = len(rows)
-        target_per_shard = max(1, total_rows // n_shards) if by_form else 1
+        _remove_loose(Path(data_dir) / 'search')
+        return {**writer.close(), 'rows': total_rows}
 
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for stale in out_dir.glob('*.json'):
-            stale.unlink()
-
-        manifest_shards: list[dict] = []
-        shard_idx = 0
-        current: dict[str, list[dict]] = {}
-        current_rows = 0
-
-        def flush() -> None:
-            nonlocal shard_idx, current, current_rows
-            if not current:
-                return
-            fname = f'{shard_idx:04d}.json'
-            (out_dir / fname).write_text(
-                json.dumps(current, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
-            manifest_shards.append({'first': next(iter(current)), 'file': fname})
-            shard_idx += 1
-            current = {}
-            current_rows = 0
-
-        for form in sorted(by_form):
-            current[form] = by_form[form]
-            current_rows += len(by_form[form])
-            if current_rows >= target_per_shard:
-                flush()
-        flush()
-
-        (out_dir / 'manifest.json').write_text(
-            json.dumps({'shards': manifest_shards}, ensure_ascii=False, separators=(',', ':')),
-            encoding='utf-8',
-        )
-
-        return {'shards': len(manifest_shards), 'forms': len(by_form), 'rows': total_rows}
-
-    def write_concept_details(self, out_dir: Path) -> int:
-        """Precompute one JSON file per concept (synset), covering
+    def write_concept_details(self, data_dir: Path, version: str,
+                              layout: PackLayout | None = None) -> dict:
+        """Precompute one JSON record per concept (synset), covering
         everything the live ``queryConcept()``/``querySense()`` functions
         in web/index.html compute via synchronous SQL, so the browser's
         dominant search-and-browse path never needs the full database.
@@ -2611,16 +2845,25 @@ class MergeBuilder:
 
         Generation is set-oriented (a handful of bulk queries grouped in
         Python), not one query per concept -- avoids ~10 round trips x
-        hundreds of thousands of concepts. Output is written to a
-        sibling temp directory and swapped into place atomically on
-        success, so an interrupted build never leaves a partial,
-        inconsistent set of concept files behind.
+        hundreds of thousands of concepts.
+
+        A concept with no pictogram (``ara``) may have ``arv``, the
+        pictograms of a related concept (see ``PICTOGRAM_VIA``), so the
+        page need not read its hypernyms to find one.
+
+        The records go into the ``concepts`` pack (see ``cyg.pack``),
+        keyed by synset rowid: a few files the page reads one small group
+        at a time, where one file per concept was hundreds of thousands
+        of files.
 
         Args:
-            out_dir: Directory to write ``<synset_rowid>.json`` files into.
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which names the pack's files.
+            layout: Group and part sizes of the pack; the defaults if ``None``.
 
         Returns:
-            Number of concept files written.
+            The pack's entry for the build manifest (see
+            ``PackWriter.close()``); ``records`` is the number of concepts.
         """
         lang_code: dict[int, str] = dict(
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
@@ -2657,6 +2900,7 @@ class MergeBuilder:
         for sid, entry_rowid, synset_rowid, sense_index, lang_rowid in self.cur.execute("""
             SELECT s.rowid, s.entry_rowid, s.synset_rowid, s.sense_index, e.language_rowid
             FROM senses s JOIN entries e ON s.entry_rowid = e.rowid
+            ORDER BY s.rowid  -- a concept's senses in a fixed order, whatever the query plan
         """):
             sense_base.setdefault(synset_rowid, []).append(
                 (sid, entry_rowid, sense_index, lang_rowid)
@@ -2758,14 +3002,9 @@ class MergeBuilder:
             r[0] for r in self.cur.execute('SELECT synset_rowid FROM core_synsets')
         }
 
-        out_dir = Path(out_dir)
-        tmp_dir = out_dir.parent / f'.{out_dir.name}.tmp'
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        tmp_dir.mkdir(parents=True)
-
-        n_written = 0
-        for synset_rowid, oc, ili in self.cur.execute('SELECT rowid, pos, ili FROM synsets'):
+        writer = PackWriter(Path(data_dir), 'concepts', version, layout or PackLayout())
+        for synset_rowid, oc, ili in self.cur.execute(
+                'SELECT rowid, pos, ili FROM synsets ORDER BY rowid'):
             senses_out: dict[str, dict] = {}
             s_by_lang: dict[str, list[int]] = {}
             for sid, entry_rowid, sense_index, lang_rowid in sense_base.get(synset_rowid, []):
@@ -2821,130 +3060,422 @@ class MergeBuilder:
                 'ara': arasaac_by_synset.get(synset_rowid) or None,
                 'core': synset_rowid in core_synsets,
             }
-            (tmp_dir / f'{synset_rowid}.json').write_text(
-                json.dumps(concept, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
-            n_written += 1
+            if not concept['ara']:
+                borrowed = _pictograms_via(concept['cr'] or [], arasaac_by_synset)
+                if borrowed:
+                    concept['arv'] = borrowed
+            writer.add(synset_rowid, concept)
 
-        if out_dir.exists():
-            old_dir = out_dir.parent / f'.{out_dir.name}.old'
-            if old_dir.exists():
-                shutil.rmtree(old_dir)
-            out_dir.rename(old_dir)
-            tmp_dir.rename(out_dir)
-            shutil.rmtree(old_dir)
-        else:
-            tmp_dir.rename(out_dir)
+        # One file per concept, as builds before the pack wrote them.
+        _remove_loose(Path(data_dir) / 'concepts')
+        return writer.close()
 
-        return n_written
+    def write_labels_index(self, out_dir: Path) -> list[str]:
+        """Precompute concept labels, one file per language, so a list of
+        related concepts can show their names without fetching each one.
 
-    def write_labels_index(self, out_dir: Path, bucket_size: int = 20_000) -> int:
-        """Precompute a numeric-bucket-sharded, language-aware concept
-        label index, so rendering a relation list never needs one fetch
-        per related concept just to show its display label.
+        ``<language>.json`` maps a synset rowid to that language's label
+        for the concept: the rank-0 lemma of its sense with the lowest
+        ``sense_index``.  The page shows the label in the display
+        language, else the English one, else the concept's label in any
+        language, as ``getConceptLabel()`` does on the live database.
+        The last comes from ``fallback.json``, which maps a synset rowid
+        to ``[language, label]`` for every concept with no English label
+        (one with an English label never needs it).
 
-        Each concept's entry stores every language's rank-0 lemma
-        (``byLang``) plus an explicit precomputed fallback
-        (``fallback``), reproducing ``getConceptLabel()``'s live
-        requested-language -> English -> any-language rule (lowest
-        ``sense_index`` across *all* of that concept's senses) --
-        a bare ``{lang: label}`` map can't reproduce that fallback
-        deterministically, since JS object key order isn't a reliable
-        stand-in for "lowest sense_index across languages".
+        A page so reads the files of the display language and of English,
+        and not the labels of every other language.
 
         Args:
-            out_dir: Directory to write ``<bucket>.json`` files into.
-            bucket_size: Number of synset rowids per bucket
-                (bucket = synset_rowid // bucket_size).
+            out_dir: Directory to write the files into (``web/data/labels``).
 
         Returns:
-            Number of distinct concepts indexed.
+            The codes of the languages that have a file, sorted.
+
+        Raises:
+            ValueError: If a language code cannot be a file name.
         """
         lang_code: dict[int, str] = dict(
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
 
-        # Rank-0 forms per sense, ordered by sense_index so the first
-        # row seen per (synset, language) and per synset overall are
-        # exactly getConceptLabel()'s requested-language and
-        # any-language picks.
-        rows = self.cur.execute("""
-            SELECT s.synset_rowid, e.language_rowid, f.form, s.sense_index
+        # Ordered by sense_index, so the first row seen for a (synset,
+        # language) and for a synset are getConceptLabel()'s
+        # requested-language and any-language picks.
+        by_lang: dict[str, dict[int, str]] = {}
+        fallback: dict[int, list[str]] = {}
+        for synset_rowid, lang_rowid, form in self.cur.execute("""
+            SELECT s.synset_rowid, e.language_rowid, f.form
             FROM senses s
             JOIN entries e ON s.entry_rowid = e.rowid
             JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
-            ORDER BY s.synset_rowid, s.sense_index
-        """).fetchall()
-
-        by_lang: dict[int, dict[str, str]] = {}
-        fallback: dict[int, dict] = {}
-        for synset_rowid, lang_rowid, form, _sense_index in rows:
+            ORDER BY s.synset_rowid, s.sense_index, s.rowid
+        """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
                 continue
-            lang_map = by_lang.setdefault(synset_rowid, {})
-            if lang not in lang_map:
-                lang_map[lang] = form
-            if synset_rowid not in fallback:
-                fallback[synset_rowid] = {'lang': lang, 'label': form}
+            by_lang.setdefault(lang, {}).setdefault(synset_rowid, form)
+            fallback.setdefault(synset_rowid, [lang, form])
 
-        buckets: dict[int, dict[str, dict]] = {}
-        for synset_rowid in by_lang:
-            bucket = synset_rowid // bucket_size
-            buckets.setdefault(bucket, {})[str(synset_rowid)] = {
-                'byLang': by_lang[synset_rowid],
-                'fallback': fallback[synset_rowid],
-            }
+        for lang in by_lang:
+            if not LABEL_FILE_LANGUAGE.fullmatch(lang) or lang == 'fallback':
+                raise ValueError(f'language code {lang!r} cannot name a labels file')
+        english = by_lang.get('en', {})
+        files = {lang: labels for lang, labels in by_lang.items()}
+        files['fallback'] = {
+            synset_rowid: label for synset_rowid, label in fallback.items()
+            if synset_rowid not in english
+        }
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
-        for bucket, entries in buckets.items():
-            (out_dir / f'{bucket}.json').write_text(
-                json.dumps(entries, ensure_ascii=False, separators=(',', ':')),
+        for name, labels in files.items():
+            (out_dir / f'{name}.json').write_text(
+                json.dumps(labels, ensure_ascii=False, separators=(',', ':')),
                 encoding='utf-8',
             )
 
-        return len(by_lang)
+        return sorted(by_lang)
 
-    def write_sense_index(self, out_dir: Path, bucket_size: int = 20_000) -> int:
-        """Precompute a numeric-bucket-sharded sense_rowid -> synset_rowid
-        index, for the one remaining case that needs it: a direct
-        ``#/search?sense=<id>`` URL with no concept ID already in hand.
-        Ordinary search results and sense-relation entries both already
-        carry their owning concept id directly, so this stays off the
-        hot render path.
+    def write_sense_index(self, data_dir: Path, version: str,
+                          layout: PackLayout | None = None) -> dict:
+        """Precompute the sense rowid -> synset rowid index, as the
+        ``senses`` pack (see ``cyg.pack``), for the one case that needs
+        it: a direct ``#/search?sense=<id>`` URL with no concept ID
+        already in hand.  Search results and sense-relation entries both
+        carry their owning concept id, so this stays off the hot render
+        path.
 
         Args:
-            out_dir: Directory to write ``<bucket>.json`` files into.
-            bucket_size: Number of sense rowids per bucket
-                (bucket = sense_rowid // bucket_size).
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``SENSES_LAYOUT`` if ``None``.
 
         Returns:
-            Number of senses indexed.
+            The pack's manifest entry (see ``PackWriter.close()``).
         """
-        buckets: dict[int, dict[str, int]] = {}
-        n = 0
+        writer = PackWriter(Path(data_dir), 'senses', version, layout or SENSES_LAYOUT)
         for sense_rowid, synset_rowid in self.cur.execute(
-            'SELECT rowid, synset_rowid FROM senses'
+            'SELECT rowid, synset_rowid FROM senses ORDER BY rowid'
         ):
-            bucket = sense_rowid // bucket_size
-            buckets.setdefault(bucket, {})[str(sense_rowid)] = synset_rowid
-            n += 1
+            writer.add(sense_rowid, synset_rowid)
+        _remove_loose(Path(data_dir) / 'sense-index')
+        return writer.close()
+
+    def write_relation_graph(self, data_dir: Path, version: str) -> dict:
+        """Write the concept-relation graph as flat arrays, for the page's
+        path finder: ``graph-<version>.bin.gz``, read whole.
+
+        The path finder walks relations in either direction, so the graph
+        is stored undirected: a node's neighbours are the concepts it has
+        a relation to and those that have one to it.  Each (node,
+        neighbour) pair is kept once, with the type of the relation from
+        the node to the neighbour if there is one, else of the one back
+        (marked, so the page can say which way it reads).
+
+        ``cyg.graph`` describes the file and reads it back.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file name.
+
+        Returns:
+            The manifest's entry for the graph: ``file``, ``bytes``,
+            ``nodes``, ``links`` and ``types`` (relation type names, by
+            index).
+
+        Raises:
+            ValueError: If there are too many relation types for the
+                format.
+        """
+        ids = [rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets ORDER BY rowid')]
+        index = {rowid: n for n, rowid in enumerate(ids)}
+        types: list[str] = []
+        type_index: dict[str, int] = {}
+        neighbours: list[dict[int, int]] = [{} for _ in ids]
+        for source, target, name in self.cur.execute("""
+            SELECT sr.source_rowid, sr.target_rowid, rt.type
+            FROM synset_relations sr
+            JOIN relation_types rt ON sr.type_rowid = rt.rowid
+            ORDER BY sr.source_rowid, sr.target_rowid, rt.type
+        """):
+            if source not in index or target not in index or source == target:
+                continue
+            if name not in type_index:
+                type_index[name] = len(types)
+                types.append(name)
+            a, b, code = index[source], index[target], type_index[name]
+            if neighbours[a].get(b, GRAPH_REVERSED) >= GRAPH_REVERSED:
+                neighbours[a][b] = code                      # a relation from a to b
+            neighbours[b].setdefault(a, code | GRAPH_REVERSED)   # known to b only from a's side
+        if len(types) >= GRAPH_REVERSED:
+            raise ValueError(f'{len(types)} relation types: the graph format holds {GRAPH_REVERSED - 1}')
+
+        starts = array('I', [0])
+        targets = array('I')
+        codes = array('H')
+        for links in neighbours:
+            for target in sorted(links):
+                targets.append(target)
+                codes.append(links[target])
+            starts.append(len(targets))
+        header = array('I', [GRAPH_MAGIC, GRAPH_FORMAT, len(ids), len(targets)])
+        arrays = [header, array('I', ids), starts, targets, codes]
+        if sys.byteorder != 'little':
+            for values in arrays:
+                values.byteswap()
+        data = gzip_member(b''.join(values.tobytes() for values in arrays))
+
+        name = f'graph-{version}.bin.gz'
+        _replace_versioned(Path(data_dir), name, 'graph-*.bin.gz*', data)
+        return {'file': name, 'bytes': len(data), 'nodes': len(ids),
+                'links': len(targets), 'types': types}
+
+    def write_forms_list(self, data_dir: Path, version: str) -> dict:
+        """Write every normalized form with the languages it is a form
+        in, for the searches a sorted index cannot answer (``*ness``,
+        ``a*b``, ``h?t``): ``forms-<version>.txt.gz``, read whole and
+        scanned.
+
+        One line per form, in the order of the search pack's keys::
+
+            <normalized form>\t<language>,<language>,...\n
+
+        The languages let the page apply its language filter before it
+        fetches any matches from the search pack.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file name.
+
+        Returns:
+            The manifest's entry for the list: ``file``, ``bytes`` and
+            ``forms``.  A form that contains a tab or a line break is
+            left out (it is still found by an exact search).
+        """
+        lines: list[str] = []
+        form: str | None = None
+        languages: list[str] = []
+
+        def flush() -> None:
+            if form is not None and '\t' not in form and '\n' not in form and '\r' not in form:
+                lines.append(f'{form}\t{",".join(languages)}\n')
+
+        for norm_form, language in self.cur.execute("""
+            SELECT DISTINCT f.normalized_form, l.code
+            FROM forms f
+            JOIN entries e ON f.entry_rowid = e.rowid
+            JOIN senses s ON s.entry_rowid = e.rowid
+            JOIN languages l ON e.language_rowid = l.rowid
+            ORDER BY f.normalized_form, l.code
+        """):
+            if norm_form != form:
+                flush()
+                form, languages = norm_form, []
+            languages.append(language)
+        flush()
+        data = gzip_member(''.join(lines).encode())
+
+        name = f'forms-{version}.txt.gz'
+        _replace_versioned(Path(data_dir), name, 'forms-*.txt.gz*', data)
+        return {'file': name, 'bytes': len(data), 'forms': len(lines)}
+
+    def write_definitions(self, out_dir: Path) -> dict[str, int]:
+        """Write the definitions of each language, for ``def:`` search:
+        ``<language>.json``, a map from synset rowid to the concept's
+        definition in that language (its definitions joined by line
+        breaks, if it has several).
+
+        A ``def:`` search reads the files of the languages it searches
+        and nothing else, where it used to need the whole database.
+
+        Args:
+            out_dir: Directory to write the files into
+                (``web/data/definitions``).
+
+        Returns:
+            The size of each language's file as a host would send it
+            (gzip-compressed), in bytes, by language code.
+
+        Raises:
+            ValueError: If a language code cannot be a file name.
+        """
+        lang_code: dict[int, str] = dict(
+            self.cur.execute('SELECT rowid, code FROM languages').fetchall()
+        )
+        by_lang: dict[str, dict[int, str]] = {}
+        for synset_rowid, lang_rowid, definition in self.cur.execute("""
+            SELECT synset_rowid, language_rowid, definition
+            FROM definitions
+            WHERE definition IS NOT NULL AND definition != ''
+            ORDER BY synset_rowid, rowid
+        """):
+            lang = lang_code.get(lang_rowid)
+            if lang is None:
+                continue
+            definitions = by_lang.setdefault(lang, {})
+            earlier = definitions.get(synset_rowid)
+            definitions[synset_rowid] = f'{earlier}\n{definition}' if earlier else definition
+
+        for lang in by_lang:
+            if not LABEL_FILE_LANGUAGE.fullmatch(lang):
+                raise ValueError(f'language code {lang!r} cannot name a definitions file')
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
-        for bucket, entries in buckets.items():
-            (out_dir / f'{bucket}.json').write_text(
-                json.dumps(entries, ensure_ascii=False, separators=(',', ':')),
-                encoding='utf-8',
-            )
+        sizes: dict[str, int] = {}
+        for lang in sorted(by_lang):
+            data = json.dumps(by_lang[lang], ensure_ascii=False, separators=(',', ':')).encode()
+            (out_dir / f'{lang}.json').write_bytes(data)
+            sizes[lang] = len(gzip.compress(data, 6))
+        return sizes
 
-        return n
+    def _item_sources(self, table: str,
+                      names: dict[tuple[str, str | None], int]) -> dict[int, tuple[int, ...]]:
+        """Return the sources of each item of a table, from the provenance.
+
+        Args:
+            table: The table's name, as in ``prov_tables``.
+            names: ``(resource code, version)`` -> its number.  Sources not
+                yet in it are added, numbered in the order they are met.
+
+        Returns:
+            Item rowid -> the numbers of its sources, each once, in the
+            order they were recorded.
+        """
+        self._flush_prov()
+        found = self.prov_cur.execute('SELECT rowid FROM prov_tables WHERE name = ?', (table,)).fetchone()
+        if found is None:
+            return {}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        rows = self.prov_cur.execute(
+            'SELECT item_rowid, resource_rowid, version FROM provenance '
+            'WHERE table_rowid = ? ORDER BY item_rowid, rowid', found)
+        shared: dict[tuple[int, ...], tuple[int, ...]] = {}
+        sources: dict[int, tuple[int, ...]] = {}
+        for item, group in itertools.groupby(rows, key=lambda row: row[0]):
+            numbers = tuple(dict.fromkeys(
+                names.setdefault((codes[resource], version), len(names))
+                for _, resource, version in group))
+            sources[item] = shared.setdefault(numbers, numbers)
+        return sources
+
+    def write_sources(self, data_dir: Path, version: str,
+                      layout: PackLayout | None = None) -> dict:
+        """Write which wordnets each concept's parts come from, as the
+        ``sources`` pack (see ``cyg.pack``), for the page's *Show sources*.
+
+        A record has everything the page shows sources for while one
+        concept is open, so that it needs no other::
+
+            {"s": [0],                the concept's own sources
+             "n": {"<sense>": [0, 3]},        its senses'
+             "d": {"<definition>": [0]},      its definitions'
+             "r": {"<synset>": [1]},  the concepts its relations point to
+             "t": {"<sense>": [2]}}   the senses its senses' relations point to
+
+        A source is a number: its place in the ``names`` the manifest
+        entry carries, each a ``[resource code, version]`` pair.  A part
+        with nothing in it is left out, and so is a concept with no part.
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; the defaults if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
+        """
+        names: dict[tuple[str, str | None], int] = {}
+        of = {table: self._item_sources(table, names) for table in SOURCE_TABLES}
+        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM synset_relations '
+                   'ORDER BY source_rowid, target_rowid')
+        sense_targets = ('SELECT DISTINCT s.synset_rowid, sr.target_rowid '
+                         'FROM sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
+                         'ORDER BY s.synset_rowid, sr.target_rowid')
+        parts = [
+            ('n', 'senses', 'SELECT synset_rowid, rowid FROM senses ORDER BY synset_rowid, rowid'),
+            ('d', 'definitions', 'SELECT synset_rowid, rowid FROM definitions ORDER BY synset_rowid, rowid'),
+            ('r', 'synsets', targets),
+            ('t', 'senses', sense_targets),
+        ]
+        runs = [(key, of[table], _Runs(self.conn.cursor().execute(query)))
+                for key, table, query in parts]
+        writer = PackWriter(Path(data_dir), 'sources', version, layout)
+        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM synsets ORDER BY rowid'):
+            record: dict[str, object] = {}
+            if synset in of['synsets']:
+                record['s'] = of['synsets'][synset]
+            for key, sources, items in runs:
+                found = {item: sources[item] for item in items.take(synset) if item in sources}
+                if found:
+                    record[key] = found
+            if record:
+                writer.add(synset, record)
+        return {**writer.close(), 'names': [list(name) for name in names]}
+
+    def write_original_ids(self, data_dir: Path, version: str,
+                           layout: PackLayout | None = None) -> dict:
+        """Write the ids the source wordnets gave their synsets, as the
+        ``ids`` pack (see ``cyg.pack``).  A ``#/search?id=<original id>``
+        link, which stays valid across builds, is resolved with it.
+
+        Most ids begin with their wordnet's id, and many wordnets share
+        the rest (``omw-fr-00001740-a``, ``wnja-00001740-a``).  The key is
+        therefore the id without ``<wordnet>-``, or the whole id if it does
+        not begin so, and a record says whose id it is::
+
+            "00001740-a": [[<concept>, [3, 17], [0]], ...]
+
+        one item per concept: the wordnets whose id is ``<wordnet>-<key>``,
+        then (if any) those whose id is the key as it stands.  A wordnet is
+        a number, its place in the ``names`` the manifest entry carries.
+        The concept is its synset rowid, or 0 if the build left it out
+        (cascade_delete(): it has no definition).
+
+        Args:
+            data_dir: The static data directory (``web/data``).
+            version: The build version, which goes into the file names.
+            layout: Group and part sizes; ``IDS_LAYOUT`` if ``None``.
+
+        Returns:
+            The pack's manifest entry (see ``PackWriter.close()``), with
+            ``names``.
+        """
+        self._flush_prov()
+        existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
+        names: dict[str, int] = {}
+        rows: list[tuple[str, bool, int, int]] = []  # key, whole, wordnet, concept
+        for original_id, resource, synset in self.prov_cur.execute("""
+            SELECT p.original_id, p.resource_rowid, p.item_rowid
+            FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
+            WHERE t.name IN ('synsets', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
+            ORDER BY p.rowid
+        """, (SYNSET_IDS,)):
+            code = codes[resource]
+            rest = original_id.removeprefix(f'{code}-')
+            whole = rest == original_id or not rest
+            rows.append((original_id if whole else rest, whole,
+                         names.setdefault(code, len(names)), synset if synset in existing else 0))
+        # A stable sort: of two concepts a wordnet gave one id, the first stays.
+        rows.sort(key=lambda row: row[:3])
+        writer = PackWriter(Path(data_dir), 'ids', version, layout or IDS_LAYOUT)
+        for key, group in itertools.groupby(rows, key=lambda row: row[0]):
+            concepts: dict[int, tuple[list[int], list[int]]] = {}
+            seen: set[tuple[bool, int]] = set()
+            for _key, whole, wordnet, concept in group:
+                if (whole, wordnet) not in seen:
+                    seen.add((whole, wordnet))
+                    concepts.setdefault(concept, ([], []))[whole].append(wordnet)
+            writer.add(key, [[concept, stripped, *([whole] if whole else [])]
+                             for concept, (stripped, whole) in sorted(concepts.items())])
+        return {**writer.close(), 'names': list(names)}
 
     def write_ili_index(self, out_dir: Path) -> int:
         """Precompute a flat ILI -> synset_rowid index for ``i123``/
@@ -2971,73 +3502,9 @@ class MergeBuilder:
         )
         return len(index)
 
-    def write_resource_provenance(self, out_dir: Path, version: str) -> int:
-        """Split provenance.db into one small gzipped database per resource.
-
-        A ``#/search?id=<original_id>`` link needs only the provenance rows
-        of the one resource that id came from, not the whole provenance
-        database (most of it Princeton and OEWN). Each split file carries
-        the same schema as provenance.db (rowids preserved, so queries
-        written for it work unchanged) plus its own ``build_info``, stamped
-        with *version* -- the same string written to ``manifest.json`` by
-        ``write_manifest()`` -- so the browser can validate a split file
-        against the already-fetched manifest without loading the main
-        database just to check it.
-
-        Args:
-            out_dir: Directory to write ``<resource_code>.db.gz`` files and
-                ``index.json`` into.
-            version: Build version string, also written to this file's
-                ``build_info`` table (see ``finalize()``).
-
-        Returns:
-            Number of resource databases written.
-        """
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for stale in out_dir.glob('*.db.gz'):
-            stale.unlink()
-
-        tables = self.prov_cur.execute(
-            'SELECT rowid, name FROM prov_tables'
-        ).fetchall()
-        codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources'))
-
-        rows_by_resource = self.prov_cur.execute("""
-            SELECT rowid, table_rowid, item_rowid, resource_rowid, version, original_id
-            FROM provenance
-            ORDER BY resource_rowid
-        """)
-        index: dict[str, dict] = {}
-        for res_rowid, group in itertools.groupby(rows_by_resource, key=lambda row: row[3]):
-            rows = list(group)
-            code = codes[res_rowid]
-            db_path = out_dir / f'{code}.db'
-            dst = sqlite3.connect(db_path)
-            dst.executescript(PROV_SCHEMA)
-            dst.execute(
-                'INSERT INTO prov_resources (rowid, code) VALUES (?, ?)', (res_rowid, code))
-            dst.executemany(
-                'INSERT INTO prov_tables (rowid, name) VALUES (?, ?)', tables)
-            dst.executemany('INSERT INTO provenance VALUES (?, ?, ?, ?, ?, ?)', rows)
-            dst.execute('INSERT INTO build_info (version) VALUES (?)', (version,))
-            dst.commit()
-            dst.execute('VACUUM')
-            dst.close()
-            gz_path = Path(f'{db_path}.gz')
-            with open(db_path, 'rb') as fin, gzip.open(gz_path, 'wb', 9) as fout:
-                shutil.copyfileobj(fin, fout)
-            db_path.unlink()
-            index[code] = {'file': f'{code}.db.gz', 'rows': len(rows)}
-
-        (out_dir / 'index.json').write_text(
-            json.dumps({'version': version, 'resources': dict(sorted(index.items()))},
-                       ensure_ascii=False, separators=(',', ':')),
-            encoding='utf-8',
-        )
-        return len(index)
-
-    def write_manifest(self, out_dir: Path, version: str) -> None:
+    def write_manifest(self, out_dir: Path, version: str,
+                       packs: dict[str, dict] | None = None,
+                       files: dict[str, object] | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the one build-version value (see ``build_info``, written
         to both databases by ``finalize()``) plus everything the browser
@@ -3047,10 +3514,21 @@ class MergeBuilder:
         the Wordnets tab, About-page stats, language filters, core-concept
         stars, or translated-definition handling.
 
+        ``packs`` lists the packed data files (see ``cyg.pack``).  The page
+        reads static data only when the manifest has it, and otherwise
+        loads the whole database, as it does with no manifest at all.
+
         Args:
             out_dir: Directory to write ``manifest.json`` into.
             version: The build version string also written to
                 ``build_info`` in both databases.
+            packs: Each pack's manifest entry, by pack name, as
+                ``PackWriter.close()`` returns it.
+            files: The other static data, by manifest key, as the
+                writers return it: ``labels`` (``write_labels_index()``),
+                ``graph`` (``write_relation_graph()``), ``forms``
+                (``write_forms_list()``) and ``definitions``
+                (``write_definitions()``).
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -3114,6 +3592,9 @@ class MergeBuilder:
             'hasCoreTable': has_core_table,
             'hasTranslatedFrom': has_translated_from,
         }
+        if packs:
+            manifest['packs'] = {'format': PACK_FORMAT, **packs}
+        manifest.update(files or {})
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)

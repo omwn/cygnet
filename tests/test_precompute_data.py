@@ -9,17 +9,24 @@ Field names and behavioral quirks (raw relation types, no inverse
 suppression, definition-overwrite-on-collision, etc.) are asserted exactly
 against what those live functions do -- see the architecture plan at
 ~/.claude/plans/optimized-wondering-lighthouse.md for the full rationale.
+Search rows, concepts and the sense index are written to packs (cyg.pack);
+the packs' own tests are in test_pack.py.
 """
 
+import gzip
 import json
 from pathlib import Path
 
 import pytest
 from conftest import wn_xml
 
+from cyg.graph import REVERSED, read_relation_graph, shortest_path
+from cyg.merge import SYNSET_IDS, _pictograms_via
+from cyg.pack import PackLayout, load_index, pack_get, read_pack
+
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
-# two languages (en + fr) on "dog" so labels.json's byLang/fallback shape
-# is actually exercised. A SenseRelation and an annotated Example exercise
+# two languages (en + fr) on "dog" so the per-language label files
+# are actually exercised. A SenseRelation and an annotated Example exercise
 # the remaining fields; "animal" is marked core after build.
 _BODY = """\
 <Concept id="cili.animal" ontological_category="NOUN" status="1">
@@ -95,67 +102,95 @@ def builder_precompute(builder, tmp_path):
     return builder
 
 
-def _concept_files(out_dir: Path) -> dict[str, dict]:
-    return {
-        p.stem: json.loads(p.read_text()) for p in out_dir.glob('*.json')
-    }
+VERSION = '20260101000000'
+
+
+def _concept_files(data_dir: Path) -> dict[str, dict]:
+    """Every concept in the concepts pack, by synset rowid as a string."""
+    index = load_index(data_dir, 'concepts', VERSION)
+    return {str(key): concept for key, concept in read_pack(data_dir, index)}
+
+
+def _concept(data_dir: Path, synset_rowid: int) -> dict:
+    """One concept, looked up through the pack's index as the page does."""
+    return pack_get(data_dir, load_index(data_dir, 'concepts', VERSION), synset_rowid)
+
+
+def _pack(data_dir: Path, name: str) -> dict:
+    """Every record of a pack, by key."""
+    return dict(read_pack(data_dir, load_index(data_dir, name, VERSION)))
 
 
 class TestWriteSearchIndex:
-    def test_shard_and_manifest_written(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'search'
-        stats = builder_precompute.write_search_index(out_dir, n_shards=2)
-        assert (out_dir / 'manifest.json').exists()
-        assert stats['forms'] >= 2  # at least "animal", "dog" (and "chien")
-        assert stats['rows'] == stats['forms']  # one sense each here
+    def test_writes_one_record_per_normalized_form(self, builder_precompute, tmp_path):
+        pack = builder_precompute.write_search_index(tmp_path, VERSION)
 
-    def test_shard_boundary_never_splits_a_form(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'search'
-        builder_precompute.write_search_index(out_dir, n_shards=100)
-        manifest = json.loads((out_dir / 'manifest.json').read_text())
-        all_keys_per_shard = []
-        for shard in manifest['shards']:
-            data = json.loads((out_dir / shard['file']).read_text())
-            all_keys_per_shard.append(set(data.keys()))
-        # No form key appears in more than one shard.
-        seen = set()
-        for keys in all_keys_per_shard:
-            assert not (keys & seen)
-            seen |= keys
+        assert pack['index'] == f'search-{VERSION}.idx.json'
+        assert pack['files'] == [f'search-{VERSION}-01.gz']
+        assert pack['records'] == 3 and pack['rows'] == 3  # one sense each here
+        assert list(_pack(tmp_path, 'search')) == ['animal', 'chien', 'dog']
 
     def test_row_shape_matches_compact_contract(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'search'
-        builder_precompute.write_search_index(out_dir, n_shards=1)
-        manifest = json.loads((out_dir / 'manifest.json').read_text())
-        data = json.loads((out_dir / manifest['shards'][0]['file']).read_text())
-        row = data['dog'][0]
+        builder_precompute.write_search_index(tmp_path, VERSION)
+
+        row, = _pack(tmp_path, 'search')['dog']
         assert set(row.keys()) == {'sid', 'syn', 'lg', 'pos', 'ind', 'l', 'rk'}
         assert row['l'] == 'dog'
         assert row['lg'] == 'en'
         assert row['pos'] == 'NOUN'
         assert row['rk'] == 0
+        assert row['syn'] == builder_precompute.dog_rowid
 
-    def test_stale_shards_cleared(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'search'
-        out_dir.mkdir()
-        stale = out_dir / '9999.json'
-        stale.write_text('{}')
-        builder_precompute.write_search_index(out_dir, n_shards=1)
-        assert not stale.exists()
+    def test_a_form_is_found_through_the_index(self, builder_precompute, tmp_path):
+        builder_precompute.write_search_index(tmp_path, VERSION, PackLayout(max_records=1))
+
+        index = load_index(tmp_path, 'search', VERSION)
+        assert index['keyType'] == 'str' and index['first'] == ['animal', 'chien', 'dog']
+        assert pack_get(tmp_path, index, 'chien')[0]['lg'] == 'fr'
+        assert pack_get(tmp_path, index, 'cat') is None
+
+    def test_all_the_matches_of_a_form_are_one_record(self, builder_precompute, tmp_path):
+        """Forms that differ only in accents or case share a key."""
+        cur = builder_precompute.cur
+        cur.execute("UPDATE forms SET form = 'Dög' WHERE form = 'chien'")
+        cur.execute("UPDATE forms SET normalized_form = 'dog' WHERE form = 'Dög'")
+
+        pack = builder_precompute.write_search_index(tmp_path, VERSION, PackLayout(max_records=1))
+
+        assert pack['records'] == 2 and pack['rows'] == 3
+        assert sorted(row['l'] for row in _pack(tmp_path, 'search')['dog']) == ['Dög', 'dog']
+
+    def test_replaces_the_shards_of_earlier_builds(self, builder_precompute, tmp_path):
+        loose = tmp_path / 'search'
+        loose.mkdir()
+        (loose / '0000.json').write_text('{}')
+        (loose / 'manifest.json').write_text('{"shards": []}')
+
+        builder_precompute.write_search_index(tmp_path, VERSION)
+
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith('search')) == [
+            f'search-{VERSION}-01.gz', f'search-{VERSION}.idx.json']
 
 
 class TestWriteConceptDetails:
-    def test_writes_one_file_per_concept(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        n = builder_precompute.write_concept_details(out_dir)
-        assert n == 2
-        assert (out_dir / f'{builder_precompute.animal_rowid}.json').exists()
-        assert (out_dir / f'{builder_precompute.dog_rowid}.json').exists()
+    def test_writes_one_record_per_concept(self, builder_precompute, tmp_path):
+        pack = builder_precompute.write_concept_details(tmp_path, VERSION)
+        assert pack['records'] == 2
+        assert pack['index'] == f'concepts-{VERSION}.idx.json'
+        assert pack['files'] == [f'concepts-{VERSION}-01.gz']
+        assert set(_concept_files(tmp_path)) == {
+            str(builder_precompute.animal_rowid), str(builder_precompute.dog_rowid)}
+
+    def test_concepts_are_grouped_by_the_layout(self, builder_precompute, tmp_path):
+        builder_precompute.write_concept_details(tmp_path, VERSION, PackLayout(max_records=1))
+        index = load_index(tmp_path, 'concepts', VERSION)
+        assert index['keyType'] == 'int'
+        assert index['first'] == sorted(
+            [builder_precompute.animal_rowid, builder_precompute.dog_rowid])
 
     def test_basic_fields(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert dog['oc'] == 'NOUN'
         assert dog['ili'] == 'dog'
         assert dog['d'] == {'en': 'a domesticated canine'}
@@ -163,17 +198,15 @@ class TestWriteConceptDetails:
         assert dog['core'] is False
 
     def test_core_flag(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         assert animal['core'] is True
 
     def test_concept_relation_raw_type_and_rid(self, builder_precompute, tmp_path):
         """cr entries store the raw relation_types.type, not a short code,
         and must carry rid (needed for provenance display)."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert len(dog['cr']) == 1
         rel = dog['cr'][0]
         assert rel['type'] == 'hypernym'
@@ -184,17 +217,15 @@ class TestWriteConceptDetails:
         """Unlike write_wordnet_summaries(), queryConcept() returns every
         stored relation live -- the precompute must match that, not filter
         out the inverse direction."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         # hyponym is hypernym's auto-generated inverse, stored on "animal".
         assert animal['cr'] is not None
         assert any(r['type'] == 'hyponym' for r in animal['cr'])
 
     def test_sense_relation_embeds_target_form_and_concept(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert len(dog_sense['sr']) == 1
         rel = dog_sense['sr'][0]
@@ -204,16 +235,14 @@ class TestWriteConceptDetails:
         assert isinstance(rel['rid'], int)
 
     def test_senses_grouped_by_language(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert set(dog['s'].keys()) == {'en', 'fr'}
         assert len(dog['senses']) == 2
 
     def test_example_segments_bold_only_the_owning_sense(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert dog_sense['ex'] is not None
         segments = dog_sense['ex'][0]
@@ -223,55 +252,486 @@ class TestWriteConceptDetails:
     def test_sense_id_is_string_synset_is_int(self, builder_precompute, tmp_path):
         """querySense() returns id as a string (r.id.toString()) and c as
         a number -- the precomputed shape must match exactly."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert isinstance(dog_sense['id'], str)
         assert isinstance(dog_sense['c'], int)
 
-    def test_atomic_swap_replaces_prior_output(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        out_dir.mkdir()
-        stale = out_dir / 'stale.json'
-        stale.write_text('{}')
-        builder_precompute.write_concept_details(out_dir)
-        assert not stale.exists()
-        assert (out_dir / f'{builder_precompute.dog_rowid}.json').exists()
+    def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
+        """An older build's pack, and the one-file-per-concept directory
+        that builds before the pack wrote, are both removed."""
+        builder_precompute.write_concept_details(tmp_path, '20250101000000')
+        loose = tmp_path / 'concepts'
+        loose.mkdir()
+        (loose / '1.json').write_text('{}')
+
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith('concepts')) == [
+            f'concepts-{VERSION}-01.gz', f'concepts-{VERSION}.idx.json']
+        assert _concept(tmp_path, builder_precompute.dog_rowid)['ili'] == 'dog'
+
+
+class TestBorrowedPictograms:
+    """A concept with no pictogram is given that of a related concept
+    (``arv``), so the page need not read its hypernyms to find one."""
+
+    def _add_pictogram(self, builder, synset_rowid: int, arasaac_id: int) -> None:
+        builder.cur.execute(
+            'INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', (synset_rowid, arasaac_id))
+
+    def test_a_concept_borrows_its_hypernyms_pictogram(self, builder_precompute, tmp_path):
+        self._add_pictogram(builder_precompute, builder_precompute.animal_rowid, 2351)
+
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
+        assert dog['ara'] is None and dog['arv'] == [2351]
+        assert 'arv' not in _concept(tmp_path, builder_precompute.animal_rowid)
+
+    def test_a_concept_with_its_own_pictogram_borrows_none(self, builder_precompute, tmp_path):
+        self._add_pictogram(builder_precompute, builder_precompute.animal_rowid, 2351)
+        self._add_pictogram(builder_precompute, builder_precompute.dog_rowid, 7202)
+
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
+        assert dog['ara'] == [7202] and 'arv' not in dog
+
+    def test_no_related_pictogram_means_no_key(self, builder_precompute, tmp_path):
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+
+        assert 'arv' not in _concept(tmp_path, builder_precompute.dog_rowid)
+
+    @pytest.mark.parametrize(('relations', 'expected'), [
+        ([('similar', 3), ('eq_synonym', 2), ('hypernym', 1)], [10]),      # a hypernym first,
+        ([('similar', 3), ('eq_synonym', 2), ('hypernym', 9)], [20]),      # then an equivalent,
+        ([('similar', 3), ('eq_synonym', 9), ('hyponym', 1)], [30]),       # then a similar concept
+        ([('hypernym', 9), ('instance_hypernym', 2), ('hypernym', 1)], [20]),  # in the order given
+        ([('hyponym', 1), ('mero_part', 2)], None),
+        ([], None),
+    ])
+    def test_which_related_concept_is_borrowed_from(self, relations, expected):
+        pictograms = {1: [10], 2: [20], 3: [30]}
+
+        borrowed = _pictograms_via([{'type': t, 'to': to} for t, to in relations], pictograms)
+
+        assert borrowed == expected
 
 
 class TestWriteLabelsIndex:
-    def test_multilingual_by_lang_and_fallback(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'labels'
-        n = builder_precompute.write_labels_index(out_dir, bucket_size=1000)
-        assert n == 2
-        bucket = builder_precompute.dog_rowid // 1000
-        data = json.loads((out_dir / f'{bucket}.json').read_text())
-        dog = data[str(builder_precompute.dog_rowid)]
-        assert dog['byLang'] == {'en': 'dog', 'fr': 'chien'}
-        assert dog['fallback']['lang'] in ('en', 'fr')
-        assert dog['fallback']['label'] in ('dog', 'chien')
+    def _add_concept_without_english(self, builder) -> int:
+        """A third concept, with a French lemma only."""
+        cur = builder.cur
+        french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
+        cur.execute("INSERT INTO synsets (ili, pos) VALUES ('chat', 'NOUN')")
+        synset = cur.lastrowid
+        cur.execute("INSERT INTO entries (language_rowid, pos) VALUES (?, 'NOUN')", (french,))
+        entry = cur.lastrowid
+        cur.execute("INSERT INTO forms (entry_rowid, form, normalized_form, rank) "
+                    "VALUES (?, 'chat', 'chat', 0)", (entry,))
+        cur.execute("INSERT INTO senses (entry_rowid, synset_rowid, sense_index) "
+                    "VALUES (?, ?, 1)", (entry, synset))
+        return synset
 
-    def test_bucket_matches_rowid_div_bucket_size(self, builder_precompute, tmp_path):
+    def test_one_file_per_language(self, builder_precompute, tmp_path):
         out_dir = tmp_path / 'labels'
-        builder_precompute.write_labels_index(out_dir, bucket_size=1)
-        # With bucket_size=1, every synset is its own bucket file.
-        assert (out_dir / f'{builder_precompute.dog_rowid}.json').exists()
-        assert (out_dir / f'{builder_precompute.animal_rowid}.json').exists()
+
+        languages = builder_precompute.write_labels_index(out_dir)
+
+        dog, animal = str(builder_precompute.dog_rowid), str(builder_precompute.animal_rowid)
+        assert languages == ['en', 'fr']
+        assert sorted(p.name for p in out_dir.iterdir()) == ['en.json', 'fallback.json', 'fr.json']
+        assert json.loads((out_dir / 'en.json').read_text()) == {animal: 'animal', dog: 'dog'}
+        assert json.loads((out_dir / 'fr.json').read_text()) == {dog: 'chien'}
+
+    def test_fallback_has_the_concepts_with_no_english_label(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'labels'
+        cat = self._add_concept_without_english(builder_precompute)
+
+        builder_precompute.write_labels_index(out_dir)
+
+        assert json.loads((out_dir / 'fallback.json').read_text()) == {str(cat): ['fr', 'chat']}
+        assert json.loads((out_dir / 'fr.json').read_text())[str(cat)] == 'chat'
+
+    def test_a_language_label_is_its_lowest_sense_index(self, builder_precompute, tmp_path):
+        """A second English lemma for "dog", with a higher sense index."""
+        cur = builder_precompute.cur
+        english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
+        cur.execute("INSERT INTO entries (language_rowid, pos) VALUES (?, 'NOUN')", (english,))
+        entry = cur.lastrowid
+        cur.execute("INSERT INTO forms (entry_rowid, form, normalized_form, rank) "
+                    "VALUES (?, 'hound', 'hound', 0)", (entry,))
+        cur.execute("INSERT INTO senses (entry_rowid, synset_rowid, sense_index) "
+                    "VALUES (?, ?, 7)", (entry, builder_precompute.dog_rowid))
+
+        builder_precompute.write_labels_index(tmp_path / 'labels')
+
+        english_labels = json.loads((tmp_path / 'labels' / 'en.json').read_text())
+        assert english_labels[str(builder_precompute.dog_rowid)] == 'dog'
+
+    def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'labels'
+        out_dir.mkdir()
+        (out_dir / '0.json').write_text('{}')
+        (out_dir / 'de.json').write_text('{}')
+
+        builder_precompute.write_labels_index(out_dir)
+
+        assert sorted(p.name for p in out_dir.iterdir()) == ['en.json', 'fallback.json', 'fr.json']
+
+    def test_a_language_code_that_cannot_name_a_file_is_refused(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE languages SET code = '../fr' WHERE code = 'fr'")
+
+        with pytest.raises(ValueError, match='cannot name a labels file'):
+            builder_precompute.write_labels_index(tmp_path / 'labels')
 
 
 class TestWriteSenseIndex:
     def test_sense_resolves_to_owning_synset(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'sense-index'
-        n = builder_precompute.write_sense_index(out_dir, bucket_size=1000)
-        assert n == 3  # animal, dog, chien senses
+        pack = builder_precompute.write_sense_index(tmp_path, VERSION)
+
+        assert pack['records'] == 3  # animal, dog, chien senses
+        assert pack['index'] == f'senses-{VERSION}.idx.json'
         dog_sense_id = builder_precompute.cur.execute(
             "SELECT s.rowid FROM senses s JOIN entries e ON s.entry_rowid = e.rowid "
             "JOIN forms f ON f.entry_rowid = e.rowid WHERE f.form = 'dog'"
         ).fetchone()[0]
-        bucket = dog_sense_id // 1000
-        data = json.loads((out_dir / f'{bucket}.json').read_text())
-        assert data[str(dog_sense_id)] == builder_precompute.dog_rowid
+        index = load_index(tmp_path, 'senses', VERSION)
+        assert pack_get(tmp_path, index, dog_sense_id) == builder_precompute.dog_rowid
+        assert pack_get(tmp_path, index, 987654) is None
+
+    def test_replaces_the_buckets_of_earlier_builds(self, builder_precompute, tmp_path):
+        loose = tmp_path / 'sense-index'
+        loose.mkdir()
+        (loose / '0.json').write_text('{}')
+
+        builder_precompute.write_sense_index(tmp_path, VERSION)
+
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith('sense')) == [
+            f'senses-{VERSION}-01.gz', f'senses-{VERSION}.idx.json']
+
+
+class TestWriteRelationGraph:
+    """The relation graph the path finder reads (see cyg.graph)."""
+
+    def _relate(self, builder, source: int, target: int, name: str) -> None:
+        cur = builder.cur
+        cur.execute('INSERT OR IGNORE INTO relation_types (type) VALUES (?)', (name,))
+        type_rowid = cur.execute('SELECT rowid FROM relation_types WHERE type = ?', (name,)).fetchone()[0]
+        cur.execute('INSERT INTO synset_relations (source_rowid, target_rowid, type_rowid) '
+                    'VALUES (?, ?, ?)', (source, target, type_rowid))
+
+    def _graph(self, builder, tmp_path):
+        entry = builder.write_relation_graph(tmp_path, VERSION)
+        return entry, read_relation_graph(tmp_path / entry['file'])
+
+    def _only_dog_to_animal(self, builder) -> None:
+        builder.cur.execute('DELETE FROM synset_relations')
+        self._relate(builder, builder.dog_rowid, builder.animal_rowid, 'hypernym')
+
+    def test_every_concept_is_a_node(self, builder_precompute, tmp_path):
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        assert entry['file'] == f'graph-{VERSION}.bin.gz'
+        assert entry['bytes'] == (tmp_path / entry['file']).stat().st_size
+        assert list(graph.ids) == sorted([builder_precompute.animal_rowid, builder_precompute.dog_rowid])
+        assert entry['nodes'] == 2 and entry['links'] == len(graph.targets)
+
+    def test_a_relation_links_both_concepts(self, builder_precompute, tmp_path):
+        """The one it is stored from has its type; the other has it marked
+        as reversed."""
+        self._only_dog_to_animal(builder_precompute)
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        dog = list(graph.ids).index(builder_precompute.dog_rowid)
+        animal = list(graph.ids).index(builder_precompute.animal_rowid)
+        hypernym = entry['types'].index('hypernym')
+        assert graph.links(dog) == [(animal, hypernym)]
+        assert graph.links(animal) == [(dog, hypernym | REVERSED)]
+
+    def test_a_relation_stored_both_ways_is_reversed_on_neither(self, builder_precompute, tmp_path):
+        self._only_dog_to_animal(builder_precompute)
+        self._relate(builder_precompute, builder_precompute.animal_rowid,
+                     builder_precompute.dog_rowid, 'hyponym')
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        dog = list(graph.ids).index(builder_precompute.dog_rowid)
+        animal = list(graph.ids).index(builder_precompute.animal_rowid)
+        assert graph.links(dog) == [(animal, entry['types'].index('hypernym'))]
+        assert graph.links(animal) == [(dog, entry['types'].index('hyponym'))]
+
+    def test_a_shortest_path_follows_relations_either_way(self, builder_precompute, tmp_path):
+        self._only_dog_to_animal(builder_precompute)
+        dog, animal = builder_precompute.dog_rowid, builder_precompute.animal_rowid
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        hypernym = entry['types'].index('hypernym')
+        assert shortest_path(graph, dog, animal) == [(dog, None), (animal, hypernym)]
+        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hypernym | REVERSED)]
+        assert shortest_path(graph, dog, dog) == [(dog, None)]
+        assert shortest_path(graph, dog, 987654) is None
+
+    def test_unrelated_concepts_have_no_path(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute('DELETE FROM synset_relations')
+
+        _, graph = self._graph(builder_precompute, tmp_path)
+
+        assert shortest_path(graph, builder_precompute.dog_rowid, builder_precompute.animal_rowid) is None
+
+    def test_replaces_the_file_of_an_earlier_build(self, builder_precompute, tmp_path):
+        (tmp_path / 'graph-20250101000000.bin.gz').write_bytes(b'old')
+
+        builder_precompute.write_relation_graph(tmp_path, VERSION)
+
+        assert [p.name for p in tmp_path.glob('graph-*')] == [f'graph-{VERSION}.bin.gz']
+
+    def test_a_file_that_is_not_a_graph_is_refused(self, tmp_path):
+        (tmp_path / 'graph.bin.gz').write_bytes(gzip.compress(b'not a graph at all'))
+
+        with pytest.raises(ValueError, match='not a relation graph'):
+            read_relation_graph(tmp_path / 'graph.bin.gz')
+
+
+class TestWriteFormsList:
+    def _lines(self, tmp_path, entry) -> list[str]:
+        return gzip.decompress((tmp_path / entry['file']).read_bytes()).decode().splitlines()
+
+    def test_one_line_per_form_with_its_languages(self, builder_precompute, tmp_path):
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert entry['file'] == f'forms-{VERSION}.txt.gz' and entry['forms'] == 3
+        assert entry['bytes'] == (tmp_path / entry['file']).stat().st_size
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'chien\tfr', 'dog\ten']
+
+    def test_a_form_of_two_languages_lists_both(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'dog' WHERE form = 'chien'")
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'dog\ten,fr']
+
+    def test_the_forms_are_the_keys_of_the_search_pack(self, builder_precompute, tmp_path):
+        builder_precompute.write_search_index(tmp_path, VERSION)
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert [line.split('\t')[0] for line in self._lines(tmp_path, entry)] == list(_pack(tmp_path, 'search'))
+
+    def test_a_form_with_a_tab_is_left_out(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'chi\ten' WHERE form = 'chien'")
+
+        entry = builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert entry['forms'] == 2
+        assert self._lines(tmp_path, entry) == ['animal\ten', 'dog\ten']
+
+    def test_replaces_the_file_of_an_earlier_build(self, builder_precompute, tmp_path):
+        (tmp_path / 'forms-20250101000000.txt.gz').write_bytes(b'old')
+
+        builder_precompute.write_forms_list(tmp_path, VERSION)
+
+        assert [p.name for p in tmp_path.glob('forms-*')] == [f'forms-{VERSION}.txt.gz']
+
+
+class TestWriteDefinitions:
+    def test_one_file_per_language(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'definitions'
+
+        sizes = builder_precompute.write_definitions(out_dir)
+
+        assert list(sizes) == ['en'] and sizes['en'] > 0
+        assert json.loads((out_dir / 'en.json').read_text()) == {
+            str(builder_precompute.animal_rowid): 'a living organism',
+            str(builder_precompute.dog_rowid): 'a domesticated canine',
+        }
+
+    def test_several_definitions_of_a_concept_are_joined(self, builder_precompute, tmp_path):
+        cur = builder_precompute.cur
+        english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
+        french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
+        cur.executemany(
+            'INSERT INTO definitions (synset_rowid, language_rowid, definition) VALUES (?, ?, ?)',
+            [(builder_precompute.dog_rowid, english, 'a pet that barks'),
+             (builder_precompute.dog_rowid, french, 'un animal domestique')])
+
+        sizes = builder_precompute.write_definitions(tmp_path / 'definitions')
+
+        dog = str(builder_precompute.dog_rowid)
+        assert sorted(sizes) == ['en', 'fr']
+        assert json.loads((tmp_path / 'definitions' / 'en.json').read_text())[dog] == (
+            'a domesticated canine\na pet that barks')
+        assert json.loads((tmp_path / 'definitions' / 'fr.json').read_text()) == {dog: 'un animal domestique'}
+
+    def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
+        out_dir = tmp_path / 'definitions'
+        out_dir.mkdir()
+        (out_dir / 'de.json').write_text('{}')
+
+        builder_precompute.write_definitions(out_dir)
+
+        assert [p.name for p in out_dir.iterdir()] == ['en.json']
+
+    def test_a_language_code_that_cannot_name_a_file_is_refused(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute("UPDATE languages SET code = '../en' WHERE code = 'en'")
+
+        with pytest.raises(ValueError, match='cannot name a definitions file'):
+            builder_precompute.write_definitions(tmp_path / 'definitions')
+
+
+class TestWriteSources:
+    """The sources pack: what *Show sources* reads for a concept."""
+
+    def _rowid(self, builder, query: str) -> int:
+        return builder.cur.execute(query).fetchone()[0]
+
+    def test_a_record_has_the_sources_of_the_concept_and_its_parts(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        dog_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                   "WHERE f.form = 'dog'")
+        chien_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                     "WHERE f.form = 'chien'")
+        animal_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+                                      "WHERE f.form = 'animal'")
+        dog_definition = self._rowid(b, f'SELECT rowid FROM definitions WHERE synset_rowid = {b.dog_rowid}')
+
+        entry = b.write_sources(tmp_path, VERSION)
+
+        # The French sense is recorded under the wordnet's French lexicon.
+        assert sorted(entry['names']) == [['wn-a', '1.0'], ['wn-a-fr', '1.0']]
+        a, fr = entry['names'].index(['wn-a', '1.0']), entry['names'].index(['wn-a-fr', '1.0'])
+        assert entry['records'] == 2
+        assert _pack(tmp_path, 'sources')[b.dog_rowid] == {
+            's': [a],
+            'n': {str(dog_sense): [a], str(chien_sense): [fr]},
+            'd': {str(dog_definition): [a]},
+            'r': {str(b.animal_rowid): [a]},
+            't': {str(animal_sense): [a]},
+        }
+
+    def test_a_part_with_nothing_in_it_is_left_out(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute('DELETE FROM synset_relations')
+        builder_precompute.cur.execute('DELETE FROM sense_relations')
+
+        builder_precompute.write_sources(tmp_path, VERSION)
+
+        assert sorted(_pack(tmp_path, 'sources')[builder_precompute.animal_rowid]) == ['d', 'n', 's']
+
+    def test_an_item_of_two_wordnets_lists_both_once(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'b-dog'), ('wn-b', '2.0', 'b-hound'),
+                                               ('wn-c', None, None)])
+
+        entry = b.write_sources(tmp_path, VERSION)
+
+        numbers = [entry['names'].index(name) for name in (['wn-a', '1.0'], ['wn-b', '2.0'], ['wn-c', None])]
+        assert _pack(tmp_path, 'sources')[b.dog_rowid]['s'] == numbers
+        assert _pack(tmp_path, 'sources')[b.animal_rowid]['r'] == {str(b.dog_rowid): numbers}
+
+    def test_a_concept_with_no_recorded_source_has_no_record(self, builder_precompute, tmp_path):
+        builder_precompute._flush_prov()
+        builder_precompute.prov_cur.execute('DELETE FROM provenance')
+
+        entry = builder_precompute.write_sources(tmp_path, VERSION)
+
+        assert entry['records'] == 0 and entry['names'] == []
+
+
+def _original_ids(data_dir: Path, entry: dict) -> dict[tuple[str, str], int]:
+    """The ids pack spelled out: (wordnet, original id) -> concept."""
+    ids = {}
+    for key, concepts in _pack(data_dir, 'ids').items():
+        for concept, stripped, *whole in concepts:
+            ids.update({(entry['names'][n], f"{entry['names'][n]}-{key}"): concept for n in stripped})
+            ids.update({(entry['names'][n], key): concept for n in (whole[0] if whole else [])})
+    return ids
+
+
+class TestWriteOriginalIds:
+    """The ids pack: what a ``?id=`` link is resolved with."""
+
+    def test_every_recorded_id_gives_its_concept(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-dog'), ('wn-c', '1.0', 'chien')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        recorded = {(code, original): rowid for code, original, rowid in b.prov_cur.execute(
+            "SELECT r.code, p.original_id, p.item_rowid FROM provenance p "
+            "JOIN prov_tables t ON t.rowid = p.table_rowid JOIN prov_resources r ON r.rowid = p.resource_rowid "
+            "WHERE t.name IN ('synsets', 'synset_ids')")}
+        assert len(recorded) == 4 and _original_ids(tmp_path, entry) == recorded
+        assert sorted(entry['names']) == ['wn-a', 'wn-b', 'wn-c']
+        assert load_index(tmp_path, 'ids', VERSION)['keyType'] == 'str'
+
+    def test_wordnets_share_the_key_their_ids_end_in(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.animal_rowid, [('pwn', '3.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-0042-n'), ('wn-c', '1.0', 'wn-c-0042-n')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        pwn, wn_b, wn_c, wn_d = (entry['names'].index(code) for code in ('pwn', 'wn-b', 'wn-c', 'wn-d'))
+        assert _pack(tmp_path, 'ids')['0042-n'] == sorted(
+            [[b.animal_rowid, [wn_d], [pwn]], [b.dog_rowid, sorted([wn_b, wn_c])]])
+
+    def test_an_id_that_does_not_begin_with_its_wordnet_is_keyed_whole(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-c-dog'), ('wn-b', '2.0', 'wn-b-')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        wn_b = entry['names'].index('wn-b')
+        ids = _pack(tmp_path, 'ids')
+        assert ids['wn-c-dog'] == [[b.dog_rowid, [], [wn_b]]]
+        assert ids['wn-b-'] == [[b.dog_rowid, [], [wn_b]]]
+
+    def test_a_concept_that_was_left_out_is_0(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', 987654, [('wn-b', '2.0', 'wn-b-gone')])
+        b._insert_prov(SYNSET_IDS, 987654, [('wn-c', '1.0', 'wn-c-gone')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert _pack(tmp_path, 'ids')['gone'] == [
+            [0, sorted(entry['names'].index(code) for code in ('wn-b', 'wn-c'))]]
+
+    def test_only_synset_ids_are_written(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', ''), ('wn-b', '2.0', None)])
+        b._insert_prov('senses', b.dog_rowid, [('wn-b', '2.0', 'a-sense')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert {original for _code, original in _original_ids(tmp_path, entry)}.isdisjoint({'', 'a-sense'})
+        assert 'wn-b' not in entry['names']
+
+    def test_an_id_a_wordnet_gave_two_concepts_keeps_the_first(self, builder_precompute, tmp_path):
+        b = builder_precompute
+        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+        b._insert_prov(SYNSET_IDS, b.animal_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+
+        entry = b.write_original_ids(tmp_path, VERSION)
+
+        assert _pack(tmp_path, 'ids')['twice'] == [[b.dog_rowid, [entry['names'].index('wn-b')]]]
+
+    def test_keys_are_in_code_point_order(self, builder_precompute, tmp_path):
+        ids = ['b', 'B', 'é', 'a-1', 'a 1', '\U0001f415', '\uffee', 'tab\there']
+        builder_precompute._insert_prov(
+            'synsets', builder_precompute.dog_rowid, [('wn-b', '2.0', original) for original in ids])
+
+        entry = builder_precompute.write_original_ids(tmp_path, VERSION, PackLayout(max_records=2))
+
+        index = load_index(tmp_path, 'ids', VERSION)
+        keys = [key for key, _ in read_pack(tmp_path, index)]
+        assert keys == sorted(keys) and set(ids) <= set(keys)
+        for original in ids:
+            assert pack_get(tmp_path, index, original) == [
+                [builder_precompute.dog_rowid, [], [entry['names'].index('wn-b')]]]
 
 
 class TestWriteIliIndex:
@@ -297,6 +757,31 @@ class TestWriteManifest:
         assert {'en', 'fr'} <= codes
         resource_codes = {r['code'] for r in manifest['resources']}
         assert 'wn-a' in resource_codes
+        assert 'packs' not in manifest and 'labels' not in manifest
+
+    def test_manifest_lists_the_packs(self, builder_precompute, tmp_path):
+        concepts = builder_precompute.write_concept_details(tmp_path, VERSION)
+        builder_precompute.write_manifest(tmp_path, VERSION, {'concepts': concepts})
+        manifest = json.loads((tmp_path / 'manifest.json').read_text())
+        assert manifest['packs'] == {'format': 1, 'concepts': concepts}
+        assert all((tmp_path / f).exists() for f in [concepts['index'], *concepts['files']])
+
+    def test_manifest_lists_the_other_static_data(self, builder_precompute, tmp_path):
+        files = {
+            'graph': builder_precompute.write_relation_graph(tmp_path, VERSION),
+            'forms': builder_precompute.write_forms_list(tmp_path, VERSION),
+            'definitions': builder_precompute.write_definitions(tmp_path / 'definitions'),
+        }
+        builder_precompute.write_manifest(tmp_path, VERSION, files=files)
+        manifest = json.loads((tmp_path / 'manifest.json').read_text())
+        assert {key: manifest[key] for key in files} == files
+        assert 'hypernym' in manifest['graph']['types']
+
+    def test_manifest_lists_the_label_languages(self, builder_precompute, tmp_path):
+        languages = builder_precompute.write_labels_index(tmp_path / 'labels')
+        builder_precompute.write_manifest(tmp_path, VERSION, files={'labels': languages})
+        manifest = json.loads((tmp_path / 'manifest.json').read_text())
+        assert manifest['labels'] == ['en', 'fr']
 
 
 class TestFinalizeWritesBuildInfo:
@@ -378,17 +863,15 @@ class TestConceptDetailsSubtype:
         return builder
 
     def test_concept_relation_subtype(self, builder_subtype, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_subtype.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_subtype.dog_rowid}.json').read_text())
+        builder_subtype.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_subtype.dog_rowid)
         rel = next(r for r in dog['cr'] if r['type'] == 'diminutive')
         assert rel['subtype'] == 'plwn:56'
         assert rel['subtypeLabel'] == 'deminutywność'
 
     def test_sense_relation_subtype(self, builder_subtype, tmp_path):
-        out_dir = tmp_path / 'concepts'
-        builder_subtype.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_subtype.dog_rowid}.json').read_text())
+        builder_subtype.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_subtype.dog_rowid)
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         rel = next(r for r in dog_sense['sr'] if r['type'] == 'antonym')
         assert rel['subtype'] == 'plwn:99'
@@ -397,9 +880,8 @@ class TestConceptDetailsSubtype:
     def test_relation_without_subtype_omits_the_keys(self, builder_precompute, tmp_path):
         """The common case (no subtype) must not bloat every relation
         entry with null subtype/subtypeLabel fields."""
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
         rel = next(r for r in dog['cr'] if r['type'] == 'hypernym')
         assert 'subtype' not in rel
         assert 'subtypeLabel' not in rel
@@ -421,10 +903,9 @@ class TestLoadArasaac:
             'animal': {'animal': []},                      # no pictogram after all
         })
         assert builder_precompute.load_arasaac(mapping) == 1
-        out_dir = tmp_path / 'concepts'
-        builder_precompute.write_concept_details(out_dir)
-        dog = json.loads((out_dir / f'{builder_precompute.dog_rowid}.json').read_text())
-        animal = json.loads((out_dir / f'{builder_precompute.animal_rowid}.json').read_text())
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        dog = _concept(tmp_path, builder_precompute.dog_rowid)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
         assert dog['ara'] == [2253]
         assert animal['ara'] is None
 

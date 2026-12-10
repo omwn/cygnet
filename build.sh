@@ -85,12 +85,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 # --- Setup ---
+# A relative --work-dir is relative to where the build was started, so
+# resolve it before changing to the project directory.
+if [[ -n "$WORK_DIR" ]]; then
+    mkdir -p "$WORK_DIR"
+    WORK_DIR="$(cd "$WORK_DIR" && pwd)"
+fi
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
 if [[ -n "$WORK_DIR" ]]; then
-    mkdir -p "$WORK_DIR"
-    DATA_DIR="$(cd "$WORK_DIR" && pwd)"
+    DATA_DIR="$WORK_DIR"
     # Tests test the cygnet database, not an external work dir.
     DO_TESTS=false
     # Use the caller's wordnets.toml if present; otherwise seed from project.
@@ -145,6 +150,17 @@ index_of() {
     return 1
 }
 
+# Download the URL $2 to the file $1.  A server that sends nothing for
+# CYGNET_DOWNLOAD_STALL seconds (default 60) ends the attempt, so that a
+# stalled connection fails the download and does not hang the build; a
+# failure that may pass is tried again CYGNET_DOWNLOAD_RETRIES times
+# (default 3).
+fetch_url() {
+    local stall="${CYGNET_DOWNLOAD_STALL:-60}"
+    curl -fSL --connect-timeout "$stall" --speed-limit 1 --speed-time "$stall" \
+        --retry "${CYGNET_DOWNLOAD_RETRIES:-3}" --retry-delay 5 -o "$1" "$2"
+}
+
 # Download a wordnet archive and extract its XML files into bin/raw_wns/ (flat),
 # writing the names of the extracted files, one per line, to $3.  Its
 # supporting files (citation.bib, README, LICENSE) go to bin/raw_wns/extras/$1/
@@ -168,7 +184,7 @@ download_standalone() {
             cp "$local_path" "$tmpdir/archive" || exit 1
         else
             echo "  Downloading $name..."
-            curl -fSL -o "$tmpdir/archive" "$url" || exit 1
+            fetch_url "$tmpdir/archive" "$url" || exit 1
         fi
         # Detect archive type from file content — some hosts (e.g. DSpace
         # repositories) serve zip files behind extensionless /download URLs.
@@ -231,7 +247,7 @@ fetch_wordnet() {
         cp "$local_path" "$DATA_DIR/bin/raw_wns/$fname" || return 1
     else
         echo "  Downloading $fname..."
-        if ! curl -fSL -o "$DATA_DIR/bin/raw_wns/$fname" "$url"; then
+        if ! fetch_url "$DATA_DIR/bin/raw_wns/$fname" "$url"; then
             rm -f "$DATA_DIR/bin/raw_wns/$fname"
             return 1
         fi
@@ -392,9 +408,9 @@ if $DO_DOWNLOAD; then
     # The release TSV only has ILI+Definition, so we merge it with the PWN 3.0 mapping.
     if [ ! -f "$DATA_DIR/bin/cili.tsv" ]; then
         echo "  Downloading CILI..."
-        curl -fSL -o "$DATA_DIR/bin/cili_defs.tsv.xz" "$CILI_DEFS_URL"
+        fetch_url "$DATA_DIR/bin/cili_defs.tsv.xz" "$CILI_DEFS_URL"
         xz -d "$DATA_DIR/bin/cili_defs.tsv.xz"
-        curl -fSL -o "$DATA_DIR/bin/cili_pwn_map.tab" "$CILI_PWN_MAP_URL"
+        fetch_url "$DATA_DIR/bin/cili_pwn_map.tab" "$CILI_PWN_MAP_URL"
         python3 -c "
 import csv, sys
 d = sys.argv[1]

@@ -1,5 +1,6 @@
 """Shared pytest fixtures and test-data helpers for the Cygnet test suite."""
 
+import functools
 import gzip
 import hashlib
 import importlib.util
@@ -12,18 +13,27 @@ import subprocess
 import textwrap
 import threading
 import warnings
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from cygnet_fixtures import cygnet_to_lmf
 
 from cyg.merge import MergeBuilder
+from cyg.pack import PackLayout
 
-_spec = importlib.util.spec_from_file_location(
-    'compile_page', Path(__file__).parent.parent / 'scripts' / 'compile_page.py')
-compile_page = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(compile_page)
+
+def _load_script(name: str):
+    """Import scripts/<name>.py, which is not a package."""
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).parent.parent / 'scripts' / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+compile_page = _load_script('compile_page')
+serve = _load_script('serve')
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -189,13 +199,23 @@ def build_test_db(db_path: Path, prov_path: Path,
 
     build_version = '20260101000000'
     data_dir = db_path.parent / 'data'
-    b.write_search_index(data_dir / 'search')
-    b.write_concept_details(data_dir / 'concepts')
-    b.write_labels_index(data_dir / 'labels')
-    b.write_sense_index(data_dir / 'sense-index')
+    # A few records to a group, so the page's tests cross group boundaries.
+    small = PackLayout(max_records=2)
+    packs = {
+        'search': b.write_search_index(data_dir, build_version, small),
+        'concepts': b.write_concept_details(data_dir, build_version, small),
+        'senses': b.write_sense_index(data_dir, build_version, small),
+        'sources': b.write_sources(data_dir, build_version, small),
+        'ids': b.write_original_ids(data_dir, build_version, small),
+    }
+    files = {
+        'labels': b.write_labels_index(data_dir / 'labels'),
+        'graph': b.write_relation_graph(data_dir, build_version),
+        'forms': b.write_forms_list(data_dir, build_version),
+        'definitions': b.write_definitions(data_dir / 'definitions'),
+    }
     b.write_ili_index(data_dir)
-    b.write_manifest(data_dir, build_version)
-    b.write_resource_provenance(db_path.parent / 'provenance', build_version)
+    b.write_manifest(data_dir, build_version, packs, files)
 
     b.finalize(db_path, prov_path, build_version)
     for path in (db_path, prov_path):
@@ -237,15 +257,12 @@ def test_db_dir(tmp_path_factory):
     shutil.copy(prov_path.with_suffix('.db.gz'), serve_dir / 'provenance.db.gz')
     shutil.copytree(db_path.parent / 'summaries', serve_dir / 'summaries')
     shutil.copytree(db_path.parent / 'data', serve_dir / 'data')
-    shutil.copytree(db_path.parent / 'provenance', serve_dir / 'provenance')
-    databases = {
-        **_DEFAULT_DATABASES,
-        'provenance': {**_DEFAULT_DATABASES['provenance'], 'byResource': 'provenance/'},
-    }
     (serve_dir / 'local.json').write_text(json.dumps({
         'title': 'Cygnet',
         'icon': '🦢',
-        'databases': databases,
+        'databases': _DEFAULT_DATABASES,
+        # Read even these small packs by Range request, as large ones are.
+        'data': {'wholeFileMax': 0},
         'repository': 'https://github.com/example/test-wordnet/',
         'about': {
             'citation': 'Please cite <a href="#">Test Author (2025)</a> when using this resource.',
@@ -267,23 +284,16 @@ def valid_ili() -> str:
 # HTTP server fixture (used by UI tests)
 # ---------------------------------------------------------------------------
 
-def _make_handler(directory: str):
-    class Handler(SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=directory, **kwargs)
-
-        def log_message(self, *_):
-            pass
-
-        def guess_type(self, path):
-            if str(path).endswith('.gz'):
-                return 'application/octet-stream'
-            return super().guess_type(path)
-
-    return Handler
+def _make_handler(directory: str, ranges: bool = True, cors: bool = False):
+    """A quiet handler for ``directory``.  ``ranges=False`` makes it ignore
+    Range headers, as a host without range support does; ``cors=True`` lets
+    pages from other origins read the files."""
+    handler = type('Handler', (serve.RangeRequestHandler,),
+                   {'ranges': ranges, 'cors': cors, 'quiet': True})
+    return functools.partial(handler, directory=directory)
 
 
-def _start_server(directory: str) -> tuple[ThreadingHTTPServer, str]:
+def _start_server(directory: str, ranges: bool = True, cors: bool = False) -> tuple[ThreadingHTTPServer, str]:
     """Bind an HTTP server to an ephemeral port; return (server, base_url).
 
     The server answers each request in its own thread: the page fetches many
@@ -291,7 +301,7 @@ def _start_server(directory: str) -> tuple[ThreadingHTTPServer, str]:
     of 5) until the browser's retries made the UI tests time out on a
     loaded machine.
     """
-    server = ThreadingHTTPServer(('localhost', 0), _make_handler(directory))
+    server = ThreadingHTTPServer(('localhost', 0), _make_handler(directory, ranges, cors))
     server.daemon_threads = True
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -402,22 +412,104 @@ def http_server_mutable(test_db_dir, tmp_path_factory):
     server.shutdown()
 
 
-@pytest.fixture(scope='session')
-def http_server_with_stale_split(test_db_dir, tmp_path_factory):
-    """HTTP server whose per-resource provenance index is from another build.
+def _local_json(directory: Path, **changes) -> None:
+    """Rewrite a served directory's local.json with some keys changed."""
+    path = directory / 'local.json'
+    path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
 
-    The split index's version no longer matches manifest.json's, as when a
-    browser holds files from before a redeploy; the UI must fall back to
-    the whole provenance DB rather than use them.
-    """
-    stale_dir = tmp_path_factory.mktemp('serve_stale_split')
-    _copy_serve_dir(test_db_dir, stale_dir)
-    index_path = stale_dir / 'provenance' / 'index.json'
-    index = json.loads(index_path.read_text())
-    index['version'] = 'stale-build'
-    index_path.write_text(json.dumps(index))
-    server, url = _start_server(str(stale_dir))
+
+@pytest.fixture(scope='session')
+def http_server_without_ranges(test_db_dir, tmp_path_factory):
+    """HTTP server that ignores Range headers, as some static hosts do,
+    serving a site that would read its packs by range."""
+    own_dir = tmp_path_factory.mktemp('serve_no_range')
+    _copy_serve_dir(test_db_dir, own_dir)
+    server, url = _start_server(str(own_dir), ranges=False)
     yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_whole_packs(test_db_dir, tmp_path_factory):
+    """The same host without ranges, serving a site whose packs are small
+    enough to fetch whole (the page's default for packs under 1 MB)."""
+    own_dir = tmp_path_factory.mktemp('serve_whole_packs')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _local_json(own_dir, data={})
+    server, url = _start_server(str(own_dir), ranges=False)
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_unpacked_manifest(test_db_dir, tmp_path_factory):
+    """HTTP server whose data/manifest.json lists no packs, as one written
+    by a build from before the packs does."""
+    own_dir = tmp_path_factory.mktemp('serve_unpacked')
+    _copy_serve_dir(test_db_dir, own_dir)
+    manifest_path = own_dir / 'data' / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    del manifest['packs']
+    manifest_path.write_text(json.dumps(manifest))
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_data_elsewhere(test_db_dir, tmp_path_factory):
+    """The page on one server and its data/ on another, which allows
+    cross-origin reads; local.json's data.url points from one to the other.
+
+    Yields (page url, data url).
+    """
+    page_dir = tmp_path_factory.mktemp('serve_page_only')
+    data_dir = tmp_path_factory.mktemp('serve_data_only')
+    _copy_serve_dir(test_db_dir, page_dir, skip={'data'})
+    shutil.copytree(test_db_dir / 'data', data_dir / 'data')
+    data_server, data_url = _start_server(str(data_dir), cors=True)
+    _local_json(page_dir, data={'url': f'{data_url}/data', 'wholeFileMax': 0})
+    page_server, page_url = _start_server(str(page_dir))
+    yield page_url, data_url
+    page_server.shutdown()
+    data_server.shutdown()
+
+
+def _without_source_packs(directory: Path) -> None:
+    """Take the sources and ids packs out of a served directory, as data
+    written by a build from before them: sources and id links then come
+    from the provenance databases."""
+    manifest_path = directory / 'data' / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    for name in ('sources', 'ids'):
+        entry = manifest['packs'].pop(name)
+        for file in (entry['index'], *entry['files']):
+            (directory / 'data' / file).unlink()
+    manifest_path.write_text(json.dumps(manifest))
+
+
+@pytest.fixture(scope='session')
+def http_server_database_provenance(test_db_dir, tmp_path_factory):
+    """HTTP server whose static data has no sources or ids pack."""
+    own_dir = tmp_path_factory.mktemp('serve_database_provenance')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _without_source_packs(own_dir)
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture()
+def http_server_mutable_database_provenance(test_db_dir, tmp_path_factory):
+    """As http_server_mutable, with no sources or ids pack.
+
+    Yields (url, directory).
+    """
+    own_dir = tmp_path_factory.mktemp('serve_mutable_database_provenance')
+    _copy_serve_dir(test_db_dir, own_dir)
+    _without_source_packs(own_dir)
+    server, url = _start_server(str(own_dir))
+    yield url, own_dir
     server.shutdown()
 
 
@@ -479,15 +571,10 @@ def http_server_with_direction_swaps(test_db_dir, tmp_path_factory):
     server.shutdown()
 
 
-@pytest.fixture(scope='session')
-def http_server_with_broken_db(test_db_dir, tmp_path_factory):
-    """HTTP server whose cygnet.db.gz is a valid SQLite file missing the
-    core tables (synsets, senses, etc.) — simulates a schema mismatch, so
-    tests can confirm the UI surfaces an error rather than silently
-    reaching the ready state (cachedExec() swallows query errors).
-    """
-    broken_dir = tmp_path_factory.mktemp('serve_broken_db')
-    _copy_serve_dir(test_db_dir, broken_dir)
+def _serve_broken_db(test_db_dir: Path, broken_dir: Path, skip: set[str] = frozenset()):
+    """Start a server on a copy of the test site whose cygnet.db.gz is a
+    valid SQLite file missing the core tables (synsets, senses, etc.)."""
+    _copy_serve_dir(test_db_dir, broken_dir, skip=skip)
     raw_path = broken_dir / 'cygnet_broken.db'
     conn = sqlite3.connect(raw_path)
     conn.execute('CREATE TABLE unrelated_table (x INTEGER)')
@@ -496,7 +583,54 @@ def http_server_with_broken_db(test_db_dir, tmp_path_factory):
     with open(raw_path, 'rb') as fh, gzip.open(broken_dir / 'cygnet.db.gz', 'wb') as gz:
         gz.write(fh.read())
     raw_path.unlink()
-    server, url = _start_server(str(broken_dir))
+    return _start_server(str(broken_dir))
+
+
+@pytest.fixture(scope='session')
+def http_server_with_broken_db(test_db_dir, tmp_path_factory):
+    """HTTP server whose cygnet.db.gz has none of the core tables, beside
+    static data that is whole: the page never needs the database, so it
+    must work."""
+    server, url = _serve_broken_db(test_db_dir, tmp_path_factory.mktemp('serve_broken_db'))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_with_only_a_broken_db(test_db_dir, tmp_path_factory):
+    """The same broken database with no static data, so the page loads it
+    — simulates a schema mismatch, so tests can confirm the UI surfaces an
+    error rather than silently reaching the ready state (cachedExec()
+    swallows query errors).
+    """
+    server, url = _serve_broken_db(
+        test_db_dir, tmp_path_factory.mktemp('serve_only_broken_db'), skip={'data'})
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_with_database_before_subtypes(test_db_dir, tmp_path_factory):
+    """A site as built before relation subtypes were stored: a database
+    whose relation tables have no subtype columns, and no static data, so
+    the page reads everything from that database."""
+    old_dir = tmp_path_factory.mktemp('serve_before_subtypes')
+    _copy_serve_dir(test_db_dir, old_dir, skip={'data'})
+    raw_path = old_dir / 'cygnet.db'
+    raw_path.write_bytes(gzip.decompress((old_dir / 'cygnet.db.gz').read_bytes()))
+    conn = sqlite3.connect(raw_path)
+    for table in ('synset_relations', 'sense_relations'):
+        conn.executescript(f'''
+            CREATE TABLE before_subtypes AS
+                SELECT rowid AS rowid, source_rowid, target_rowid, type_rowid FROM {table};
+            DROP TABLE {table};
+            ALTER TABLE before_subtypes RENAME TO {table};
+        ''')
+    conn.commit()
+    conn.close()
+    (old_dir / 'cygnet.db.gz').write_bytes(gzip.compress(raw_path.read_bytes()))
+    raw_path.unlink()
+    server, url = _start_server(str(old_dir))
     yield url
     server.shutdown()
 

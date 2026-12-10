@@ -109,14 +109,28 @@
         // Precomputed at build time (MergeBuilder.write_search_index() /
         // write_concept_details() / write_sense_index() in cyg/merge.py) so
         // the dominant search-and-browse path never needs the full database
-        // loaded. See the architecture plan this was built from
-        // (~/.claude/plans/optimized-wondering-lighthouse.md) for the full
-        // rationale and data shapes.
-        const DATA_BASE = 'data/';
+        // loaded.  WEB_UI.md describes the files.
+        //
+        // local.json's data.url says where they are (default: data/, beside
+        // this page); another host must allow cross-origin reads and answer
+        // HTTP Range requests.
+        const PACK_FORMAT = 1;
+        let DATA_BASE = 'data/';
         let _manifest = null;
-        const _manifestPromise = fetch(DATA_BASE + 'manifest.json', { cache: 'no-cache' })
+        // A manifest counts only if it lists packs in a format this page
+        // reads.  Without one (no static data, or data built for another
+        // version of the page) the whole database is loaded, as before.
+        const PACKS = ['search', 'concepts', 'senses'];
+        const usableManifest = (m) =>
+            (m && m.packs && m.packs.format === PACK_FORMAT && PACKS.every(name => m.packs[name])) ? m : null;
+        const _manifestPromise = _configPromise
+            .then(() => {
+                const url = _siteConfig.data?.url;
+                if (typeof url === 'string' && url) DATA_BASE = url.endsWith('/') ? url : url + '/';
+                return fetch(DATA_BASE + 'manifest.json', { cache: 'no-cache' });
+            })
             .then(r => r.ok ? r.json() : null)
-            .then(m => { _manifest = m; return m; })
+            .then(m => { _manifest = usableManifest(m); return _manifest; })
             .catch(() => null);
 
         // Every other data file is fetched with the build's version in its
@@ -128,26 +142,10 @@
                 fetch(DATA_BASE + path + (m?.version ? '?v=' + encodeURIComponent(m.version) : '')));
         }
 
-        let _searchManifest = null;
-        const _searchManifestPromise = fetch(DATA_BASE + 'search/manifest.json', { cache: 'no-cache' })
-            .then(r => r.ok ? r.json() : null)
-            .then(m => { _searchManifest = m; return m; })
-            .catch(() => null);
-
-        const _shardCache = {};
-        function fetchShard(file) {
-            if (!_shardCache[file]) {
-                _shardCache[file] = fetchData('search/' + file)
-                    .then(r => r.ok ? r.json() : {})
-                    .catch(() => ({}));
-            }
-            return _shardCache[file];
-        }
-
         // Python's sorted() orders strings by Unicode code point; JS `<`
         // compares UTF-16 code units, which disagree for characters outside
-        // the Basic Multilingual Plane. Compare by code point so shard
-        // lookup matches how the manifest was actually sorted at build time.
+        // the Basic Multilingual Plane. Compare by code point so a pack
+        // lookup matches the order the build wrote the keys in.
         function codePointCompare(a, b) {
             const ai = Array.from(a), bi = Array.from(b);
             const len = Math.min(ai.length, bi.length);
@@ -158,31 +156,217 @@
             return ai.length - bi.length;
         }
 
-        // Binary-search the search-index manifest for the index of the
-        // single shard an exact term (or the start of a glob prefix) falls
-        // in -- the rightmost shard whose `first` is <= term.
-        function findShardIndexForTerm(term) {
-            if (!_searchManifest || _searchManifest.shards.length === 0) return null;
-            const shards = _searchManifest.shards;
-            let lo = 0, hi = shards.length - 1, resultIdx = 0;
+        // ---------- Packs ----------
+        // A pack holds many small records in a few files (cyg/pack.py): each
+        // group of records is one gzip member, and an index gives the first
+        // key and the byte offset of every group.  Reading a record is one
+        // HTTP Range request for its group.  The build version is part of
+        // every file name, so a page left open across a redeploy gets a 404,
+        // never another build's bytes.
+        const PACK_WHOLE_FILE_MAX = 1024 * 1024;   // smaller packs are fetched whole
+        const PACK_MAX_REQUESTS = 8;                   // range requests in flight
+        const PACK_CACHED_GROUPS = 500;
+        const INFLATER_URL = 'https://unpkg.com/fflate@0.8.2/umd/index.js';
+
+        // kind: 'stale' (the site was rebuilt), 'norange' (the host ignores
+        // Range), 'network' (anything else; worth trying again).
+        class PackError extends Error {
+            constructor(kind, message) { super(message); this.kind = kind; }
+        }
+        const _packStats = { rangeRequests: 0, wholeFiles: 0, groups: 0 };
+        const _packAsked = {};      // the keys asked for, by pack: for tests
+        function reportPackError(err) {
+            const kind = err instanceof PackError ? err.kind : 'network';
+            window.dispatchEvent(new CustomEvent('cygnet-data-error', { detail: { kind, message: err.message } }));
+        }
+
+        let _packSlots = PACK_MAX_REQUESTS;
+        const _packWaiting = [];
+        async function withPackSlot(task) {
+            if (_packSlots > 0) _packSlots--;
+            else await new Promise(resolve => _packWaiting.push(resolve));
+            try { return await task(); }
+            finally {
+                const next = _packWaiting.shift();
+                if (next) next(); else _packSlots++;
+            }
+        }
+
+        let _inflaterPromise = null;
+        async function gunzip(bytes) {
+            if (typeof DecompressionStream !== 'undefined') {
+                const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+                return new Uint8Array(await new Response(stream).arrayBuffer());
+            }
+            // Browsers before 2023: a small inflater, loaded only for them.
+            if (!_inflaterPromise) {
+                _inflaterPromise = new Promise((resolve, reject) => {
+                    const script = document.createElement('script');
+                    script.src = INFLATER_URL;
+                    script.onload = () => resolve(window.fflate);
+                    script.onerror = () => { _inflaterPromise = null; reject(new PackError('network', 'Could not load the decompressor')); };
+                    document.head.appendChild(script);
+                });
+            }
+            return (await _inflaterPromise).gunzipSync(bytes);
+        }
+
+        const _packs = {};
+        function packState(name) {
+            const desc = _manifest?.packs?.[name];
+            if (!desc) return null;
+            if (!_packs[name]) _packs[name] = { name, desc, index: null, groups: new Map(), parts: {} };
+            return _packs[name];
+        }
+
+        async function packFile(file, range) {
+            let resp;
+            try {
+                resp = await fetch(DATA_BASE + file, range ? { headers: { Range: range } } : undefined);
+            } catch (e) {
+                throw new PackError('network', `Could not fetch ${file}`);
+            }
+            if (resp.status === 404) throw new PackError('stale', `${file} is no longer on the server`);
+            if (range && resp.status === 200) {
+                // The whole file is on its way: stop it.
+                try { await resp.body?.cancel(); } catch (_) { /* nothing to cancel */ }
+                throw new PackError('norange', 'The server ignored a Range request');
+            }
+            if (!resp.ok) throw new PackError('network', `${file}: HTTP ${resp.status}`);
+            return new Uint8Array(await resp.arrayBuffer());
+        }
+
+        function packIndex(state) {
+            if (!state.index) {
+                state.index = packFile(state.desc.index)
+                    .then(bytes => JSON.parse(new TextDecoder().decode(bytes)))
+                    .then(index => {
+                        if (index.format !== PACK_FORMAT) throw new PackError('stale', `${state.desc.index}: unknown format`);
+                        return index;
+                    })
+                    .catch(e => { state.index = null; throw e; });
+            }
+            return state.index;
+        }
+
+        // The group a key would be in: the last one whose first key is not
+        // above it.  -1 if the key is below every group.
+        function packGroupOf(index, key) {
+            const cmp = index.keyType === 'str' ? codePointCompare : (a, b) => a - b;
+            let lo = 0, hi = index.first.length - 1, found = -1;
             while (lo <= hi) {
                 const mid = (lo + hi) >> 1;
-                if (codePointCompare(shards[mid].first, term) <= 0) {
-                    resultIdx = mid;
-                    lo = mid + 1;
-                } else {
-                    hi = mid - 1;
-                }
+                if (cmp(index.first[mid], key) <= 0) { found = mid; lo = mid + 1; }
+                else hi = mid - 1;
             }
-            return resultIdx;
+            return found;
         }
 
-        function findShardForTerm(term) {
-            const idx = findShardIndexForTerm(term);
-            return idx === null ? null : _searchManifest.shards[idx];
+        async function packGroupBytes(state, index, g) {
+            const start = index.offsets[g], end = index.offsets[g + 1];
+            let part = index.parts[0];
+            for (const p of index.parts) { if (p.start <= start) part = p; else break; }
+            const wholeMax = _siteConfig.data?.wholeFileMax ?? PACK_WHOLE_FILE_MAX;
+            if (state.desc.bytes <= wholeMax) {
+                if (!state.parts[part.file]) {
+                    _packStats.wholeFiles++;
+                    state.parts[part.file] = packFile(part.file)
+                        .catch(e => { delete state.parts[part.file]; throw e; });
+                }
+                return (await state.parts[part.file]).subarray(start - part.start, end - part.start);
+            }
+            _packStats.rangeRequests++;
+            const bytes = await withPackSlot(() =>
+                packFile(part.file, `bytes=${start - part.start}-${end - part.start - 1}`));
+            if (bytes.length !== end - start) throw new PackError('network', `${part.file}: short read`);
+            return bytes;
         }
 
-        // Compact shard row -> the full field names performSearch() consumes.
+        // A group's records, as a Map from key to the record's JSON text.
+        function packGroup(state, index, g) {
+            const cached = state.groups.get(g);
+            if (cached) {
+                state.groups.delete(g);          // most recently used last
+                state.groups.set(g, cached);
+                return cached;
+            }
+            const promise = (async () => {
+                let text;
+                try {
+                    text = new TextDecoder().decode(await gunzip(await packGroupBytes(state, index, g)));
+                } catch (e) {
+                    if (e instanceof PackError) throw e;
+                    // Not a gzip member: these are not the bytes the index describes.
+                    throw new PackError('stale', `${state.name}: group ${g} could not be read`);
+                }
+                const records = new Map();
+                for (const line of text.split('\n')) {
+                    const tab = line.indexOf('\t');
+                    if (tab > 0) records.set(JSON.parse(line.slice(0, tab)), line.slice(tab + 1));
+                }
+                if (!records.has(index.first[g])) throw new PackError('stale', `${state.name}: group ${g} is not the one indexed`);
+                _packStats.groups++;
+                return records;
+            })();
+            state.groups.set(g, promise);
+            promise.catch(() => { if (state.groups.get(g) === promise) state.groups.delete(g); });
+            if (state.groups.size > PACK_CACHED_GROUPS) state.groups.delete(state.groups.keys().next().value);
+            return promise;
+        }
+
+        // One record: its value, or null if the pack has no such key.
+        // Rejects with a PackError if the data could not be read.
+        async function packGet(name, key) {
+            (_packAsked[name] ||= new Set()).add(key);
+            await _manifestPromise;
+            const state = packState(name);
+            if (!state) return null;
+            const index = await packIndex(state);
+            const g = packGroupOf(index, key);
+            if (g < 0) return null;
+            const json = (await packGroup(state, index, g)).get(key);
+            return json === undefined ? null : JSON.parse(json);
+        }
+
+        // The records whose keys start at `start` and go on for as long as
+        // keep(key) holds, in key order, as [key, value] pairs; at most
+        // `limit` of them.  keep() must hold for one unbroken run of keys
+        // from `start`, as "starts with this prefix" does.
+        async function packRange(name, start, keep, limit) {
+            await _manifestPromise;
+            const state = packState(name);
+            if (!state) return [];
+            const index = await packIndex(state);
+            const cmp = index.keyType === 'str' ? codePointCompare : (a, b) => a - b;
+            const found = [];
+            let g = Math.max(0, packGroupOf(index, start));
+            while (g < index.first.length) {
+                // This group, and the next ones the run is known to reach
+                // (their first key is in it), read together.
+                const batch = [g];
+                while (batch.length < PACK_MAX_REQUESTS && g + batch.length < index.first.length
+                       && keep(index.first[g + batch.length])) batch.push(g + batch.length);
+                const groups = await Promise.all(batch.map(n => packGroup(state, index, n)));
+                for (const records of groups) {
+                    for (const [key, json] of records) {
+                        if (cmp(key, start) < 0) continue;
+                        if (!keep(key) || found.length >= limit) return found;
+                        found.push([key, JSON.parse(json)]);
+                    }
+                }
+                g += batch.length;
+            }
+            return found;
+        }
+
+        // Test hook -- lets Playwright tests see how the data was read.
+        window._packTestHook = {
+            stats: _packStats, get: packGet, range: packRange, groupOf: packGroupOf,
+            asked: name => [...(_packAsked[name] || [])],
+            get limits() { return _searchLimits; },
+        };
+
+        // Compact search row -> the full field names performSearch() consumes.
         function adaptStaticSearchRow(row) {
             return {
                 sense_id: row.sid, synset_id: row.syn, lemma: row.l,
@@ -190,55 +374,232 @@
             };
         }
 
+        // The search pack is keyed by normalized form; a form's record is
+        // the list of its matches.  Both searches reject with a PackError if
+        // the data could not be read: that is not "no results".
         async function searchWordformStatic(term) {
-            await _searchManifestPromise;
-            const normalized = remove_accents(term.toLowerCase());
-            const shard = findShardForTerm(normalized);
-            if (!shard) return [];
-            const data = await fetchShard(shard.file);
-            const rows = data[normalized] || [];
-            return rows.map(adaptStaticSearchRow);
+            const rows = await packGet('search', remove_accents(term.toLowerCase()));
+            return (rows || []).map(adaptStaticSearchRow);
         }
 
         // A literal prefix with exactly one trailing '*' and no other
-        // wildcards (e.g. "hot*") is servable from the alphabetic-range
-        // search shards without loading the full DB -- leading wildcards,
-        // '?', or an infix '*' still need loadMainDb() (out of scope here,
-        // same as def: search). Returns the normalized prefix, or null if
-        // `term` isn't this shape.
+        // wildcards (e.g. "hot*") is a run of the search pack's keys.
+        // Leading wildcards, '?' and an infix '*' scan the list of forms
+        // instead (searchGlobFormsStatic()). Returns the normalized
+        // prefix, or null if `term` isn't this shape.
         function staticGlobPrefix(term) {
             if (!/^[^*?]+\*$/.test(term)) return null;
             return remove_accents(term.slice(0, -1).toLowerCase());
         }
 
-        // Every shard whose range can hold a form starting with `prefix`
-        // forms one contiguous run starting at the shard found for `prefix`
-        // itself -- walk forward until a shard's `first` is both greater
-        // than `prefix` and not itself prefixed by it, which proves (by the
-        // same ordering the manifest was built with) that no later shard
-        // can contain a match either.
+        // The forms that start with `prefix` are one run of the pack's keys,
+        // which are in code-point order.
+        const GLOB_MAX_ROWS = 2000;
         async function searchGlobStatic(prefix) {
-            await _searchManifestPromise;
-            if (!_searchManifest || _searchManifest.shards.length === 0) return [];
-            const shards = _searchManifest.shards;
-            const startIdx = findShardIndexForTerm(prefix);
-            const matching = [];
-            for (let i = startIdx; i < shards.length; i++) {
-                const s = shards[i];
-                if (codePointCompare(s.first, prefix) > 0 && !s.first.startsWith(prefix)) break;
-                matching.push(s);
-            }
-            const datas = await Promise.all(matching.map(s => fetchShard(s.file)));
+            const forms = await packRange('search', prefix, key => key.startsWith(prefix), GLOB_MAX_ROWS);
             const rows = [];
-            for (const data of datas) {
-                for (const form of Object.keys(data).sort(codePointCompare)) {
-                    if (!form.startsWith(prefix)) continue;
-                    rows.push(...data[form]);
-                    if (rows.length >= 2000) break;
-                }
-                if (rows.length >= 2000) break;
+            for (const [, matches] of forms) {
+                rows.push(...matches);
+                if (rows.length >= GLOB_MAX_ROWS) break;
             }
-            return rows.slice(0, 2000).map(adaptStaticSearchRow);
+            return rows.slice(0, GLOB_MAX_ROWS).map(adaptStaticSearchRow);
+        }
+
+        // ---------- Searches a sorted index cannot answer ----------
+        // "*ness", "a*b" and "h?t" scan the list of every normalized form
+        // (write_forms_list() in cyg/merge.py: one line per form, with the
+        // languages it is a form in), then read the matches of the forms
+        // found from the search pack.  The list is fetched whole, once.
+        // How much a search reads before it stops and says how much more
+        // there is: each form is a read from the search pack, each concept
+        // one from the concepts pack.  (An object, so tests can lower them.)
+        const _searchLimits = { globForms: 300, definitionConcepts: 100 };
+        let _formsPromise = null;
+        function loadForms() {
+            if (!_formsPromise) {
+                _formsPromise = _manifestPromise
+                    .then(() => packFile(_manifest.forms.file))
+                    .then(gunzip)
+                    .then(bytes => new TextDecoder().decode(bytes))
+                    .catch(err => { _formsPromise = null; throw err; });
+            }
+            return _formsPromise;
+        }
+
+        // A glob over one line of the list: '*' is any run of characters,
+        // '?' is one.  The languages are the last group captured.
+        //
+        // The pieces between two '*'s are each matched at the first place
+        // they fit and never moved again (a lookahead and a reference back
+        // to it: the lookahead is not re-entered).  That is enough to find
+        // every match, and it keeps a glob of many '*'s from taking time
+        // that grows with every '*' on each of two million lines.
+        function globLineRegExp(pattern) {
+            const piece = text => Array.from(text, ch =>
+                ch === '?' ? '[^\\t\\n]' : ch.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('');
+            const pieces = pattern.split('*');
+            if (pieces.length === 1) return new RegExp(`^${piece(pattern)}\\t([^\\n]*)$`, 'gmu');
+            const first = pieces[0], last = pieces[pieces.length - 1];
+            const middle = pieces.slice(1, -1).filter(text => text !== '')
+                .map((text, n) => `(?=([^\\t\\n]*?${piece(text)}))\\${n + 1}`).join('');
+            return new RegExp(`^${piece(first)}${middle}[^\\t\\n]*${piece(last)}\\t([^\\n]*)$`, 'gmu');
+        }
+
+        // Resolves to { rows, shown, total }: the matches of the first
+        // _searchLimits.globForms forms the glob matches (in the languages given, if
+        // any), and how many forms matched in all.
+        async function searchGlobFormsStatic(term, languages) {
+            const forms = await loadForms();
+            const line = globLineRegExp(remove_accents(term.toLowerCase()));
+            const wanted = languages && languages.size > 0 ? languages : null;
+            const found = [];
+            let total = 0;
+            for (let m = line.exec(forms); m; m = line.exec(forms)) {
+                if (wanted && !m[m.length - 1].split(',').some(code => wanted.has(code))) continue;
+                total++;
+                if (found.length < _searchLimits.globForms) found.push(m[0].slice(0, m[0].indexOf('\t')));
+            }
+            const matches = await Promise.all(found.map(form => packGet('search', form)));
+            const rows = matches.flatMap(list => list || []).map(adaptStaticSearchRow);
+            return { rows, shown: found.length, total };
+        }
+
+        // "def:" search reads the definitions of the languages searched
+        // (write_definitions() in cyg/merge.py: one file per language, a
+        // map from synset rowid to the definition), then the concepts found.
+        const _definitionFiles = {};
+        function fetchDefinitions(lang) {
+            if (!_definitionFiles[lang]) {
+                _definitionFiles[lang] = fetchData(`definitions/${lang}.json`)
+                    .then(r => {
+                        if (!r.ok) throw new PackError(r.status === 404 ? 'stale' : 'network', `definitions/${lang}.json: HTTP ${r.status}`);
+                        return r.json();
+                    })
+                    .catch(err => {
+                        delete _definitionFiles[lang];
+                        throw err instanceof PackError ? err : new PackError('network', `Could not fetch definitions/${lang}.json`);
+                    });
+            }
+            return _definitionFiles[lang];
+        }
+
+        // Resolves to { rows, shown, total }: the senses of the first
+        // _searchLimits.definitionConcepts concepts whose definition in one of `languages`
+        // contains `term` (letter case ignored), and how many concepts did.
+        async function searchDefinitionStatic(term, languages) {
+            const needle = term.toLowerCase();
+            if (!needle) return { rows: [], shown: 0, total: 0 };
+            const found = new Set();
+            for (const definitions of await Promise.all(languages.map(fetchDefinitions))) {
+                for (const id in definitions) {
+                    if (definitions[id].toLowerCase().includes(needle)) found.add(Number(id));
+                }
+            }
+            const ids = [...found].sort((a, b) => a - b).slice(0, _searchLimits.definitionConcepts);
+            const concepts = await Promise.all(ids.map(id => packGet('concepts', id)));
+            const rows = concepts.flatMap(concept => Object.values(concept?.senses || {})).map(sense => ({
+                sense_id: parseInt(sense.id, 10), synset_id: sense.c, lemma: sense.l,
+                matched_rank: 0, lg: sense.lg, pos: sense.ontological_category, ind: sense.ind,
+            }));
+            return { rows, shown: ids.length, total: found.size };
+        }
+
+        // ---------- Relation graph (path finder) ----------
+        // Every concept and its relations as flat arrays (cyg/graph.py),
+        // fetched whole the first time a path is asked for.
+        const GRAPH_MAGIC = 0x52475943, GRAPH_FORMAT = 1, GRAPH_REVERSED = 0x8000;
+        const PATH_MAX_DEPTH = 12;
+        let _graphPromise = null;
+        function loadGraph() {
+            if (!_graphPromise) {
+                _graphPromise = (async () => {
+                    await _manifestPromise;
+                    const entry = _manifest.graph;
+                    const bytes = await gunzip(await packFile(entry.file));
+                    // Typed arrays must start at a multiple of their item size.
+                    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                    const header = new Uint32Array(buffer, 0, 4);
+                    if (header[0] !== GRAPH_MAGIC || header[1] !== GRAPH_FORMAT) {
+                        throw new PackError('stale', `${entry.file}: not a relation graph this page reads`);
+                    }
+                    const nodes = header[2], links = header[3];
+                    return {
+                        ids: new Uint32Array(buffer, 16, nodes),
+                        starts: new Uint32Array(buffer, 16 + 4 * nodes, nodes + 1),
+                        targets: new Uint32Array(buffer, 20 + 8 * nodes, links),
+                        types: new Uint16Array(buffer, 20 + 8 * nodes + 4 * links, links),
+                        names: entry.types,
+                    };
+                })().catch(err => { _graphPromise = null; throw err; });
+            }
+            return _graphPromise;
+        }
+
+        // The node of a synset rowid: its place in the sorted ids, or -1.
+        function graphNode(graph, rowid) {
+            let lo = 0, hi = graph.ids.length - 1;
+            while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                if (graph.ids[mid] === rowid) return mid;
+                if (graph.ids[mid] < rowid) lo = mid + 1; else hi = mid - 1;
+            }
+            return -1;
+        }
+
+        // Static equivalent of findPath(): a shortest path over relations
+        // taken in either direction, as [{ node, rel, back }] from fromId to
+        // toId, or null if there is none within PATH_MAX_DEPTH steps.  `back`
+        // marks a relation that is stored from the later concept only.
+        function findPathInGraph(graph, fromId, toId) {
+            if (fromId === toId) return [{ node: fromId, rel: null }];
+            const start = graphNode(graph, fromId), goal = graphNode(graph, toId);
+            if (start < 0 || goal < 0) return null;
+            const previous = new Int32Array(graph.ids.length).fill(-1);
+            const via = new Uint16Array(graph.ids.length);
+            previous[start] = start;
+            let frontier = [start];
+            for (let depth = 0; depth < PATH_MAX_DEPTH && frontier.length > 0 && previous[goal] < 0; depth++) {
+                const next = [];
+                for (const node of frontier) {
+                    for (let k = graph.starts[node]; k < graph.starts[node + 1]; k++) {
+                        const neighbour = graph.targets[k];
+                        if (previous[neighbour] >= 0) continue;
+                        previous[neighbour] = node;
+                        via[neighbour] = graph.types[k];
+                        next.push(neighbour);
+                    }
+                }
+                frontier = next;
+            }
+            if (previous[goal] < 0) return null;
+            const path = [];
+            for (let node = goal; ; node = previous[node]) {
+                const first = node === start;
+                path.unshift({
+                    node: graph.ids[node],
+                    rel: first ? null : graph.names[via[node] & ~GRAPH_REVERSED],
+                    back: !first && (via[node] & GRAPH_REVERSED) !== 0,
+                });
+                if (first) break;
+            }
+            return path;
+        }
+
+        // The concepts a word names, for the path finder's target box:
+        // static equivalent of its query on the live database.
+        async function pathTargetsForWord(word, lang) {
+            const rows = await packGet('search', remove_accents(word.toLowerCase())) || [];
+            const seen = new Set();
+            const targets = [];
+            for (const row of rows) {
+                if (seen.has(row.syn)) continue;
+                seen.add(row.syn);
+                targets.push({ rowid: row.syn, form: row.l, pos: row.pos });
+            }
+            targets.sort((a, b) => a.pos === b.pos ? a.rowid - b.rowid : (a.pos < b.pos ? -1 : 1));
+            const shown = targets.slice(0, 8);
+            const concepts = await Promise.all(shown.map(target => fetchConceptStatic(target.rowid)));
+            return shown.map((target, n) => ({ ...target, def: concepts[n]?.d?.[lang] || null }));
         }
 
         let _iliIndexPromise = null;
@@ -264,31 +625,42 @@
             }));
         }
 
-        // Numeric-bucket-sharded like the sense index -- the client already
-        // has the numeric synset_rowid from the URL/relation, so no manifest
-        // lookup is needed, just arithmetic on the bucket size the build
-        // used (write_labels_index()'s default).
-        const _labelsBucketCache = {};
-        function fetchLabelsBucket(bucket) {
-            if (!_labelsBucketCache[bucket]) {
-                _labelsBucketCache[bucket] = fetchData(`labels/${bucket}.json`)
-                    .then(r => r.ok ? r.json() : {})
-                    .catch(() => ({}));
+        // Labels are one file per language, a map from synset rowid to that
+        // language's label, plus fallback.json: [language, label] for each
+        // concept with no English label (write_labels_index() in
+        // cyg/merge.py).  manifest.labels lists the languages with a file.
+        const _labelFiles = {};
+        function fetchLabels(name) {
+            if (!_labelFiles[name]) {
+                _labelFiles[name] = fetchData(`labels/${name}.json`)
+                    .then(r => { if (!r.ok) throw new Error(`labels/${name}.json: HTTP ${r.status}`); return r.json(); })
+                    .catch(err => {
+                        // Not kept: the next label asked for tries again.
+                        delete _labelFiles[name];
+                        reportPackError(new PackError('network', err.message));
+                        return null;
+                    });
             }
-            return _labelsBucketCache[bucket];
+            return _labelFiles[name];
         }
 
-        // Static equivalent of getConceptLabel() -- same requested-language
-        // -> English -> any-language-fallback resolution, but reading the
-        // precomputed fallback rather than guessing from object key order.
+        // Static equivalent of getConceptLabel(): the requested language,
+        // else English, else the concept's label in any language.  Resolves
+        // to null if the concept has no label, undefined if a file could
+        // not be read.
         async function getConceptLabelStatic(synsetRowid, lang = 'en') {
-            const bucket = Math.floor(synsetRowid / 20000);
-            const data = await fetchLabelsBucket(bucket);
-            const entry = data[String(synsetRowid)];
-            if (!entry) return null;
-            if (entry.byLang[lang]) return { form: entry.byLang[lang], lang };
-            if (lang !== 'en' && entry.byLang.en) return { form: entry.byLang.en, lang: 'en' };
-            return entry.fallback ? { form: entry.fallback.label, lang: entry.fallback.lang } : null;
+            await _manifestPromise;
+            const key = String(synsetRowid);
+            const languages = _manifest?.labels || [];
+            for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+                if (!languages.includes(l)) continue;
+                const labels = await fetchLabels(l);
+                if (!labels) return undefined;
+                if (labels[key] !== undefined) return { form: labels[key], lang: l };
+            }
+            const fallback = await fetchLabels('fallback');
+            if (!fallback) return undefined;
+            return fallback[key] ? { form: fallback[key][1], lang: fallback[key][0] } : null;
         }
 
         // Build-time storage shapes (cr/sr) carry a raw relation_types.type
@@ -299,20 +671,25 @@
             return { ...rest, t: RELATION_TO_SHORT[type] || type };
         }
 
+        // Resolves to the concept, to null if there is no such concept, or
+        // to undefined if it could not be read just now (reported once, and
+        // tried again on a later request).
         const _conceptCache = {};
         function fetchConceptStatic(id) {
             const key = String(id);
             if (!_conceptCache[key]) {
-                _conceptCache[key] = fetchData('concepts/' + key + '.json')
-                    .then(r => r.ok ? r.json() : null)
-                    .catch(() => null);
+                _conceptCache[key] = packGet('concepts', Number(id)).catch(err => {
+                    reportPackError(err);
+                    setTimeout(() => { delete _conceptCache[key]; }, 5000);
+                    return undefined;
+                });
             }
             return _conceptCache[key];
         }
 
         async function getConceptStatic(synsetRowid) {
             const concept = await fetchConceptStatic(synsetRowid);
-            if (!concept) return null;
+            if (!concept) return concept;      // null: none; undefined: not read
             const senses = {};
             if (concept.senses) {
                 for (const [sid, sense] of Object.entries(concept.senses)) {
@@ -323,7 +700,7 @@
                 oc: concept.oc, ili: concept.ili, d: concept.d, dr: concept.dr,
                 dtf: concept.dtf, da: concept.da, s: concept.s,
                 cr: concept.cr ? concept.cr.map(adaptRelation) : undefined,
-                ara: concept.ara, core: concept.core, senses,
+                ara: concept.ara, arv: concept.arv, core: concept.core, senses,
             };
         }
 
@@ -335,23 +712,52 @@
         async function getSenseStatic(senseRowid, ownerConceptId) {
             if (ownerConceptId != null) {
                 const concept = await getConceptStatic(ownerConceptId);
+                if (concept === undefined) return undefined;
                 return concept?.senses?.[String(senseRowid)] || null;
             }
-            const bucket = Math.floor(senseRowid / 20000);
+            let synsetId;
             try {
-                const r = await fetchData(`sense-index/${bucket}.json`);
-                if (!r.ok) return null;
-                const data = await r.json();
-                const synsetId = data[String(senseRowid)];
-                if (synsetId == null) return null;
-                return getSenseStatic(senseRowid, synsetId);
-            } catch (_) {
-                return null;
+                synsetId = await packGet('senses', Number(senseRowid));
+            } catch (err) {
+                reportPackError(err);
+                return undefined;
             }
+            return synsetId == null ? null : getSenseStatic(senseRowid, synsetId);
         }
 
         // Test hook -- lets Playwright assert the full DB was never loaded.
         window._dbTestHook = { isLoaded: () => _db !== null };
+
+        // A <div> that calls onNear once, when it first comes within two
+        // screens of the viewport.  Search results use it to read a row's
+        // details only when the row is about to be seen: a search can have
+        // thousands of results, and from static data each concept is a
+        // request.
+        const _whenNear = new Map();
+        const _nearViewport = typeof IntersectionObserver === 'undefined' ? null
+            : new IntersectionObserver(entries => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const onNear = _whenNear.get(entry.target);
+                    _whenNear.delete(entry.target);
+                    _nearViewport.unobserve(entry.target);
+                    if (onNear) onNear();
+                }
+            }, { rootMargin: '200% 0px' });
+
+        function NearViewport({ onNear, children, ...props }) {
+            const element = useRef(null);
+            const latest = useRef(onNear);
+            latest.current = onNear;
+            useEffect(() => {
+                const el = element.current;
+                if (!_nearViewport) { latest.current(); return undefined; }
+                _whenNear.set(el, () => latest.current());
+                _nearViewport.observe(el);
+                return () => { _whenNear.delete(el); _nearViewport.unobserve(el); };
+            }, []);
+            return <div ref={element} {...props}>{children}</div>;
+        }
 
         // The Publications tab lists one entry per distinct citation, with
         // every wordnet that gives it: the OMW kinship and pronoun lexicons
@@ -488,6 +894,21 @@
                 console.error('SQL error:', sql, params, e);
                 return [];
             }
+        }
+
+        // The subtype columns of a relation table, as a SELECT list.  A
+        // database built before subtypes were stored has no such columns;
+        // it reads as having no subtypes, so an older build keeps working
+        // under a newer page.
+        const _subtypeColumns = {};
+        function subtypeColumns(table) {
+            if (_db && !(table in _subtypeColumns)) {
+                const names = cachedExec('SELECT name FROM pragma_table_info(?)', [table]).map(r => r.name);
+                _subtypeColumns[table] = names.includes('subtype')
+                    ? 'sr.subtype, sr.subtype_label'
+                    : 'NULL AS subtype, NULL AS subtype_label';
+            }
+            return _subtypeColumns[table] || 'NULL AS subtype, NULL AS subtype_label';
         }
 
         // Language code to name mapping (built from DB)
@@ -640,7 +1061,7 @@
             // Get sense relations
             const senseRels = cachedExec(`
                 SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       sr.subtype, sr.subtype_label
+                       ${subtypeColumns('sense_relations')}
                 FROM sense_relations sr
                 JOIN relation_types rt ON sr.type_rowid = rt.rowid
                 WHERE sr.source_rowid = ?
@@ -724,7 +1145,7 @@
             // Get concept relations
             const rels = cachedExec(`
                 SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       sr.subtype, sr.subtype_label
+                       ${subtypeColumns('synset_relations')}
                 FROM synset_relations sr
                 JOIN relation_types rt ON sr.type_rowid = rt.rowid
                 WHERE sr.source_rowid = ?
@@ -924,36 +1345,156 @@
             `SELECT p.item_rowid
              FROM provenance p
              JOIN prov_tables pt ON p.table_rowid = pt.rowid
-             WHERE pt.name = 'synsets' AND p.original_id = ?
+             WHERE pt.name IN ('synsets', 'synset_ids') AND p.original_id = ?
              LIMIT 1`;
 
         // Rowid of the synset a source wordnet called originalId (its LMF
-        // synset id), so that links stay stable across rebuilds.
+        // synset id), so that links stay stable across rebuilds.  The id is
+        // in a 'synsets' row if the wordnet brought the concept in, and in a
+        // 'synset_ids' row if its synset joined one that was there.
         function findSynsetByOriginalId(originalId) {
             const rows = cachedExecProv(SYNSET_BY_ORIGINAL_ID, [originalId]);
             return rows.length ? rows[0].item_rowid : null;
         }
 
-        // Per-resource provenance (databases.provenance.byResource): a
-        // directory with index.json and one small <resource>.db.gz each,
-        // written by MergeBuilder.write_resource_provenance(). An id link
-        // then needs only the database of the resource it names, not the
-        // whole provenance DB. Validated against manifest.json's build
-        // version (already fetched) rather than the main DB's, since the
-        // dominant path never loads the main DB at all.
-        let _provIndexPromise = null;
-        const _resourceProvDbs = {};
+        // ---------- Sources and original ids, from static data ----------
+        // The sources pack (write_sources() in cyg/merge.py) has one record
+        // per concept: the sources of everything shown while that concept
+        // is open.  A source is a number, its place in the pack's `names`.
+        const hasSourcesPack = () => !!_manifest?.packs?.sources;
+        const SOURCES_RETRY_MS = 10000;
+        const _sourceRecords = new Map();   // synset rowid -> its record ({} if it has none)
+        const _sourceRequests = new Map();  // synset rowid -> the read on its way
+        const _sourceFailures = new Map();  // synset rowid -> when its read last failed
 
-        async function fetchGzipDb(url) {
-            await ensureSqlJs();
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status}`);
-            const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-            return new _SQL.Database(new Uint8Array(await new Response(stream).arrayBuffer()));
+        // Reads a concept's record, once; 'cygnet-sources' says it is in.
+        function fetchSources(synsetRowid) {
+            if (_sourceRecords.has(synsetRowid) || _sourceRequests.has(synsetRowid)) return;
+            if (Date.now() - (_sourceFailures.get(synsetRowid) || 0) < SOURCES_RETRY_MS) return;
+            _sourceRequests.set(synsetRowid, packGet('sources', synsetRowid)
+                .then(record => {
+                    _sourceRecords.set(synsetRowid, record || {});
+                    window.dispatchEvent(new Event('cygnet-sources'));
+                })
+                .catch(err => {
+                    _sourceFailures.set(synsetRowid, Date.now());
+                    reportPackError(err);
+                })
+                .finally(() => _sourceRequests.delete(synsetRowid)));
         }
 
-        // The resource to look in: wn if given, else the longest resource code
-        // that originalId starts with (LMF ids begin with their lexicon's id).
+        // Static equivalent of queryProvenance(), for an item shown while
+        // the concept `owner` is open: the concept itself, one of its senses
+        // or definitions, or the target of one of its relations.  Asks for
+        // the record and returns [] until it is in.
+        function sourcesFromPack(tableName, itemRowid, owner) {
+            const record = _sourceRecords.get(owner);
+            if (!record) { fetchSources(owner); return []; }
+            const numbers = tableName === 'definitions' ? record.d?.[itemRowid]
+                : tableName === 'senses' ? (record.n?.[itemRowid] ?? record.t?.[itemRowid])
+                : tableName === 'synsets' ? (itemRowid === owner ? record.s : record.r?.[itemRowid])
+                : null;
+            const names = _manifest.packs.sources.names;
+            return (numbers || []).filter(n => names[n])
+                .map(n => ({ code: names[n][0], version: names[n][1] }));
+        }
+
+        // The ids pack (write_original_ids()).  A key is an original id
+        // without "<wordnet>-", or the whole id if it does not begin so.  A
+        // record has one item per concept: [synset rowid, the wordnets whose
+        // id is "<wordnet>-<key>", those whose id is the key as it stands],
+        // a wordnet being its place in the pack's `names`.  Rowid 0: the
+        // build left the synset out.
+        // Returns { resource code: synset rowid or 0 } for the wordnets that
+        // have a synset called originalId.
+        async function wordnetsOfOriginalId(originalId) {
+            const names = _manifest.packs.ids.names;
+            const tries = [{ key: originalId, whole: true }];
+            names.forEach((code, n) => {
+                if (originalId.startsWith(code + '-') && originalId.length > code.length + 1) {
+                    tries.push({ key: originalId.slice(code.length + 1), n });
+                }
+            });
+            const records = await Promise.all(tries.map(t => packGet('ids', t.key)));
+            const found = {};
+            tries.forEach((t, i) => {
+                for (const [rowid, stripped, whole = []] of records[i] || []) {
+                    for (const n of (t.whole ? whole : stripped.filter(m => m === t.n))) {
+                        found[names[n]] ??= rowid;
+                    }
+                }
+            });
+            return found;
+        }
+
+        // Static equivalent of the lookup above: the resource asked for, else
+        // the one the id begins with, else any.  Returns { wordnet, rowid },
+        // rowid being 0 for a synset the build left out, or null if no
+        // wordnet has the id.
+        function conceptOfOriginalId(found, originalId, wn) {
+            const code = (wn && wn in found) ? wn : (resourceForId(found, originalId, null) ?? Object.keys(found)[0]);
+            return code === undefined ? null : { wordnet: code, rowid: found[code] };
+        }
+
+        async function findSynsetByOriginalIdStatic(originalId, wn) {
+            return conceptOfOriginalId(await wordnetsOfOriginalId(originalId), originalId, wn);
+        }
+
+        // A licence that wordnets give by name, and the page that describes it.
+        const LICENCE_PAGES = { wordnet: 'https://omwn.org/doc/wordnet-licence.html' };
+
+        // Where to read a wordnet's licence: the address it gives, or the
+        // page for a licence it names; null if it names one we have no page for.
+        function licenceUrl(licence) {
+            if (!licence) return null;
+            if (/^https?:\/\//.test(licence)) return licence;
+            return LICENCE_PAGES[licence.trim().toLowerCase()] || null;
+        }
+
+        // What went with the synsets a wordnet has that the build left out
+        // (leftOut in its summary file): a sentence, or '' if nothing did.
+        function leftOutLosses(lost) {
+            const parts = [];
+            if (lost.senses) parts.push(`${lost.senses.toLocaleString()} of its ${lost.ofSenses.toLocaleString()} senses`);
+            if (lost.relations) parts.push(`${lost.relations.toLocaleString()} of the synset relations it states`);
+            return parts.length ? ` With them go ${parts.join(' and ')}.` : '';
+        }
+
+        // What the cleaning of a wordnet's source left out (lowConfidence
+        // and examples in the leftOut of its summary file): a list of
+        // sentences, empty if nothing was.
+        function cleaningLosses(lost) {
+            const n = x => (x || 0).toLocaleString();
+            const count = (x, one, many) => `${n(x)} ${x === 1 ? one : many}`;
+            const said = [];
+            const low = lost.lowConfidence;
+            if (low) {
+                const parts = [];
+                if (low.synsets) {
+                    parts.push(`${n(low.synsets)} of its ${count(low.ofSynsets, 'synset', 'synsets')}`
+                        + (low.sensesOfSynsets ? ` (with ${count(low.sensesOfSynsets, 'sense', 'senses')})` : ''));
+                }
+                if (low.senses) parts.push(`${n(low.senses)} of its ${count(low.ofSenses, 'sense', 'senses')}`);
+                if (low.definitions) parts.push(count(low.definitions, 'definition', 'definitions'));
+                if (low.relations) parts.push(count(low.relations, 'relation', 'relations'));
+                if (parts.length) {
+                    const list = parts.length > 1
+                        ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+                    said.push(`Left out because the source gives them a confidence score below ${low.threshold}: ${list}.`);
+                }
+            }
+            if (lost.examples) {
+                const [are, they, them] = lost.examples === 1 ? ['is', 'it is', 'it'] : ['are', 'they are', 'them'];
+                said.push(`${n(lost.examples)} of the source's ${count(lost.ofExamples, 'example', 'examples')} `
+                    + `${are} not shown: ${they} given for a synset, and none of the synset's words `
+                    + `could be found in ${them}.`);
+            }
+            return said;
+        }
+
+        // The resource to look in, of those `index` has as keys: wn if given,
+        // else the longest resource code that originalId starts with (LMF ids
+        // begin with their lexicon's id).
         function resourceForId(index, originalId, wn) {
             if (wn) return index[wn] ? wn : null;
             let best = null;
@@ -963,45 +1504,6 @@
                 }
             }
             return best;
-        }
-
-        async function findSynsetInResourceProvenance(originalId, wn) {
-            let dir = _siteConfig.databases?.provenance?.byResource;
-            if (!dir) return null;
-            if (!dir.endsWith('/')) dir += '/';
-            const buildVersion = _manifest?.version;
-            if (!buildVersion) return null;
-            let code = null;
-            try {
-                if (!_provIndexPromise) {
-                    // Revalidate, so an index.json cached from an earlier build isn't used.
-                    _provIndexPromise = fetch(DB_BASE + dir + 'index.json', { cache: 'no-cache' })
-                        .then(r => {
-                            if (!r.ok) throw new Error(`Failed to fetch index.json: ${r.status}`);
-                            return r.json();
-                        });
-                }
-                const index = await _provIndexPromise;
-                if (index.version !== buildVersion || !index.resources) return null;
-                code = resourceForId(index.resources, originalId, wn);
-                if (!code) return null;
-                if (!_resourceProvDbs[code]) {
-                    // The build version in the URL keeps cached files of earlier builds out.
-                    _resourceProvDbs[code] = fetchGzipDb(
-                        `${DB_BASE}${dir}${index.resources[code].file}?v=${buildVersion}`);
-                }
-                const db = await _resourceProvDbs[code];
-                const bi = db.exec('SELECT version FROM build_info');
-                if (!bi.length || bi[0].values[0][0] !== buildVersion) return null;
-                const res = db.exec(SYNSET_BY_ORIGINAL_ID, [originalId]);
-                return res.length && res[0].values.length ? res[0].values[0][0] : null;
-            } catch (e) {
-                // Forget the failure, so the next link tries again.
-                _provIndexPromise = null;
-                if (code) delete _resourceProvDbs[code];
-                console.warn('Per-resource provenance lookup failed:', e);
-                return null;
-            }
         }
 
         // Per-resource summary stats are precomputed at build time (see
@@ -1083,6 +1585,15 @@
             const [mainDbReady, setMainDbReady] = useState(false);
             const [relConfigLoaded, setRelConfigLoaded] = useState(0);
             const [dbError, setDbError] = useState(null);
+            // A problem reading the packed data: 'stale', 'norange' or
+            // 'network' (see PackError).  The first two stay until a reload.
+            const [dataError, setDataError] = useState(null);
+            useEffect(() => {
+                const onError = (e) => setDataError(prev =>
+                    (prev === 'stale' || prev === 'norange') ? prev : e.detail.kind);
+                window.addEventListener('cygnet-data-error', onError);
+                return () => window.removeEventListener('cygnet-data-error', onError);
+            }, []);
             const [dbProgress, setDbProgress] = useState('');
             const [downloadProgress, setDownloadProgress] = useState(null); // {loaded, total} or null
             const [allLanguages, setAllLanguages] = useState([]);
@@ -1094,6 +1605,9 @@
             const [provLoading, setProvLoading] = useState(false);
             const [provError, setProvError] = useState(null);
             const [pendingOriginalId, setPendingOriginalId] = useState(null);
+            // An id link that opened nothing: { id, wordnet }, the wordnet whose
+            // synset the build left out, or null if no wordnet has the id.
+            const [idNote, setIdNote] = useState(null);
             const [showProvenance, setShowProvenance] = useState(() =>
                 localStorage.getItem('showProvenance') === 'true'
             );
@@ -1115,6 +1629,10 @@
             const [selectedSense, setSelectedSense] = useState(null);
             const [view, setView] = useState('search');
             const [loadingResults, setLoadingResults] = useState(false);
+            // The last search could not be read (see PackError): not the same as no results.
+            const [searchFailed, setSearchFailed] = useState(false);
+            // What a search left out or did not look at: { kind: 'forms' | 'definitions', shown, total, ... }.
+            const [searchNote, setSearchNote] = useState(null);
             const [loadedSenses, setLoadedSenses] = useState({});
             const [loadedConcepts, setLoadedConcepts] = useState({});
             const [loadedLabels, setLoadedLabels] = useState({});
@@ -1129,6 +1647,9 @@
             const [definitionLanguage, setDefinitionLanguage] = useState(() =>
                 localStorage.getItem('definitionLanguage') || 'en'
             );
+            // For callbacks that outlive a render (performSearch).
+            const definitionLanguageRef = useRef(definitionLanguage);
+            definitionLanguageRef.current = definitionLanguage;
             const [relatedConcepts, setRelatedConcepts] = useState({});
             const [expandedRelGroups, setExpandedRelGroups] = useState(() => new Set());
             const [visibleNodes, setVisibleNodes] = useState(new Set());
@@ -1141,6 +1662,7 @@
             const [pathNotFound, setPathNotFound] = useState(false);
             const [pathWordSuggestions, setPathWordSuggestions] = useState([]);
             const [pathDbLoading, setPathDbLoading] = useState(false);
+            const pathTargetRequestRef = useRef(0);   // the latest lookup for the path finder's target box
             const isPopStateRef = useRef(false);
             const isInitialLoadRef = useRef(true);
             const initialUrlHandledRef = useRef(false);
@@ -1211,11 +1733,12 @@
                     setWordnetSummary(_summaryCache[selectedWordnet]);
                     return;
                 }
+                // null while the summary is being fetched, false if there is none
                 let cancelled = false;
                 setWordnetSummary(null);
                 fetch(`summaries/${selectedWordnet}.json`)
-                    .then(r => r.ok ? r.json() : null)
-                    .catch(e => { console.warn('wordnet summary fetch failed:', e); return null; })
+                    .then(r => r.ok ? r.json() : false)
+                    .catch(e => { console.warn('wordnet summary fetch failed:', e); return false; })
                     .then(data => {
                         _summaryCache[selectedWordnet] = data;
                         if (!cancelled) setWordnetSummary(data);
@@ -1249,9 +1772,11 @@
 
             // loadMainDb() -- downloads/decompresses/opens the full relational
             // DB. Called eagerly below only as a fallback when no precomputed
-            // static data is available; otherwise it's deferred until a power
-            // feature (def: search, non-prefix glob, path-finding) actually
-            // needs it. _dbLoadPromise de-dupes concurrent callers and lets a
+            // static data is available; with static data nothing needs it,
+            // unless the data was written by a build from before the form
+            // list, the definition files or the relation graph (then def:
+            // search, a non-prefix glob or path-finding loads it on demand).
+            // _dbLoadPromise de-dupes concurrent callers and lets a
             // failed load be retried (a fresh call after a rejected one
             // starts over, rather than returning the same failed promise).
             const loadMainDb = useCallback(() => {
@@ -1457,6 +1982,7 @@
                 // loadedConcepts in the background, the same fetch-and-cache
                 // idiom wordnetSummary's useEffect already established.
                 getConceptStatic(cid).then(data => {
+                    if (data === undefined) return;     // not read; a later call tries again
                     setLoadedConcepts(prev => prev[cid] !== undefined ? prev : { ...prev, [cid]: data });
                 });
                 return null;
@@ -1471,6 +1997,7 @@
                 const key = `${conceptId}-${lang}`;
                 if (loadedLabels[key] !== undefined) return loadedLabels[key];
                 getConceptLabelStatic(parseInt(conceptId), lang).then(result => {
+                    if (result === undefined) return;   // not read; a later call tries again
                     setLoadedLabels(prev => prev[key] !== undefined ? prev : { ...prev, [key]: result });
                 });
                 return null;
@@ -1546,8 +2073,10 @@
             // Priority: direct image > hypernym > eq_synonym > similar.
             const getArasaacFallback = (concept) => {
                 const directIds = concept?.ara;
-                let fallbackIds = null;
-                if (!directIds && concept?.cr) {
+                // Static data has the borrowed pictogram worked out (arv):
+                // finding it here would read every hypernym of every result.
+                let fallbackIds = (!directIds && concept?.arv) || null;
+                if (!directIds && _db && concept?.cr) {
                     for (const types of [['hyp', 'ihyp'], ['eqs'], ['sim']]) {
                         for (const rel of concept.cr) {
                             if (types.includes(rel.t)) {
@@ -1577,6 +2106,7 @@
                     return data;
                 }
                 getSenseStatic(parseInt(sid), ownerConceptId).then(data => {
+                    if (data === undefined) return;     // not read; a later call tries again
                     setLoadedSenses(prev => prev[sid] !== undefined ? prev : { ...prev, [sid]: data });
                 });
                 return null;
@@ -1590,8 +2120,11 @@
                     for (const rel of concept.cr) {
                         if (!relations[rel.t]) relations[rel.t] = [];
                         relations[rel.t].push(rel.to.toString());
-                        // Preload target concept
-                        loadConcept(rel.to.toString());
+                        // With the database loaded, a target costs nothing to
+                        // read.  From static data each one is a request, and a
+                        // concept can have thousands: the relation lists need
+                        // only labels, and the graph loads the nodes it draws.
+                        if (_db) loadConcept(rel.to.toString());
                     }
                 }
                 return relations;
@@ -1653,9 +2186,18 @@
                 }
             }, [loadConcept, loadConceptRelations, categorizeRelations]);
 
+            // With a sources pack, Show sources needs no database.
             useEffect(() => {
-                if (dbReady && showProvenance && !_provDb && !provLoading) loadProvenanceDb();
+                if (dbReady && showProvenance && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
             }, [dbReady]);
+
+            // A concept's sources arrived: draw them.
+            const [, setSourcesRead] = useState(0);
+            useEffect(() => {
+                const onSources = () => setSourcesRead(n => n + 1);
+                window.addEventListener('cygnet-sources', onSources);
+                return () => window.removeEventListener('cygnet-sources', onSources);
+            }, []);
 
             const loadProvenanceDb = useCallback(async () => {
                 if (_provDb || provLoading) return;
@@ -1735,7 +2277,13 @@
             }, [provLoading]);
 
             useEffect(() => {
-                localStorage.setItem('definitionLanguage', definitionLanguage);
+                // Kept once the reader has chosen one: the default (local.json's
+                // displayLanguage, else English) is not a choice, and saving it
+                // on a first visit would stop displayLanguage from applying.
+                const siteDefault = _siteConfig.displayLanguage || 'en';
+                if (definitionLanguage !== siteDefault || localStorage.getItem('definitionLanguage') !== null) {
+                    localStorage.setItem('definitionLanguage', definitionLanguage);
+                }
                 _relLang = definitionLanguage;
                 setRelConfigLoaded(v => v + 1);
             }, [definitionLanguage]);
@@ -1807,6 +2355,7 @@
                         setPosFilter(urlPos);
                         setSenseFilter(urlSenseFilter);
                         setSynonymsCollapsed({});
+                        setIdNote(null);
 
                         if (urlId) {
                             // Resolved by the pendingOriginalId effect below.
@@ -1853,12 +2402,12 @@
             }, [dbReady, loadConceptWithRelations, loadSenseData]);
 
             // #/search?id=<original synset id>[&wn=<resource>]: find the synset
-            // in the provenance DB, and show it as an ordinary concept URL. The
-            // resource's own small DB is tried first, if the site has them;
-            // otherwise, or if it is not there, the whole provenance DB is loaded.
+            // and show it as an ordinary concept URL.  The static data's ids
+            // pack answers with one read.  Without it the whole provenance DB
+            // is loaded.
             useEffect(() => {
                 if (!pendingOriginalId || !dbReady) return;
-                const { id, wn, triedByResource } = pendingOriginalId;
+                const { id, wn } = pendingOriginalId;
                 const show = (rowid) => {
                     const cid = String(rowid);
                     window.history.replaceState({}, '', '#/search?concept=' + cid);
@@ -1868,16 +2417,23 @@
                     setView('concept');
                     loadConceptWithRelations(cid);
                 };
-                if (!triedByResource && _siteConfig.databases?.provenance?.byResource) {
+                if (_manifest?.packs?.ids) {
+                    // Static data: one read from the ids pack, no database.
                     let cancelled = false;
-                    findSynsetInResourceProvenance(id, wn).then(rowid => {
+                    findSynsetByOriginalIdStatic(id, wn).then(hit => {
                         if (cancelled) return;
-                        if (rowid !== null) {
-                            setPendingOriginalId(null);
-                            show(rowid);
+                        setPendingOriginalId(null);
+                        if (hit?.rowid) {
+                            show(hit.rowid);
                         } else {
-                            setPendingOriginalId({ id, wn, triedByResource: true });
+                            setIdNote({ id, wordnet: hit?.wordnet ?? null });
+                            setView('search');
                         }
+                    }, err => {
+                        if (cancelled) return;
+                        reportPackError(err);
+                        setPendingOriginalId(null);
+                        setView('search');
                     });
                     return () => { cancelled = true; };
                 }
@@ -1894,7 +2450,7 @@
                 const rowid = findSynsetByOriginalId(id);
                 setPendingOriginalId(null);
                 if (rowid === null) {
-                    console.warn('No synset with original id:', id);
+                    setIdNote({ id, wordnet: null });
                     setView('search');
                     return;
                 }
@@ -1911,10 +2467,13 @@
                 window._searchTestHook = { requestId: () => searchRequestIdRef.current };
             }, []);
 
-            const performSearch = useCallback((term, lang, pos, sense) => {
+            const performSearch = useCallback((term, lang, pos, sense, options = {}) => {
                 if (!term?.trim() || !dbReady) return;
                 const requestId = ++searchRequestIdRef.current;
                 setLoadingResults(true);
+                setSearchFailed(false);
+                setSearchNote(null);
+                setIdNote(null);
 
                 // Defer query so the spinner renders before the (potentially slow) SQL runs
                 setTimeout(async () => {
@@ -1923,35 +2482,70 @@
                 const mode = detectSearchMode(t);
                 const globPrefix = mode === 'glob' ? staticGlobPrefix(t) : null;
                 // Exact term, ILI lookup, and a literal-prefix glob (e.g.
-                // "hot*") are all servable from the precomputed static index.
-                // Definition search and any other glob shape (leading
-                // wildcard, infix, '?') need the full relational engine --
-                // trigger loadMainDb() on demand rather than the old eager
-                // load, same as any other power feature.
-                const needsFullDb = mode === 'definition' || (mode === 'glob' && globPrefix == null);
+                // "hot*") are read from the search pack and the ILI index.
+                // Other globs and definition search read their own static
+                // files; only data built before those existed (or no static
+                // data at all) still needs the full relational engine.
+                const otherGlob = mode === 'glob' && globPrefix == null;
+                const needsFullDb = !_db && ((mode === 'definition' && !_manifest?.definitions)
+                    || (otherGlob && !_manifest?.forms));
                 let results;
+                let note = null;
                 if (needsFullDb) {
-                    if (!_db) {
-                        try {
-                            await loadMainDb();
-                        } catch (_) {
-                            setLoadingResults(false);
-                            setCurrentSearchSenseIds(new Set());
-                            return;
-                        }
+                    try {
+                        await loadMainDb();
+                    } catch (_) {
+                        setLoadingResults(false);
+                        setCurrentSearchSenseIds(new Set());
+                        return;
                     }
                     if (searchRequestIdRef.current !== requestId) return; // superseded while loading
-                    results = mode === 'definition' ? searchDefinition(t.slice(4).trim(), lang) : searchGlob(t);
-                } else if (_db) {
-                    // Full DB already loaded (e.g. from an earlier power
-                    // feature) -- keep using it for every mode, unchanged
-                    // from before static-mode support existed.
-                    results = mode === 'ili' ? searchByIli(t) : mode === 'glob' ? searchGlob(t) : searchWordform(t);
-                } else {
-                    results = mode === 'exact' ? await searchWordformStatic(t)
-                        : mode === 'ili' ? await searchByIliStatic(t)
-                        : await searchGlobStatic(globPrefix);
                 }
+                if (_db) {
+                    // Full DB loaded (no static data, or an earlier search
+                    // needed it) -- use it for every mode, unchanged from
+                    // before static-mode support existed.
+                    results = mode === 'definition' ? searchDefinition(t.slice(4).trim(), lang)
+                        : mode === 'ili' ? searchByIli(t) : mode === 'glob' ? searchGlob(t) : searchWordform(t);
+                } else {
+                    try {
+                        if (mode === 'exact') results = await searchWordformStatic(t);
+                        else if (mode === 'ili') results = await searchByIliStatic(t);
+                        else if (mode === 'glob' && !otherGlob) results = await searchGlobStatic(globPrefix);
+                        else if (mode === 'glob') {
+                            const found = await searchGlobFormsStatic(t, lang);
+                            results = found.rows;
+                            if (found.total > found.shown) note = { kind: 'forms', shown: found.shown, total: found.total };
+                        } else {
+                            // The languages filtered to, else the display
+                            // language: every language's definitions are
+                            // tens of megabytes, read only when asked for.
+                            const available = Object.keys(_manifest.definitions);
+                            const chosen = lang && lang.size > 0 ? available.filter(code => lang.has(code))
+                                : options.allDefinitionLanguages ? available
+                                : available.includes(definitionLanguageRef.current) ? [definitionLanguageRef.current]
+                                : available.includes('en') ? ['en'] : available.slice(0, 1);
+                            const found = await searchDefinitionStatic(t.slice(4).trim(), chosen);
+                            results = found.rows;
+                            note = {
+                                kind: 'definitions', shown: found.shown, total: found.total, languages: chosen,
+                                others: lang && lang.size > 0 ? 0 : available.length - chosen.length,
+                                bytes: available.filter(code => !chosen.includes(code))
+                                    .reduce((sum, code) => sum + _manifest.definitions[code], 0),
+                            };
+                        }
+                    } catch (err) {
+                        // Not "no results": say why, and show no result list.
+                        reportPackError(err);
+                        if (searchRequestIdRef.current === requestId) {
+                            setSearchFailed(true);
+                            setLoadingResults(false);
+                        }
+                        return;
+                    }
+                    if (searchRequestIdRef.current !== requestId) return; // superseded while reading
+                }
+                setSearchNote(note);
                 const senseMap = {};
 
                 results.forEach(r => {
@@ -1981,7 +2575,10 @@
                     setSynonymsCollapsed(prev => ({ ...prev, [sense]: false }));
                 }
 
-                // Load full sense data in background (batched)
+                // With the database loaded, read every result's full sense
+                // now, in batches.  From static data a result's details are
+                // read when its row nears the viewport (loadResultGroup()).
+                if (!_db) return;
                 const senseIds = Object.keys(senseMap);
                 const BATCH_SIZE = 50;
                 let i = 0;
@@ -1989,38 +2586,16 @@
                     if (searchRequestIdRef.current !== requestId) return; // superseded by a newer search
                     if (i >= senseIds.length) return;
                     const batch = senseIds.slice(i, i + BATCH_SIZE);
-                    if (_db) {
-                        // Live-DB path, byte-for-byte the original synchronous
-                        // code -- no new await point, so existing timing-
-                        // sensitive tests (e.g. rapid-search race handling)
-                        // see identical behavior to before this static-mode
-                        // support was added.
-                        setLoadedSenses(prev => {
-                            const updates = {};
-                            batch.forEach(sid => {
-                                const full = querySense(parseInt(sid));
-                                if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
-                            });
-                            return { ...prev, ...updates };
+                    setLoadedSenses(prev => {
+                        const updates = {};
+                        batch.forEach(sid => {
+                            const full = querySense(parseInt(sid));
+                            if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
                         });
-                        i += BATCH_SIZE;
-                        if (i < senseIds.length) setTimeout(loadBatch, 0);
-                    } else {
-                        // Static mode: async fetch-and-cache.
-                        Promise.all(batch.map(sid => getSenseStatic(parseInt(sid), senseMap[sid]?.c))).then(fulls => {
-                            if (searchRequestIdRef.current !== requestId) return; // superseded while awaiting
-                            setLoadedSenses(prev => {
-                                const updates = {};
-                                batch.forEach((sid, idx) => {
-                                    const full = fulls[idx];
-                                    if (full) updates[sid] = { ...full, matched_rank: prev[sid]?.matched_rank };
-                                });
-                                return { ...prev, ...updates };
-                            });
-                            i += BATCH_SIZE;
-                            if (i < senseIds.length) setTimeout(loadBatch, 0);
-                        });
-                    }
+                        return { ...prev, ...updates };
+                    });
+                    i += BATCH_SIZE;
+                    if (i < senseIds.length) setTimeout(loadBatch, 0);
                 };
                 setTimeout(loadBatch, 0);
                 }, 0); // end deferred search
@@ -2045,6 +2620,23 @@
                     performSearch(currentSearch, languageFilter, posFilter, senseFilter);
                 }
             }, [dbReady]);
+
+            // Static data: read the concept of one group of result rows, and
+            // with it the full senses the rows show.  Called when the group
+            // nears the viewport.
+            const loadResultGroup = (group) => {
+                if (_db || group.conceptId == null) return;
+                loadConcept(group.conceptId);
+                Promise.all(group.senses.map(sense => getSenseStatic(parseInt(sense.id), group.conceptId))).then(fulls => {
+                    setLoadedSenses(prev => {
+                        const updates = {};
+                        group.senses.forEach((sense, n) => {
+                            if (fulls[n]) updates[sense.id] = { ...fulls[n], matched_rank: prev[sense.id]?.matched_rank };
+                        });
+                        return { ...prev, ...updates };
+                    });
+                });
+            };
 
             const getFilteredWordforms = () => {
                 if (!currentSearch) return [];
@@ -2161,10 +2753,25 @@
 
             const renderDefinitionWithLinks = (definitionText, annotations) => {
                 if (!annotations || annotations.length === 0) return definitionText;
-                annotations.forEach(ann => {
-                    const sid = ann.s.toString();
-                    if (!loadedSenses[sid]) loadSenseData(sid);
-                });
+                // A link needs the lemma of the sense it points to.  With the
+                // database loaded that is read now.  From static data each
+                // one would be a request for another concept, for every link
+                // in every definition shown: it is read when the link is
+                // followed.
+                if (_db) {
+                    annotations.forEach(ann => {
+                        const sid = ann.s.toString();
+                        if (!loadedSenses[sid]) loadSenseData(sid);
+                    });
+                }
+                const followLink = (e, sid) => {
+                    e.stopPropagation();
+                    const known = loadedSenses[sid];
+                    if (known?.l) { handleWordformClickWithSense(known.l, sid); return; }
+                    getSenseStatic(parseInt(sid)).then(sense => {
+                        if (sense?.l) handleWordformClickWithSense(sense.l, sid);
+                    });
+                };
                 const parts = [];
                 let lastIndex = 0;
                 const sorted = [...annotations].sort((a, b) => a.so - b.so);
@@ -2174,10 +2781,10 @@
                     }
                     const text = definitionText.substring(ann.so, ann.eo);
                     const linkedSense = loadedSenses[ann.s.toString()];
-                    if (linkedSense?.l) {
+                    if (linkedSense?.l || !_db) {
                         parts.push(
                             <button key={`link-${idx}`}
-                                onClick={(e) => { e.stopPropagation(); handleWordformClickWithSense(linkedSense.l, ann.s.toString()); }}
+                                onClick={(e) => followLink(e, ann.s.toString())}
                                 className="text-indigo-600 hover:underline cursor-pointer"
                             >{text}</button>
                         );
@@ -2192,9 +2799,16 @@
                 return parts;
             };
 
+            // The sources of an item of the concept that is open: from the
+            // provenance database if it is loaded, else from the sources pack.
+            const sourcesReady = provenanceReady || hasSourcesPack();
+            const sourcesOf = (tableName, itemRowid) => _provDb
+                ? queryProvenance(tableName, itemRowid)
+                : sourcesFromPack(tableName, itemRowid, parseInt(selectedConcept));
+
             const renderProvenance = (tableName, itemRowid) => {
-                if (!showProvenance || !provenanceReady) return null;
-                const rows = queryProvenance(tableName, itemRowid);
+                if (!showProvenance || !sourcesReady) return null;
+                const rows = sourcesOf(tableName, itemRowid);
                 if (rows.length === 0) return null;
                 return (
                     <span className="text-xs text-slate-500 ml-1">
@@ -2212,8 +2826,8 @@
             };
 
             const renderCompactProvenance = (tableName, rowid) => {
-                if (!showProvenance || !provenanceReady || !rowid) return null;
-                const rows = queryProvenance(tableName, rowid);
+                if (!showProvenance || !sourcesReady || !rowid) return null;
+                const rows = sourcesOf(tableName, rowid);
                 if (rows.length === 0) return null;
                 const first = rows[0];
                 const rest = rows.slice(1);
@@ -2251,6 +2865,13 @@
                 );
             };
 
+            // The languages results can be displayed in: English, then the rest by name.
+            const displayLanguageOptions = [
+                <option key="en" value="en">English</option>,
+                ...allLanguages.filter(l => l !== 'en')
+                    .sort((a, b) => getLangName(a).localeCompare(getLangName(b)))
+                    .map(lang => <option key={lang} value={lang}>{getLangFullName(lang)}</option>),
+            ];
             const hasActiveSettings = definitionLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
 
             // Concept graph
@@ -2659,7 +3280,9 @@
             filteredResults.forEach(sense => {
                 const lang = sense.lg;
                 const conceptId = sense.c?.toString();
-                const concept = conceptId ? (getConceptData(conceptId) || loadConcept(conceptId)) : null;
+                // From static data the concept is read when its row nears
+                // the viewport; the search row already has the POS.
+                const concept = conceptId ? (getConceptData(conceptId) || (_db ? loadConcept(conceptId) : null)) : null;
                 const pos = concept?.oc || sense.ontological_category || 'UNK';
                 if (!groupedByLanguageAndPos[lang]) groupedByLanguageAndPos[lang] = {};
                 if (!groupedByLanguageAndPos[lang][pos]) groupedByLanguageAndPos[lang][pos] = [];
@@ -2701,12 +3324,12 @@
                                         : null
                                 )}
                             </div>
-                            <nav className="flex flex-col md:flex-row md:items-center gap-3 mt-3 mb-3">
-                                <div className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+                            <nav className="flex flex-col lg:flex-row lg:items-center gap-3 mt-3 mb-3">
+                                <div className="inline-flex flex-wrap sm:flex-nowrap lg:shrink-0 self-start gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
                                     {[['browser','Browse'],['about','About'],['publications','Publications'],['wordnets','Wordnets']].map(([tab, label]) => (
                                         <button key={tab}
                                             onClick={() => { setActiveTab(tab); if (tab === 'wordnets') setSelectedWordnet(null); }}
-                                            className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
+                                            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                                                 activeTab === tab
                                                     ? 'bg-white text-slate-900 shadow-sm'
                                                     : 'text-slate-600 hover:text-slate-900'
@@ -2714,13 +3337,13 @@
                                         >{label}</button>
                                     ))}
                                 </div>
-                                <div className="flex items-center gap-2 flex-grow md:justify-end">
+                                <div className="flex items-center gap-2 flex-grow min-w-0 lg:justify-end">
                                     <input type="text" value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         onKeyPress={handleKeyPress}
                                         placeholder={dbReady ? "word, hot*, *ness, i1234, def:bright" : "Loading…"}
                                         disabled={!dbReady}
-                                        className="flex-grow min-w-0 md:w-80 h-11 px-4 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
+                                        className="flex-grow min-w-0 lg:w-80 h-11 px-4 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
                                     />
                                 <div className="relative group" ref={helpRef}>
                                     <button onClick={() => setHelpOpen(o => !o)}
@@ -2763,15 +3386,25 @@
                                     )}
                                 </div>
                                 <div className="relative flex items-center gap-1.5" ref={settingsRef}>
-                                    <button onClick={() => setSettingsOpen(o => !o)}
-                                        title="Change display language" aria-label="Change display language"
-                                        className="h-11 px-3 flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-600 text-sm font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
+                                    {/* The display language, and a menu to change it: the menu is
+                                        a select laid over the label, so the label stays as narrow
+                                        as the language's name. */}
+                                    <label title="Change display language" data-testid="display-language"
+                                        className="relative h-11 px-3 flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-600 text-sm font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-2">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
                                             <circle cx="12" cy="12" r="10" />
                                             <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
                                         </svg>
                                         <span className="whitespace-nowrap">{getLangName(definitionLanguage)}</span>
-                                    </button>
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 flex-shrink-0 text-slate-400">
+                                            <path d="m6 9 6 6 6-6" />
+                                        </svg>
+                                        <select value={definitionLanguage} aria-label="Display language"
+                                            onChange={(e) => setDefinitionLanguage(e.target.value)}
+                                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                                            {displayLanguageOptions}
+                                        </select>
+                                    </label>
                                     <button onClick={() => setSettingsOpen(o => !o)}
                                         title="Settings" aria-label="Settings"
                                         className={`h-11 w-11 flex items-center justify-center rounded-xl border transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${settingsOpen ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
@@ -2799,10 +3432,7 @@
                                                                 onChange={(e) => setDefinitionLanguage(e.target.value)}
                                                                 className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm flex-grow min-w-0 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                                                             >
-                                                                <option value="en">English</option>
-                                                                {allLanguages.filter(l => l !== 'en')
-                                                                    .sort((a, b) => getLangName(a).localeCompare(getLangName(b)))
-                                                                    .map(lang => <option key={lang} value={lang}>{getLangFullName(lang)}</option>)}
+                                                                {displayLanguageOptions}
                                                             </select>
                                                         </div>
                                                         {definitionLanguage !== 'en' && (
@@ -2835,7 +3465,7 @@
                                                                 onChange={e => {
                                                                     setShowProvenance(e.target.checked);
                                                                     localStorage.setItem('showProvenance', e.target.checked);
-                                                                    if (e.target.checked && !_provDb && !provLoading) loadProvenanceDb();
+                                                                    if (e.target.checked && !hasSourcesPack() && !_provDb && !provLoading) loadProvenanceDb();
                                                                 }}
                                                                 className="cursor-pointer" />
                                                             <span className="text-sm text-slate-600">Show sources</span>
@@ -2914,6 +3544,28 @@
                         </div>
                     )}
 
+                    {dataError && (
+                        <div id="data-error" role="alert" className="w-full bg-amber-50 border-b border-amber-200">
+                            <div className="max-w-4xl mx-auto px-4 py-3 text-sm text-slate-800 flex flex-wrap items-center gap-3">
+                                {dataError === 'stale' && <>
+                                    <span>This site has been updated since you opened the page.</span>
+                                    <button onClick={() => window.location.reload()}
+                                        className="px-3 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700">Reload</button>
+                                </>}
+                                {dataError === 'norange' && <span>
+                                    The server this site's data is on does not answer HTTP Range requests,
+                                    which the page needs to read it.
+                                    On your own machine, serve the site with <code>run.sh</code>.
+                                </span>}
+                                {dataError === 'network' && <>
+                                    <span>Some data could not be loaded. Check your connection.</span>
+                                    <button onClick={() => setDataError(null)}
+                                        className="px-3 py-1 rounded-md border border-slate-300 hover:bg-white">Dismiss</button>
+                                </>}
+                            </div>
+                        </div>
+                    )}
+
                     <main className="w-full max-w-4xl mx-auto px-4 pt-6 pb-4 flex-grow">
                         {dbError && (
                             // Rendered unconditionally (not nested under any
@@ -2956,7 +3608,7 @@
                                             <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide mb-2">Search syntax</p>
                                             <div><span className="font-mono font-semibold text-slate-800">dog</span> — exact word match</div>
                                             <div><span className="font-mono font-semibold text-slate-800">dog*</span> or <span className="font-mono font-semibold text-slate-800">*ness</span> — wildcard (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one character)</div>
-                                            <div><span className="font-mono font-semibold text-slate-800">def:bright</span> — search inside definitions</div>
+                                            <div><span className="font-mono font-semibold text-slate-800">def:bright</span> — search inside definitions: those in the display language, or in the languages you filter to</div>
                                             <div><span className="font-mono font-semibold text-slate-800">i1234</span> or <span className="font-mono font-semibold text-slate-800">cili.i1234</span> — look up concept by ILI</div>
                                         </div>
                                         <p className="text-sm">Use <strong>⚙ Settings</strong> to filter results by language or part of speech, and to choose the display language for definitions and synset labels. This guide is always available via the <InfoIcon className="w-3.5 h-3.5" /> button.</p>
@@ -2964,6 +3616,13 @@
                                 )}
                                 {view === 'search' && dbReady && (
                                     <div className="mb-8">
+                                        {idNote && (
+                                            <div id="id-note" className="mb-4 text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                                {idNote.wordnet
+                                                    ? <span>The synset <span className="font-mono">{idNote.id}</span> of <span className="font-mono">{idNote.wordnet}</span> is not shown: it has no definition, and concepts without one are left out.</span>
+                                                    : <span>No synset has the id <span className="font-mono">{idNote.id}</span>.</span>}
+                                            </div>
+                                        )}
                                         {senseFilter && (
                                             <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded p-4">
                                                 <div className="flex items-center justify-between">
@@ -2984,11 +3643,41 @@
                                             </div>
                                         )}
 
-                                        {!loadingResults && currentSearch && filteredResults.length === 0 && (
+                                        {!loadingResults && currentSearch && searchFailed && (
+                                            <div className="text-center py-8"><p className="text-slate-600">The search for <span className="font-mono">{currentSearch}</span> could not be completed.</p></div>
+                                        )}
+
+                                        {!loadingResults && currentSearch && !searchFailed && searchNote && (
+                                            <div id="search-note" className="mt-4 text-sm text-slate-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                {searchNote.kind === 'forms' && <span>
+                                                    {searchNote.total.toLocaleString()} forms match; showing the first {searchNote.shown.toLocaleString()}.
+                                                    Narrow the pattern, or filter by language in ⚙ Settings.
+                                                </span>}
+                                                {searchNote.kind === 'definitions' && <>
+                                                    {searchNote.languages.length === 0 && <span>
+                                                        There are no definitions in the languages searched.
+                                                    </span>}
+                                                    {searchNote.languages.length > 0 && <span>
+                                                        Searched the definitions in {searchNote.languages.length <= 3
+                                                            ? searchNote.languages.map(getLangName).join(', ')
+                                                            : `${searchNote.languages.length} languages`}.
+                                                        {searchNote.total > searchNote.shown && ` ${searchNote.total.toLocaleString()} concepts match; showing the first ${searchNote.shown.toLocaleString()}.`}
+                                                    </span>}
+                                                    {searchNote.others > 0 && (
+                                                        <button onClick={() => performSearch(currentSearch, languageFilter, posFilter, senseFilter, { allDefinitionLanguages: true })}
+                                                            className="px-2 py-0.5 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-indigo-700">
+                                                            Search all {searchNote.languages.length + searchNote.others} languages ({Math.max(1, Math.round(searchNote.bytes / 1e6))} MB)
+                                                        </button>
+                                                    )}
+                                                </>}
+                                            </div>
+                                        )}
+
+                                        {!loadingResults && currentSearch && !searchFailed && filteredResults.length === 0 && (
                                             <div className="text-center py-8"><p className="text-slate-600">No results found for <span className="font-mono">{currentSearch}</span></p></div>
                                         )}
 
-                                        {!loadingResults && currentSearch && filteredResults.length > 0 && (() => {
+                                        {!loadingResults && currentSearch && !searchFailed && filteredResults.length > 0 && (() => {
                                             const nLangs = Object.keys(groupedByLanguageAndPos).length;
                                             const showHint = filteredResults.length > 100 && (languageFilter.size === 0 || posFilter.size === 0);
                                             return (<>
@@ -3034,7 +3723,8 @@
                                                                                 {groups.map((group, idx) => {
                                                                                     const concept = getConceptData(group.conceptId);
                                                                                     return (
-                                                                                        <div key={idx} className="sr-group space-y-2">
+                                                                                        <NearViewport key={`${searchRequestIdRef.current}-${group.conceptId}`}
+                                                                                            onNear={() => loadResultGroup(group)} className="sr-group space-y-2">
                                                                                             {group.senses.map(sense => {
                                                                                                 const synonyms = [];
                                                                                                 if (concept?.s?.[lang]) {
@@ -3154,7 +3844,7 @@
                                                                                                     </div>
                                                                                                 );
                                                                                             })}
-                                                                                        </div>
+                                                                                        </NearViewport>
                                                                                     );
                                                                                 })}
                                                                             </div>
@@ -3455,17 +4145,67 @@
                                             {(() => {
                                                 const fromIli = concept.ili;
                                                 if (!fromIli) return null;
+                                                // With the database loaded the path is a few queries;
+                                                // from static data, a search of the relation graph,
+                                                // fetched the first time.
+                                                const hasGraph = !!_manifest?.graph;
                                                 const runPath = (toRowid) => {
                                                     const fromRowid = parseInt(selectedConcept);
-                                                    const result = findPath(fromRowid, toRowid);
-                                                    setPathResult(result);
-                                                    setPathNotFound(result === null);
+                                                    const show = (result) => { setPathResult(result); setPathNotFound(result === null); };
+                                                    if (_db) { show(findPath(fromRowid, toRowid)); return; }
+                                                    setPathDbLoading(true);
+                                                    loadGraph()
+                                                        .then(graph => show(findPathInGraph(graph, fromRowid, toRowid)))
+                                                        .catch(reportPackError)
+                                                        .finally(() => setPathDbLoading(false));
+                                                };
+                                                // Which concept the target box names: an ILI, or
+                                                // one of the concepts a word is a form of.
+                                                const findTargets = (q) => {
+                                                    const norm = q.replace(/^cili\./, '');
+                                                    const lang = definitionLanguage || 'en';
+                                                    const isIli = /^i\d+$/.test(norm);
+                                                    if (_db) {
+                                                        if (isIli) {
+                                                            const rows = cachedExec('SELECT rowid FROM synsets WHERE ili = ?', [norm]);
+                                                            setPathTargetRowid(rows[0]?.rowid || null);
+                                                            return;
+                                                        }
+                                                        setPathTargetRowid(null);
+                                                        setPathWordSuggestions(cachedExec(
+                                                            `SELECT DISTINCT syn.rowid, f.form, syn.pos,
+                                                                    (SELECT d.definition FROM definitions d
+                                                                     JOIN languages l ON l.rowid = d.language_rowid
+                                                                     WHERE d.synset_rowid = syn.rowid AND l.code = ?
+                                                                     LIMIT 1) AS def
+                                                             FROM forms f
+                                                             JOIN entries e ON e.rowid = f.entry_rowid
+                                                             JOIN senses s ON s.entry_rowid = e.rowid
+                                                             JOIN synsets syn ON syn.rowid = s.synset_rowid
+                                                             WHERE f.normalized_form = lower(?)
+                                                             ORDER BY syn.pos, syn.rowid LIMIT 8`,
+                                                            [lang, q]
+                                                        ));
+                                                        return;
+                                                    }
+                                                    // Static data answers later: keep only the answer
+                                                    // to what is in the box now.
+                                                    const asked = ++pathTargetRequestRef.current;
+                                                    const current = () => pathTargetRequestRef.current === asked;
+                                                    setPathTargetRowid(null);
+                                                    if (isIli) {
+                                                        fetchIliIndex().then(index => { if (current()) setPathTargetRowid(index[norm] ?? null); });
+                                                    } else {
+                                                        pathTargetsForWord(q, lang)
+                                                            .then(targets => { if (current()) setPathWordSuggestions(targets); })
+                                                            .catch(reportPackError);
+                                                    }
                                                 };
                                                 const targetLabel = pathTargetRowid ? getConceptLabelDual(pathTargetRowid, definitionLanguage) : null;
                                                 return (
                                                 <div className="mb-4">
                                                     <h3 className="font-semibold mb-2 text-base">Path to concept</h3>
-                                                    {!mainDbReady ? (
+                                                    {!mainDbReady && !hasGraph ? (
                                                         <button
                                                             onClick={() => {
                                                                 setPathDbLoading(true);
@@ -3488,31 +4228,9 @@
                                                                     setPathResult(null);
                                                                     setPathNotFound(false);
                                                                     setPathWordSuggestions([]);
-                                                                    const norm = q.replace(/^cili\./, '');
-                                                                    if (/^i\d+$/.test(norm)) {
-                                                                        const rows = cachedExec('SELECT rowid FROM synsets WHERE ili = ?', [norm]);
-                                                                        setPathTargetRowid(rows[0]?.rowid || null);
-                                                                    } else if (q.length >= 2) {
-                                                                        setPathTargetRowid(null);
-                                                                        const lang = definitionLanguage || 'en';
-                                                                        const rows = cachedExec(
-                                                                            `SELECT DISTINCT syn.rowid, f.form, syn.pos,
-                                                                                    (SELECT d.definition FROM definitions d
-                                                                                     JOIN languages l ON l.rowid = d.language_rowid
-                                                                                     WHERE d.synset_rowid = syn.rowid AND l.code = ?
-                                                                                     LIMIT 1) AS def
-                                                                             FROM forms f
-                                                                             JOIN entries e ON e.rowid = f.entry_rowid
-                                                                             JOIN senses s ON s.entry_rowid = e.rowid
-                                                                             JOIN synsets syn ON syn.rowid = s.synset_rowid
-                                                                             WHERE f.normalized_form = lower(?)
-                                                                             ORDER BY syn.pos, syn.rowid LIMIT 8`,
-                                                                            [lang, q]
-                                                                        );
-                                                                        setPathWordSuggestions(rows);
-                                                                    } else {
-                                                                        setPathTargetRowid(null);
-                                                                    }
+                                                                    pathTargetRequestRef.current++;     // an answer still on its way is for other text
+                                                                    if (/^(cili\.)?i\d+$/.test(q) || q.length >= 2) findTargets(q);
+                                                                    else setPathTargetRowid(null);
                                                                 }}
                                                                 onKeyDown={e => { if (e.key === 'Enter' && pathTargetRowid) runPath(pathTargetRowid); if (e.key === 'Escape') setPathWordSuggestions([]); }}
                                                                 placeholder="word or ILI (e.g. dog, i46360)"
@@ -3539,9 +4257,9 @@
                                                         {pathTargetIli && !pathTargetRowid && pathWordSuggestions.length === 0 && <span className="text-xs text-slate-500 italic">not found</span>}
                                                         <button
                                                             onClick={() => pathTargetRowid && runPath(pathTargetRowid)}
-                                                            disabled={!pathTargetRowid}
+                                                            disabled={!pathTargetRowid || pathDbLoading}
                                                             className="px-3 py-1 text-sm rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
-                                                            Find path
+                                                            {pathDbLoading ? 'Finding…' : 'Find path'}
                                                         </button>
                                                     </div>
                                                     )}
@@ -3553,7 +4271,9 @@
                                                                 return (
                                                                     <React.Fragment key={i}>
                                                                         {i > 0 && step.rel && (
-                                                                            <span className="text-slate-500 text-xs italic whitespace-nowrap">—{getRelLabel(step.rel)}→</span>
+                                                                            <span className="text-slate-500 text-xs italic whitespace-nowrap">
+                                                                                {step.back ? `←${getRelLabel(step.rel)}—` : `—${getRelLabel(step.rel)}→`}
+                                                                            </span>
                                                                         )}
                                                                         <a href={conceptHref(step.node)}
                                                                             onClick={e => onConceptLinkClick(e, step.node)}
@@ -3944,7 +4664,7 @@
                                 const cecill = url.match(/Licence_(CeCILL[^_]*)_V(\d+)/i);
                                 if (cecill) return `${cecill[1]} V${cecill[2]}`;
                                 if (/apache/i.test(url)) return 'Apache 2.0';
-                                if (url === 'wordnet') return 'WordNet';
+                                if (licenceUrl(url) === LICENCE_PAGES.wordnet || /wordnet\.princeton\.edu\/license/.test(url)) return 'WordNet';
                                 return url;
                             };
 
@@ -3957,7 +4677,7 @@
                                     ['ID',         r.code],
                                     ['Version',    r.version],
                                     ['URL',        r.url],
-                                    ['Licence',    r.licence],
+                                    ['Licence',    r.licence, licenceUrl(r.licence)],
                                     ['Email',      r.email],
                                     ['Status',     r.status],
                                     ['Confidence', r.confidence_score != null ? r.confidence_score : null],
@@ -3982,12 +4702,12 @@
                                     <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                         <h3 className="text-base font-semibold text-slate-900 mb-2">Metadata</h3>
                                         <dl className="grid grid-cols-[8rem_1fr] gap-x-2 gap-y-1 text-sm">
-                                            {metaRows.map(([label, value]) => (
+                                            {metaRows.map(([label, value, link]) => (
                                                 <React.Fragment key={label}>
                                                     <dt className="font-medium text-slate-500">{label}</dt>
                                                     <dd className="text-slate-800 break-words">
-                                                        {/^https?:\/\//.test(value)
-                                                            ? <a href={value} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{value}</a>
+                                                        {link || /^https?:\/\//.test(value)
+                                                            ? <a href={link || value} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{value}</a>
                                                             : String(value)}
                                                     </dd>
                                                 </React.Fragment>
@@ -4037,6 +4757,11 @@
                                                 </div>
                                             ))}
                                         </div>
+                                        {summary === false && (
+                                            <p className="text-sm text-slate-600" data-testid="wordnet-no-summary">
+                                                This build has no further details for this wordnet (its parts of speech, relations and example words).
+                                            </p>
+                                        )}
                                         {summary?.posStats && (
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                                             <table className="w-full text-sm">
@@ -4148,6 +4873,24 @@
                                         </div>
                                     )}
 
+                                    {summary?.leftOut && (summary.leftOut.synsets > 0 || cleaningLosses(summary.leftOut).length > 0) && (
+                                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 sm:p-6 shadow-sm" data-testid="wordnet-left-out">
+                                            <h3 className="text-base font-semibold text-slate-900 mb-1">Not included</h3>
+                                            <div className="text-sm text-slate-800 space-y-2">
+                                                {summary.leftOut.synsets > 0 && (
+                                                    <p>
+                                                        {summary.leftOut.synsets.toLocaleString()} of this wordnet's {summary.leftOut.ofSynsets.toLocaleString()} synsets
+                                                        are not in {siteName || 'Cygnet'}: they have no definition in any language (and no ILI
+                                                        link to take one from), and concepts without a definition are left
+                                                        out.{leftOutLosses(summary.leftOut)}
+                                                    </p>
+                                                )}
+                                                {cleaningLosses(summary.leftOut).map((sentence, i) => <p key={i}>{sentence}</p>)}
+                                                <p>The counts above are of what is included.</p>
+                                            </div>
+                                        </div>
+                                    )}
+
                                     {summary && summary.directionSwaps && summary.directionSwaps.length > 0 && (
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                             <h3 className="text-base font-semibold text-slate-900 mb-1">Direction corrections</h3>
@@ -4251,7 +4994,7 @@
                                                             <div className="absolute right-0 top-full mt-1 hidden group-hover/wni:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-40 w-56 space-y-1">
                                                                 {r.version && <div><span className="text-slate-500">Version:</span> {r.version}</div>}
                                                                 {r.language && <div><span className="text-slate-500">Language:</span> {getLangFullName(r.language)}</div>}
-                                                                {r.licence && <div><span className="text-slate-500">Licence:</span> {r.licence.startsWith('http') ? <a href={r.licence} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a> : shortLicence(r.licence)}</div>}
+                                                                {r.licence && <div><span className="text-slate-500">Licence:</span> {licenceUrl(r.licence) ? <a href={licenceUrl(r.licence)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a> : shortLicence(r.licence)}</div>}
                                                                 {r.synset_count != null && <div><span className="text-slate-500">Concepts:</span> {r.synset_count.toLocaleString()}</div>}
                                                                 {r.sense_count != null && <div><span className="text-slate-500">Senses:</span> {r.sense_count.toLocaleString()}</div>}
                                                                 <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for full summary (may be slow)</div>
@@ -4267,9 +5010,10 @@
                                                             : '—'}
                                                     </td>
                                                     <td className="px-3 py-2 whitespace-nowrap">
-                                                        {r.licence
-                                                            ? <a href={r.licence} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a>
-                                                            : '—'}
+                                                        {!r.licence ? '—'
+                                                            : licenceUrl(r.licence)
+                                                            ? <a href={licenceUrl(r.licence)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a>
+                                                            : shortLicence(r.licence)}
                                                     </td>
                                                 </tr>
                                             ))}

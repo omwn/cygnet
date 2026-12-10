@@ -24,12 +24,19 @@ Expected search results (exact/glob match on normalized_form):
   "def:animal" + English filter → 2 (en:animal, en:dog)   across 1 language
 """
 
+import gzip
+import itertools
+import json
 import os
+import re
 from pathlib import Path
 
 import pytest
 from cygnet_fixtures import cygnet_to_lmf
 from playwright.sync_api import Page, expect
+
+from cyg.graph import REVERSED, read_relation_graph, shortest_path
+from cyg.pack import load_index, read_pack
 
 _DB_LOAD_TIMEOUT = 60_000   # ms — allow extra time on slower/loaded machines
 _SEARCH_TIMEOUT = 15_000    # ms
@@ -179,28 +186,28 @@ class TestDatabaseErrorHandling:
     a missing core table looks identical to "no rows". See the startup
     table check in web/index.html, right after `new SQL.Database(buf)`.
 
-    The dominant search-and-browse path no longer loads the main DB at
-    all (it's resolved from the precomputed static index instead), so a
-    broken main DB no longer blocks that path -- the error now only
-    surfaces once a power feature that actually needs loadMainDb() (here,
-    definition search) is used.
+    With static data the page never loads the main DB, so a broken one
+    does not matter; without it, the error shows as the page opens.
     """
 
-    def test_broken_db_shows_error_only_when_power_feature_triggers_load(
+    def test_broken_db_shows_an_error_where_the_page_needs_it(
+        self, page: Page, http_server_with_only_a_broken_db
+    ):
+        page.goto(http_server_with_only_a_broken_db)
+        expect(page.locator('text=no such table')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+    def test_broken_db_does_not_matter_beside_static_data(
         self, page: Page, http_server_with_broken_db
     ):
         page.goto(http_server_with_broken_db)
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        # Dominant path is untouched by the broken main DB.
         _search(page, 'dog')
         assert _result_count(page) == 1
+        # Definition search once needed the database; it reads static data too.
+        _search(page, 'def:animal')
+        assert _result_count(page) == 3
         expect(page.locator('text=no such table')).not_to_be_visible()
-        # def: search needs the full DB, which triggers the load and
-        # surfaces the schema mismatch.
-        box = page.locator('input[placeholder*="word"]')
-        box.fill('def:animal')
-        box.press('Enter')
-        expect(page.locator('text=no such table')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_missing_relations_json_falls_back_without_crashing(
         self, page: Page, http_server_with_broken_relations_json
@@ -218,8 +225,8 @@ class TestDatabaseErrorHandling:
 
 
 # ---------------------------------------------------------------------------
-# Lazy main-DB load: even with a DB configured, it must not load until a
-# power feature (def: search, non-prefix glob, path-finding) needs it.
+# The main DB is never loaded beside static data: every kind of search and
+# the path finder read their own files.
 # ---------------------------------------------------------------------------
 
 class TestLazyMainDbLoad:
@@ -227,8 +234,7 @@ class TestLazyMainDbLoad:
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_exact_and_ili_and_prefix_glob_dont_load_main_db(self, page_ready: Page):
-        """These three modes are servable from the static index -- none of
-        them should trigger loadMainDb()."""
+        """These three modes are served from the search pack and ILI index."""
         _search(page_ready, 'dog')
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
         _search(page_ready, 'dog*')
@@ -236,16 +242,16 @@ class TestLazyMainDbLoad:
         _search(page_ready, 'i3')
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
-    def test_definition_search_loads_main_db_and_still_works(self, page_ready: Page):
+    def test_definition_search_does_not_load_main_db(self, page_ready: Page):
         _search(page_ready, 'def:animal')
         assert _result_count(page_ready) == 3
-        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is True
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
-    def test_leading_wildcard_glob_loads_main_db_and_still_works(self, page_ready: Page):
-        """'*ness' isn't a literal-prefix glob, so it needs the full DB."""
+    def test_leading_wildcard_glob_does_not_load_main_db(self, page_ready: Page):
+        """'*ness' isn't a literal-prefix glob: it scans the list of forms."""
         _search(page_ready, '*ness')
         assert _result_count(page_ready) == 1
-        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is True
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_provenance_loads_independently_of_main_db(self, page_ready: Page):
         """loadProvenanceDb() must not depend on loadMainDb() having run."""
@@ -500,7 +506,8 @@ class TestConceptNavigation:
 # ---------------------------------------------------------------------------
 
 class TestProvenanceDbCache:
-    """The browser caches provenance.db.gz in IndexedDB. Provenance rows
+    """Without a sources and an ids pack (data from an older build), the
+    page loads the provenance database, and caches it in IndexedDB. Provenance rows
     point at rowids that change with every build, so a cached copy from
     before a redeploy must be dropped once the server's file changes, or
     every item is labelled with another build's sources (2026-11-09: the
@@ -527,18 +534,18 @@ class TestProvenanceDbCache:
         return gets
 
     def test_unchanged_provenance_db_is_served_from_cache(
-        self, page: Page, http_server_mutable
+        self, page: Page, http_server_mutable_database_provenance
     ):
-        url, _directory = http_server_mutable
+        url, _directory = http_server_mutable_database_provenance
         first = self._open_with_provenance(page, url)
         assert any(u.endswith('/provenance.db.gz') for u in first)
         second = self._open_with_provenance(page, url)
         assert not any(u.endswith('/provenance.db.gz') for u in second)
 
     def test_changed_provenance_db_is_fetched_again(
-        self, page: Page, http_server_mutable
+        self, page: Page, http_server_mutable_database_provenance
     ):
-        url, directory = http_server_mutable
+        url, directory = http_server_mutable_database_provenance
         self._open_with_provenance(page, url)
         prov = directory / 'provenance.db.gz'
         later = prov.stat().st_mtime + 120  # a redeploy: new Last-Modified
@@ -548,13 +555,19 @@ class TestProvenanceDbCache:
 
 
 class TestOriginalIdLink:
+    """``#/search?id=<original synset id>``: from the ids pack."""
+
     def test_id_link_opens_concept(self, page: Page, http_server):
-        """#/search?id=oewn-dog-n opens dog (i3) via the provenance DB."""
+        """#/search?id=oewn-dog-n opens dog (i3), and reads no database."""
+        fetched = []
+        page.on('request', lambda r: fetched.append(r.url))
         page.goto(http_server + '#/search?id=oewn-dog-n')
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
+        assert not any('.db' in u for u in fetched)
+        assert len([u for u in fetched if re.search(r'/data/ids-\d+-\d+\.gz$', u)]) == 1
 
     def test_id_link_becomes_concept_url(self, page: Page, http_server):
         page.goto(http_server + '#/search?id=oewn-dog-n')
@@ -563,60 +576,112 @@ class TestOriginalIdLink:
         )
         assert '#/search?concept=' in page.url
 
-    def test_wn_link_uses_resource_provenance_only(self, page: Page, http_server):
-        """With &wn=, only that resource's small provenance DB is fetched."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
+    def test_every_original_id_gives_the_databases_concept(self, page_ready: Page, test_db_dir, tmp_path):
+        """Each wordnet's id for a synset: the concept it is in, or 0 if
+        the build left the concept out."""
+        prov = _provenance(test_db_dir, tmp_path)
+        (tmp_path / 'cygnet.db').write_bytes(gzip.decompress((test_db_dir / 'cygnet.db.gz').read_bytes()))
+        prov.execute('ATTACH ? AS main_db', (str(tmp_path / 'cygnet.db'),))
+        recorded = prov.execute(
+            "SELECT p.original_id, r.code, CASE WHEN s.rowid IS NULL THEN 0 ELSE p.item_rowid END "
+            "FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid "
+            "JOIN prov_resources r ON r.rowid = p.resource_rowid "
+            "LEFT JOIN main_db.synsets s ON s.rowid = p.item_rowid "
+            "WHERE t.name IN ('synsets', 'synset_ids')").fetchall()
+
+        found = page_ready.evaluate(
+            "ids => Promise.all(ids.map(([id, wn]) => findSynsetByOriginalIdStatic(id, wn)))",
+            [[original, code] for original, code, _rowid in recorded])
+
+        assert found == [{'wordnet': code, 'rowid': rowid} for _original, code, rowid in recorded]
+        assert {code for _o, code, _r in recorded} == {'wn-en', 'wn-fr'}
+        assert 0 in {rowid for _o, _c, rowid in recorded}
+
+    def test_the_id_of_a_synset_that_joined_a_concept(self, page: Page, http_server):
+        """wn-fr's cili.i3 joined the dog concept that wn-en brought in."""
+        page.goto(http_server + '#/search?id=cili.i3')
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
         )
         expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
-        assert not any(u.endswith('/provenance.db.gz') for u in fetched)
 
-    def test_split_from_another_build_is_not_used(
-        self, page: Page, http_server_with_stale_split
-    ):
-        """A split index whose version differs from manifest.json's is skipped."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server_with_stale_split + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        expect(page.locator('text=⟪i3⟫')).to_be_visible()
-        assert not any('/provenance/wn-en.db.gz' in u for u in fetched)
-        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+    def test_the_wordnet_named_is_preferred(self, page_ready: Page):
+        """An id that several wordnets use: &wn= chooses; without it, the
+        wordnet the id begins with; else the first."""
+        pick = "([id, wn]) => conceptOfOriginalId({ 'wn-en': 11, 'wn': 22, 'other': 33 }, id, wn)"
 
-    def test_failed_index_fetch_is_retried(self, page: Page, http_server):
-        """A failed index.json fetch is not remembered: the next link retries."""
-        page.route('**/provenance/index.json', lambda route: route.abort(), times=1)
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?q=dog')
-        page.goto(http_server + '#/search?id=oewn-dog-n&wn=wn-en')
-        page.wait_for_url('**/#/search?concept=*', timeout=_DB_LOAD_TIMEOUT)
-        assert any(u.endswith('/provenance/index.json') for u in fetched)
-        assert any('/provenance/wn-en.db.gz?v=' in u for u in fetched)
+        assert page_ready.evaluate(pick, ['wn-en-dog', 'other']) == {'wordnet': 'other', 'rowid': 33}
+        assert page_ready.evaluate(pick, ['wn-en-dog', None])['rowid'] == 11      # the longest that fits
+        assert page_ready.evaluate(pick, ['wn-dog', 'not-a-wordnet'])['rowid'] == 22
+        assert page_ready.evaluate(pick, ['dog', None])['rowid'] == 11
+        assert page_ready.evaluate("conceptOfOriginalId({}, 'dog', null)") is None
 
-    def test_id_without_resource_prefix_falls_back(self, page: Page, http_server):
-        """oewn-dog-n names no resource (it is in wn-en): use the whole DB."""
-        fetched = []
-        page.on('request', lambda r: fetched.append(r.url))
-        page.goto(http_server + '#/search?id=oewn-dog-n')
-        page.wait_for_selector(
-            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
-        )
-        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+    def test_an_unknown_wordnet_or_id(self, page_ready: Page):
+        dog = page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'wn-en')")
+
+        assert dog['wordnet'] == 'wn-en' and dog['rowid'] > 0
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('no-such-synset', null)") is None
+        # The rest of an id is not an id: 'sans-definition-n' is only wn-fr's with its prefix.
+        assert page_ready.evaluate("findSynsetByOriginalIdStatic('sans-definition-n', null)") is None
+
+    def test_a_synset_that_was_left_out_says_why(self, page: Page, http_server):
+        """wn-fr-sans-definition-n has no definition, so its concept is not in the build."""
+        page.goto(http_server + '#/search?id=wn-fr-sans-definition-n')
+
+        note = page.locator('#id-note')
+        expect(note).to_contain_text('wn-fr-sans-definition-n', timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('of wn-fr is not shown: it has no definition')
+        expect(page.locator('text=All forms expressing this concept')).not_to_be_visible()
 
     def test_unknown_id_stays_on_search(self, page: Page, http_server):
         page.goto(http_server + '#/search?id=no-such-synset')
-        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
+        expect(
+            page.locator('text=All forms expressing this concept')
+        ).not_to_be_visible()
+
+    def test_the_note_goes_with_the_next_search(self, page: Page, http_server):
+        page.goto(http_server + '#/search?id=no-such-synset')
+        expect(page.locator('#id-note')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+        _search(page, 'dog')
+
+        expect(page.locator('#id-note')).to_have_count(0)
+
+
+class TestOriginalIdLinkFromTheDatabase:
+    """The same links where the static data has no ids pack."""
+
+    def test_id_link_opens_concept(self, page: Page, http_server_database_provenance):
+        page.goto(http_server_database_provenance + '#/search?id=oewn-dog-n')
+        page.wait_for_selector(
+            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
+        )
+        expect(page.locator('text=⟪i3⟫')).to_be_visible()
+
+    @pytest.mark.parametrize('link', ['oewn-dog-n', 'oewn-dog-n&wn=wn-en', 'cili.i3'])
+    def test_id_link_reads_the_provenance_database(
+        self, page: Page, http_server_database_provenance, link
+    ):
+        """With or without &wn=, the whole provenance database answers;
+        cili.i3 is the id of a synset (wn-fr's) that joined the concept."""
+        fetched = []
+        page.on('request', lambda r: fetched.append(r.url))
+        page.goto(http_server_database_provenance + '#/search?id=' + link)
+        page.wait_for_selector(
+            'text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT
+        )
+        expect(page.locator('text=⟪i3⟫')).to_be_visible()
+        assert any(u.endswith('/provenance.db.gz') for u in fetched)
+        assert not any('/provenance/' in u for u in fetched)
+
+    def test_unknown_id_stays_on_search(self, page: Page, http_server_database_provenance):
+        page.goto(http_server_database_provenance + '#/search?id=no-such-synset')
+        expect(page.locator('#id-note')).to_have_text(
+            'No synset has the id no-such-synset.', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page.locator('text=All forms expressing this concept')
         ).not_to_be_visible()
@@ -633,11 +698,8 @@ class TestPathFinder:
         page.wait_for_selector(
             'text=All forms expressing this concept', timeout=10_000
         )
-        # Path-finding needs the full relational DB -- it's not servable
-        # from the static index, so it stays behind an explicit load
-        # action rather than triggering on every keystroke.
-        page.locator('button', has_text='Load full dataset to find a path').click()
-        page.wait_for_selector('input[placeholder*="ILI"]', timeout=_DB_LOAD_TIMEOUT)
+        # The path finder reads the relation graph: no database to load first.
+        page.wait_for_selector('input[placeholder*="ILI"]', timeout=_SEARCH_TIMEOUT)
 
     def test_path_found_shows_intermediate_step(self, page_ready: Page):
         """dog (i3) → entity (i1) path passes through animal (i2)."""
@@ -663,6 +725,7 @@ class TestPathFinder:
         page_ready.locator('a, button').filter(has_text='animal').wait_for(timeout=5_000)
         content = page_ready.content()
         assert 'entity' in content
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
     def test_path_not_found_shows_message(self, page_ready: Page):
         """brightness (i4) has no hypernym — no path to entity (i1)."""
@@ -1104,7 +1167,8 @@ class TestUrlParams:
         """Selecting a language filter writes search_lang=xx to the URL hash."""
         _search(page_ready, 'dog')
         self._open_settings(page_ready)
-        page_ready.locator('label').filter(has_text='English').click()
+        # the language filter's checkbox, not the header's display-language menu
+        page_ready.locator('label:not([data-testid="display-language"])').filter(has_text='English').click()
         page_ready.wait_for_timeout(300)
         assert 'search_lang=en' in page_ready.url
 
@@ -1115,11 +1179,11 @@ class TestUrlParams:
 # ---------------------------------------------------------------------------
 
 class TestDisplayLanguageHeaderBadge:
+    _BADGE = '[data-testid="display-language"]'
+
     def test_badge_shows_english_by_default(self, page_ready: Page):
         """The header badge shows 'English' before any language is chosen."""
-        expect(
-            page_ready.locator('button[title="Change display language"]')
-        ).to_contain_text('English')
+        expect(page_ready.locator(self._BADGE)).to_contain_text('English')
 
     def test_badge_updates_after_changing_display_language(self, page_ready: Page):
         """Changing 'Display results in' to French updates the header badge."""
@@ -1127,14 +1191,85 @@ class TestDisplayLanguageHeaderBadge:
         page_ready.wait_for_selector('text=Display results in', timeout=5_000)
         page_ready.locator('label:has-text("Display results in") + select, '
                             'label:has-text("Display results in") ~ select').first.select_option('fr')
-        expect(
-            page_ready.locator('button[title="Change display language"]')
-        ).to_contain_text('French')
+        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
 
-    def test_badge_click_opens_settings_panel(self, page_ready: Page):
-        """Clicking the badge opens the same Settings panel as the gear icon."""
-        page_ready.locator('button[title="Change display language"]').click()
+    def test_badge_is_a_menu_of_display_languages(self, page_ready: Page):
+        """The badge changes the display language itself: choosing French
+        there shows French, records it in the address, and does not open
+        the Settings panel."""
+        menu = page_ready.locator(f'{self._BADGE} select')
+        offered = menu.locator('option').all_inner_texts()
+
+        menu.select_option('fr')
+
+        assert offered[0] == 'English' and 'French' in offered
+        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
+        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+        page_ready.wait_for_function("location.hash.includes('display_lang=fr')", timeout=5_000)
+
+    def test_a_click_on_the_badge_lands_on_its_menu(self, page_ready: Page):
+        """The menu covers the whole badge, so a click anywhere on it opens
+        the menu and nothing else."""
+        hit = page_ready.evaluate("""() => {
+            const box = document.querySelector('[data-testid="display-language"]').getBoundingClientRect();
+            return [0.1, 0.5, 0.9].map(f =>
+                document.elementFromPoint(box.left + box.width * f, box.top + box.height / 2).tagName);
+        }""")
+
+        assert hit == ['SELECT', 'SELECT', 'SELECT']
+        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+
+    def test_the_settings_panel_has_the_same_menu(self, page_ready: Page):
+        page_ready.locator(f'{self._BADGE} select').select_option('fr')
+        page_ready.locator('button[title="Settings"]').click()
         page_ready.wait_for_selector('text=Display results in', timeout=5_000)
+
+        in_settings = page_ready.locator('label:has-text("Display results in") + select, '
+                                         'label:has-text("Display results in") ~ select').first
+        expect(in_settings).to_have_value('fr')
+        assert (in_settings.locator('option').all_inner_texts()
+                == page_ready.locator(f'{self._BADGE} select option').all_inner_texts())
+
+
+class TestHeaderTabs:
+    """The four tabs stay on one line: beside the search box on a wide
+    screen, above it on a narrower one."""
+
+    _MEASURE = """() => {
+        const tabs = document.querySelector('[data-testid="tabs"]');
+        const search = document.querySelector('input[placeholder*="word"]').getBoundingClientRect();
+        return {
+            tops: [...tabs.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)),
+            tabsRight: tabs.getBoundingClientRect().right, tabsBottom: tabs.getBoundingClientRect().bottom,
+            searchLeft: search.left, searchTop: search.top, searchWidth: search.width,
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+    }"""
+
+    @pytest.mark.parametrize('width', [640, 768, 900, 1024, 1280])
+    def test_tabs_are_on_one_line_and_nothing_overflows(self, page_ready: Page, width):
+        page_ready.set_viewport_size({'width': width, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert len(header['tops']) == 4 and len(set(header['tops'])) == 1
+        assert header['overflow'] == 0
+        assert header['searchWidth'] >= 250
+
+    def test_tabs_are_beside_the_search_box_on_a_wide_screen(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 1280, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert header['tabsRight'] <= header['searchLeft']
+        assert header['searchTop'] < header['tabsBottom']
+
+    def test_tabs_are_above_the_search_box_on_a_narrower_screen(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 800, 'height': 800})
+
+        header = page_ready.evaluate(self._MEASURE)
+
+        assert header['tabsBottom'] <= header['searchTop']
 
 
 # ---------------------------------------------------------------------------
@@ -1317,6 +1452,25 @@ def _open_concept_text_view(page: Page, term: str) -> None:
     page.locator('button', has_text='Text').click()
 
 
+class TestDatabaseBeforeSubtypes:
+    """A newer page over a database built before relation subtypes were
+    stored (a site that updates the page and not its data)."""
+
+    def test_relations_show_without_subtype_columns(
+            self, page: Page, http_server_with_database_before_subtypes):
+        """The concept view lists sense and concept relations, with no SQL error."""
+        errors = []
+        page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        page.goto(http_server_with_database_before_subtypes)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _open_concept_text_view(page, 'gleaming')
+        expect(page.locator('span.italic', has_text='opposite')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        page.go_back()
+        _open_concept_text_view(page, 'dog')
+        expect(page.locator('text=class hypernym').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        assert not [e for e in errors if 'SQL error' in e]
+
+
 class TestSenseRelations:
     """Sense-level relations (antonym gleaming ↔ glowing) appear in the UI."""
 
@@ -1462,6 +1616,19 @@ class TestLocalJsonConfig:
         assert _language_count(page_with_config) == 1
         expect(page_with_config.locator('.sense-box', has_text='chien')).to_be_visible()
 
+    def test_display_language_applies_on_a_first_visit(self, page_with_config: Page):
+        """displayLanguage:'fr' is the display language of a reader who has
+        not chosen one, and is not saved as if they had."""
+        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('French')
+        assert page_with_config.evaluate("localStorage.getItem('definitionLanguage')") is None
+
+    def test_a_chosen_display_language_outlives_the_configured_one(self, page_with_config: Page):
+        page_with_config.evaluate("localStorage.setItem('definitionLanguage', 'en')")
+        page_with_config.reload()
+        page_with_config.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('English')
+
     def test_url_param_overrides_search_language(
         self, page: Page, http_server_with_config
     ):
@@ -1583,6 +1750,138 @@ class TestWordnetSummary:
         expect(
             page_ready := page.locator('[data-testid="wordnet-summary"]')
         ).to_be_visible(timeout=5_000)
+
+
+class TestLicenceLinks:
+    """A licence given by name, not by address, links to the page that describes it."""
+
+    _WORDNET_LICENCE = 'https://omwn.org/doc/wordnet-licence.html'
+
+    def test_an_address_is_itself_and_a_name_has_a_page_or_none(self, page_ready: Page):
+        urls = page_ready.evaluate("""() => [
+            licenceUrl('https://creativecommons.org/licenses/by/4.0/'),
+            licenceUrl('wordnet'), licenceUrl('WordNet '), licenceUrl('GPL-3'), licenceUrl(null),
+        ]""")
+
+        assert urls == ['https://creativecommons.org/licenses/by/4.0/',
+                        self._WORDNET_LICENCE, self._WORDNET_LICENCE, None, None]
+
+    def test_the_wordnet_licence_is_linked_in_the_table_and_on_the_page(self, page: Page, http_server):
+        """wn-fr gives its licence as "wordnet", wn-en as a name we have no page for."""
+        def with_named_licences(route):
+            manifest = route.fetch().json()
+            for resource in manifest['resources']:
+                if resource['code'] == 'wn-fr':
+                    resource['licence'] = 'wordnet'
+                elif resource['code'] == 'wn-en':
+                    resource['licence'] = 'GPL-3'
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json*', with_named_licences)
+        page.goto(http_server)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+
+        page.locator('button', has_text='Wordnets').click()
+        page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
+        french = page.locator('tr', has_text='Test French WordNet')
+        english = page.locator('tr', has_text='Test English WordNet')
+
+        expect(french.locator('td a', has_text='WordNet').last).to_have_attribute('href', self._WORDNET_LICENCE)
+        expect(english.locator('td', has_text='GPL-3').last).to_be_visible()
+        expect(english.locator('td a', has_text='GPL-3')).to_have_count(0)
+
+        french.locator('button[title="Show wordnet summary"]').click()
+        licence = page.locator('[data-testid="wordnet-summary"] dd a', has_text='wordnet')
+        expect(licence).to_have_attribute('href', self._WORDNET_LICENCE)
+
+
+class TestWordnetSummaryLeftOut:
+    """A wordnet's page says what the build left out of it."""
+
+    def test_a_wordnet_with_an_undefined_synset_says_so(self, page: Page, http_server):
+        """wn-fr has two synsets; wn-fr-sans-definition-n has no definition."""
+        page.goto(http_server + '#/wordnet/wn-fr')
+
+        note = page.locator('[data-testid="wordnet-left-out"]')
+        expect(note).to_contain_text("1 of this wordnet's 2 synsets are not in", timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('they have no definition in any language')
+        expect(note).not_to_contain_text('With them go')
+
+    def test_a_wordnet_that_lost_nothing_has_no_note(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
+            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="wordnet-left-out"]')).to_have_count(0)
+
+    def test_a_wordnet_without_a_summary_says_there_are_no_details(self, page: Page, http_server):
+        page.route('**/summaries/wn-en.json*', lambda route: route.fulfill(status=404, body='Not found'))
+
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        summary = page.locator('[data-testid="wordnet-summary"]')
+        expect(summary.locator('[data-testid="wordnet-no-summary"]')).to_contain_text(
+            'no further details for this wordnet', timeout=_DB_LOAD_TIMEOUT)
+        expect(summary).not_to_contain_text('Semantic relations')
+
+    def test_a_wordnet_with_a_summary_does_not_say_so(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
+            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="wordnet-no-summary"]')).to_have_count(0)
+
+    def test_what_went_with_the_synsets_is_one_sentence(self, page_ready: Page):
+        said = page_ready.evaluate("""() => [
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 1234, ofSenses: 5000, relations: 77 }),
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 3 }),
+            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+        ]""")
+
+        assert said == [
+            ' With them go 1,234 of its 5,000 senses and 77 of the synset relations it states.',
+            ' With them go 3 of the synset relations it states.',
+            '',
+        ]
+
+    def test_what_the_cleaning_left_out_is_a_sentence_each(self, page_ready: Page):
+        said = page_ready.evaluate("""() => [
+            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 65858, ofSynsets: 92492,
+                                              sensesOfSynsets: 94974, senses: 0, ofSenses: 149045,
+                                              definitions: 0, relations: 0 } }),
+            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 0, ofSynsets: 67509,
+                                              sensesOfSynsets: 0, senses: 196, ofSenses: 148771,
+                                              definitions: 1, relations: 566 },
+                             examples: 17313, ofExamples: 35359 }),
+            cleaningLosses({ examples: 1, ofExamples: 1 }),
+            cleaningLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+        ]""")
+
+        low = 'Left out because the source gives them a confidence score below 0.6: '
+        assert said == [
+            [low + '65,858 of its 92,492 synsets (with 94,974 senses).'],
+            [low + '196 of its 148,771 senses, 1 definition and 566 relations.',
+             ("17,313 of the source's 35,359 examples are not shown: they are given for a synset, "
+              "and none of the synset's words could be found in them.")],
+            [("1 of the source's 1 example is not shown: it is given for a synset, "
+              "and none of the synset's words could be found in it.")],
+            [],
+        ]
+
+    def test_a_wordnet_that_lost_only_examples_says_so(self, page: Page, http_server):
+        """wn-en has every synset in the build; here its summary also says
+        that the cleaning left examples on their synsets."""
+        def with_examples_left_out(route):
+            summary = route.fetch().json()
+            summary['leftOut'] = {'examples': 3, 'ofExamples': 7}
+            route.fulfill(json=summary)
+        page.route('**/summaries/wn-en.json*', with_examples_left_out)
+
+        page.goto(http_server + '#/wordnet/wn-en')
+
+        note = page.locator('[data-testid="wordnet-left-out"]')
+        expect(note).to_contain_text("3 of the source's 7 examples are not shown", timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('The counts above are of what is included.')
+        expect(note).not_to_contain_text('they have no definition')
 
 
 class TestWordnetSummaryDetailedStats:
@@ -1885,7 +2184,9 @@ class TestCompactResults:
     words fit on a screen."""
 
     def _row_height(self, page: Page) -> float:
-        return page.locator('.sense-box').first.bounding_box()['height']
+        row = page.locator('.sense-box').first
+        expect(row).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)   # its details are in
+        return row.bounding_box()['height']
 
     def test_compact_results_are_shorter_and_remembered(self, page_ready: Page):
         _search(page_ready, 'dog')
@@ -1915,16 +2216,634 @@ class TestCompactResults:
 
 
 class TestDataFilesCarryTheBuildVersion:
-    """Data files are fetched with the build's version in the URL, so a
-    browser's cached files from an earlier build are never used."""
+    """Data files carry the build's version, in the file name (packs) or in
+    the URL's query (the others), so a browser's files from an earlier
+    build are never used."""
 
     def test_concept_and_search_files_are_versioned(self, page_ready: Page):
         urls: list[str] = []
         page_ready.on('request', lambda request: urls.append(request.url))
         _search(page_ready, 'dog')
-        page_ready.wait_for_selector('.sense-box', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('text=a domesticated carnivorous animal').first).to_be_visible(
+            timeout=_SEARCH_TIMEOUT)
         version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
         data = [u for u in urls if '/data/' in u and not u.split('?')[0].endswith('manifest.json')]
-        assert any('/data/concepts/' in u for u in data)
-        assert any('/data/search/' in u for u in data)
-        assert all(u.endswith(f'?v={version}') for u in data), data
+        packs = [u for u in data if re.search(r'/data/[a-z]+-\d+(-\d+\.gz|\.idx\.json)$', u)]
+        for name in ('search', 'concepts'):
+            assert any(u.endswith(f'/data/{name}-{version}.idx.json') for u in packs)
+            assert any(u.endswith(f'/data/{name}-{version}-01.gz') for u in packs)
+        assert all(u.endswith(f'?v={version}') for u in data if u not in packs), data
+
+    def test_label_files_are_versioned(self, page_ready: Page):
+        urls: list[str] = []
+        page_ready.on('request', lambda request: urls.append(request.url))
+        _search(page_ready, 'dog')
+        page_ready.locator('a.concept-inner, a[href*="concept"]').first.click()
+        page_ready.wait_for_selector('text=Related Concepts', timeout=_SEARCH_TIMEOUT)
+        page_ready.wait_for_load_state('networkidle')
+        version = page_ready.evaluate("fetch('data/manifest.json').then(r => r.json()).then(m => m.version)")
+        labels = [u for u in urls if '/data/labels/' in u]
+        assert labels and all(u.endswith(f'.json?v={version}') for u in labels), labels
+
+
+def _open(page: Page, url: str) -> Page:
+    page.goto(url)
+    page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+    return page
+
+
+_DOG_DEFINITION = 'text=a domesticated carnivorous animal'
+
+
+class TestPackedConcepts:
+    """Concepts are read from the concepts pack (cyg/pack.py): a group of
+    records at a time, by HTTP Range request, with no file per concept."""
+
+    def test_a_concept_is_read_by_range_request(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request))
+        _search(page_ready, 'dog')
+        expect(page_ready.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        parts = [r for r in requests if re.search(r'/data/concepts-\d+-\d+\.gz$', r.url)]
+        assert parts
+        assert all(re.fullmatch(r'bytes=\d+-\d+', r.headers.get('range', '')) for r in parts)
+        assert all(r.response().status == 206 for r in parts)
+        assert not any('/data/concepts/' in r.url for r in requests)
+        ranged = [r for r in requests if 'range' in r.headers]
+        stats = page_ready.evaluate('window._packTestHook.stats')
+        assert stats['rangeRequests'] == len(ranged) and stats['wholeFiles'] == 0
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_concepts_of_one_group_cost_one_request(self, page_ready: Page):
+        """The test packs hold two concepts to a group."""
+        result = page_ready.evaluate("""async () => {
+            const hook = window._packTestHook;
+            const manifest = await (await fetch('data/manifest.json')).json();
+            const index = await (await fetch('data/' + manifest.packs.concepts.index)).json();
+            const first = index.first[0];
+            const before = hook.stats.rangeRequests;
+            const a = await hook.get('concepts', first);
+            let b = null, other = first;
+            while (b === null && ++other < index.first[1]) b = await hook.get('concepts', other);
+            const afterGroup = hook.stats.rangeRequests;
+            await hook.get('concepts', first);
+            const c = await hook.get('concepts', index.first[1]);
+            return { a: !!a, b: !!b, c: !!c, group: afterGroup - before,
+                     next: hook.stats.rangeRequests - afterGroup,
+                     missing: await hook.get('concepts', 987654321) };
+        }""")
+        assert result == {'a': True, 'b': True, 'c': True, 'group': 1, 'next': 1, 'missing': None}
+
+    def test_small_packs_are_fetched_whole_where_ranges_are_not_served(
+            self, page: Page, http_server_whole_packs):
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, http_server_whole_packs)
+        _search(page, 'dog')
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        assert not any('range' in r.headers for r in requests)
+        stats = page.evaluate('window._packTestHook.stats')
+        assert stats['wholeFiles'] >= 1 and stats['rangeRequests'] == 0
+        expect(page.locator('#data-error')).to_have_count(0)
+
+    def test_a_pack_over_one_megabyte_is_read_in_parts_by_default(self, page_ready: Page):
+        """A small site's first search then costs a few requests, not its
+        whole search and concept packs."""
+        assert page_ready.evaluate('PACK_WHOLE_FILE_MAX') == 1024 * 1024
+
+    def test_a_host_that_ignores_ranges_is_reported(self, page: Page, http_server_without_ranges):
+        _open(page, http_server_without_ranges)
+        box = page.locator('input[placeholder*="word"]')
+        box.fill('dog')
+        box.press('Enter')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'does not answer HTTP Range requests', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('text=could not be completed')).to_be_visible()
+
+    def test_an_open_page_asks_for_a_reload_after_a_redeploy(self, page: Page, http_server_mutable):
+        """A redeploy replaces the packs with ones named for the new build."""
+        url, directory = http_server_mutable
+        _open(page, url)
+        for part in (directory / 'data').glob('concepts-*.gz'):
+            part.unlink()
+
+        _search(page, 'dog')
+
+        banner = page.locator('#data-error')
+        expect(banner).to_contain_text('This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(banner.locator('button', has_text='Reload')).to_be_visible()
+
+    def test_bytes_that_are_not_the_indexed_group_are_refused(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        for part in (directory / 'data').glob('concepts-*.gz'):
+            part.write_bytes(bytes(reversed(part.read_bytes())))
+        _open(page, url)
+
+        _search(page, 'dog')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator(_DOG_DEFINITION)).to_have_count(0)
+
+    def test_a_browser_without_decompression_stream_still_reads_packs(self, page: Page, http_server):
+        urls: list[str] = []
+        page.on('request', lambda request: urls.append(request.url))
+        page.add_init_script('delete window.DecompressionStream;')
+        _open(page, http_server)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert page.evaluate('typeof DecompressionStream') == 'undefined'
+        assert any('fflate' in u for u in urls)
+
+    def test_a_manifest_without_packs_means_the_whole_database(
+            self, page: Page, http_server_unpacked_manifest):
+        """Data from a build before the packs is not read: the page works
+        from the database, as it does with no data/ at all."""
+        urls: list[str] = []
+        page.on('request', lambda request: urls.append(request.url))
+        _open(page, http_server_unpacked_manifest)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is True
+        assert not any(re.search(r'/data/(search|concepts|senses|labels)', u) for u in urls)
+
+    def test_the_data_can_be_on_another_host(self, page: Page, http_server_data_elsewhere):
+        page_url, data_url = http_server_data_elsewhere
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, page_url)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        data = [r.url for r in requests if '/data/' in r.url]
+        assert data and all(u.startswith(data_url) for u in data), data
+        assert any('range' in r.headers for r in requests)
+        expect(page.locator('#data-error')).to_have_count(0)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+
+def _pack_keys(directory: Path, name: str) -> list:
+    """The keys of one of a served directory's packs, in order."""
+    manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
+    index = load_index(directory / 'data', name, manifest['version'])
+    return [key for key, _ in read_pack(directory / 'data', index)]
+
+
+class TestPackedSearch:
+    """Search reads the search pack: the group a form is in for an exact
+    search, the run of groups a prefix crosses for ``prefix*``."""
+
+    def test_a_search_is_read_by_range_request(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request))
+        _search(page_ready, 'dog')
+
+        parts = [r for r in requests if re.search(r'/data/search-\d+-\d+\.gz$', r.url)]
+        assert len(parts) == 1
+        assert re.fullmatch(r'bytes=\d+-\d+', parts[0].headers.get('range', ''))
+        assert parts[0].response().status == 206
+        assert not any('/data/search/' in r.url for r in requests)
+
+    @pytest.mark.parametrize('prefix', ['', 'a', 'do', 'dog', 'dogfish', 'r', 'run', 'zz', '!'])
+    def test_a_prefix_finds_its_run_of_forms(self, page_ready: Page, test_db_dir, prefix):
+        """The test packs hold two forms to a group, so runs cross groups."""
+        forms = _pack_keys(test_db_dir, 'search')
+
+        found = page_ready.evaluate(
+            """prefix => window._packTestHook.range('search', prefix, key => key.startsWith(prefix), 1000)
+                   .then(records => records.map(([key]) => key))""", prefix)
+
+        assert found == [form for form in forms if form.startswith(prefix)]
+
+    def test_a_prefix_search_stops_at_its_limit(self, page_ready: Page, test_db_dir):
+        forms = _pack_keys(test_db_dir, 'search')
+
+        found = page_ready.evaluate(
+            "window._packTestHook.range('search', '', () => true, 3).then(records => records.map(([key]) => key))")
+
+        assert found == forms[:3]
+
+    @pytest.mark.parametrize('term', ['animal', 'gleaming', 'glowing', 'dog'])
+    def test_a_search_reads_only_the_concepts_of_its_results(self, page_ready: Page, term):
+        """Not their hypernyms as well, to look for a pictogram to borrow."""
+        _search(page_ready, term)
+        page_ready.locator('.sense-box').first.wait_for(timeout=_SEARCH_TIMEOUT)
+        page_ready.wait_for_load_state('networkidle')
+
+        asked = page_ready.evaluate("window._packTestHook.asked('concepts')")
+        results = page_ready.evaluate(
+            "term => window._packTestHook.get('search', term).then(rows => rows.map(row => row.syn))", term)
+        assert results and set(asked) == set(results)
+
+    def test_result_details_are_read_when_their_rows_near_the_viewport(self, page: Page, http_server):
+        """A window so short that the results start more than two of its
+        heights below it: nothing is read until the reader scrolls."""
+        page.set_viewport_size({'width': 900, 'height': 40})
+        _open(page, http_server)
+
+        _search(page, 'dog*')
+        page.wait_for_load_state('networkidle')
+
+        assert _result_count(page) == 2
+        expect(page.locator('.sense-box strong', has_text='dogfish')).to_have_count(1)
+        assert page.evaluate("window._packTestHook.asked('concepts')") == []
+        expect(page.locator(_DOG_DEFINITION)).to_have_count(0)
+
+        page.locator('.sense-box').last.scroll_into_view_if_needed()
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        results = page.evaluate(
+            "window._packTestHook.range('search', 'dog', key => key.startsWith('dog'), 100)"
+            ".then(forms => forms.flatMap(([, rows]) => rows.map(row => row.syn)))")
+        page.wait_for_load_state('networkidle')
+        assert set(page.evaluate("window._packTestHook.asked('concepts')")) == set(results)
+
+    def test_a_failed_search_is_not_shown_as_no_results(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        _open(page, url)
+        for part in (directory / 'data').glob('search-*.gz'):
+            part.unlink()
+
+        box = page.locator('input[placeholder*="word"]')
+        box.fill('dog')
+        box.press('Enter')
+
+        expect(page.locator('#data-error')).to_contain_text(
+            'This site has been updated', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('text=No results found')).to_have_count(0)
+
+    def test_a_sense_link_is_resolved_from_the_sense_pack(self, page: Page, http_server):
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, http_server)
+        sense = page.evaluate("window._packTestHook.get('search', 'dog').then(rows => rows[0].sid)")
+
+        page.goto(f'{http_server}#/search?sense={sense}')
+
+        expect(page.locator('text=Sense not found')).to_have_count(0)
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert any(re.search(r'/data/senses-\d+-\d+\.gz$', r.url) for r in requests)
+        assert not any('/data/sense-index/' in r.url for r in requests)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+
+class TestLabelFiles:
+    """Concept labels are one file per language: a page reads the display
+    language's and English's, not every language's."""
+
+    @staticmethod
+    def _label_files(page: Page, url: str, term: str = 'dog') -> set[str]:
+        files: list[str] = []
+        page.on('request', lambda request: files.append(request.url))
+        _open(page, url)
+        _search(page, term)
+        page.locator('a.concept-inner, a[href*="concept"]').first.click()
+        page.wait_for_selector('text=Related Concepts', timeout=_SEARCH_TIMEOUT)
+        page.wait_for_load_state('networkidle')
+        return {u.split('/data/labels/')[1].split('?')[0] for u in files if '/data/labels/' in u}
+
+    def test_english_reads_the_english_labels(self, page: Page, http_server):
+        files = self._label_files(page, http_server)
+
+        assert 'en.json' in files
+        assert files <= {'en.json', 'fallback.json'}
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_another_display_language_reads_its_own_and_english(
+            self, page: Page, http_server_with_config):
+        files = self._label_files(page, http_server_with_config, 'i3')   # the search language is French too
+
+        assert 'fr.json' in files
+        assert files <= {'fr.json', 'en.json', 'fallback.json'}
+
+    def test_labels_fall_back_from_the_display_language(self, page_ready: Page, test_db_dir):
+        """The requested language, else English, else any language."""
+        labels = test_db_dir / 'data' / 'labels'
+        english = json.loads((labels / 'en.json').read_text())
+        french = json.loads((labels / 'fr.json').read_text())
+        only_english = next(k for k in english if k not in french)
+        both = next(k for k in english if k in french)
+
+        got = page_ready.evaluate(
+            """ids => Promise.all(ids.map(([id, lang]) => getConceptLabelStatic(Number(id), lang)))""",
+            [[both, 'fr'], [only_english, 'fr'], [both, 'ja'], ['987654321', 'en']])
+
+        assert got == [
+            {'form': french[both], 'lang': 'fr'},
+            {'form': english[only_english], 'lang': 'en'},
+            {'form': english[both], 'lang': 'en'},
+            None,
+        ]
+
+
+def _provenance(directory: Path, tmp_path: Path):
+    """A served directory's provenance database, opened from a copy."""
+    import sqlite3
+    (tmp_path / 'provenance.db').write_bytes(gzip.decompress((directory / 'provenance.db.gz').read_bytes()))
+    return sqlite3.connect(tmp_path / 'provenance.db')
+
+
+def _search_pack(directory: Path) -> dict:
+    """A served directory's search pack: normalized form -> its matches."""
+    manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
+    return dict(read_pack(directory / 'data', load_index(directory / 'data', 'search', manifest['version'])))
+
+
+class TestGlobsWithoutTheDatabase:
+    """``*ness``, ``a*b`` and ``h?t`` scan the list of forms, then read the
+    matches of the forms found from the search pack."""
+
+    @staticmethod
+    def _regex(glob: str) -> re.Pattern:
+        return re.compile(''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c) for c in glob))
+
+    @pytest.mark.parametrize('glob', [
+        '*ness', '*g', 'd?g', '?og', 'd*g', '*o*', 'b*t*', '???', '*', '?*', 'x*y',
+        'do.*', '*(g)', '*[a-z]*', 'd\\w*', '*-*', '*^*', '*$',
+        '*g*g*', '*o*g*', 'd*o*g', '**g', 'd**', '*d*o*g*', '*o*o*', '*?g?*', 'b*i*h*n*s', '*s*s', '*ss*s',
+        '*g*o', '?*?*?*?', '*n*e*s*s', 'b*t*ness',
+    ])
+    def test_a_glob_matches_what_it_would_in_the_database(self, page_ready: Page, test_db_dir, glob):
+        search = _search_pack(test_db_dir)
+        expected = {row['sid'] for form, rows in search.items()
+                    if self._regex(glob).fullmatch(form) for row in rows}
+
+        found = page_ready.evaluate(
+            "glob => searchGlobFormsStatic(glob, null).then(r => r.rows.map(row => row.sense_id))", glob)
+
+        assert set(found) == expected
+
+    def test_many_wildcards_do_not_make_the_scan_slow(self, page_ready: Page):
+        """A line no piece-by-piece retry can save: each '*' must not
+        multiply the work."""
+        took = page_ready.evaluate("""() => {
+            const line = 'a'.repeat(60) + '\\ten\\n';
+            const pattern = globLineRegExp('*a'.repeat(20) + '*b');
+            const start = performance.now();
+            const found = pattern.exec(line.repeat(50));
+            return [found, performance.now() - start];
+        }""")
+
+        assert took[0] is None
+        assert took[1] < 2000
+
+    def test_the_language_filter_is_applied_to_the_forms(self, page_ready: Page):
+        """Before anything is read from the search pack, and before the cap."""
+        found = page_ready.evaluate(
+            "searchGlobFormsStatic('*', new Set(['fr'])).then(r => [r.rows.map(row => row.lemma), r.shown, r.total])")
+
+        assert found == [['chien'], 1, 1]
+
+    def test_a_search_reads_the_form_list_once(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+
+        _search(page_ready, '*ness')
+        _search(page_ready, '?og')
+
+        assert _result_count(page_ready) == 1
+        assert len([u for u in requests if re.search(r'/data/forms-\d+\.txt\.gz$', u)]) == 1
+        expect(page_ready.locator('#search-note')).to_have_count(0)
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_capped_search_says_how_many_forms_matched(self, page_ready: Page, test_db_dir):
+        forms = len(_search_pack(test_db_dir))
+        page_ready.evaluate('window._packTestHook.limits.globForms = 2')
+
+        _search(page_ready, '*i*')
+
+        note = page_ready.locator('#search-note')
+        matching = len([form for form in _search_pack(test_db_dir) if 'i' in form])
+        assert 2 < matching < forms
+        expect(note).to_contain_text(f'{matching} forms match; showing the first 2.')
+
+
+class TestDefinitionSearchWithoutTheDatabase:
+    """``def:`` reads the definitions of the languages searched, then the
+    concepts found."""
+
+    def test_it_reads_the_display_languages_definitions(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+
+        _search(page_ready, 'def:animal')
+
+        files = [u.split('/data/definitions/')[1].split('?')[0] for u in requests if '/data/definitions/' in u]
+        assert files == ['en.json']
+        assert _result_count(page_ready) == 3
+        expect(page_ready.locator('#search-note')).to_contain_text('Searched the definitions in English.')
+        expect(page_ready.locator('#search-note button')).to_have_count(0)   # English is all there is
+
+    def test_letter_case_is_ignored(self, page_ready: Page):
+        found = page_ready.evaluate("""Promise.all(['animal', 'ANIMAL', 'AniMal'].map(
+            term => searchDefinitionStatic(term, ['en']).then(r => r.rows.map(row => row.sense_id).sort())))""")
+
+        assert found[0] and found[0] == found[1] == found[2]
+
+    def test_nothing_matches_an_empty_term(self, page_ready: Page):
+        assert page_ready.evaluate("searchDefinitionStatic('', ['en'])") == {'rows': [], 'shown': 0, 'total': 0}
+
+    def test_a_capped_search_says_how_many_concepts_matched(self, page_ready: Page):
+        page_ready.evaluate('window._packTestHook.limits.definitionConcepts = 1')
+
+        _search(page_ready, 'def:a')
+
+        expect(page_ready.locator('#search-note')).to_contain_text(
+            re.compile(r'[2-9] concepts match; showing the first 1\.'))
+
+    def test_other_languages_are_read_only_when_asked_for(self, page: Page, http_server, test_db_dir):
+        """A second language's definitions, served by the test: the page
+        offers them, with their size, and reads them on request."""
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        dog = next(row['syn'] for row in _search_pack(test_db_dir)['dog'])
+        manifest['definitions']['fr'] = 2_400_000
+        page.route('**/data/manifest.json', lambda route: route.fulfill(json=manifest))
+        french = []
+        def serve_french(route):
+            french.append(route.request.url)
+            route.fulfill(json={str(dog): 'un animal domestique'})
+        page.route('**/data/definitions/fr.json*', serve_french)
+        _open(page, http_server)
+
+        _search(page, 'def:domestique')
+
+        expect(page.locator('text=No results found')).to_be_visible()
+        assert french == []
+        button = page.locator('#search-note button')
+        expect(button).to_have_text('Search all 2 languages (2 MB)')
+
+        button.click()
+
+        expect(page.locator('.sense-box strong', has_text='chien')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert len(french) == 1
+        expect(page.locator('#search-note')).to_contain_text('Searched the definitions in English, French.')
+        expect(page.locator('#search-note button')).to_have_count(0)
+
+    def test_the_language_filter_chooses_the_definitions(self, page: Page, http_server_with_config):
+        """Search language French, which has no definitions here: nothing
+        is read, and nothing found."""
+        requests = []
+        page.on('request', lambda request: requests.append(request.url))
+        _open(page, http_server_with_config)
+
+        _search(page, 'def:animal')
+
+        expect(page.locator('text=No results found')).to_be_visible()
+        expect(page.locator('#search-note')).to_have_text('There are no definitions in the languages searched.')
+        assert not any('/data/definitions/' in u for u in requests)
+
+
+class TestPathFinderWithoutTheDatabase:
+    """The path finder searches the relation graph (cyg/graph.py)."""
+
+    def test_paths_are_the_reference_searchs(self, page_ready: Page, test_db_dir):
+        """Every pair of concepts: as long as the reference search's path,
+        and made of links the graph has."""
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        graph = read_relation_graph(test_db_dir / 'data' / manifest['graph']['file'])
+        node = {rowid: n for n, rowid in enumerate(graph.ids)}
+        pairs = [[a, b] for a in graph.ids for b in graph.ids]
+
+        found = page_ready.evaluate(
+            "pairs => loadGraph().then(graph => pairs.map(([a, b]) => findPathInGraph(graph, a, b)))", pairs)
+
+        assert any(path and len(path) > 2 for path in found)
+        assert any(path is None for path in found)
+        for (a, b), path in zip(pairs, found):
+            reference = shortest_path(graph, a, b)
+            if reference is None:
+                assert path is None
+                continue
+            assert len(path) == len(reference) and path[0]['node'] == a and path[-1]['node'] == b
+            for earlier, step in itertools.pairwise(path):
+                code = manifest['graph']['types'].index(step['rel']) | (REVERSED if step['back'] else 0)
+                assert (node[step['node']], code) in graph.links(node[earlier['node']])
+
+    def test_the_graph_is_read_once_and_no_database(self, page_ready: Page):
+        requests = []
+        page_ready.on('request', lambda request: requests.append(request.url))
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        target = page_ready.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        for ili in ('i1', 'i2'):
+            target.fill(ili)
+            expect(page_ready.locator('button', has_text='Find path')).to_be_enabled(timeout=_SEARCH_TIMEOUT)
+            page_ready.locator('button', has_text='Find path').click()
+            expect(page_ready.locator('a.border', has_text='animal')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+
+        assert len([u for u in requests if re.search(r'/data/graph-\d+\.bin\.gz$', u)]) == 1
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_the_target_can_be_chosen_by_word(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        target = page_ready.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        target.fill('entity')
+        suggestion = page_ready.locator('button', has_text='entity').filter(has_text='noun')
+        expect(suggestion).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        suggestion.dispatch_event('mousedown')
+        page_ready.locator('button', has_text='Find path').click()
+
+        expect(page_ready.locator('a.border', has_text='animal')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('a.border', has_text='entity')).to_be_visible()
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_missing_graph_is_reported(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        _open(page, url)
+        for graph in (directory / 'data').glob('graph-*.bin.gz'):
+            graph.unlink()
+        _search(page, 'dog')
+        page.locator('.concept-inner').first.click()
+        target = page.locator('input[placeholder*="ILI"]')
+        target.wait_for(timeout=_SEARCH_TIMEOUT)
+
+        target.fill('i1')
+        expect(page.locator('button', has_text='Find path')).to_be_enabled(timeout=_SEARCH_TIMEOUT)
+        page.locator('button', has_text='Find path').click()
+
+        expect(page.locator('#data-error')).to_contain_text('This site has been updated', timeout=_SEARCH_TIMEOUT)
+
+
+class TestSourcesWithoutTheDatabase:
+    """*Show sources* reads the open concept's record from the sources
+    pack (write_sources() in cyg/merge.py)."""
+
+    def _open_dog_with_sources(self, page: Page, url: str) -> list:
+        requests = []
+        page.on('request', lambda request: requests.append(request.url))
+        page.add_init_script("localStorage.setItem('showProvenance', 'true')")
+        page.goto(url + '#/search?id=oewn-dog-n')
+        page.wait_for_selector('text=All forms expressing this concept', timeout=_DB_LOAD_TIMEOUT)
+        return requests
+
+    def test_sources_are_shown_and_no_database_read(self, page: Page, http_server):
+        requests = self._open_dog_with_sources(page, http_server)
+
+        french = page.locator('span', has=page.locator('button', has_text='chien')).filter(
+            has=page.locator('button', has_text='wn-fr:1.0')).last
+        expect(french.locator('button', has_text='wn-fr:1.0')).to_have_count(1, timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('button', has_text='wn-en:1.0').first).to_be_visible()
+        assert not any('.db' in u for u in requests)
+        assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
+
+    def test_every_source_is_the_databases(self, page_ready: Page, test_db_dir, tmp_path):
+        """Each concept's own sources, its senses', its definitions' and
+        its relation targets', against the provenance database."""
+        prov = _provenance(test_db_dir, tmp_path)
+        manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
+        records = dict(read_pack(test_db_dir / 'data', load_index(test_db_dir / 'data', 'sources', manifest['version'])))
+        asked = []
+        for synset, record in records.items():
+            asked.append(['synsets', synset, synset])
+            for key, table in (('n', 'senses'), ('d', 'definitions'), ('r', 'synsets'), ('t', 'senses')):
+                asked.extend([table, int(item), synset] for item in record.get(key, {}))
+
+        found = page_ready.evaluate("""async asked => {
+            for (const [, , owner] of asked) fetchSources(owner);
+            while (asked.some(([, , owner]) => !_sourceRecords.has(owner))) await new Promise(r => setTimeout(r, 20));
+            return asked.map(([table, item, owner]) => sourcesFromPack(table, item, owner).map(s => [s.code, s.version]));
+        }""", asked)
+
+        assert len(asked) > 20
+        for (table, item, _owner), sources in zip(asked, found, strict=True):
+            expected = prov.execute(
+                'SELECT DISTINCT pr.code, p.version FROM provenance p '
+                'JOIN prov_tables pt ON p.table_rowid = pt.rowid '
+                'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
+                'WHERE pt.name = ? AND p.item_rowid = ?', (table, item)).fetchall()
+            assert sorted(map(tuple, sources)) == sorted(expected) and expected, (table, item)
+
+    def test_turning_sources_on_reads_only_the_open_concept(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('.concept-inner').first.click()
+        page_ready.wait_for_selector('text=All forms expressing this concept', timeout=_SEARCH_TIMEOUT)
+        assert page_ready.evaluate("window._packTestHook.asked('sources')") == []
+
+        page_ready.locator('button[title="Settings"]').click()
+        page_ready.locator('label', has_text='Show sources').locator('input').check()
+
+        expect(page_ready.locator('button', has_text='wn-en:1.0').first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        assert len(page_ready.evaluate("window._packTestHook.asked('sources')")) == 1
+        assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_read_that_fails_is_reported_and_not_repeated_at_once(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        for part in (directory / 'data').glob('sources-*.gz'):
+            part.unlink()
+
+        requests = self._open_dog_with_sources(page, url)
+
+        expect(page.locator('#data-error')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        page.wait_for_timeout(1000)
+        assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
+        expect(page.locator('text=All forms expressing this concept')).to_be_visible()
