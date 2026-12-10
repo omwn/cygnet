@@ -238,8 +238,16 @@ The header has two sides that are independently customisable:
 | `about.citation` | — | HTML replacing the citation guidance |
 | `about.languageData` | — | HTML replacing the Language Data paragraph |
 | `publications` | — | HTML strings prepended to the Publications tab list |
-| `searchLanguage` | — | BCP 47 code (or array of codes) to pre-select in the search language filter on load; URL params override this |
-| `displayLanguage` | `"en"` | BCP 47 code for default display language (definitions and synset labels); overridden by `localStorage` if the user has previously changed it manually |
+| `searchLanguage` | — | Language code (or array of codes) to pre-select in the search language filter on load; URL params override this. Use the code the lexicon itself gives (see below) |
+| `displayLanguage` | `"en"` | Language code for the default display language (definitions and synset labels); overridden by `localStorage` if the user has previously changed it manually. Use the code the lexicon itself gives (see below) |
+
+**Language codes.**  `searchLanguage` and `displayLanguage` take the language
+code the lexicon gives in its `language` attribute, which is what the build
+stores.  That need not be the key the wordnet has in `wordnets.toml`: the
+Chinese Open Wordnet is listed under `cmn`, but its lexicon says `cmn-Hans`,
+so its site needs `"cmn-Hans"`.  `languages` in the built `data/manifest.json`
+lists the codes.  A code the data does not have gives no error: searches in
+that language just find nothing.
 
 A full template is at [`notes/local.json.example`](notes/local.json.example).
 
