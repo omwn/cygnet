@@ -1086,6 +1086,81 @@ class TestPublications:
         expect(page_ready.locator('a', has_text='.db.gz').first).to_be_visible()
 
 
+class TestAboutDatabases:
+    """What the About tab says about databases is true of the site: one with
+    complete static data downloads none and need not serve any."""
+
+    @staticmethod
+    def _about(page: Page, url: str) -> Page:
+        page.goto(url)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        page.locator('button', has_text='About').click()
+        expect(page.get_by_role('heading', name='Download')).to_be_visible(timeout=5_000)
+        return page
+
+    def test_a_database_beside_the_page_is_linked(self, page_ready: Page):
+        page_ready.locator('button', has_text='About').click()
+
+        downloads = page_ready.locator('[data-testid="database-downloads"]')
+        expect(downloads.locator('a[href="cygnet.db.gz"]')).to_be_visible(timeout=5_000)
+        expect(downloads.locator('a[href="provenance.db.gz"]')).to_be_visible()
+
+    def test_a_database_that_is_not_served_is_named_but_not_linked(
+            self, page: Page, http_server_databases_elsewhere):
+        requests = []
+        page.on('response', lambda r: requests.append((r.request.method, r.url, r.status)))
+
+        self._about(page, http_server_databases_elsewhere)
+
+        downloads = page.locator('[data-testid="database-downloads"]')
+        expect(downloads).to_contain_text('cygnet.db.gz')
+        expect(downloads).to_contain_text('provenance.db.gz')
+        page.wait_for_function(
+            "performance.getEntriesByType('resource').filter(e => e.name.endsWith('.db.gz')).length >= 2",
+            timeout=5_000)
+        expect(downloads.locator('a')).to_have_count(0)
+        assert {m for m, url, _ in requests if url.endswith('.db.gz')} == {'HEAD'}
+
+    def test_no_download_sentence_without_listed_databases(self, page: Page, http_server_without_db):
+        self._about(page, http_server_without_db)
+
+        expect(page.locator('[data-testid="database-downloads"] li')).to_have_count(0)
+        expect(page.locator('text=databases are available for download')).to_have_count(0)
+
+    def test_no_cache_section_when_no_database_is_downloaded(self, page_ready: Page):
+        """The test site has complete static data, so nothing is cached."""
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.get_by_role('heading', name='Download')).to_be_visible(timeout=5_000)
+
+        expect(page_ready.get_by_role('heading', name='Cache')).to_have_count(0)
+        expect(page_ready.locator('text=Clear cached database')).to_have_count(0)
+
+    def test_a_database_left_by_an_earlier_visit_can_be_cleared(self, page_ready: Page):
+        page_ready.evaluate("""() => new Promise((resolve, reject) => {
+            const open = indexedDB.open('cygnet-cache', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('blobs');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const tx = open.result.transaction('blobs', 'readwrite');
+                tx.objectStore('blobs').put('cygnet.db.gz', 'db-filename');
+                tx.oncomplete = () => resolve();
+            };
+        })""")
+
+        page_ready.locator('button', has_text='About').click()
+
+        cache = page_ready.locator('[data-testid="about-cache"]')
+        expect(cache).to_contain_text('from an earlier visit', timeout=5_000)
+        expect(cache.locator('button', has_text='Clear cached database')).to_be_visible()
+
+    def test_a_site_that_loads_its_database_says_it_is_cached(
+            self, page: Page, http_server_unpacked_manifest):
+        self._about(page, http_server_unpacked_manifest)
+
+        expect(page.locator('[data-testid="about-cache"]')).to_contain_text(
+            'cached locally in your browser', timeout=5_000)
+
+
 # ---------------------------------------------------------------------------
 # Relation display names (relations.json)
 # ---------------------------------------------------------------------------

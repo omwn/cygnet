@@ -133,6 +133,23 @@
             .then(m => { _manifest = usableManifest(m); return _manifest; })
             .catch(() => null);
 
+        // True when the static data covers everything the page does, so that
+        // it never loads a database: the main one is needed without the form
+        // list, the definitions or the relation graph, and the provenance one
+        // without the sources and ids packs.
+        function staticDataComplete() {
+            const m = _manifest;
+            return !!(m?.packs && m.graph && m.forms && m.definitions
+                && m.packs.sources && m.packs.ids);
+        }
+
+        // The databases local.json lists for download, main first.
+        function listedDatabases(config) {
+            const dbs = config?.databases;
+            if (!dbs) return [];
+            return Array.isArray(dbs) ? dbs : [dbs.main, dbs.provenance].filter(Boolean);
+        }
+
         // Every other data file is fetched with the build's version in its
         // URL.  A browser may then keep the files as long as it likes and
         // still never mixes those of two builds: a concept's rowid names
@@ -1637,6 +1654,25 @@
             const [loadedConcepts, setLoadedConcepts] = useState({});
             const [loadedLabels, setLoadedLabels] = useState({});
             const [activeTab, setActiveTab] = useState('browser');
+            // For the About tab: whether this browser holds a database from
+            // an earlier visit, and which listed databases are served beside
+            // the page (a site with complete static data need not serve them).
+            const [cachedDatabase, setCachedDatabase] = useState(false);
+            const [databasesBeside, setDatabasesBeside] = useState({});
+            useEffect(() => {
+                if (activeTab !== 'about') return;
+                let current = true;
+                Promise.all([idbGet('db-filename'), idbGet('provdb-filename')])
+                    .then(names => { if (current) setCachedDatabase(names.some(Boolean)); })
+                    .catch(() => {});
+                listedDatabases(siteConfig).filter(db => db.filename && !db.url).forEach(db =>
+                    fetch(db.filename, { method: 'HEAD' })
+                        .then(r => {
+                            if (current) setDatabasesBeside(seen => ({ ...seen, [db.filename]: r.ok }));
+                        })
+                        .catch(() => {}));
+                return () => { current = false; };
+            }, [activeTab, siteConfig]);
             const [collapsedSections, setCollapsedSections] = useState({});
             const [synonymsCollapsed, setSynonymsCollapsed] = useState({});
             const [settingsOpen, setSettingsOpen] = useState(false);
@@ -4516,17 +4552,17 @@
                                 <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                     <h3 className="text-base font-semibold text-slate-900 mb-2">Download</h3>
                                     {(() => {
-                                        const rawDbs = siteConfig.databases;
-                                        const dbs = !rawDbs ? []
-                                            : Array.isArray(rawDbs) ? rawDbs
-                                            : [rawDbs.main, rawDbs.provenance].filter(Boolean);
+                                        const dbs = listedDatabases(siteConfig);
                                         return (<>
-                                            <p className="text-sm text-slate-600 mb-3">
+                                            {dbs.length > 0 && <p className="text-sm text-slate-600 mb-3">
                                                 The{siteName ? ` ${siteName}` : ''} databases are available for download below. These are SQLite databases compressed with gzip.
-                                            </p>
-                                            <ul className="space-y-3 mb-3">
+                                            </p>}
+                                            <ul className="space-y-3 mb-3" data-testid="database-downloads">
                                                 {dbs.map((db, i) => {
-                                                    const href = db.url || db.filename || null;
+                                                    // Without a url, the file is linked only
+                                                    // when it is served beside the page.
+                                                    const href = db.url
+                                                        || (databasesBeside[db.filename] ? db.filename : null);
                                                     return (
                                                         <li key={i} className="text-sm text-slate-800">
                                                             {href ? (
@@ -4574,14 +4610,22 @@
                                         A dashed border on a pictogram indicates the image comes from a hypernym (a more general concept) rather than the concept itself.
                                     </p>
                                 </div>
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                {/* Only where there is a cached database, or will be:
+                                    a page with complete static data downloads none. */}
+                                {(cachedDatabase || !staticDataComplete()) && (
+                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="about-cache">
                                     <h3 className="text-base font-semibold text-slate-900 mb-2">Cache</h3>
                                     <p className="text-sm text-slate-500 mb-2">
-                                        The database is cached locally in your browser to avoid re-downloading on each visit.
+                                        {staticDataComplete()
+                                            ? 'A database from an earlier visit is stored in your browser. This site no longer downloads one, so it can be cleared.'
+                                            : 'The database is cached locally in your browser to avoid re-downloading on each visit.'}
                                     </p>
                                     <button
                                         onClick={async () => {
-                                            if (confirm('Clear cached database? It will be re-downloaded on next page load.')) {
+                                            const question = staticDataComplete()
+                                                ? 'Clear cached database?'
+                                                : 'Clear cached database? It will be re-downloaded on next page load.';
+                                            if (confirm(question)) {
                                                 await idbClear();
                                                 _provDb = null;
                                                 location.href = location.pathname;
@@ -4590,6 +4634,7 @@
                                         className="text-sm text-red-600 hover:text-red-800 underline"
                                     >Clear cached database</button>
                                 </div>
+                                )}
                                 </div>
                             </div>
                         )}
