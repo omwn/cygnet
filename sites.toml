@@ -101,6 +101,19 @@ web_maintainer = "Francis Bond"
 notes = "A 'mul' release built with --all-languages. v0.1 is a draft: synset ids may still change."
 
 [[site]]
+name = "wnja"
+title = "Japanese Wordnet"
+url = "https://bond-lab.github.io/wnja/search/"
+repo = "bond-lab/wnja"
+branch = "master"
+web_dir = "docs/search"
+clone = "~/git/wnja"
+languages = ["ja", "en"]
+maintainer = "Francis Bond"
+web_maintainer = "Francis Bond"
+notes = "The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow."
+
+[[site]]
 name = "OWN-PT"
 title = "OpenWordnet-PT"
 url = "https://own-pt.github.io/openWordnet-PT/"
