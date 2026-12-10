@@ -218,7 +218,7 @@ The header has two sides that are independently customisable:
 | `icon` | `"🦢"` | Emoji shown to the left of the title in the header |
 | `url` | — | URL for the title link (left side); omit to use click-to-reset-search behaviour |
 | `databases.main.filename` | `"cygnet.db.gz"` | Main DB filename; fetched from the same directory as `index.html` |
-| `databases.main.url` | — | Download URL for the main DB (shown in About tab) |
+| `databases.main.url` | — | Download URL for the main DB (shown in About tab). Give it when the database is not served beside the page: without it the About tab links the file only if it is there, and otherwise shows its name with no link |
 | `databases.main.description` | — | One-line description shown in About tab |
 | `databases.provenance.filename` | `"provenance.db.gz"` | Provenance DB filename; same directory as `index.html` |
 | `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
@@ -362,7 +362,8 @@ See Step 6 for whether to commit it.  It is optional: without
 `docs/data/` the page loads the whole database before the first search, as it
 always did.  With it, the page loads no database: `mywn.db.gz` and
 `mywn-provenance.db.gz` need not be served beside the page, and can be release
-downloads only.  If you do serve them, copy the static data together with the
+downloads only.  Then give each database's `url` in `local.json` (Step 3), so
+that the About tab can link to it.  If you do serve them, copy the static data together with the
 databases of the same build, never on its own.  `WEB_UI.md` describes
 the files.
 

@@ -412,6 +412,18 @@ def http_server_mutable(test_db_dir, tmp_path_factory):
     server.shutdown()
 
 
+@pytest.fixture(scope='session')
+def http_server_databases_elsewhere(test_db_dir, tmp_path_factory):
+    """The complete static data, with local.json naming the databases but
+    neither of them served beside the page: a site that keeps them as
+    release downloads and has not given their ``url``."""
+    packed_dir = tmp_path_factory.mktemp('serve_databases_elsewhere')
+    _copy_serve_dir(test_db_dir, packed_dir, skip={'cygnet.db.gz', 'provenance.db.gz'})
+    server, url = _start_server(str(packed_dir))
+    yield url
+    server.shutdown()
+
+
 def _local_json(directory: Path, **changes) -> None:
     """Rewrite a served directory's local.json with some keys changed."""
     path = directory / 'local.json'
