@@ -101,6 +101,32 @@ web_maintainer = "Francis Bond"
 notes = "A 'mul' release built with --all-languages. v0.1 is a draft: synset ids may still change."
 
 [[site]]
+name = "COW"
+title = "Chinese Open Wordnet"
+url = "https://bond-lab.github.io/cow/search/"
+repo = "bond-lab/cow"
+branch = "master"
+web_dir = "docs/search"
+clone = "~/git/cow"
+languages = ["cmn-Hans"]
+maintainer = "Francis Bond"
+web_maintainer = "Francis Bond"
+notes = "The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt."
+
+[[site]]
+name = "wnb"
+title = "Wordnet Bahasa"
+url = "https://bond-lab.github.io/Bahasa-Wordnet/search/"
+repo = "bond-lab/Bahasa-Wordnet"
+branch = "master"
+web_dir = "docs/search"
+clone = "~/git/Bahasa-Wordnet"
+languages = ["zsm", "id"]
+maintainer = "Francis Bond"
+web_maintainer = "Francis Bond"
+notes = "The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt."
+
+[[site]]
 name = "wnja"
 title = "Japanese Wordnet"
 url = "https://bond-lab.github.io/wnja/search/"
@@ -111,7 +137,7 @@ clone = "~/git/wnja"
 languages = ["ja", "en"]
 maintainer = "Francis Bond"
 web_maintainer = "Francis Bond"
-notes = "The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow."
+notes = "The search page of the project site in docs/. Its data/ and summaries/ are release assets, unpacked by a Pages workflow, which also compiles the page with Cygnet's scripts/compile_page.py at the commit in cygnet-commit.txt."
 
 [[site]]
 name = "OWN-PT"
