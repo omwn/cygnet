@@ -31,7 +31,7 @@
 #   --build-only       Run the build without downloading (assumes data exists)
 #   --translate-only   Run only through Step 4 (translate definitions) and
 #                      stop — implies --with-translate. Used by
-#                      tools/upload_translations.sh to produce
+#                      scripts/upload_translations.sh to produce
 #                      bin/cygnets_presynth/mtg.tsv for local, manual
 #                      publishing (translation takes hours, so it isn't run
 #                      in CI — see .github/workflows/check-wordnets.yml).

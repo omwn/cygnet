@@ -105,7 +105,7 @@ the `cygnet_build` package.
 
 The intermediate files and their conventions are described in
 [`docs/SCHEMA.md`](docs/SCHEMA.md); the issues
-the cleaner finds can be reported per wordnet with `tools/report.py`
+the cleaner finds can be reported per wordnet with `scripts/report.py`
 ([`docs/REPORT.md`](docs/REPORT.md)).
 
 ### Repository layout
@@ -116,7 +116,7 @@ the cleaner finds can be reported per wordnet with `tools/report.py`
 | `cygnet_build/` | The build package: cleaning, merging, the static data packs, the export |
 | `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
 | `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |
-| `tools/` | Release and maintenance tools: the dev server, page compiler, release file list, Zenodo upload, reports, the pre-push hook |
+| `scripts/` | Release and maintenance tools: the dev server, page compiler, release file list, Zenodo upload, reports, the pre-push hook |
 | `paper/` | Figures and tables for the papers |
 | `docs/` | Schema, customisation, report, sites and web UI documentation; `docs/history/` for finished plans |
 | `notes/` | Working notes and plans |
@@ -184,7 +184,7 @@ WebAssembly).  No server-side component is needed after the initial file loads.
 
 The app is written in JSX, which Babel compiles in the browser, so editing
 `web/index.html` needs no build step.  The published site compiles it ahead
-(`python3 tools/compile_page.py web/index.html OUT.html`, which needs
+(`python3 scripts/compile_page.py web/index.html OUT.html`, which needs
 Node.js), so visitors skip about 4 seconds of compiling on every page load.
 
 **Search modes** (detected automatically):
@@ -277,7 +277,7 @@ add `-n 0` to run serially, e.g. when debugging a single test.
 
 The core tests take about 20 seconds; the UI tests under a minute.  The UI
 tests load the page as it is published, with its JSX compiled
-(`tools/compile_page.py`, which needs Node.js), and serve the CDN
+(`scripts/compile_page.py`, which needs Node.js), and serve the CDN
 libraries from `.pytest_cache/d/cdn`.
 To run only the core tests:
 
@@ -288,13 +288,13 @@ uv run pytest tests/ -q --ignore=tests/test_ui.py
 GitHub Actions (`.github/workflows/tests.yml`) runs the full suite on every
 push to `main` and every pull request, and before each release build.
 
-A pre-push hook in `tools/hooks/` runs the core tests before each push,
+A pre-push hook in `scripts/hooks/` runs the core tests before each push,
 and the UI tests as well when the push changes `web/`, `cygnet_build/` or `tests/`
 (`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
 once per clone:
 
 ```bash
-git config core.hooksPath tools/hooks
+git config core.hooksPath scripts/hooks
 ```
 
 (The hook used to live in `scripts/hooks/`; a clone set up before the move

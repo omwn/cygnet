@@ -17,6 +17,6 @@
 - The build package is `cygnet_build/` (not `cyg`: that name is kept for the
   PyPI query library).  Build steps are `cygnet_build/steps/NN_*.py`,
   numbered in the order `build.sh` runs them.
-- Release and maintenance tools are in `tools/`, paper tooling in `paper/`,
+- Release and maintenance tools are in `scripts/`, paper tooling in `paper/`,
   documentation in `docs/`; the current plan is
   `notes/2026-12-15-review-and-plan.md`.

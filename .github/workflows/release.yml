@@ -60,7 +60,7 @@ jobs:
         # and what it names (packs, labels, the ILI index).  Not compressed
         # again: the packs already are.
         run: |
-          python3 tools/data_files.py web/data | tar -cf web/data.tar -C web -T -
+          python3 scripts/data_files.py web/data | tar -cf web/data.tar -C web -T -
           ls -l web/data.tar
 
       - name: Set release tag

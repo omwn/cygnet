@@ -1,4 +1,4 @@
-<!-- Generated from sites.toml by tools/sites.py; do not edit. -->
+<!-- Generated from sites.toml by scripts/sites.py; do not edit. -->
 
 # Sites using Cygnet
 
@@ -26,7 +26,7 @@
 * If a change needs a new `local.json` key, document it in `docs/CUSTOMIZE.md`
   and give it a default in `index.html`, so sites that have not updated
   their config keep working.
-* Run `tools/sites.py status` to see which sites are out of date.
+* Run `scripts/sites.py status` to see which sites are out of date.
 
 Shared files: `index.html`, `relations.json`.
 

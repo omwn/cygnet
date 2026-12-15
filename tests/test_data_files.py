@@ -1,4 +1,4 @@
-"""Tests for tools/data_files.py: the list of files a release ships."""
+"""Tests for scripts/data_files.py: the list of files a release ships."""
 
 import importlib.util
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parent.parent / 'tools' / 'data_files.py'
+SCRIPT = Path(__file__).parent.parent / 'scripts' / 'data_files.py'
 _spec = importlib.util.spec_from_file_location('data_files', SCRIPT)
 _module = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_module)

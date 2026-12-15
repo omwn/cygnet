@@ -4,7 +4,7 @@
 # or the code and tests behind it.  CI runs the full suite on every push to
 # main and every pull request.
 #
-# Install once per clone:  git config core.hooksPath tools/hooks
+# Install once per clone:  git config core.hooksPath scripts/hooks
 # Run the UI tests anyway: CYGNET_UI_TESTS=1 git push
 set -euo pipefail
 
@@ -12,7 +12,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 # Paths whose changes can break the UI tests: the page, the code that
 # builds its test database, and the tests
-UI_PATHS='^(web/|cygnet_build/|tests/|tools/)'
+UI_PATHS='^(web/|cygnet_build/|tests/|scripts/)'
 ZERO=0000000000000000000000000000000000000000
 
 # git gives one line per ref pushed: local_ref local_sha remote_ref remote_sha

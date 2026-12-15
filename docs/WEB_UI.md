@@ -12,7 +12,7 @@ At runtime the browser fetches two gzipped databases from the same directory as 
 | `provenance.db.gz` | Per-row source attribution |
 | `relations.json` | Relation display names and colours (see below) |
 
-For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `tools/serve.py`: Python's HTTP server with byte ranges added, which the packed data below needs.
+For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `scripts/serve.py`: Python's HTTP server with byte ranges added, which the packed data below needs.
 
 ### Static data (`web/data/`)
 
@@ -66,7 +66,7 @@ Without these two packs (an older build) the page loads the provenance database,
 
 #### Releasing and deploying
 
-`tools/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, then downloads a database only if the manifest shows the page would need it: `cygnet.db.gz` without the form list, the definitions and the relation graph; `provenance.db.gz` without the sources and ids packs.  With all of them the site has no database (both stay release downloads).  It refuses to deploy a site over 900 MB.
+`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, then downloads a database only if the manifest shows the page would need it: `cygnet.db.gz` without the form list, the definitions and the relation graph; `provenance.db.gz` without the sources and ids packs.  With all of them the site has no database (both stay release downloads).  It refuses to deploy a site over 900 MB.
 
 #### When the total nears 1 GB
 

@@ -7,7 +7,7 @@ is needed) and without Babel.  The script runs where it was, at the end of
 <body>, so the page it builds on is already there.
 
 Usage:
-    python3 tools/compile_page.py [IN.html [OUT.html]]
+    python3 scripts/compile_page.py [IN.html [OUT.html]]
 
 IN defaults to web/index.html and OUT to IN (compiled in place, as the
 Pages deploy does on its own checkout).

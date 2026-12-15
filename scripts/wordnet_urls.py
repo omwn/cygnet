@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print every resource URL in wordnets.toml, one per line, sorted.
 
-Used by tools/upload_translations.sh (to snapshot what a translation run
+Used by scripts/upload_translations.sh (to snapshot what a translation run
 covered) and .github/workflows/check-wordnets.yml (to detect new resources
 that haven't been translated yet) — kept in one place so both stay in sync.
 Reads the [[wordnet]] list and, with a warning, the old by-language format

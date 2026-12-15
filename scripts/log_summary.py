@@ -6,9 +6,9 @@ script shows: the total across all wordnets, the number of wordnets that have
 at least one occurrence, and the top contributors.
 
 Usage:
-    uv run python tools/log_summary.py               # all logs in default dir
-    uv run python tools/log_summary.py bin/foo/      # custom directory
-    uv run python tools/log_summary.py --top 5       # show top-5 wordnets
+    uv run python scripts/log_summary.py               # all logs in default dir
+    uv run python scripts/log_summary.py bin/foo/      # custom directory
+    uv run python scripts/log_summary.py --top 5       # show top-5 wordnets
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # Wordnet Quality Reports
 
-`tools/report.py` scans one or more cleaned WN-LMF files (Step 1's output
+`scripts/report.py` scans one or more cleaned WN-LMF files (Step 1's output
 in `bin/cygnets_presynth/`) and produces a human-readable summary of every issue that would cause Cygnet to
 silently drop or modify data — phrased for upstream wordnet maintainers who
 may not be familiar with Cygnet's internals.
@@ -22,16 +22,16 @@ read directly from the built `web/cygnet.db`.
 
 ```bash
 # Report for a single wordnet
-uv run python tools/report.py bin/cygnets_presynth/own-pt-1.0.0.xml
+uv run python scripts/report.py bin/cygnets_presynth/own-pt-1.0.0.xml
 
 # Report for every wordnet (appends a separator between each)
-uv run python tools/report.py --all
+uv run python scripts/report.py --all
 
 # Save to a file
-uv run python tools/report.py --all > reports/all.txt
+uv run python scripts/report.py --all > reports/all.txt
 
 # Markdown output (suitable for GitHub Issues or wikis)
-uv run python tools/report.py --md bin/cygnets_presynth/dn-2025-07-03.xml
+uv run python scripts/report.py --md bin/cygnets_presynth/dn-2025-07-03.xml
 ```
 
 The report is purely informational — it writes to stdout and always exits 0.
@@ -49,7 +49,7 @@ the pre-synth files yourself and redirect each invocation:
 mkdir -p reports
 for f in bin/cygnets_presynth/*.xml; do
   stem=$(basename "$f" .xml)
-  uv run python tools/report.py --md "$f" > "reports/${stem}.md"
+  uv run python scripts/report.py --md "$f" > "reports/${stem}.md"
 done
 ```
 
@@ -70,13 +70,13 @@ worst-first:
 
 ```bash
 # Plain text, every wordnet in bin/cygnets_presynth/
-uv run python tools/report.py --summary
+uv run python scripts/report.py --summary
 
 # Markdown
-uv run python tools/report.py --md --summary > reports/_summary.md
+uv run python scripts/report.py --md --summary > reports/_summary.md
 
 # Restrict to specific files (otherwise --summary implies --all)
-uv run python tools/report.py --summary bin/cygnets_presynth/wordnet_lv-1.0.xml bin/cygnets_presynth/estwn-2.7.0.xml
+uv run python scripts/report.py --summary bin/cygnets_presynth/wordnet_lv-1.0.xml bin/cygnets_presynth/estwn-2.7.0.xml
 ```
 
 This is the better tool when the question is "which wordnets have issue X

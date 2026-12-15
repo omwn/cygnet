@@ -5,14 +5,14 @@ concepts, the sense index), a labels file and a definitions file per
 language, the ILI index, the relation graph and the list of forms.
 A release ships exactly these, as one archive::
 
-    python3 tools/data_files.py web/data | tar -cf web/data.tar -C web -T -
+    python3 scripts/data_files.py web/data | tar -cf web/data.tar -C web -T -
 
 The list comes from ``manifest.json``, not from the directory, so files
 left by an earlier build are not shipped, and a file the manifest names
 but the build did not write is an error here, not a broken site later.
 
 Usage:
-    python3 tools/data_files.py [DATA_DIR]
+    python3 scripts/data_files.py [DATA_DIR]
 """
 
 import argparse

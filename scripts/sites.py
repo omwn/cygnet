@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HEADER = "<!-- Generated from sites.toml by tools/sites.py; do not edit. -->"
+HEADER = "<!-- Generated from sites.toml by scripts/sites.py; do not edit. -->"
 
 
 def load_sites(path: Path) -> dict:

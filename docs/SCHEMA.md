@@ -527,7 +527,7 @@ Step 5 (`05_merge.py`, `cygnet_build/merge.py`):
 | File | Written by | Content |
 |---|---|---|
 | `<lexicon id>-<version>.xml` | Step 1 | One source lexicon as WN-LMF 1.4, cleaned (see below).  Loads in the `wn` library and validates against the DTD |
-| `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `tools/report.py` and `tools/log_summary.py` |
+| `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `scripts/report.py` and `scripts/log_summary.py` |
 | `manifest.txt` | Step 1 | The files this build planned, after a line naming the cleaner version that made them; Step 5 ignores any other `.xml` in the directory |
 | `sources.json` | Step 1 | Where each cleaned file came from, by lexicon id: the wordnets.toml URL, the stem of its supporting files in `bin/raw_wns/extras/`, and the concepts lexicon a release member Requires; Step 6 (`--with-clmf`) packages from it and Step 5 puts the URL in the summaries |
 | `relation_direction_swaps.json` | Step 0 | Relation types whose direction a source has systematically reversed, by lexicon id; the cleaner swaps them |

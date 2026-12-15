@@ -1,7 +1,7 @@
 # Sites that deploy the Cygnet web UI.
 #
-# docs/SITES.md is generated from this file:  uv run python tools/sites.py render
-# Check local clones against web/:            uv run python tools/sites.py status
+# docs/SITES.md is generated from this file:  uv run python scripts/sites.py render
+# Check local clones against web/:            uv run python scripts/sites.py status
 #
 # Fields per [[site]]:
 #   name       short name (also the local.json "name")
@@ -33,7 +33,7 @@ text = """
 * If a change needs a new `local.json` key, document it in `docs/CUSTOMIZE.md`
   and give it a default in `index.html`, so sites that have not updated
   their config keep working.
-* Run `tools/sites.py status` to see which sites are out of date.
+* Run `scripts/sites.py status` to see which sites are out of date.
 """
 
 [[site]]

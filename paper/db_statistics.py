@@ -3,7 +3,7 @@
 
 Answers "how big is this wordnet and what's it made of" — languages,
 concepts, senses, relations, definitions, examples, with breakdowns by
-part of speech and relation type. Complements tools/report.py, which
+part of speech and relation type. Complements scripts/report.py, which
 reports data-quality *issues* rather than overall size.
 
 Usage:

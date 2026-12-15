@@ -5,7 +5,7 @@ name: Check for untranslated wordnets
 # update) a tracking issue rather than attempting the multi-hour
 # translation itself in CI.
 #
-# Translation is done locally with tools/upload_translations.sh, which
+# Translation is done locally with scripts/upload_translations.sh, which
 # publishes its output to the rolling "translated-glosses" GitHub Release
 # that release.yml reads from. This workflow never runs translation itself
 # — it only compares URL sets and notifies.
@@ -38,7 +38,7 @@ jobs:
       # The url of every [[wordnet]] table in wordnets.toml (the old
       # by-language format is still read, with a warning on stderr).
       - name: Compute current wordnet URLs
-        run: uv run python tools/wordnet_urls.py wordnets.toml > current_urls.txt
+        run: uv run python scripts/wordnet_urls.py wordnets.toml > current_urls.txt
 
       - name: Fetch last-translated baseline
         env:
@@ -78,7 +78,7 @@ jobs:
           BODY=$(printf '%s\n\n%s\n\n%s' \
             "The following resource URL(s) in wordnets.toml have not been through a local translation run yet:" \
             "$(sed 's/^/- /' <<< "$NEW_URLS")" \
-            "Run \`./tools/upload_translations.sh\` locally, then this issue will auto-close on the next daily check.")
+            "Run \`./scripts/upload_translations.sh\` locally, then this issue will auto-close on the next daily check.")
 
           if [ -n "$EXISTING" ]; then
             gh issue edit "$EXISTING" --body "$BODY"

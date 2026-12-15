@@ -403,7 +403,7 @@ The pipeline's first product is a cleaned WN-LMF copy of your wordnet,
 `$CYGNET_WORK/bin/cygnets_presynth/mywn-VERSION.xml`, with
 `mywn-VERSION_log.json` beside it listing what was changed or dropped.  The
 cleaned file loads in the `wn` library and validates against the WN-LMF
-1.4 DTD, and `uv run python tools/report.py --md <file>` (run in the
+1.4 DTD, and `uv run python scripts/report.py --md <file>` (run in the
 cygnet directory) turns its log into a report of the issues found,
 phrased for the wordnet's maintainers — see `REPORT.md`.  With
 `build.sh --with-clmf` (off by default), the pipeline's `06_package_lmf.py` packages

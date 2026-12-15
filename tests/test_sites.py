@@ -1,10 +1,10 @@
-"""Tests for tools/sites.py — downstream site tracking."""
+"""Tests for scripts/sites.py — downstream site tracking."""
 
 import importlib.util
 import sys
 from pathlib import Path
 
-_PATH = Path(__file__).parent.parent / "tools" / "sites.py"
+_PATH = Path(__file__).parent.parent / "scripts" / "sites.py"
 _spec = importlib.util.spec_from_file_location("sites", _PATH)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules["sites"] = _mod

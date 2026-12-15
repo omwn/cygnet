@@ -5,9 +5,9 @@ Each issue section explains what Cygnet silently drops or modifies, phrased
 for upstream wordnet maintainers who may not know Cygnet's internals.
 
 Usage:
-    uv run python tools/report.py bin/cygnets_presynth/LANG.xml [...]
-    uv run python tools/report.py --all      # scan every pre-synth file
-    uv run python tools/report.py --md wn.xml  # Markdown output
+    uv run python scripts/report.py bin/cygnets_presynth/LANG.xml [...]
+    uv run python scripts/report.py --all      # scan every pre-synth file
+    uv run python scripts/report.py --md wn.xml  # Markdown output
 """
 from __future__ import annotations
 

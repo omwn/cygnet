@@ -6,7 +6,7 @@ is that server with ranges added.  ``.gz`` files are sent as raw bytes, so
 the browser does not decompress them.
 
 Usage:
-    python3 tools/serve.py [DIR] [--port N] [--no-browser] [--no-range] [--cors]
+    python3 scripts/serve.py [DIR] [--port N] [--no-browser] [--no-range] [--cors]
 
 ``run.sh`` runs it on ``web/``; the UI tests use ``RangeRequestHandler``.
 """

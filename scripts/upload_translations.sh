@@ -12,7 +12,7 @@
 # GitHub issue when it's the case, rather than attempting the translation
 # itself.
 #
-# Usage: ./tools/upload_translations.sh
+# Usage: ./scripts/upload_translations.sh
 # Requires: gh (GitHub CLI), authenticated with push access to this repo.
 
 set -euo pipefail
@@ -43,7 +43,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 # check-wordnets.yml can tell whether a future wordnets.toml edit
 # introduces anything new (see that workflow for the comparison logic).
 BASELINE_FILE="$TMP_DIR/translated_wordnets_baseline.txt"
-uv run python tools/wordnet_urls.py > "$BASELINE_FILE"
+uv run python scripts/wordnet_urls.py > "$BASELINE_FILE"
 
 echo "=== Publishing to the 'translated-glosses' release ==="
 if gh release view translated-glosses &>/dev/null; then
@@ -51,7 +51,7 @@ if gh release view translated-glosses &>/dev/null; then
 else
     gh release create translated-glosses \
         --title "Pre-translated glosses (rolling)" \
-        --notes "Not a Cygnet release — holds the latest machine-translated non-English glosses, consumed by release.yml. Regenerate with tools/upload_translations.sh after adding, removing, or changing a wordnet." \
+        --notes "Not a Cygnet release — holds the latest machine-translated non-English glosses, consumed by release.yml. Regenerate with scripts/upload_translations.sh after adding, removing, or changing a wordnet." \
         --prerelease \
         "$MTG_FILE" \
         "$BASELINE_FILE"

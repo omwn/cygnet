@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Upload a Cygnet release to Zenodo.
 
-Usage: python3 tools/zenodo_upload.py TAG
+Usage: python3 scripts/zenodo_upload.py TAG
 
 Requires ZENODO_TOKEN env var and GH_TOKEN for downloading release assets.
 

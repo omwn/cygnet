@@ -24,9 +24,9 @@ from cygnet_build.pack import PackLayout
 
 
 def _load_script(name: str):
-    """Import tools/<name>.py, which is not a package."""
+    """Import scripts/<name>.py, which is not a package."""
     spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).parent.parent / 'tools' / f'{name}.py')
+        name, Path(__file__).parent.parent / 'scripts' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -225,7 +225,7 @@ def build_test_db(db_path: Path, prov_path: Path,
 
 
 def _published_page(path: Path) -> str:
-    """The page as the site publishes it: its JSX compiled (tools/compile_page.py).
+    """The page as the site publishes it: its JSX compiled (scripts/compile_page.py).
 
     Without Node.js the tests get the page as it is, and Babel compiles it
     in the browser on every page load, which is several times slower.
