@@ -246,22 +246,32 @@ class _FakeCleaner:
     def __init__(self, source, cili, options=None):
         self.source = Path(source)
 
-    def clean(self, out_dir):
+    def clean(self, out_dir, cyg_dir=None):
         h = read_lexicon_header(self.source)
         out = Path(out_dir) / f"{h.id}-{h.version}.xml"
         out.write_text("<LexicalResource/>")
         log = out.with_name(out.stem + "_log.json")
-        log.write_text('{"changes": {}}')
-        return CleanResult(out, log, False)
+        log.write_text('{"changes": {}, "cyg": {"languages": ["ar"]}}')
+        cyg = None
+        if cyg_dir is not None:
+            cyg = Path(cyg_dir) / f"{h.id}-{h.version}.cyg"
+            cyg.write_text("<CygnetResource/>")
+        return CleanResult(out, log, False, cyg, ("ar",))
 
 
 def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str]) -> Path:
-    """Run Step 1 on the test release with presynth_files already in place."""
+    """Run Step 1 on the test release with presynth_files already in place
+    (each .xml with the .cyg file and log a reusable output has)."""
     raw, toml = _raw_release(tmp_path)
     out = tmp_path / "presynth"
     out.mkdir(exist_ok=True)
+    (tmp_path / "cyg").mkdir(exist_ok=True)
     for name, text in presynth_files.items():
         _write(out / name, text)
+        if name.endswith(".xml"):
+            stem = name.removesuffix(".xml")
+            _write(tmp_path / "cyg" / f"{stem}.cyg", "<old/>")
+            _write(out / f"{stem}_log.json", '{"cyg": {"languages": ["ar"]}}')
     cili = _write(tmp_path / "cili.tsv",
                   "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
@@ -313,7 +323,7 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
             super().__init__(source, cili, options)
             seen[self.source.name] = options
 
-        def clean(self, out_dir):
+        def clean(self, out_dir, cyg_dir=None):
             h = read_lexicon_header(self.source)
             version = h.version + CHANGED_SUFFIX if h.language == "mul" else h.version
             out = Path(out_dir) / f"{h.id}-{h.version}.xml"

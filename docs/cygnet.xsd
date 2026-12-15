@@ -1,0 +1,417 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Cygnet resource format (.cyg), version 2.
+
+  One file holds one resource: a source wordnet as the Cygnet cleaner
+  writes it, or a resource made for Cygnet (translated glosses, CILI).
+  The vocabulary is that of the Cygnet paper (Maudslay and Bond, LREC
+  2026): concept, lexeme, wordform, sense, gloss, example, concept
+  relation, sense relation, class.  See docs/CYG_FORMAT.md.
+
+  The relation types are those of cygnet_build/relations.toml (Table 5 of
+  the WN-LMF 2026 paper); tests/test_cyg_format.py checks that the
+  enumerations below match it.  Every relation is stored once, in the
+  direction its name reads ("X class_hyponym_of Y"); a symmetric one once,
+  from the lower id.  The inverse is implied.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           elementFormDefault="qualified">
+
+  <!-- ============================================================ root -->
+
+  <xs:element name="CygnetResource">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="ConceptLayer" minOccurs="0"/>
+        <xs:element ref="LexemeLayer" minOccurs="0"/>
+        <xs:element ref="SenseLayer" minOccurs="0"/>
+        <xs:element ref="GlossLayer" minOccurs="0"/>
+        <xs:element ref="ExampleLayer" minOccurs="0"/>
+        <xs:element ref="SenseRelationLayer" minOccurs="0"/>
+        <xs:element ref="ConceptRelationLayer" minOccurs="0"/>
+      </xs:sequence>
+      <!-- The resource's id (a source's Lexicon id), name and version: the
+           source's own version, as it publishes it. -->
+      <xs:attribute name="id" type="NonEmpty" use="required"/>
+      <xs:attribute name="label" type="xs:string" use="required"/>
+      <xs:attribute name="version" type="xs:string" use="required"/>
+      <xs:attribute name="language" type="LanguageCode" use="required"/>
+      <!-- The licence as a clean name ("CC BY 4.0") and its URL. -->
+      <xs:attribute name="licence" type="xs:string" use="optional"/>
+      <xs:attribute name="licence_url" type="xs:anyURI" use="optional"/>
+      <xs:attribute name="url" type="xs:string" use="optional"/>
+      <xs:attribute name="citation" type="xs:string" use="optional"/>
+      <xs:attribute name="email" type="xs:string" use="optional"/>
+      <!-- What wrote the file, e.g. "cygnet-clean 1a2b3c4d5e6f7a8b". -->
+      <xs:attribute name="built_by" type="xs:string" use="optional"/>
+    </xs:complexType>
+
+    <xs:key name="ConceptKey">
+      <xs:selector xpath="ConceptLayer/Concept"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:key name="LexemeKey">
+      <xs:selector xpath="LexemeLayer/Lexeme"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:key name="SenseKey">
+      <xs:selector xpath="SenseLayer/Sense"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:keyref name="SenseSignifierRef" refer="LexemeKey">
+      <xs:selector xpath="SenseLayer/Sense"/>
+      <xs:field xpath="@signifier"/>
+    </xs:keyref>
+    <xs:keyref name="SenseSignifiedRef" refer="ConceptKey">
+      <xs:selector xpath="SenseLayer/Sense"/>
+      <xs:field xpath="@signified"/>
+    </xs:keyref>
+    <xs:keyref name="ExampleSenseRef" refer="SenseKey">
+      <xs:selector xpath="ExampleLayer/Example"/>
+      <xs:field xpath="@sense"/>
+    </xs:keyref>
+    <xs:keyref name="ExampleConceptRef" refer="ConceptKey">
+      <xs:selector xpath="ExampleLayer/Example"/>
+      <xs:field xpath="@concept"/>
+    </xs:keyref>
+    <xs:keyref name="SenseRelationSourceRef" refer="SenseKey">
+      <xs:selector xpath="SenseRelationLayer/SenseRelation"/>
+      <xs:field xpath="@source"/>
+    </xs:keyref>
+    <xs:keyref name="SenseRelationTargetRef" refer="SenseKey">
+      <xs:selector xpath="SenseRelationLayer/SenseRelation"/>
+      <xs:field xpath="@target"/>
+    </xs:keyref>
+    <xs:keyref name="ConceptRelationSourceRef" refer="ConceptKey">
+      <xs:selector xpath="ConceptRelationLayer/ConceptRelation"/>
+      <xs:field xpath="@source"/>
+    </xs:keyref>
+    <xs:keyref name="ConceptRelationTargetRef" refer="ConceptKey">
+      <xs:selector xpath="ConceptRelationLayer/ConceptRelation"/>
+      <xs:field xpath="@target"/>
+    </xs:keyref>
+    <!-- Gloss@definiendum and AnnotatedToken@sense are not keyrefs: a
+         resource of translated glosses, or CILI's sense-tagged glosses,
+         defines concepts and names senses of other resources. -->
+  </xs:element>
+
+  <!-- ====================================================== simple types -->
+
+  <xs:simpleType name="NonEmpty">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- A BCP 47 tag in Cygnet's canonical form (cygnet_build/languages.py),
+       or "mul" for the shared concepts of a multi-lexicon release. -->
+  <xs:simpleType name="LanguageCode">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[a-z]{2,3}(-[A-Za-z0-9]{2,8})*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- The class of a concept: the Cygnet paper's Table 3 and the new
+       categories of Table 1 of the WN-LMF 2026 paper.  There is no
+       "unknown": a concept without a class is not written. -->
+  <xs:simpleType name="Class">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="noun"/>
+      <xs:enumeration value="verb"/>
+      <xs:enumeration value="adj"/>
+      <xs:enumeration value="adv"/>
+      <xs:enumeration value="adp"/>
+      <xs:enumeration value="cconj"/>
+      <xs:enumeration value="sconj"/>
+      <xs:enumeration value="nref"/>
+      <xs:enumeration value="num"/>
+      <xs:enumeration value="det"/>
+      <xs:enumeration value="propn"/>
+      <xs:enumeration value="aux"/>
+      <xs:enumeration value="pron"/>
+      <xs:enumeration value="part"/>
+      <xs:enumeration value="punct"/>
+      <xs:enumeration value="sym"/>
+      <xs:enumeration value="phrase"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ConceptRelationType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="hyponym_of"/>
+      <xs:enumeration value="class_hyponym_of"/>
+      <xs:enumeration value="instance_hyponym_of"/>
+      <xs:enumeration value="meronym_of"/>
+      <xs:enumeration value="member_meronym_of"/>
+      <xs:enumeration value="part_meronym_of"/>
+      <xs:enumeration value="substance_meronym_of"/>
+      <xs:enumeration value="location_meronym_of"/>
+      <xs:enumeration value="portion_meronym_of"/>
+      <xs:enumeration value="opposite"/>
+      <xs:enumeration value="gradable_opposite"/>
+      <xs:enumeration value="complementary_opposite"/>
+      <xs:enumeration value="converse_opposite"/>
+      <xs:enumeration value="similar"/>
+      <xs:enumeration value="see_also"/>
+      <xs:enumeration value="value_of"/>
+      <xs:enumeration value="state_of"/>
+      <xs:enumeration value="distinguished_by"/>
+      <xs:enumeration value="causes"/>
+      <xs:enumeration value="entails"/>
+      <xs:enumeration value="subevent_of"/>
+      <xs:enumeration value="classifier_of"/>
+      <xs:enumeration value="restrictor_of"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="SenseRelationType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="antonym"/>
+      <xs:enumeration value="gradable_antonym"/>
+      <xs:enumeration value="complementary_antonym"/>
+      <xs:enumeration value="converse_antonym"/>
+      <xs:enumeration value="extension_of"/>
+      <xs:enumeration value="metaphor_of"/>
+      <xs:enumeration value="metonym_of"/>
+      <xs:enumeration value="synecdoche_of"/>
+      <xs:enumeration value="generalization_of"/>
+      <xs:enumeration value="specialization_of"/>
+      <xs:enumeration value="see_also"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ======================================================= provenance -->
+
+  <!-- Where an element came from: the resource (a source's Lexicon id),
+       its version and the element's id there (a source synset, entry or
+       sense id).  An element merged from several has several.  An element
+       without one comes from the file's own resource. -->
+  <xs:element name="Provenance">
+    <xs:complexType>
+      <xs:attribute name="resource" type="NonEmpty" use="required"/>
+      <xs:attribute name="version" type="xs:string" use="optional"/>
+      <xs:attribute name="original_id" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ========================================================= concepts -->
+
+  <xs:element name="ConceptLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Concept" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A concept.  Its id is "cili.<ili>" for a concept of the
+       Collaborative Interlingual Index, otherwise "<resource>.<source id>"
+       (or "<concepts resource>.<identifier>" for the shared concepts of a
+       multi-lexicon release). -->
+  <xs:element name="Concept">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="id" type="NonEmpty" use="required"/>
+      <xs:attribute name="class" type="Class" use="required"/>
+      <xs:attribute name="ili" use="optional">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="i[0-9]+"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <!-- The source's shared concept identifier (dc:identifier), by which
+           wordnets outside a multi-lexicon release name its concepts. -->
+      <xs:attribute name="identifier" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ========================================================== lexemes -->
+
+  <xs:element name="LexemeLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Lexeme" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A lexeme: its wordforms, the lemma first and the variants after it.
+       A lexeme has no class of its own: its senses all signify concepts of
+       one class, and that is its class. -->
+  <xs:element name="Lexeme">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Wordform" maxOccurs="unbounded"/>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="id" type="NonEmpty" use="required"/>
+      <xs:attribute name="language" type="LanguageCode" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="Wordform">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Pronunciation" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="form" type="NonEmpty" use="required"/>
+      <xs:attribute name="script" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A pronunciation of a wordform (a tag on it). -->
+  <xs:element name="Pronunciation">
+    <xs:complexType>
+      <xs:simpleContent>
+        <xs:extension base="xs:string">
+          <xs:attribute name="variety" type="xs:string" use="optional"/>
+          <xs:attribute name="notation" type="xs:string" use="optional"/>
+          <xs:attribute name="phonemic" type="xs:boolean" use="optional"/>
+          <xs:attribute name="audio" type="xs:string" use="optional"/>
+        </xs:extension>
+      </xs:simpleContent>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- =========================================================== senses -->
+
+  <xs:element name="SenseLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Sense" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A sense: a lexeme (the signifier) signifying a concept (the
+       signified).  A lexeme's senses are in its order of senses. -->
+  <xs:element name="Sense">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="id" type="NonEmpty" use="required"/>
+      <xs:attribute name="signifier" type="NonEmpty" use="required"/>
+      <xs:attribute name="signified" type="NonEmpty" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================== glosses, examples -->
+
+  <xs:element name="GlossLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Gloss" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A gloss of a concept (the definiendum) in one language.  Its text is
+       either the element's own text or, when words of it are tagged with
+       senses, an AnnotatedSentence.  translated_from is set on a machine
+       translation; truncated="true" marks a gloss the source cut short. -->
+  <xs:element name="Gloss">
+    <xs:complexType mixed="true">
+      <xs:sequence>
+        <xs:element ref="AnnotatedSentence" minOccurs="0"/>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="definiendum" type="NonEmpty" use="required"/>
+      <xs:attribute name="language" type="LanguageCode" use="required"/>
+      <xs:attribute name="translated_from" type="LanguageCode" use="optional"/>
+      <xs:attribute name="truncated" type="xs:boolean" use="optional" default="false"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="ExampleLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Example" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A usage example of a sense, or of a concept when no sense of it could
+       be found in the text.  Its text is the element's own text or an
+       AnnotatedSentence marking the word(s) of the sense. -->
+  <xs:element name="Example">
+    <xs:complexType mixed="true">
+      <xs:sequence>
+        <xs:element ref="AnnotatedSentence" minOccurs="0"/>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="sense" type="NonEmpty" use="optional"/>
+      <xs:attribute name="concept" type="NonEmpty" use="optional"/>
+      <xs:attribute name="language" type="LanguageCode" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="AnnotatedSentence">
+    <xs:complexType mixed="true">
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element ref="AnnotatedToken"/>
+      </xs:choice>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- Words of a gloss or example that are an instance of a sense. -->
+  <xs:element name="AnnotatedToken">
+    <xs:complexType>
+      <xs:simpleContent>
+        <xs:extension base="xs:string">
+          <xs:attribute name="sense" type="NonEmpty" use="required"/>
+        </xs:extension>
+      </xs:simpleContent>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ======================================================== relations -->
+
+  <xs:element name="SenseRelationLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="SenseRelation" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- subtype and subtype_label carry a source's finer code for the
+       relation and its label (e.g. plWordNet's numbered subtypes). -->
+  <xs:element name="SenseRelation">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="relation_type" type="SenseRelationType" use="required"/>
+      <xs:attribute name="source" type="NonEmpty" use="required"/>
+      <xs:attribute name="target" type="NonEmpty" use="required"/>
+      <xs:attribute name="subtype" type="xs:string" use="optional"/>
+      <xs:attribute name="subtype_label" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="ConceptRelationLayer">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="ConceptRelation" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="ConceptRelation">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="relation_type" type="ConceptRelationType" use="required"/>
+      <xs:attribute name="source" type="NonEmpty" use="required"/>
+      <xs:attribute name="target" type="NonEmpty" use="required"/>
+      <xs:attribute name="subtype" type="xs:string" use="optional"/>
+      <xs:attribute name="subtype_label" type="xs:string" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+
+</xs:schema>

@@ -169,7 +169,7 @@ def url_stem(url: str) -> str:
         if name.endswith(ext):
             name = name[: -len(ext)]
             break
-    name = name.removesuffix(".xml")
+    name = name.removesuffix(".xml").removesuffix(".cyg")
     return re.sub(r"[-_]\d[\d.]*$", "", name)
 
 

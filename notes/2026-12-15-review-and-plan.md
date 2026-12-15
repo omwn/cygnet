@@ -768,3 +768,45 @@ web/  tests/  notes/  data/
 The per-source cleaned-LMF archives (§5 item 4) are now made only by
 `build.sh --with-clmf`, are no longer attached to releases, and a summary
 names its archive (`lmfFile`) only in such a build.
+
+---
+
+## Phase 1 done (15 Dec)
+
+Step 1 now writes `bin/cyg/<id>-<version>.cyg` beside each cleaned WN-LMF
+file (pass C of `cygnet_build/clean.py`); the merge still reads the LMF.
+New: `cygnet_build/relations.toml` + `relations.py`, `docs/cygnet.xsd` +
+`docs/CYG_FORMAT.md`, `cygnet_build/format/cyg.py`, `languages.py`,
+`licences.py`, `wordnets.py` (the `[[wordnet]]` list; the old format is
+read with a warning).  `CHANGED_SUFFIX` is `.clmf`.  Decisions:
+
+- **Class order**: CILI's class, then the synset's POS, then the lemmas'
+  majority, then hyponymy neighbours in the file (to a fixed point).  A
+  concept without a class is dropped with its senses and counted.
+- **Language rule**: known fixes, then `langcodes.standardize_tag(macro=True)`,
+  then drop a script equal to the likely script.  So `arb`->`ar`,
+  `cmn(-Hans)`->`zh`, `cmn-Hant`->`zh-Hant`, `zsm`->`ms`, `tsn`->`tn`,
+  `tl`->`fil`, `kmr`->`ku`, `sh`->`sr-Latn`, `yue-Hant`->`yue`;
+  `yue`, `apc`, `ckb`, `pt-BR`, `fa-AF` unchanged.  The build-wide check
+  refuses non-canonical codes and an individual language beside its
+  macrolanguage (`cmn` + `zh`), but allows varieties beside a bare code
+  (`zh` + `zh-Hant`, `fa` + `fa-AF`), as the kinship release needs them.
+  A multi-lexicon member with an unusable code (`qgu`, `obj`) is skipped
+  as before; any other source with one is an error.  Only the `.cyg`
+  files are normalised; the cleaned LMF keeps the source codes.
+- **Licences**: the COW licence is named "COW Licence" (permissive,
+  WordNet-style).  An unknown value fails `tests/test_licences.py`; at run
+  time it is written as given, with a warning and `cyg.unknown_licence`
+  in the log.
+- **Schema**: Gloss@definiendum and AnnotatedToken@sense have no keyrefs,
+  so a gloss-only resource can name another file's concepts.  An
+  unlinked synset example is written with `concept=`.  Concept@identifier
+  carries a release's `dc:identifier` for cross-release linking (Phase 2).
+- **Relations**: cross-class hyponymy is only counted (`cyg.cross_class_hyponymy`),
+  not dropped.  Sense-level `similar` is dropped (not in Table 5).
+- **Multi-lexicon releases**: recognised from a `language="mul"` lexicon
+  among a URL's files (or the old `mul` key).  The concepts lexicon's
+  placeholder entries and members' `lexicalized="false"` senses are left
+  out of the `.cyg`, as the merge leaves them out.
+- **`.cyg` inputs** are validated and copied to `bin/cyg` but not merged
+  yet (Phase 2).

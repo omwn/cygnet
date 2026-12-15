@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from cygnet_build.merge import PROV_SCHEMA, SCHEMA
+from cygnet_build.wordnets import WordnetSource
 
 _PATH = Path(__file__).parent.parent / "paper" / "paper_facts.py"
 _spec = importlib.util.spec_from_file_location("paper_facts", _PATH)
@@ -93,9 +94,9 @@ def test_relations_count_rows_and_resources(tmp_path):
 
 
 def test_converted_counts_converter_urls_plus_kenet():
-    sources = {"a": ["https://github.com/igamasniak/omw-converters/x.xml.xz",
-                     "https://github.com/igamasniak/omw-converters/y.xml.xz"],
-               "b": ["https://example.org/z.xml"]}
+    sources = [WordnetSource("https://github.com/igamasniak/omw-converters/x.xml.xz"),
+               WordnetSource("https://github.com/igamasniak/omw-converters/y.xml.xz"),
+               WordnetSource("https://example.org/z.xml")]
     assert converted_facts(sources) == {"wordnets": 3}
 
 
@@ -194,3 +195,21 @@ def test_unreleased_without_provenance_omits_sizes(tmp_path):
     cygnet = baseline_facts(db, ())
     assert cygnet["wordnets"] == 3
     assert "entries" not in cygnet and "synsets" not in cygnet
+
+
+def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):
+    """With the [[wordnet]] list, the multilingual release is the URL whose
+    files hold a concepts lexicon (language "mul"); the counts are as with
+    the old 'mul' key."""
+    paths = _seed_build(tmp_path)
+    old = build_facts(**paths)
+    (paths["raw_wns"] / "omw-kin-0.1.xml").write_text(
+        '<LexicalResource><Lexicon id="omw-kin" language="mul" version="0.1"/>'
+        '</LexicalResource>')
+    paths["toml"].write_text(
+        '[[wordnet]]\nurl = "https://github.com/igamasniak/omw-converters/G.xml.xz"\n\n'
+        '[[wordnet]]\nurl = "https://github.com/bond-lab/wnja/wnja-2.1.tar.xz"\n\n'
+        '[[wordnet]]\nurl = "https://github.com/omwn/omw-kinship/omw-kin-0.1.tar.xz"\n')
+    new = build_facts(**paths)
+    assert new["cygnet"] == old["cygnet"]
+    assert new["multilingual"] == old["multilingual"] == {"omw-kin": {"languages": 3, "kept": 2}}

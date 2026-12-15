@@ -1,8 +1,17 @@
-# Wordnets to include in Cygnet.
-# Keys are BCP 47 / ISO 639 language codes; values are lists of source archive URLs.
-# The key "mul" is for multi-lexicon releases linked by a shared concepts
-# lexicon (see docs/CUSTOMIZE.md).
-# To add a language, append an entry here and re-run build.sh.
+# Wordnets to include in Cygnet: one [[wordnet]] table per source.
+#
+#   url                 where to download it: a WN-LMF file (.xml, .xml.gz,
+#                       .xml.xz), an archive of them, a .cyg file (.cyg,
+#                       .cyg.gz, .cyg.xz), or a file:// path to any of these
+#   language            (optional) a language code to use instead of the
+#                       source's own, when the source's is wrong
+#   truncated_suffixes  (optional) endings that mark a gloss the source cut
+#                       short, e.g. ["...", "…"]
+#
+# Languages are read from the files.  A multi-lexicon release (a concepts
+# lexicon with language "mul" plus one lexicon per language, such as OMW
+# Kinship) is recognised from its contents.  See docs/CUSTOMIZE.md.
+# To add a wordnet, append a table here and re-run build.sh.
 
 # English — Open English WordNet
 # The "2025+" (plus) edition, not the base "2025" edition: OEWN split proper
@@ -12,233 +21,345 @@
 # serves. It also carries the Moon and Sun synsets (ILIs i85806 and i86272),
 # so Concepticon mappings naming those concepts resolve instead of dangling.
 # See https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition
-en = ["https://en-word.net/static/english-wordnet-2025-plus.xml.gz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-en-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://en-word.net/static/english-wordnet-2025-plus.xml.gz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-en-2026.04.06.tar.xz"
 
 # Arabic — OMW Arabic
-arb = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-arb-2.0.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ar-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-arb-2.0.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ar-2026.04.06.tar.xz"
 
 # Bulgarian — OMW Bulgarian
-bg = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-bg-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-bg-2.0.tar.xz"
 
 # Catalan — OMW Catalan
-ca = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-ca-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-ca-2.0.tar.xz"
 
 # Chinese (Mandarin) — Chinese Open Wordnet (COW)
-cmn = ["https://github.com/bond-lab/cow/releases/download/v1.1/cow-1.1.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-zh-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/bond-lab/cow/releases/download/v1.1/cow-1.1.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-zh-2026.04.06.tar.xz"
 
 # Danish — DanNet
-da = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-da-2.0.tar.xz"]
-#da = ["https://github.com/kuhumcst/DanNet/releases/download/v2025-07-03/dannet-wn-lmf.xml.gz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-da-2.0.tar.xz"
+
+#[[wordnet]]
+#url = "https://github.com/kuhumcst/DanNet/releases/download/v2025-07-03/dannet-wn-lmf.xml.gz"
 
 # German — OdeNet
-de = ["https://github.com/hdaSprachtechnologie/odenet/releases/download/v1.4/odenet-1.4.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-de-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/hdaSprachtechnologie/odenet/releases/download/v1.4/odenet-1.4.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-de-2026.04.06.tar.xz"
 
 # Greek — OMW Greek
-el = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/GreekWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/GreekWordNet.xml.xz"
 
 # Spanish — OMW Spanish
-es = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-es-2.0.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-es-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-es-2.0.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-es-2026.04.06.tar.xz"
 
 # Basque — OMW Basque
-eu = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-eu-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-eu-2.0.tar.xz"
 
 # Finnish — OMW Finnish
-fi = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/FinnishWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/FinnishWordNet.xml.xz"
 
 # French — OMW French
-fr = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-fr-2.0.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-fr-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-fr-2.0.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-fr-2026.04.06.tar.xz"
 
 # Galician — OMW Galician
-gl = ["https://github.com/xavier-gz/SLI_Galnet/raw/refs/heads/main/SLI_Galnet_LMF_3.0.29.tar.gz"]
+[[wordnet]]
+url = "https://github.com/xavier-gz/SLI_Galnet/raw/refs/heads/main/SLI_Galnet_LMF_3.0.29.tar.gz"
 
 # Hebrew — OMW Hebrew
-he = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-he-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-he-2.0.tar.xz"
 
 # Croatian — OMW Croatian
-hr = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-hr-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-hr-2.0.tar.xz"
 
 # Icelandic — OMW Icelandic
-is = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-is-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-is-2.0.tar.xz"
 
 # Italian — OMW Italian + Italian WordNet (IWN)
-it = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-it-2.0.tar.xz",
-"https://github.com/omwn/omw-data/releases/download/v2.0/omw-iwn-2.0.tar.xz"]
-# illformed
-#"https://github.com/valeq/IWN-OMW/raw/refs/heads/main/data/LMF-XML/IWN-OMW_LMF_v1.0.xml"
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-it-2.0.tar.xz"
 
-# Irish 
-ga = ["http://irishwn.teanga.io/downloads/gfong-0.1.xml.gz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-iwn-2.0.tar.xz"
+
+# Italian WordNet (IWN-OMW) directly: ill-formed, so not used yet
+#[[wordnet]]
+#url = "https://github.com/valeq/IWN-OMW/raw/refs/heads/main/data/LMF-XML/IWN-OMW_LMF_v1.0.xml"
+
+# Irish
+[[wordnet]]
+url = "http://irishwn.teanga.io/downloads/gfong-0.1.xml.gz"
 
 # Hungarian - Hungarian WordNet
-hu = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/HungarianWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/HungarianWordNet.xml.xz"
 
-# Estonian 
-et = ["https://gitlab.keeleressursid.ee/avalik/data/-/raw/master/estwn/estwn-et-2.7/estwn-et-2.7.0.xml?inline=false"]
+# Estonian
+[[wordnet]]
+url = "https://gitlab.keeleressursid.ee/avalik/data/-/raw/master/estwn/estwn-et-2.7/estwn-et-2.7.0.xml?inline=false"
 
 # Japanese — Japanese WordNet (wnja)
-ja = ["https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ja-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ja-2026.04.06.tar.xz"
 
 # Malay — Wordnet Bahasa (Malaysian Malay)
-zsm = ["https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-zsm-1.5.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ms-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-zsm-1.5.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ms-2026.04.06.tar.xz"
 
 # Indonesian — Wordnet Bahasa (Indonesian)
-id = ["https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-id-1.5.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-id-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-id-1.5.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-id-2026.04.06.tar.xz"
 
 # Kurdish (Kurmanji) — KurdNet
-kmr = ["https://github.com/sinaahmadi/kurdnet/releases/download/kurdnet-1.0.tar.xz/kurdnet-1.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/sinaahmadi/kurdnet/releases/download/kurdnet-1.0.tar.xz/kurdnet-1.0.tar.xz"
 
 # Lithuanian — OMW Lithuanian
-lt = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-lt-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-lt-2.0.tar.xz"
 
 # White Hmong — Hmong Ontology Wordnet (hmnont)
-mww = ["https://github.com/fcbond/hmong-ontology/releases/download/v2026-10-20/hmnont.xml.gz"]
+[[wordnet]]
+url = "https://github.com/fcbond/hmong-ontology/releases/download/v2026-10-20/hmnont.xml.gz"
 
 # Norwegian Bokmål — OMW Norwegian Bokmål
-nb = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/NorwegianWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/NorwegianWordNet.xml.xz"
 
 # Dutch — Open Dutch WordNet
-nl = ["https://raw.githubusercontent.com/cltl/OpenDutchWordnet/refs/heads/master/resources/cili/odwn_cili.xml"]
+[[wordnet]]
+url = "https://raw.githubusercontent.com/cltl/OpenDutchWordnet/refs/heads/master/resources/cili/odwn_cili.xml"
 
 # Norwegian Nynorsk — OMW Norwegian Nynorsk
-nn = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-nn-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-nn-2.0.tar.xz"
 
 # Polish — plWordNet 5.0
-pl = ["https://clarin-pl.eu/server/api/core/bitstreams/handle/11321/1019/plwordnet-5.0-wn-lmf-1.4.1-2026-10-28.xml.gz"]
+[[wordnet]]
+url = "https://clarin-pl.eu/server/api/core/bitstreams/handle/11321/1019/plwordnet-5.0-wn-lmf-1.4.1-2026-10-28.xml.gz"
 
 # Portuguese — OpenWordNet-PT
-pt = ["https://github.com/own-pt/openWordnet-PT/releases/download/v1.1.0/own-pt-2026.04.07.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-pt-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/own-pt/openWordnet-PT/releases/download/v1.1.0/own-pt-2026.04.07.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-pt-2026.04.06.tar.xz"
 
 # Romanian — OMW Romanian
-ro = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/RomanianWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/RomanianWordNet.xml.xz"
 
 # Slovak — OMW Slovak
-sk = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-sk-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sk-2.0.tar.xz"
 
 # Slovenian — OMW Slovenian
-sl = ["https://www.clarin.si/repository/xmlui/bitstream/handle/11356/1888/open_slovene_wordnet_1.0.zip"]
+[[wordnet]]
+url = "https://www.clarin.si/repository/xmlui/bitstream/handle/11356/1888/open_slovene_wordnet_1.0.zip"
 
 # Albanian — OMW Albanian
-sq = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-sq-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sq-2.0.tar.xz"
 
 # Swedish — OMW Swedish
-sv = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-sv-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sv-2.0.tar.xz"
 
 # Thai — OMW Thai
-th = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-th-2.0.tar.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-th-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-th-2.0.tar.xz"
 
-# Latvian -
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-th-2026.04.06.tar.xz"
+
+# Latvian - Tezaurs wordnet
 # Note bug in data, the licence is wrong, I have confirmed it is CC BY-SA 4.0
-lv = ["https://repository.clarin.lv/repository/xmlui/bitstream/handle/20.500.12574/119/tezaurs_2025_1_lmf.xml"]
+# (corrected by the cleaner, METADATA_FIXES in cygnet_build/clean.py)
+[[wordnet]]
+url = "https://repository.clarin.lv/repository/xmlui/bitstream/handle/20.500.12574/119/tezaurs_2025_1_lmf.xml"
 
 # Afrikaans - Open Afrikaans Wordnet
-af = ["https://github.com/pssvlng/open-afrikaans-wordnet/raw/refs/heads/main/OAfrikaansNet.xml"]
+[[wordnet]]
+url = "https://github.com/pssvlng/open-afrikaans-wordnet/raw/refs/heads/main/OAfrikaansNet.xml"
 
 # isiXhosa (Xhosa) - African Wordnet
-xh = ["https://repo.sadilar.org/bitstreams/519cda34-0ff4-40a4-a02d-2341d9d7499c/download"]
+[[wordnet]]
+url = "https://repo.sadilar.org/bitstreams/519cda34-0ff4-40a4-a02d-2341d9d7499c/download"
 
 # isiZulu (Zulu) - African Wordnet
-zu = ["https://repo.sadilar.org/bitstreams/68f7ac3d-0cad-4249-a548-98001f76165e/download"]
+[[wordnet]]
+url = "https://repo.sadilar.org/bitstreams/68f7ac3d-0cad-4249-a548-98001f76165e/download"
 
 # Sesotho sa Leboa - African Wordnet
-# Sesotho sa Leboa does not have a 2-letter ISO 639-1 code
-nso = ["https://repo.sadilar.org/bitstreams/359a5b50-479b-4ca5-be1a-b2bd645e3add/download"]
+[[wordnet]]
+url = "https://repo.sadilar.org/bitstreams/359a5b50-479b-4ca5-be1a-b2bd645e3add/download"
 
 # Setswana (Tswana) - African Wordnet
-tn = ["https://repo.sadilar.org/bitstreams/8d8a8cac-53ba-4ca6-a79e-55f6de7e15e0/download"]
+[[wordnet]]
+url = "https://repo.sadilar.org/bitstreams/8d8a8cac-53ba-4ca6-a79e-55f6de7e15e0/download"
 
 # Tshivenda (Venda) - African Wordnet
-ve = ["https://repo.sadilar.org/bitstreams/5983a7b5-1a5e-4992-8e6b-a3f2bbc860b2/download"]
+[[wordnet]]
+url = "https://repo.sadilar.org/bitstreams/5983a7b5-1a5e-4992-8e6b-a3f2bbc860b2/download"
 
 ## from TUFS
 
 # Assamese
-as = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-as-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-as-2026.04.06.tar.xz"
 
 # Khmer
-km = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-km-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-km-2026.04.06.tar.xz"
 
 # Korean
-ko = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ko-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ko-2026.04.06.tar.xz"
 
 # Lao
-lo = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-lo-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-lo-2026.04.06.tar.xz"
 
 # Mongolian
-mn = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/MongolianWordNet.xml.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-mn-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/MongolianWordNet.xml.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-mn-2026.04.06.tar.xz"
 
 # Burmese
-my = ["https://github.com/omwn/mow/releases/download/v0.1.3/wnmow-0.1.3.tar.xz", 
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-my-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/mow/releases/download/v0.1.3/wnmow-0.1.3.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-my-2026.04.06.tar.xz"
 
 # Russian
-ru = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/RussianWordNet.xml.xz",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ru-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/RussianWordNet.xml.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ru-2026.04.06.tar.xz"
 
 # Filipino
-tl = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tl-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tl-2026.04.06.tar.xz"
 
 # Turkish
 # ToDo get newer version
-tr = ["https://raw.githubusercontent.com/StarlangSoftware/TurkishWordNet/master/kenet.xml",
-"https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tr-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://raw.githubusercontent.com/StarlangSoftware/TurkishWordNet/master/kenet.xml"
+
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tr-2026.04.06.tar.xz"
 
 # Urdu
-ur = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ur-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ur-2026.04.06.tar.xz"
 
 # Uzbek
-uz = ["https://github.com/LDKR-Group/UzWordnet/raw/refs/heads/master/files/uzwordnet_ili.xml"]
+[[wordnet]]
+url = "https://github.com/LDKR-Group/UzWordnet/raw/refs/heads/master/files/uzwordnet_ili.xml"
 
 # Vietnamese
-vi = ["https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-vi-2026.04.06.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-vi-2026.04.06.tar.xz"
 
 # Cantonese
-yue = ["https://raw.githubusercontent.com/lmorgadodacosta/CantoneseWN/refs/heads/master/cantown.xml"]
+[[wordnet]]
+url = "https://raw.githubusercontent.com/lmorgadodacosta/CantoneseWN/refs/heads/master/cantown.xml"
 
 # Abui
-abz = ["https://raw.githubusercontent.com/fanacek/abuiwn/refs/heads/main/abwn.xml"]
+[[wordnet]]
+url = "https://raw.githubusercontent.com/fanacek/abuiwn/refs/heads/main/abwn.xml"
 
 # Ukrainian - Ukrajinet
-uk = ["https://github.com/hdaSprachtechnologie/ukrajinet/raw/refs/heads/main/ukrajinet.xml"]
+[[wordnet]]
+url = "https://github.com/hdaSprachtechnologie/ukrajinet/raw/refs/heads/main/ukrajinet.xml"
 
 # Welsh - WordNet Cymraeg
-cy = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/WelshWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/WelshWordNet.xml.xz"
 
 # Scottish Gaelic - The Unified Scottish Gaelic Wordnet
-gd = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/ScottishGaelicWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/ScottishGaelicWordNet.xml.xz"
 
 # Tatar - TatWordNet
-tt = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/TatarWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/TatarWordNet.xml.xz"
 
 ## Old wordnets
 
 # Old Javanese
-kaw = ["https://github.com/omwn/OJW/releases/download/v2026.03.14/wnkaw-2026.03.14.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/OJW/releases/download/v2026.03.14/wnkaw-2026.03.14.tar.xz"
 
-#  Coptic WordNet
-cop = ["https://raw.githubusercontent.com/coptic-wordnet/data/master/copwn.xml"]
+# Coptic WordNet
+[[wordnet]]
+url = "https://raw.githubusercontent.com/coptic-wordnet/data/master/copwn.xml"
 
 # Latin - Latin Wordnet Archive + Latin Wordnet Revision
-la = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet.xml.xz",
-"https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet_revised.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet.xml.xz"
+
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet_revised.xml.xz"
 
 # Ancient Greek - Ancient Greek WordNet
-grc = ["https://github.com/igamasniak/omw-converters/releases/download/v0.1/AncientGreekWordNet.xml.xz"]
+[[wordnet]]
+url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/AncientGreekWordNet.xml.xz"
 
 # Old Irish - GréasánFocal Oscailte na Gaeilge (Old Irish Wordnet)
-sga = ["https://goidelc.teanga.io/downloads/sga-wordnet-0.1.xml.gz"]
+[[wordnet]]
+url = "https://goidelc.teanga.io/downloads/sga-wordnet-0.1.xml.gz"
 
-# Multilingual — OMW Kinship and OMW Pronouns (concept lexicon + per-language lexicons)
-mul = ["https://github.com/omwn/omw-kinship/releases/download/v0.2/omw-kin-0.2.tar.xz",
-       "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-0.2.1.tar.xz"]
+# Multilingual — OMW Kinship and OMW Pronouns (concept lexicon + per-language lexicons).
+# Recognised as multi-lexicon releases from their contents; a language
+# lexicon is kept only if its language has another wordnet in the build,
+# unless build.sh is run with --all-languages.
+[[wordnet]]
+url = "https://github.com/omwn/omw-kinship/releases/download/v0.2/omw-kin-0.2.tar.xz"
+
+[[wordnet]]
+url = "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-0.2.1.tar.xz"
+

@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
 """
-Step 1: clean every source wordnet listed in wordnets.toml into a WN-LMF
-pre-synth file (cygnet_build.clean), one per source, in bin/cygnets_presynth.
+Step 1: clean every source wordnet listed in wordnets.toml (cygnet_build.clean)
+into a .cyg file in bin/cyg and a cleaned WN-LMF file in
+bin/cygnets_presynth (which the merge reads), one of each per source.  A source that
+is already a .cyg file is validated and copied to bin/cyg as it is.
 """
 
 import dataclasses
 import json
 import multiprocessing
 import os
+import contextlib
+import io
+import shutil
 import sys
-import tomllib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-from cygnet_build import cili, clean, linker, lmf, multilex
+from cygnet_build import cili, clean, languages, licences, linker, lmf, multilex, relations
+from cygnet_build import wordnets as wordnets_toml
 from cygnet_build.clean import (
-    CHANGED_SUFFIX,
     CleanOptions,
     CleanResult,
     clean_source,
+    source_version,
 )
+from cygnet_build.format import cyg as cyg_format
+from cygnet_build.languages import LanguageCodeError, LanguageLevelError, normalise_language
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME, load_direction_swap_config
 from cygnet_build.multilex import (
     SharedConcepts,
@@ -31,14 +38,16 @@ from cygnet_build.multilex import (
     url_stem,
 )
 from cygnet_build.presynth import (
+    log_path,
     read_manifest,
     read_manifest_converter,
     source_hash,
     write_manifest,
     write_sources,
 )
+from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
 
-# wordnets.toml key for multi-lexicon releases linked by a 'mul' concepts lexicon.
+# Language of the concepts lexicon of a multi-lexicon release.
 MUL_KEY = "mul"
 
 # The code that determines the outputs. An existing output is reused only if
@@ -50,6 +59,13 @@ CLEANER_SOURCES = (
     lmf.__file__,
     linker.__file__,
     multilex.__file__,
+    languages.__file__,
+    licences.__file__,
+    relations.__file__,
+    relations.REGISTRY_FILE,
+    cyg_format.__file__,
+    cyg_format.SCHEMA_FILE,
+    wordnets_toml.__file__,
     __file__,
 )
 
@@ -80,9 +96,17 @@ DEFAULT_JOBS = default_jobs()
 
 # Some hosts (e.g. SADiLaR's DSpace bitstream URLs) put no filename in the
 # URL at all — it's just ".../download" — so the extracted content's actual
-# name bears no relation to anything url_stem() can derive. Map those
-# language codes directly to their real resource stem.
+# name bears no relation to anything url_stem() can derive. Map those URLs
+# directly to their real resource stem.
 _KNOWN_STEM_OVERRIDES = {
+    "https://repo.sadilar.org/bitstreams/519cda34-0ff4-40a4-a02d-2341d9d7499c/download": "wnxho",
+    "https://repo.sadilar.org/bitstreams/68f7ac3d-0cad-4249-a548-98001f76165e/download": "wnzul",
+    "https://repo.sadilar.org/bitstreams/359a5b50-479b-4ca5-be1a-b2bd645e3add/download": "wnnso",
+    "https://repo.sadilar.org/bitstreams/8d8a8cac-53ba-4ca6-a79e-55f6de7e15e0/download": "wntsn",
+    "https://repo.sadilar.org/bitstreams/5983a7b5-1a5e-4992-8e6b-a3f2bbc860b2/download": "wnven",
+}
+# The same, by language key, for a wordnets.toml in the old by-language format.
+_KNOWN_STEM_OVERRIDES_BY_KEY = {
     "xh": "wnxho",
     "zu": "wnzul",
     "nso": "wnnso",
@@ -91,11 +115,17 @@ _KNOWN_STEM_OVERRIDES = {
 }
 
 
+def _xml_sources(toml_path: Path) -> list[WordnetSource]:
+    """The wordnets.toml entries that are WN-LMF (not .cyg) sources."""
+    return [s for s in load_wordnets(toml_path) if not cyg_format.is_cyg(s.url)]
+
+
 def collect_xml_files(toml_path: Path, raw_wns_dir: Path) -> list[Path]:
     """Collect XML files from raw_wns_dir matching the URLs in wordnets.toml.
 
     Handles both flat files (from per-language downloads) and the nested
-    omw-2.0/omw-{lang}/omw-{lang}.xml layout from a full OMW bundle.
+    omw-2.0/omw-{lang}/omw-{lang}.xml layout from a full OMW bundle.  A .cyg
+    source is not among them (see collect_cyg_files()).
 
     Args:
         toml_path: Path to wordnets.toml.
@@ -104,20 +134,24 @@ def collect_xml_files(toml_path: Path, raw_wns_dir: Path) -> list[Path]:
     Returns:
         Deduplicated list of matching XML paths, sorted.
     """
-    with open(toml_path, "rb") as f:
-        config = tomllib.load(f)
+    return sorted(sources_by_file(toml_path, raw_wns_dir))
 
-    found: list[Path] = []
-    seen: set[Path] = set()
 
-    for lang, urls in config.items():
-        for url in urls:
-            for m in _match_url(url, lang, raw_wns_dir):
-                if m not in seen:
-                    seen.add(m)
-                    found.append(m)
+def sources_by_file(toml_path: Path, raw_wns_dir: Path) -> dict[Path, WordnetSource]:
+    """The wordnets.toml entry each raw XML file came from.
 
-    return sorted(found)
+    Args:
+        toml_path: Path to wordnets.toml.
+        raw_wns_dir: Directory containing downloaded wordnet XML files.
+
+    Returns:
+        {raw XML path: entry}; a file matched by two URLs keeps the first.
+    """
+    found: dict[Path, WordnetSource] = {}
+    for source in _xml_sources(Path(toml_path)):
+        for m in _match_url(source.url, Path(raw_wns_dir), source.old_key):
+            found.setdefault(m, source)
+    return found
 
 
 def source_urls(toml_path: Path, raw_wns_dir: Path) -> dict[Path, str]:
@@ -130,23 +164,40 @@ def source_urls(toml_path: Path, raw_wns_dir: Path) -> dict[Path, str]:
     Returns:
         {raw XML path: URL}; a file matched by two URLs keeps the first.
     """
-    with open(toml_path, "rb") as f:
-        config = tomllib.load(f)
-    urls: dict[Path, str] = {}
-    for lang, lang_urls in config.items():
-        for url in lang_urls:
-            for m in _match_url(url, lang, raw_wns_dir):
-                urls.setdefault(m, url)
-    return urls
+    return {path: source.url for path, source in sources_by_file(toml_path, raw_wns_dir).items()}
 
 
-def _match_url(url: str, lang: str, raw_wns_dir: Path) -> list[Path]:
+def collect_cyg_files(toml_path: Path, raw_wns_dir: Path) -> dict[Path, str]:
+    """The downloaded .cyg sources wordnets.toml lists.
+
+    Args:
+        toml_path: Path to wordnets.toml.
+        raw_wns_dir: Directory the sources were downloaded to.
+
+    Returns:
+        {.cyg file: its URL}, for those that are present (a missing one is
+        reported).
+    """
+    found: dict[Path, str] = {}
+    for source in load_wordnets(toml_path):
+        if not cyg_format.is_cyg(source.url):
+            continue
+        path = Path(raw_wns_dir) / source.url.split("?")[0].rstrip("/").split("/")[-1]
+        if path.exists():
+            found.setdefault(path, source.url)
+        else:
+            print(f"  Warning: no .cyg file found for {source.url} ({path.name})")
+    return found
+
+
+def _match_url(url: str, raw_wns_dir: Path, key: str | None = None) -> list[Path]:
     """Find the raw XML files that came from one wordnets.toml URL.
 
     Args:
         url: Source URL from wordnets.toml
-        lang: The wordnets.toml key the URL is listed under
         raw_wns_dir: Directory containing downloaded wordnet XML files
+        key: The language key the URL is listed under, in a wordnets.toml
+            of the old by-language format
 
     Returns:
         Matching XML paths (empty, with a warning, if there are none)
@@ -158,29 +209,38 @@ def _match_url(url: str, lang: str, raw_wns_dir: Path) -> list[Path]:
         + sorted(raw_wns_dir.glob(f"{stem}*.xml.xz"))
         + sorted(raw_wns_dir.glob(f"*/{stem}*/*.xml"))
     )
-    if not matches and lang in _KNOWN_STEM_OVERRIDES:
-        stem = _KNOWN_STEM_OVERRIDES[lang]
+    override = _KNOWN_STEM_OVERRIDES.get(url) or _KNOWN_STEM_OVERRIDES_BY_KEY.get(key or "")
+    if not matches and override:
+        stem = override
         matches = sorted(raw_wns_dir.glob(f"{stem}*.xml"))
     if not matches:
         print(f"  Warning: no XML found for {url} (stem: {stem})")
     return matches
 
 
-def drop_unusable_languages(xml_files: list[Path]) -> list[Path]:
+def drop_unusable_languages(xml_files: list[Path],
+                            overrides: dict[Path, str] | None = None) -> list[Path]:
     """Remove lexicons whose language code is missing, invalid or private-use.
 
     Each removed file is reported in the build log.
 
     Args:
         xml_files: Collected XML files
+        overrides: Language codes wordnets.toml gives for some files
 
     Returns:
-        The files whose (fixed) language code is usable
+        The files whose (fixed or overridden) language code is usable
     """
     kept = []
+    overrides = overrides or {}
     for p in xml_files:
-        lang = fix_language(read_lexicon_header(p).language)
+        lang = overrides.get(p) or fix_language(read_lexicon_header(p).language)
         problem = language_problem(lang)
+        if problem is None and lang != MUL_KEY:
+            try:
+                normalise_language(lang)
+            except LanguageCodeError:
+                problem = "invalid"
         if problem:
             print(f"  Skipping {p.name}: {problem} language code {lang!r}")
         else:
@@ -191,13 +251,15 @@ def drop_unusable_languages(xml_files: list[Path]) -> list[Path]:
 def plan_multilexicon(
     toml_path: Path, raw_wns_dir: Path, xml_files: list[Path], all_languages: bool
 ) -> tuple[dict[Path, CleanOptions], set[Path]]:
-    """Decide how to convert each lexicon of the 'mul' releases.
+    """Decide how to convert each lexicon of the multi-lexicon releases.
 
-    Each release listed under the 'mul' key must contain exactly one
-    concepts lexicon (language="mul").  Its member lexicons share its
-    concepts by dc:identifier.  A member is kept only if its language
-    already has another wordnet in the build, unless all_languages is set;
-    a kept member takes the code that wordnet uses (e.g. ar -> arb).
+    A wordnets.toml URL is a multi-lexicon release when one of its files is
+    a concepts lexicon (language="mul"), or, in the old by-language
+    format, when it is listed under the 'mul' key.  A release must contain
+    exactly one concepts lexicon.  Its member lexicons share its concepts
+    by dc:identifier.  A member is kept only if its language already has
+    another wordnet in the build, unless all_languages is set; a kept
+    member takes the code that wordnet uses (e.g. ar -> arb).
 
     Args:
         toml_path: Path to wordnets.toml
@@ -208,15 +270,23 @@ def plan_multilexicon(
     Returns:
         (options for each concepts or member file, files to skip)
     """
-    with open(toml_path, "rb") as f:
-        mul_urls = tomllib.load(f).get(MUL_KEY, [])
+    mul_urls, groups = [], []
+    overrides: dict[Path, str] = {}
+    for source in _xml_sources(Path(toml_path)):
+        with contextlib.redirect_stdout(io.StringIO()):   # misses are reported elsewhere
+            group = _match_url(source.url, Path(raw_wns_dir), source.old_key)
+        if source.language:
+            overrides.update(dict.fromkeys(group, source.language))
+        if source.old_key == OLD_MUL_KEY or any(
+                read_lexicon_header(p).language == MUL_KEY for p in group):
+            mul_urls.append(source.url)
+            groups.append(group)
     if not mul_urls:
         return {}, set()
 
-    groups = [_match_url(url, MUL_KEY, raw_wns_dir) for url in mul_urls]
     mul_files = {p for g in groups for p in g}
     known = {
-        fix_language(read_lexicon_header(p).language)
+        overrides.get(p) or fix_language(read_lexicon_header(p).language)
         for p in xml_files
         if p not in mul_files
     } - {None}
@@ -284,39 +354,59 @@ def clean_all(
     all_languages=False,
     validate=False,
     jobs=1,
+    cyg_dir=None,
 ) -> int:
-    """Clean every source listed in wordnets.toml into WN-LMF (cygnet_build.clean).
+    """Clean every source listed in wordnets.toml into a .cyg file and a
+    WN-LMF file (cygnet_build.clean).
 
     An existing output is reused when the manifest says this cleaner made
-    it; otherwise the source is cleaned again.  The direction-swap config
-    is read from the output directory, where Step 0 writes it.
+    it and its .cyg file is there; otherwise the source is cleaned again.
+    The direction-swap config is read from the output directory, where
+    Step 0 writes it.  A .cyg source is validated against docs/cygnet.xsd
+    and copied to *cyg_dir* unchanged.  Both directories get a manifest.
 
     Args:
         cili_file: The CILI release file (bin/cili.tsv).
         toml_path: Path to wordnets.toml.
         raw_wns_dir: Directory of downloaded source files.
-        output_dir: Where the cleaned files, logs and manifest go.
+        output_dir: Where the cleaned WN-LMF files, logs and manifest go.
         all_languages: Keep 'mul' members in every language.
         validate: Check each cleaned file with wn (slow for big files).
         jobs: How many sources to clean at once, each in its own process.
             The concepts files of the 'mul' releases are cleaned first, one
             at a time, as their members Require the versions they get.
+        cyg_dir: Where the .cyg files and their manifest go (default: cyg/
+            beside *output_dir*, so bin/cyg for bin/cygnets_presynth).
 
     Returns:
         The number of sources that failed.
+
+    Raises:
+        LanguageLevelError: If the language codes of the .cyg files are not
+            all at the same level (cygnet_build.languages).
     """
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
+    cyg_path = Path(cyg_dir) if cyg_dir is not None else output_path.parent / "cyg"
+    cyg_path.mkdir(parents=True, exist_ok=True)
     print(f"Scanning {raw_wns_dir} for XML files (from {toml_path})...")
-    xml_files = collect_xml_files(Path(toml_path), Path(raw_wns_dir))
-    if not xml_files:
+    by_file = sources_by_file(Path(toml_path), Path(raw_wns_dir))
+    xml_files = sorted(by_file)
+    cyg_inputs = collect_cyg_files(Path(toml_path), Path(raw_wns_dir))
+    if not xml_files and not cyg_inputs:
         print(f"No XML files found matching wordnets.toml entries in {raw_wns_dir}")
         return 0
-    xml_files = drop_unusable_languages(xml_files)
+    overrides = {p: s.language for p, s in by_file.items() if s.language}
+    usable = drop_unusable_languages(xml_files, overrides)
     file_options, skip = plan_multilexicon(
-        Path(toml_path), Path(raw_wns_dir), xml_files, all_languages
+        Path(toml_path), Path(raw_wns_dir), usable, all_languages
     )
-    xml_files = [p for p in xml_files if p not in skip]
+    # A member of a multi-lexicon release with an unusable code is skipped;
+    # any other source with one fails.
+    failed = [p for p in xml_files if p not in usable and p not in file_options and p not in skip]
+    for p in failed:
+        print(f"  Error: cannot clean {p.name}: its language code cannot be made valid")
+    xml_files = [p for p in usable if p not in skip]
     # A release's members Require its concepts lexicon at the version the
     # cleaned concepts file carries (CHANGED_SUFFIX if it changed), so the
     # concepts files go first and their members take the version they got.
@@ -337,7 +427,10 @@ def clean_all(
         print(f"Direction swaps for {', '.join(sorted(swaps))}")
     print()
 
-    counts = {"cleaned": 0, "unchanged": 0, "reused": 0, "errors": 0}
+    counts = {"cleaned": 0, "unchanged": 0, "reused": 0, "copied": 0, "errors": len(failed)}
+    built_by = f"cygnet-clean {cleaner_hash}"
+    cyg_planned_at: dict[int, str] = {}   # position in xml_files -> .cyg name
+    build_languages: set[str] = set()
     total = len(xml_files)
     planned_at: dict[int, str] = {}   # position in xml_files -> output name
     todo: list[tuple[int, Path, str]] = []   # (position, source, lexicon id)
@@ -348,27 +441,36 @@ def clean_all(
             print(f"  Skipping {xml_file.name} (could not read the Lexicon header)")
             counts["errors"] += 1
             continue
-        version = header.version.removesuffix(CHANGED_SUFFIX)
+        version = source_version(header.version)
         output_name = f"{header.id}-{version}.xml"
+        cyg_name = f"{header.id}-{version}.cyg"
         url = urls.get(xml_file)
         requires = file_options.get(xml_file, CleanOptions()).requires
         sources[header.id] = {"file": output_name, "url": url,
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
-        if output_name in reusable and (output_path / output_name).exists():
+        reused_languages = _cyg_languages_of(output_path / output_name)
+        if (output_name in reusable and (output_path / output_name).exists()
+                and (cyg_path / cyg_name).exists() and reused_languages is not None):
             print(f"[{i}/{total}] {xml_file.name}...")
-            print(f"  Reusing {output_name}")
+            print(f"  Reusing {output_name} and {cyg_name}")
             counts["reused"] += 1
             planned_at[i] = output_name
+            cyg_planned_at[i] = cyg_name
+            build_languages.update(reused_languages)
             _note_concept_version(output_path / output_name, concept_versions)
             continue
         todo.append((i, xml_file, header.id))
 
     def options_for(xml_file: Path, lexicon_id: str) -> CleanOptions:
+        entry = by_file.get(xml_file)
+        base = file_options.get(xml_file) or CleanOptions(language=overrides.get(xml_file))
         options = dataclasses.replace(
-            file_options.get(xml_file, CleanOptions()),
+            base,
             direction_swaps=swaps.get(lexicon_id, frozenset()),
             swap_stats=swap_stats.get(lexicon_id, {}),
+            truncated_suffixes=entry.truncated_suffixes if entry else (),
+            built_by=built_by,
         )
         if options.requires and options.requires[0] in concept_versions:
             options = dataclasses.replace(
@@ -386,6 +488,9 @@ def clean_all(
             return
         result, errors, warnings = outcome
         planned_at[i] = result.output.name
+        if result.cyg is not None:
+            cyg_planned_at[i] = result.cyg.name
+            build_languages.update(result.languages)
         _note_concept_version(result.output, concept_versions)
         if result.changed:
             changes = json.loads(result.log.read_text(encoding="utf-8"))["changes"]
@@ -407,7 +512,8 @@ def clean_all(
         """Clean one source in this process."""
         try:
             outcome = clean_source(xml_file, Path(cili_file),
-                                   options_for(xml_file, lexicon_id), output_path, validate)
+                                   options_for(xml_file, lexicon_id), output_path, validate,
+                                   cyg_path)
         except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
             outcome = e
         record(i, xml_file, outcome)
@@ -439,7 +545,7 @@ def clean_all(
             def submit(tasks):
                 return {pool.submit(clean_source, xml_file, Path(cili_file),
                                     options_for(xml_file, lexicon_id), output_path,
-                                    validate): (i, xml_file)
+                                    validate, cyg_path): (i, xml_file)
                         for i, xml_file, lexicon_id in tasks}
 
             futures = submit(others)
@@ -454,18 +560,66 @@ def clean_all(
                     outcome = e
                 record(i, xml_file, outcome)
     planned = [planned_at[i] for i in sorted(planned_at)]
+    cyg_planned = [cyg_planned_at[i] for i in sorted(cyg_planned_at)]
+    for path, url in sorted(cyg_inputs.items()):
+        name = copy_cyg_source(path, cyg_path)
+        if name is None:
+            counts["errors"] += 1
+            continue
+        counts["copied"] += 1
+        cyg_planned.append(name)
+        build_languages.update(cyg_format.languages(cyg_path / name))
 
     write_manifest(output_path, planned, cleaner_hash)
+    write_manifest(cyg_path, cyg_planned, cleaner_hash)
 
     write_sources(output_path, {k: v for k, v in sources.items() if v['file'] in planned})
     print("=" * 70)
     print("Cleaning complete!")
     for key, n in counts.items():
         print(f"  {key.capitalize():10} {n}")
-    print(f"  Total:     {len(xml_files)}")
-    print(f"  Output:    {output_dir}")
+    print(f"  Total:     {len(xml_files) + len(cyg_inputs)}")
+    print(f"  Output:    {cyg_path} (.cyg), {output_dir} (WN-LMF)")
     print("=" * 70)
+    languages.assert_language_levels(build_languages)
     return counts["errors"]
+
+
+def _cyg_languages_of(lmf_output: Path) -> list[str] | None:
+    """The language codes the .cyg file made with a cleaned WN-LMF file
+    carries, from its cleaning log; None if the log does not say."""
+    log = log_path(lmf_output)
+    if not log.exists():
+        return None
+    try:
+        return json.loads(log.read_text(encoding="utf-8"))["cyg"]["languages"]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def copy_cyg_source(path: Path, cyg_dir: Path) -> str | None:
+    """Validate a .cyg source and copy it, unchanged, into the .cyg directory.
+
+    Args:
+        path: The downloaded .cyg (.cyg.gz, .cyg.xz) file.
+        cyg_dir: The .cyg output directory.
+
+    Returns:
+        The name it was copied under, or None (reported) if it is not valid.
+    """
+    print(f"{path.name} (.cyg source)...")
+    errors = cyg_format.validate(path)
+    if errors:
+        print(f"  Error: {path.name} is not a valid .cyg file:")
+        for line in errors[:10]:
+            print(f"    {line}")
+        print()
+        return None
+    target = cyg_dir / path.name
+    if path.resolve() != target.resolve():
+        shutil.copyfile(path, target)
+    print(f"  Valid: copied to {target}\n")
+    return path.name
 
 
 def main():
@@ -476,6 +630,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-wns-dir", default="bin/raw_wns")
     parser.add_argument("--output-dir", default="bin/cygnets_presynth")
+    parser.add_argument("--cyg-dir", default=None,
+                        help="where the .cyg files go (default: cyg/ beside --output-dir, "
+                             "i.e. bin/cyg)")
     parser.add_argument("--cili-file", default="bin/cili.tsv")
     parser.add_argument("--wordnets", default="wordnets.toml")
     parser.add_argument(
@@ -486,7 +643,8 @@ def main():
     parser.add_argument(
         "--all-languages",
         action="store_true",
-        help="keep 'mul' member lexicons in every language (for local builds)",
+        help="keep the member lexicons of multi-lexicon releases in every "
+             "language (for local builds)",
     )
     parser.add_argument(
         "--jobs",
@@ -496,15 +654,20 @@ def main():
              f"(default {DEFAULT_JOBS}; 1 for no worker processes)",
     )
     args = parser.parse_args()
-    errors = clean_all(
-        cili_file=args.cili_file,
-        toml_path=args.wordnets,
-        raw_wns_dir=args.raw_wns_dir,
-        output_dir=args.output_dir,
-        all_languages=args.all_languages,
-        validate=args.validate,
-        jobs=args.jobs,
-    )
+    try:
+        errors = clean_all(
+            cili_file=args.cili_file,
+            toml_path=args.wordnets,
+            raw_wns_dir=args.raw_wns_dir,
+            output_dir=args.output_dir,
+            all_languages=args.all_languages,
+            validate=args.validate,
+            jobs=args.jobs,
+            cyg_dir=args.cyg_dir,
+        )
+    except LanguageLevelError as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
+        sys.exit(2)
     sys.exit(1 if errors else 0)
 
 

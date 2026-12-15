@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A small .cyg source for the tests: a resource made directly in the
+     Cygnet format (tests/test_cyg_format.py, tests/test_clean_cyg.py). -->
+<CygnetResource id="cyg-zz" label="Test Cygnet resource" version="0.3" language="de" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/cyg-zz">
+  <ConceptLayer>
+    <Concept id="cili.i2" class="noun" ili="i2"/>
+    <Concept id="cili.i3" class="noun" ili="i3"/>
+  </ConceptLayer>
+  <LexemeLayer>
+    <Lexeme id="zz-hund" language="de">
+      <Wordform form="Hund">
+        <Pronunciation variety="de-DE">hʊnt</Pronunciation>
+      </Wordform>
+      <Wordform form="Hunde"/>
+    </Lexeme>
+    <Lexeme id="zz-tier" language="de">
+      <Wordform form="Tier"/>
+    </Lexeme>
+  </LexemeLayer>
+  <SenseLayer>
+    <Sense id="zz-hund-1" signifier="zz-hund" signified="cili.i3"/>
+    <Sense id="zz-tier-1" signifier="zz-tier" signified="cili.i2"/>
+  </SenseLayer>
+  <GlossLayer>
+    <Gloss definiendum="cili.i3" language="de">ein Haustier, das bellt</Gloss>
+  </GlossLayer>
+  <ExampleLayer>
+    <Example sense="zz-hund-1"><AnnotatedSentence>Der <AnnotatedToken sense="zz-hund-1">Hund</AnnotatedToken> bellt.</AnnotatedSentence></Example>
+  </ExampleLayer>
+  <ConceptRelationLayer>
+    <ConceptRelation relation_type="class_hyponym_of" source="cili.i3" target="cili.i2"/>
+  </ConceptRelationLayer>
+</CygnetResource>

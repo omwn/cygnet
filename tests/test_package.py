@@ -17,10 +17,10 @@ _XML = ('<?xml version="1.0" encoding="UTF-8"?>\n'
 def _presynth(tmp_path: Path) -> tuple[Path, Path, Path]:
     presynth = tmp_path / 'presynth'
     presynth.mkdir()
-    (presynth / 'kin-0.2.xml').write_text(_XML.format(id='kin', label='Kin', lang='mul', version='0.2.🦢'))
+    (presynth / 'kin-0.2.xml').write_text(_XML.format(id='kin', label='Kin', lang='mul', version='0.2.clmf'))
     (presynth / 'kin-fi-0.2.xml').write_text(_XML.format(id='kin-fi', label='Kin Finnish', lang='fi', version='0.2'))
     (presynth / 'kin-fi-0.2_log.json').write_text('{"changes": {}}')
-    (presynth / 'wnb-xx-1.4.xml').write_text(_XML.format(id='wnb-xx', label='Wordnet XX', lang='xx', version='1.4.🦢'))
+    (presynth / 'wnb-xx-1.4.xml').write_text(_XML.format(id='wnb-xx', label='Wordnet XX', lang='xx', version='1.4.clmf'))
     write_sources(presynth, {
         'kin': {'file': 'kin-0.2.xml', 'url': 'https://x/kin-0.2.tar.xz', 'extras': 'kin', 'requires': None},
         'kin-fi': {'file': 'kin-fi-0.2.xml', 'url': 'https://x/kin-0.2.tar.xz', 'extras': 'kin', 'requires': 'kin'},
@@ -67,7 +67,7 @@ def test_missing_citation_is_made_from_the_header(tmp_path):
     assert bib.startswith('% Made by Cygnet')
     assert '@misc{wnb-xx,' in bib
     assert '  title = {Wordnet XX},' in bib
-    assert '  version = {1.4.🦢},' in bib
+    assert '  version = {1.4.clmf},' in bib
     assert '  note = {Someone (2020). Wordnet XX.},' in bib
 
 
@@ -81,7 +81,7 @@ def test_citation_bib_strips_braces_and_whitespace():
 def test_lexicon_attributes_reads_the_header(tmp_path):
     presynth, _extras, _out = _presynth(tmp_path)
     attrs = lexicon_attributes(presynth / 'kin-0.2.xml')
-    assert attrs['label'] == 'Kin' and attrs['version'] == '0.2.🦢'
+    assert attrs['label'] == 'Kin' and attrs['version'] == '0.2.clmf'
 
 
 def test_up_to_date_archives_are_kept_and_reproducible(tmp_path):

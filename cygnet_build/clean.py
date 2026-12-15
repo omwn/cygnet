@@ -1,4 +1,5 @@
-"""Clean one source wordnet into the best WN-LMF 1.4 file we can make of it.
+"""Clean one source wordnet into a ``.cyg`` file, and into the best WN-LMF 1.4
+file we can make of it.
 
 Step 1 of the pipeline (docs/history/2026-11-lmf-migration.md, "Replace
 the Cygnet XML schema with GWA WN-LMF").  The cleaner edits the source
@@ -26,8 +27,26 @@ The passes, in order of importance (later ones see clean input):
    duplicates, self-loops and dangling targets removed);
 6. example linking (a synset-level Example moves under the Sense whose
    word it contains, the word's span in ``note="offsets=start,end"``);
-7. version and write (``.🦢`` appended to the version of a changed file,
+7. version and write (``.clmf`` appended to the version of a changed file,
    a pass-through copied as-is).
+
+Then, given an output directory for it, the ``.cyg`` writer (pass C,
+:meth:`LmfCleaner._write_cyg`) streams the source a third time and writes
+the same cleaned content as a ``.cyg`` file (docs/CYG_FORMAT.md), the
+source of truth of the build:
+
+* each concept gets a class: CILI's for an ILI-linked concept, else the
+  synset's part of speech, else the majority of its lemmas', else that of
+  its hyponymy neighbours in the file (its hypernyms' if they agree, else
+  its hyponyms'); a concept still without one is left out with its senses,
+  and counted in the log;
+* relations are mapped to the most specific Table 5 type through the
+  relation registry (cygnet_build/relations.toml), turned round where the
+  source's name reads the other way, symmetric ones written once; types
+  outside Table 5 are dropped and counted per type;
+* language codes are made canonical (cygnet_build/languages.py; a file
+  whose code cannot be is an error), the licence becomes a clean name and
+  URL (cygnet_build/licences.py), and the version is the source's own.
 """
 
 from __future__ import annotations
@@ -64,6 +83,7 @@ from cygnet_build.lmf import (
     format_offsets,
     is_forward_relation,
     iter_lmf,
+    note_offsets,
     parse_note,
     pos_label,
     relation_element,
@@ -80,12 +100,36 @@ from cygnet_build.multilex import (
     fix_language,
     open_xml,
 )
+from cygnet_build.format.cyg import (
+    CLASS_OF_POS,
+    Concept,
+    CygWriter,
+    Example,
+    Gloss,
+    Header,
+    Lexeme,
+    Provenance,
+    Pronunciation,
+    Relation,
+    Sense,
+    Wordform,
+)
+from cygnet_build.languages import LanguageCodeError, normalise_language
+from cygnet_build.licences import UnknownLicence, normalise_licence
+from cygnet_build.multilex import encode_for_xml_id
 from cygnet_build.presynth import log_path
+from cygnet_build.relations import registry
 
 logger = logging.getLogger(__name__)
 
-# Appended to Lexicon@version when the cleaner changed the file.
-CHANGED_SUFFIX = '.🦢'
+# Appended to Lexicon@version when the cleaner changed the file, so a
+# cleaned WN-LMF file is never taken for the source (or for its .cyg file,
+# whose version is the source's own).
+CHANGED_SUFFIX = '.clmf'
+# Version suffixes earlier cleaners wrote, taken off a version read back.
+_OLD_SUFFIXES = (CHANGED_SUFFIX, '.\U0001f9a2')
+# CILI's part-of-speech labels -> class.
+_CLASS_OF_CILI = {'NOUN': 'noun', 'VERB': 'verb', 'ADJ': 'adj', 'ADV': 'adv'}
 LEXICON_NOTE = ('cleaned by Cygnet; inverse relations omitted; '
                 'changes listed in {stem}_log.json')
 FORMAT = 'wn-lmf-1.4'
@@ -128,6 +172,9 @@ class CleanOptions:
         direction_swaps: Relation types whose source and target this
             lexicon has systematically reversed.
         swap_stats: The measurements behind *direction_swaps*, for the log.
+        truncated_suffixes: Endings of glosses the source cut short
+            (wordnets.toml); such glosses are marked truncated in the .cyg.
+        built_by: What to name as the writer of the .cyg file.
     """
 
     language: str | None = None
@@ -135,6 +182,16 @@ class CleanOptions:
     requires: tuple[str, str] | None = None
     direction_swaps: frozenset[str] = frozenset()
     swap_stats: dict[str, dict] = field(default_factory=dict)
+    truncated_suffixes: tuple[str, ...] = ()
+    built_by: str | None = None
+
+
+def source_version(version: str | None) -> str:
+    """A Lexicon version without the suffix an earlier cleaning appended."""
+    version = version or ''
+    for suffix in _OLD_SUFFIXES:
+        version = version.removesuffix(suffix)
+    return version
 
 
 @dataclass(slots=True)
@@ -146,6 +203,7 @@ class _Synset:
     identifier: str | None
     language: str           # the lexicon's language, for definitions without one
     lexicon: str            # the id of the lexicon it is in
+    source_pos: str = ''    # partOfSpeech as the source wrote it
     senses: list[str] = field(default_factory=list)   # surviving sense ids
 
 
@@ -155,6 +213,8 @@ class _Entry:
     forms: list[str]        # normalised; lemma first, the rest sorted
     pos: str                # POS code as written in the cleaned file
     survivor: str | None    # this id, the entry it merges into, or None if dropped
+    lexicon: str = ''       # the id of the lexicon it is in
+    source_pos: str = ''    # partOfSpeech as the source wrote it
     senses: list[str] = field(default_factory=list)
 
 
@@ -165,6 +225,7 @@ class _Sense:
     synset: str
     survivor: str | None    # this id, the sense it collapses into, or None
     lexicon: str            # the id of the lexicon it is in
+    lexicalized: bool = True
 
 
 @dataclass(slots=True)
@@ -183,6 +244,8 @@ class CleanResult:
     output: Path
     log: Path
     changed: bool
+    cyg: Path | None = None
+    languages: tuple[str, ...] = ()   # every language code the .cyg carries
 
 
 class LmfCleaner:
@@ -309,23 +372,30 @@ class LmfCleaner:
 
     # --------------------------------------------------------------- driver
 
-    def clean(self, out_dir: Path) -> CleanResult:
-        """Clean the source into *out_dir*.
+    def clean(self, out_dir: Path, cyg_dir: Path | None = None) -> CleanResult:
+        """Clean the source into *out_dir*, and into a .cyg file in *cyg_dir*.
 
         Args:
-            out_dir: Where the cleaned file and its log go.
+            out_dir: Where the cleaned WN-LMF file and its log go.
+            cyg_dir: Where the .cyg file goes; None writes none.
 
         Returns:
-            The paths written and whether the file changed.
+            The paths written and whether the WN-LMF file changed.
+
+        Raises:
+            ValueError: If a .cyg file is wanted and a lexicon's language
+                code cannot be made valid (the message names the source).
         """
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         self._index()
+        if cyg_dir is not None:
+            self._cyg_languages()
         self._decide_synsets()
         self._decide_relations()
         self._link_examples()
         lexicon = self.lexicons[0]
-        version = (lexicon['version'] or '').removesuffix(CHANGED_SUFFIX)
+        version = source_version(lexicon['version'])
         stem = f"{lexicon['id']}-{version}"
         output = out_dir / f'{stem}.xml'
         changed = bool(self.changes) or not self.header_ok
@@ -334,6 +404,11 @@ class LmfCleaner:
         else:
             with open_xml(self.source) as src, open(output, 'wb') as dst:
                 shutil.copyfileobj(src, dst)
+        cyg = None
+        languages: tuple[str, ...] = ()
+        if cyg_dir is not None:
+            cyg = self._write_cyg(Path(cyg_dir) / f'{stem}.cyg')
+            languages = tuple(self.log['cyg']['languages'])
         self.log['unchanged'] = not changed
         self.log['changes'] = dict(sorted(self.changes.items()))
         self.log['left_out'] = self.left_out
@@ -341,7 +416,7 @@ class LmfCleaner:
         log_file = log_path(output)
         log_file.write_text(json.dumps(self.log, indent=2, ensure_ascii=False),
                             encoding='utf-8')
-        return CleanResult(output, log_file, changed)
+        return CleanResult(output, log_file, changed, cyg, languages)
 
     # --------------------------------------------------------------- pass A
 
@@ -421,7 +496,8 @@ class LmfCleaner:
             self._lost['low_confidence']['synsets'] += 1
             self._changed('synsets.low_confidence')
         info = _Synset(sid, elem.get('ili') or '', elem.get('partOfSpeech') or '', kept,
-                       dc_identifier(elem), lexicon['language'], lexicon['id'])
+                       dc_identifier(elem), lexicon['language'], lexicon['id'],
+                       elem.get('partOfSpeech') or '')
         self.synsets[sid] = info
         if not kept:
             return
@@ -499,6 +575,7 @@ class LmfCleaner:
                 self.log['text_normalised']['pronunciations'] += 1
                 self._changed('pronunciations.normalised')
         pos = lemma.get('partOfSpeech') or ''
+        source_pos = pos
         if pos_label(pos) == 'UNK' and pos != 'u':
             self.log['invalid_pos_values'][pos] = self.log['invalid_pos_values'].get(pos, 0) + 1
             self._changed('pos.invalid')
@@ -514,7 +591,7 @@ class LmfCleaner:
             self._changed('entries.merged')
             self.absorbed_entries[survivor].append(eid)
             self._stash_forms(elem, survivor)
-        entry = _Entry(eid, forms, pos, survivor)
+        entry = _Entry(eid, forms, pos, survivor, lexicon['id'], source_pos)
         self.entries[eid] = entry
         for sense in elem.iterchildren('Sense'):
             self._index_sense(sense, entry)
@@ -532,7 +609,8 @@ class LmfCleaner:
     def _index_sense(self, sense: etree._Element, entry: _Entry) -> None:
         sid = sense.get('id')
         synset = sense.get('synset') or ''
-        info = _Sense(sid, entry.id, synset, None, self.lexicons[-1]['id'])
+        info = _Sense(sid, entry.id, synset, None, self.lexicons[-1]['id'],
+                      sense.get('lexicalized') != 'false')
         self.senses[sid] = info
         self._lost['senses'] += 1
         self._lost['examples'] += self._examples_in(sense)
@@ -867,9 +945,7 @@ class LmfCleaner:
 
     def _lexicon_start(self, lexicon: dict, stem: str) -> str:
         attrs = dict(lexicon['attrs'])
-        version = attrs.get('version') or ''
-        if not version.endswith(CHANGED_SUFFIX):
-            attrs['version'] = version + CHANGED_SUFFIX
+        attrs['version'] = source_version(attrs.get('version')) + CHANGED_SUFFIX
         note = LEXICON_NOTE.format(stem=stem)
         existing = attrs.get('note')
         if existing and 'cleaned by Cygnet' not in existing:
@@ -1051,6 +1127,394 @@ class LmfCleaner:
                 elem.append(rel)
         return self._serialize(elem)
 
+    # --------------------------------------------------------------- pass C
+
+    def _cyg_languages(self) -> None:
+        """The canonical language code of each lexicon, for the .cyg file.
+
+        Raises:
+            ValueError: If a code cannot be made valid, naming the source.
+        """
+        self._cyg_lang: dict[str, str] = {}
+        for lexicon in self.lexicons:
+            try:
+                self._cyg_lang[lexicon['id']] = normalise_language(lexicon['language'])
+            except LanguageCodeError as exc:
+                raise ValueError(f'{self.source.name}: lexicon {lexicon["id"]}: {exc}') from exc
+
+    def _gloss_language(self, code: str | None, lexicon: str) -> str:
+        """A Definition's language for the .cyg file: its own, canonical, or
+        its lexicon's when it has none or one that cannot be made valid."""
+        if code:
+            try:
+                return normalise_language(fix_language(code))
+            except LanguageCodeError:
+                self._cyg_log['invalid_gloss_languages'][code] = \
+                    self._cyg_log['invalid_gloss_languages'].get(code, 0) + 1
+        return self._cyg_lang[lexicon]
+
+    def _concept_id(self, info: _Synset) -> str:
+        """The id of the concept a synset is (as cygnet_build.merge names it):
+        'cili.<ili>', the shared concept of a multi-lexicon release, or
+        '<lexicon>.<synset id>'."""
+        if info.ili and info.ili != 'in':
+            return f'cili.{info.ili}'
+        shared = self.options.shared
+        if shared is not None and info.identifier:
+            if shared.role == 'concepts' or not self.options.requires:
+                owner = info.lexicon
+            else:
+                owner = self.options.requires[0]
+            return f'{owner}.{encode_for_xml_id(info.identifier)}'
+        return f'{info.lexicon}.{info.id}'
+
+    def _decide_classes(self) -> dict[str, str]:
+        """The class of each kept synset that can be given one.
+
+        In order: CILI's for an ILI-linked concept, the synset's part of
+        speech, the majority of its lemmas' (ties go to the class listed
+        first in CLASSES), then its hyponymy neighbours in this file,
+        repeated until nothing changes: its hypernyms' class if they agree,
+        else its hyponyms'.
+
+        Returns:
+            synset id -> class, for the synsets that have one.
+        """
+        counts = self._cyg_log['class_from']
+        classes: dict[str, str] = {}
+        undecided: list[str] = []
+        for sid, info in self.synsets.items():
+            if not info.kept:
+                continue
+            cls = None
+            if info.ili and info.ili != 'in':
+                cls = _CLASS_OF_CILI.get(self.cili.pos(info.ili) or '')
+                if cls:
+                    counts['cili'] += 1
+            if cls is None:
+                cls = CLASS_OF_POS.get(info.source_pos)
+                if cls:
+                    counts['synset'] += 1
+            if cls is None:
+                votes: dict[str, int] = defaultdict(int)
+                for sense_id in info.senses:
+                    lemma_cls = CLASS_OF_POS.get(self._entry_of(self.senses[sense_id]).source_pos)
+                    if lemma_cls:
+                        votes[lemma_cls] += 1
+                if votes:
+                    order = list(CLASS_OF_POS.values())
+                    cls = max(votes, key=lambda c: (votes[c], -order.index(c)))
+                    counts['lemmas'] += 1
+            if cls is None:
+                undecided.append(sid)
+            else:
+                classes[sid] = cls
+        if undecided:
+            hypernyms, hyponyms = self._hyponymy()
+            changed = True
+            while changed and undecided:
+                changed = False
+                for sid in list(undecided):
+                    for neighbours in (hypernyms.get(sid, ()), hyponyms.get(sid, ())):
+                        found = {classes[n] for n in neighbours if n in classes}
+                        if len(found) == 1:
+                            classes[sid] = found.pop()
+                            counts['neighbours'] += 1
+                            undecided.remove(sid)
+                            changed = True
+                            break
+        return classes
+
+    def _hyponymy(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+        """Synset id -> its hypernyms, and -> its hyponyms, from the cleaned
+        relations of the hyponym_of family."""
+        reg = registry()
+        family = set(reg.subtree('concept', 'hyponym_of'))
+        hypernyms: dict[str, set[str]] = defaultdict(set)
+        hyponyms: dict[str, set[str]] = defaultdict(set)
+        for src, rels in self.final_synset_rels.items():
+            for resolved, tgt in rels:
+                mapping = reg.map_lmf('concept', resolved)
+                if mapping is None or mapping.name not in family:
+                    continue
+                low, high = (tgt, src) if mapping.flip else (src, tgt)
+                hypernyms[low].add(high)
+                hyponyms[high].add(low)
+        return hypernyms, hyponyms
+
+    def _cyg_header(self) -> Header:
+        lexicon = self.lexicons[0]
+        attrs = lexicon['attrs']
+        licence = licence_url = None
+        raw = attrs.get('license')
+        if raw:
+            try:
+                licence, licence_url = normalise_licence(raw)
+            except UnknownLicence:
+                logger.warning('  %s: unknown licence %r, written as given', self.source.name, raw)
+                licence = raw
+                self._cyg_log['unknown_licence'] = raw
+        return Header(id=lexicon['id'], label=attrs.get('label') or lexicon['id'],
+                      version=source_version(lexicon['version']),
+                      language=self._cyg_lang[lexicon['id']], licence=licence,
+                      licence_url=licence_url, url=attrs.get('url') or None,
+                      citation=attrs.get('citation') or None, email=attrs.get('email') or None,
+                      built_by=self.options.built_by)
+
+    def _write_cyg(self, path: Path) -> Path:
+        """Pass C: write the cleaned source as a .cyg file.
+
+        Concepts, lexemes, senses and glosses are written as the source is
+        streamed once more (the glosses' text and the wordforms'
+        pronunciations are not kept in memory); the examples and relations
+        come from what passes A, 5 and 6 decided.
+
+        Args:
+            path: The .cyg file to write.
+
+        Returns:
+            *path*.
+        """
+        self._cyg_log = self.log['cyg'] = {
+            'output': path.name,
+            'languages': [],
+            'class_from': {'cili': 0, 'synset': 0, 'lemmas': 0, 'neighbours': 0},
+            'without_class': {'concepts': 0, 'senses': 0, 'lexemes': 0},
+            'invalid_gloss_languages': {},
+            'relations_dropped': {'concept': {}, 'sense': {}},
+            'relations_of_left_out': {'concept': 0, 'sense': 0},
+            'cross_class_hyponymy': 0,
+            'gaps_and_placeholders': 0,
+            'written': {},
+        }
+        classes = self._decide_classes()
+        without = self._cyg_log['without_class']
+        for sid, info in self.synsets.items():
+            if info.kept and sid not in classes:
+                without['concepts'] += 1
+                without['senses'] += len(info.senses)
+        if without['concepts']:
+            logger.warning('  %s: %d concepts (%d senses) have no class and are left out',
+                           self.source.name, without['concepts'], without['senses'])
+        concept_of = {sid: self._concept_id(self.synsets[sid]) for sid in classes}
+        class_of_concept: dict[str, str] = {}
+        for sid, cid in concept_of.items():
+            class_of_concept.setdefault(cid, classes[sid])
+        # As the merge has it: a concepts lexicon ("mul") has concepts, not
+        # lexemes (its entries are placeholders the DTD demands), and a
+        # lexicalized="false" sense of a multi-lexicon release marks a gap.
+        mul = {lx['id'] for lx in self.lexicons if lx['language'] == 'mul'}
+        gaps = self.options.shared is not None
+        senses = set()
+        for sense in self.senses.values():
+            if sense.survivor != sense.id or sense.synset not in concept_of:
+                continue
+            if sense.lexicon in mul or (gaps and not sense.lexicalized):
+                self._cyg_log['gaps_and_placeholders'] += 1
+                continue
+            senses.add(sense.id)
+        languages = set(self._cyg_lang.values())
+        with CygWriter(path, self._cyg_header()) as out:
+            written_concepts: set[str] = set()
+            written_glosses: set[tuple[str, str, str]] = set()
+            index = -1
+            for event, elem in iter_lmf(self.source, (*LEXICON_TAGS, 'LexicalEntry', 'Synset')):
+                if event == 'start':
+                    if elem.tag in LEXICON_TAGS:
+                        index += 1
+                    continue
+                if elem.tag in LEXICON_TAGS:
+                    continue
+                if elem.getparent() is None or elem.getparent().tag not in LEXICON_TAGS:
+                    continue
+                lexicon = self.lexicons[index]
+                if elem.tag == 'LexicalEntry':
+                    self._cyg_entry(out, elem, lexicon, senses, concept_of)
+                else:
+                    for code in self._cyg_synset(out, elem, lexicon, classes, concept_of,
+                                                 written_concepts, written_glosses):
+                        languages.add(code)
+            self._cyg_examples(out, senses, concept_of)
+            self._cyg_relations(out, senses, concept_of, class_of_concept)
+            self._cyg_log['written'] = {k: v for k, v in out.counts.items() if v}
+        self._cyg_log['languages'] = sorted(languages)
+        return path
+
+    def _provenance(self, lexicon: str, original_id: str) -> Provenance:
+        info = next((lx for lx in self.lexicons if lx['id'] == lexicon), self.lexicons[0])
+        return Provenance(lexicon, source_version(info['version']), original_id)
+
+    def _cyg_entry(self, out: CygWriter, elem: etree._Element, lexicon: dict,
+                   senses: set[str], concept_of: dict[str, str]) -> None:
+        """Write a surviving LexicalEntry as a Lexeme and its Senses."""
+        eid = elem.get('id')
+        entry = self.entries.get(eid)
+        if entry is None or entry.survivor != eid:
+            return
+        kept = [sid for sid in entry.senses if sid in senses]
+        if not kept:
+            if any(self.senses[sid].synset not in concept_of for sid in entry.senses):
+                self._cyg_log['without_class']['lexemes'] += 1
+            return
+        forms: dict[str, Wordform] = {form: Wordform(form) for form in entry.forms}
+        for form in elem.iterchildren('Lemma', 'Form'):
+            written = normalise_text(form.get('writtenForm'))
+            wordform = forms.get(written)
+            if wordform is None:
+                continue
+            wordform.script = wordform.script or form.get('script') or self.extra_scripts.get(
+                (eid, written))
+            seen = {(p.variety, p.text) for p in wordform.pronunciations}
+            children = [*form.iterchildren('Pronunciation'),
+                        *(c for c in self.extra_form_children.get((eid, written), ())
+                          if c.tag == 'Pronunciation')]
+            for pron in children:
+                text = (pron.text or '').strip()
+                key = (pron.get('variety'), text)
+                if key in seen or not (text or pron.get('audio')):
+                    continue
+                seen.add(key)
+                phonemic = pron.get('phonemic')
+                wordform.pronunciations.append(Pronunciation(
+                    text, pron.get('variety'), pron.get('notation'),
+                    None if phonemic is None else phonemic in ('true', '1'), pron.get('audio')))
+        provenance = [self._provenance(entry.lexicon, eid)]
+        provenance += [self._provenance(entry.lexicon, other)
+                       for other in self.absorbed_entries.get(eid, ())]
+        out.write(Lexeme(eid, self._cyg_lang[lexicon['id']], list(forms.values()), provenance))
+        for sid in kept:
+            sense = self.senses[sid]
+            prov = [self._provenance(sense.lexicon, sid)]
+            prov += [self._provenance(sense.lexicon, dup)
+                     for dup in self.collapsed_senses.get(sid, ())]
+            out.write(Sense(sid, eid, concept_of[sense.synset], prov))
+
+    def _cyg_synset(self, out: CygWriter, elem: etree._Element, lexicon: dict,
+                    classes: dict[str, str], concept_of: dict[str, str],
+                    written_concepts: set[str],
+                    written_glosses: set[tuple[str, str, str]]) -> set[str]:
+        """Write a kept Synset that has a class as a Concept and its Glosses.
+
+        Returns:
+            The language codes of the glosses written.
+        """
+        sid = elem.get('id')
+        info = self.synsets.get(sid)
+        if info is None or sid not in classes:
+            return set()
+        cid = concept_of[sid]
+        if cid not in written_concepts:
+            written_concepts.add(cid)
+            ili = info.ili if info.ili and info.ili != 'in' else None
+            out.write(Concept(cid, classes[sid], ili, info.identifier,
+                              [self._provenance(info.lexicon, sid)]))
+        languages = set()
+        suffixes = self.options.truncated_suffixes
+        for definition in elem.iterchildren('Definition'):
+            text = normalise_text(definition.text)
+            if below_confidence_threshold(definition) or not text:
+                continue
+            language = self._gloss_language(definition.get('language'), info.lexicon)
+            key = (cid, language, text)
+            if key in written_glosses:
+                continue
+            written_glosses.add(key)
+            languages.add(language)
+            out.write(Gloss(cid, language, text,
+                            truncated=bool(suffixes) and text.endswith(tuple(suffixes))))
+        return languages
+
+    def _cyg_examples(self, out: CygWriter, senses: set[str],
+                      concept_of: dict[str, str]) -> None:
+        """Write the examples: each sense's own (and those of senses
+        collapsed into it) with the span of its word where one was found,
+        those moved from a synset, and the synset examples left on their
+        concept."""
+        for owner, n, text in self.sense_examples:
+            sense = self._sense_target(owner)
+            if sense is None or sense not in senses:
+                continue
+            span = self.sense_offsets.get((owner, n))
+            if span is not None:
+                spans = [span]
+            else:
+                spans = note_offsets(f"offsets={self.given_offsets.get((owner, n), '')}", text)
+            out.write(Example(text, sense=sense, annotations=_spans(spans, sense)))
+        for sense, moved in self.moved_examples.items():
+            if sense not in senses:
+                continue
+            for text, a, b in moved:
+                out.write(Example(text, sense=sense, annotations=_spans([(a, b)], sense)))
+        for sid, n, text in self.synset_examples:
+            if (sid, n) in self.moved_from_synset or sid not in concept_of:
+                continue
+            out.write(Example(text, concept=concept_of[sid]))
+
+    def _cyg_relations(self, out: CygWriter, senses: set[str], concept_of: dict[str, str],
+                       class_of_concept: dict[str, str]) -> None:
+        """Write the cleaned relations under their Table 5 names."""
+        reg = registry()
+        family = set(reg.subtree('concept', 'hyponym_of'))
+        log = self._cyg_log
+        for kind, final, ids in (('concept', self.final_synset_rels, concept_of),
+                                 ('sense', self.final_sense_rels, {s: s for s in senses})):
+            seen: set[tuple[str, str, str]] = set()
+            dropped = log['relations_dropped'][kind]
+            for src, rels in final.items():
+                for (resolved, tgt), (rel_type, attrs) in rels.items():
+                    mapping = reg.map_lmf(kind, resolved)
+                    if mapping is None:
+                        dropped[resolved] = dropped.get(resolved, 0) + 1
+                        continue
+                    a, b = ids.get(src), ids.get(tgt)
+                    if a is None or b is None:
+                        log['relations_of_left_out'][kind] += 1
+                        continue
+                    if mapping.flip:
+                        a, b = b, a
+                    relation = reg.get(kind, mapping.name)
+                    if (relation.source_class and class_of_concept.get(a) == relation.target_class
+                            and class_of_concept.get(b) == relation.source_class):
+                        a, b = b, a
+                    if a == b:
+                        continue
+                    if relation.symmetric and b < a:
+                        a, b = b, a
+                    if (mapping.name, a, b) in seen:
+                        continue
+                    seen.add((mapping.name, a, b))
+                    if (kind == 'concept' and mapping.name in family
+                            and class_of_concept.get(a) != class_of_concept.get(b)):
+                        log['cross_class_hyponymy'] += 1
+                    subtype, label = _subtype(attrs, resolved, rel_type)
+                    out.write(Relation(kind, mapping.name, a, b, subtype, label))
+            log['relations_dropped'][kind] = dict(sorted(dropped.items()))
+
+
+def _spans(spans, sense: str) -> list[tuple[int, int, str]]:
+    """Example spans as .cyg annotations of *sense*, overlapping ones dropped."""
+    out: list[tuple[int, int, str]] = []
+    end = 0
+    for a, b in sorted(spans):
+        if a >= end:
+            out.append((a, b, sense))
+            end = b
+    return out
+
+
+def _subtype(attrs: dict[str, str] | None, resolved: str, rel_type: str
+             ) -> tuple[str | None, str | None]:
+    """A relation's finer subtype code and label from its kept dc attributes
+    (as cygnet_build.lmf.relation_subtype() reads them)."""
+    if not attrs:
+        return None, None
+    dc = {key.rsplit('}', 1)[-1]: value for key, value in attrs.items()
+          if key.startswith('{') and key[1:].split('}')[0] in DC_NAMESPACES}
+    raw = dc.get('type')
+    subtype = raw if raw and '://' not in raw and raw not in (resolved, rel_type) else None
+    label = dc.get('description') or dc.get('relation')
+    return subtype, label or None
+
 
 @functools.cache
 def _cili_index(cili_file: Path) -> CiliIndex:
@@ -1059,7 +1523,7 @@ def _cili_index(cili_file: Path) -> CiliIndex:
 
 
 def clean_source(source: Path, cili_file: Path, options: CleanOptions | None,
-                 out_dir: Path, validate: bool = False
+                 out_dir: Path, validate: bool = False, cyg_dir: Path | None = None
                  ) -> tuple[CleanResult, list[str], list[str]]:
     """Clean one source, as a task for a pool of worker processes.
 
@@ -1072,12 +1536,14 @@ def clean_source(source: Path, cili_file: Path, options: CleanOptions | None,
         options: How the source is cleaned beyond the defaults.
         out_dir: Where the cleaned file and its log go.
         validate: Check the cleaned file with wn (validate_lmf()).
+        cyg_dir: Where the .cyg file goes; None writes none.
 
     Returns:
         (what was written, wn's errors, wn's warnings); the lists are
         empty unless *validate* is set.
     """
-    result = LmfCleaner(source, _cili_index(Path(cili_file)), options).clean(out_dir)
+    cleaner = LmfCleaner(source, _cili_index(Path(cili_file)), options)
+    result = cleaner.clean(out_dir) if cyg_dir is None else cleaner.clean(out_dir, cyg_dir)
     errors, warnings = validate_lmf(result.output) if validate else ([], [])
     return result, errors, warnings
 
@@ -1125,14 +1591,18 @@ def main() -> int:
     parser.add_argument('source', type=Path)
     parser.add_argument('--cili', type=Path, default=Path('bin/cili.tsv'))
     parser.add_argument('--out-dir', type=Path, default=Path('bin/cygnets_presynth'))
+    parser.add_argument('--cyg-dir', type=Path, default=None,
+                        help='also write the .cyg file here')
     parser.add_argument('--language', help='language code to write instead of the source\'s')
     parser.add_argument('--validate', action='store_true', help='check the output with wn')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(message)s', stream=sys.stdout)
     cleaner = LmfCleaner(args.source, CiliIndex.from_tsv(args.cili),
                          CleanOptions(language=args.language))
-    result = cleaner.clean(args.out_dir)
+    result = cleaner.clean(args.out_dir, args.cyg_dir)
     print(f'{result.output} ({"changed" if result.changed else "unchanged"}), log {result.log}')
+    if result.cyg:
+        print(f'{result.cyg}')
     if args.validate:
         errors, warnings = validate_lmf(result.output)
         for line in warnings:

@@ -78,37 +78,64 @@ myproject/
 
 ## Step 2 — Configure `etc/wordnets.toml`
 
-List every wordnet to include, keyed by BCP 47 language code.  Each entry is a
-list of archive URLs in
-[Global WordNet LMF](https://globalwordnet.github.io/schemas/) format.  The
-first English entry must be OEWN (Open English WordNet), which provides the
-base synset structure.
+List every wordnet to include as a `[[wordnet]]` table.  Its `url` points
+to a file or archive in
+[Global WordNet LMF](https://globalwordnet.github.io/schemas/) format, or to
+a `.cyg` file (`docs/CYG_FORMAT.md`).  The language of each wordnet is read
+from the file itself.
 
 ```toml
 # etc/wordnets.toml
 
-en  = ["https://en-word.net/static/english-wordnet-2025.xml.gz"]
+[[wordnet]]
+url = "https://en-word.net/static/english-wordnet-2025.xml.gz"
 
-# Add other languages:
-id  = ["https://github.com/omwn/omw-data/releases/download/v2.0/omw-id-2.0.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-id-2.0.tar.xz"
 
 # Your own wordnet (pre-built XML will be placed here by build.sh):
-kaw = ["https://github.com/yourorg/yourproject/releases/latest/download/yourwn.tar.xz"]
+[[wordnet]]
+url = "https://github.com/yourorg/yourproject/releases/latest/download/yourwn.tar.xz"
 ```
 
-Archives may be `.xml.gz`, `.tar.gz`, or `.tar.xz`; cygnet's downloader handles
-all three.
+Two optional keys:
 
-### Multi-lexicon releases (`mul`)
+| Key | Meaning |
+|---|---|
+| `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
+| `truncated_suffixes` | Endings that mark a definition the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file |
+
+Files may be `.xml`, `.xml.gz` or `.xml.xz`, and archives `.tar.gz` or
+`.tar.xz`; cygnet's downloader handles them all.  A `.cyg`, `.cyg.gz` or
+`.cyg.xz` file is downloaded, validated against `docs/cygnet.xsd` and used
+as it is.
+
+The older format, one key per language with a list of URLs
+(`en = ["https://..."]`, with `mul = [...]` for the multi-lexicon
+releases), is still read, with a deprecation warning; convert it to the
+list above.
+
+Language codes are written canonically in the `.cyg` files
+(`cygnet_build/languages.py`): an individual language is written as its
+macrolanguage where that is its usual name (`arb` → `ar`, `cmn` → `zh`,
+`zsm` → `ms`), deprecated codes are replaced (`tl` → `fil`), and a script
+subtag is dropped when it is the language's usual script (`cmn-Hans` →
+`zh`, while `zh-Hant` keeps it).  A source whose code cannot be made valid
+fails, and the build stops if the codes of all its `.cyg` files are not at
+one level (say `cmn` beside `zh`).
+
+### Multi-lexicon releases
 
 Some releases, such as omw-pronoun and omw-kin, bundle a *concepts* lexicon
 (`language="mul"`) with one lexicon per language.  The concepts lexicon holds
 unlexicalized synsets with the definitions and the hierarchy.  Each synset's
 `dc:identifier` (e.g. `KinDiv:Fa;Br;So`) links it to its concept, since most of
-these concepts have no ILI yet.  List such releases under the key `mul`:
+these concepts have no ILI yet.  List such a release like any other
+wordnet; the build recognises it from its concepts lexicon:
 
 ```toml
-mul = ["https://github.com/omwn/omw-kinship/releases/download/v0.1/omw-kin-0.1.tar.xz"]
+[[wordnet]]
+url = "https://github.com/omwn/omw-kinship/releases/download/v0.1/omw-kin-0.1.tar.xz"
 ```
 
 Cygnet then:
@@ -126,7 +153,7 @@ Cygnet then:
 A release may also hold the concepts lexicon alone, with the words in each
 language's own wordnet (e.g. omw-ntumc, whose concepts the Japanese, Chinese
 and Czech wordnets name).  Every other wordnet in the build is linked to the
-concepts of the `mul` releases: a synset whose `dc:identifier` is that of a
+concepts of the multi-lexicon releases: a synset whose `dc:identifier` is that of a
 concept joins it, so its words appear on the shared concept and it needs no
 definition of its own.  If the synset has an ILI, the ILI decides instead; a
 definition the wordnet gives itself is kept.
@@ -598,5 +625,5 @@ When a new version of cygnet is released:
 | UI shows `myproject.db.gz` names | Running `cygnet/run.sh` directly instead of your project's `run.sh` | Run `bash run.sh` from your project directory |
 | No wordnets / empty browser tab | DB not loaded; check browser console | Confirm the DB file is in `docs/` (for local testing) or published as a release asset (for production) |
 | DB filename appears but no data | `wordnets.toml` URLs unreachable during build | Check for download errors in build output |
-| "Expected OEWN first" error | `wordnets.toml` lists a non-OEWN wordnet first for `en` | Put the OEWN URL first under `en` |
+| Build stops: "language codes are not at one level" | Two sources give the same language at different levels (e.g. a `.cyg` source with `cmn` beside a wordnet with `zh`) | Fix the `.cyg` source's code, or give `language` for the source in `wordnets.toml` |
 | Pages shows old content | GitHub Pages cache | Wait a minute; hard-reload with Ctrl+Shift+R |

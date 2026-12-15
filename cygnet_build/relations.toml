@@ -1,0 +1,307 @@
+# The relations Cygnet keeps: Table 5 of the WN-LMF 2026 paper, in lowercase.
+#
+# Read by cygnet_build/relations.py.  One table per relation, under
+# [concept.<name>] (relations between concepts) or [sense.<name>] (between
+# senses).  Every name reads from source X to target Y as an English
+# sentence: "X class_hyponym_of Y" is "X is a class hyponym of Y".  Each
+# relation is stored once, in that direction; the inverse is implied.
+#
+# Keys:
+#   parent         the relation this one is a subtype of (Table 5's
+#                  indentation).  Parents are types in their own right: a
+#                  source that says only "meronym" gives meronym_of.
+#   symmetric      X r Y implies Y r X; stored once, from the lower id.
+#   label          English label of X -> Y.
+#   inverse_label  English label of Y -> X ("class hypernym of").
+#   lmf            WN-LMF relType names (and legacy aliases) that mean this
+#                  relation as written: X <lmf> Y is X <name> Y.
+#   lmf_inverse    names that mean it the other way round: X <lmf_inverse> Y
+#                  is Y <name> X, so the relation is turned round.
+#   source_class, target_class
+#                  for a relation that sources store both ways (WN-LMF
+#                  "attribute" joins a noun and an adjective in either
+#                  direction): a relation from a target_class concept to a
+#                  source_class concept is turned round.
+#
+# The relation's own name is accepted as well, in its own direction.
+# Relation types that map to nothing here are dropped (see [dropped]).
+
+# ---------------------------------------------------------------- concepts
+
+[concept.hyponym_of]
+symmetric = false
+label = "hyponym of"
+inverse_label = "hypernym of"
+
+[concept.class_hyponym_of]
+parent = "hyponym_of"
+symmetric = false
+label = "class hyponym of"
+inverse_label = "class hypernym of"
+lmf = ["hypernym", "class_hypernym"]
+lmf_inverse = ["hyponym", "class_hyponym"]
+
+[concept.instance_hyponym_of]
+parent = "hyponym_of"
+symmetric = false
+label = "instance of"
+inverse_label = "has instance"
+lmf = ["instance_hypernym"]
+lmf_inverse = ["instance_hyponym"]
+
+[concept.meronym_of]
+symmetric = false
+label = "part or member of"
+inverse_label = "has part or member"
+lmf = ["holonym"]
+lmf_inverse = ["meronym"]
+
+[concept.member_meronym_of]
+parent = "meronym_of"
+symmetric = false
+label = "member of"
+inverse_label = "has member"
+lmf = ["holo_member", "member_holonym"]
+lmf_inverse = ["mero_member", "member_meronym"]
+
+[concept.part_meronym_of]
+parent = "meronym_of"
+symmetric = false
+label = "part of"
+inverse_label = "has part"
+lmf = ["holo_part", "part_holonym"]
+lmf_inverse = ["mero_part", "part_meronym"]
+
+[concept.substance_meronym_of]
+parent = "meronym_of"
+symmetric = false
+label = "substance of"
+inverse_label = "made of"
+lmf = ["holo_substance", "substance_holonym"]
+lmf_inverse = ["mero_substance", "substance_meronym"]
+
+[concept.location_meronym_of]
+parent = "meronym_of"
+symmetric = false
+label = "location in"
+inverse_label = "has location"
+lmf = ["holo_location"]
+lmf_inverse = ["mero_location"]
+
+[concept.portion_meronym_of]
+parent = "meronym_of"
+symmetric = false
+label = "portion of"
+inverse_label = "has portion"
+lmf = ["holo_portion"]
+lmf_inverse = ["mero_portion"]
+
+[concept.opposite]
+symmetric = true
+label = "opposite of"
+inverse_label = "opposite of"
+lmf = ["antonym", "opposite"]
+
+[concept.gradable_opposite]
+parent = "opposite"
+symmetric = true
+label = "gradable opposite of"
+inverse_label = "gradable opposite of"
+lmf = ["anto_gradable"]
+
+[concept.complementary_opposite]
+parent = "opposite"
+symmetric = true
+label = "complementary opposite of"
+inverse_label = "complementary opposite of"
+lmf = ["anto_simple"]
+
+[concept.converse_opposite]
+parent = "opposite"
+symmetric = true
+label = "converse opposite of"
+inverse_label = "converse opposite of"
+lmf = ["anto_converse"]
+
+[concept.similar]
+symmetric = true
+label = "similar to"
+inverse_label = "similar to"
+lmf = ["similar"]
+
+[concept.see_also]
+symmetric = true
+label = "see also"
+inverse_label = "see also"
+lmf = ["also"]
+
+[concept.value_of]
+symmetric = false
+label = "value of"
+inverse_label = "has value"
+lmf = ["attribute"]
+source_class = "adj"
+target_class = "noun"
+
+[concept.state_of]
+symmetric = false
+label = "state of"
+inverse_label = "has state"
+lmf = ["state_of"]
+lmf_inverse = ["be_in_state"]
+
+[concept.distinguished_by]
+symmetric = false
+label = "distinguished by"
+inverse_label = "distinguishes"
+lmf = ["in_manner"]
+lmf_inverse = ["manner_of"]
+
+[concept.causes]
+symmetric = false
+label = "causes"
+inverse_label = "caused by"
+lmf = ["causes"]
+lmf_inverse = ["is_caused_by", "caused_by"]
+
+[concept.entails]
+symmetric = false
+label = "entails"
+inverse_label = "entailed by"
+lmf = ["entails"]
+lmf_inverse = ["is_entailed_by", "entailed_by"]
+
+[concept.subevent_of]
+symmetric = false
+label = "subevent of"
+inverse_label = "has subevent"
+lmf = ["is_subevent_of"]
+lmf_inverse = ["subevent"]
+
+[concept.classifier_of]
+symmetric = false
+label = "classifier of"
+inverse_label = "classified by"
+lmf = ["classifies"]
+lmf_inverse = ["classified_by"]
+
+[concept.restrictor_of]
+symmetric = false
+label = "restrictor of"
+inverse_label = "restricted by"
+lmf = ["restricts"]
+lmf_inverse = ["restricted_by"]
+
+# ------------------------------------------------------------------ senses
+
+[sense.antonym]
+symmetric = true
+label = "antonym of"
+inverse_label = "antonym of"
+lmf = ["antonym"]
+
+[sense.gradable_antonym]
+parent = "antonym"
+symmetric = true
+label = "gradable antonym of"
+inverse_label = "gradable antonym of"
+lmf = ["anto_gradable"]
+
+[sense.complementary_antonym]
+parent = "antonym"
+symmetric = true
+label = "complementary antonym of"
+inverse_label = "complementary antonym of"
+lmf = ["anto_simple"]
+
+[sense.converse_antonym]
+parent = "antonym"
+symmetric = true
+label = "converse antonym of"
+inverse_label = "converse antonym of"
+lmf = ["anto_converse"]
+
+[sense.extension_of]
+symmetric = false
+label = "extension of"
+inverse_label = "extended as"
+
+[sense.metaphor_of]
+parent = "extension_of"
+symmetric = false
+label = "metaphor of"
+inverse_label = "used as a metaphor in"
+lmf = ["metaphor"]
+lmf_inverse = ["has_metaphor"]
+
+[sense.metonym_of]
+parent = "extension_of"
+symmetric = false
+label = "metonym of"
+inverse_label = "used as a metonym in"
+lmf = ["metonym"]
+lmf_inverse = ["has_metonym"]
+
+[sense.synecdoche_of]
+parent = "metonym_of"
+symmetric = false
+label = "synecdoche of"
+inverse_label = "used as a synecdoche in"
+
+[sense.generalization_of]
+parent = "extension_of"
+symmetric = false
+label = "generalization of"
+inverse_label = "generalized as"
+
+[sense.specialization_of]
+parent = "extension_of"
+symmetric = false
+label = "specialization of"
+inverse_label = "specialized as"
+
+[sense.see_also]
+symmetric = true
+label = "see also"
+inverse_label = "see also"
+lmf = ["also"]
+
+# ----------------------------------------------------------------- dropped
+#
+# WN-LMF relation types (and others seen in sources) that are not in
+# Table 5.  The cleaner drops them and counts them per type in its log.
+# A type in neither a relation above nor this list is dropped as well;
+# tests/test_relations_registry.py checks that every type the WN-LMF 1.4
+# DTD allows is in one or the other.
+
+[dropped]
+concept = [
+    "agent", "augmentative", "co_agent_instrument", "co_agent_patient",
+    "co_agent_result", "co_instrument_agent", "co_instrument_patient",
+    "co_instrument_result", "co_patient_agent", "co_patient_instrument",
+    "co_result_agent", "co_result_instrument", "co_role", "constitutive",
+    "derivation", "diminutive", "direction", "domain", "domain_region",
+    "domain_topic", "eq_synonym", "exemplifies", "feminine",
+    "has_augmentative", "has_diminutive", "has_domain", "has_domain_region",
+    "has_domain_topic", "has_feminine", "has_masculine", "has_metaphor",
+    "has_metonym", "has_young", "instrument", "involved", "involved_agent",
+    "involved_direction", "involved_instrument", "involved_location",
+    "involved_patient", "involved_result", "involved_source_direction",
+    "involved_target_direction", "ir_synonym", "is_exemplified_by",
+    "location", "masculine", "metaphor", "metonym", "other", "participle",
+    "patient", "pertainym", "possessive", "possessor", "result", "role",
+    "secondary_aspect_ip", "secondary_aspect_pi", "simple_aspect_ip",
+    "simple_aspect_pi", "source_direction", "target_direction",
+    "xpos_near_antonym", "young",
+]
+sense = [
+    "agent", "augmentative", "body_part", "by_means_of", "derivation",
+    "destination", "diminutive", "domain_region", "domain_topic", "event",
+    "exemplifies", "feminine", "has_augmentative", "has_diminutive",
+    "has_domain_region", "has_domain_topic", "has_feminine", "has_masculine",
+    "has_young", "instrument", "is_exemplified_by", "location", "masculine",
+    "material", "other", "participle", "pertainym", "property", "result",
+    "secondary_aspect_ip", "secondary_aspect_pi", "similar",
+    "simple_aspect_ip", "simple_aspect_pi", "state", "undergoer", "uses",
+    "vehicle", "young",
+]

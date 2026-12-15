@@ -37,7 +37,7 @@
 #                      in CI — see .github/workflows/check-wordnets.yml).
 #   --skip-tests       Skip the test suite
 #   --all-languages    Keep every language of the multi-lexicon releases
-#                      listed under 'mul' in wordnets.toml.  By default only
+#                      in wordnets.toml (OMW Kinship, ...).  By default only
 #                      languages that already have another wordnet in the
 #                      build are kept.  For local, per-project builds.
 #
@@ -226,10 +226,11 @@ extras_present() {
 }
 
 # The file name a direct-XML URL (possibly compressed) is saved as; fails for
-# archives.
+# archives.  A .cyg file (.cyg, .cyg.gz, .cyg.xz) is saved the same way.
 direct_xml_name() {
     local url_path="${1%%\?*}"  # strip query string for extension/filename checks
-    [[ "$url_path" == *.xml.gz || "$url_path" == *.xml.xz || "$url_path" == *.xml ]] ||
+    [[ "$url_path" == *.xml.gz || "$url_path" == *.xml.xz || "$url_path" == *.xml ||
+       "$url_path" == *.cyg.gz || "$url_path" == *.cyg.xz || "$url_path" == *.cyg ]] ||
         return 1
     basename "$url_path"
 }
@@ -376,12 +377,17 @@ download_wordnets() {
     mv "$record.tmp" "$record"
 }
 
-# Parse wordnets.toml and emit "stem<TAB>url" lines (no tomllib dependency needed).
+# Parse wordnets.toml and emit "stem<TAB>url" lines (no tomllib dependency
+# needed, so any python3 will do).  Reads the [[wordnet]] list (url = "...")
+# and the old by-language format (en = ["...", ...]).
 get_wordnet_urls() {
     python3 - "$DATA_DIR/wordnets.toml" << 'PYEOF'
 import re, sys
 
-content = open(sys.argv[1]).read()
+content = open(sys.argv[1], encoding="utf-8").read()
+# Drop comments (a '#' outside a string ends the line's content).
+content = "\n".join(re.sub(r'^((?:[^"#]|"[^"]*")*)#.*$', r"\1", line)
+                    for line in content.splitlines())
 
 def stem(url):
     name = url.split("?")[0].rstrip("/").split("/")[-1]
@@ -389,13 +395,19 @@ def stem(url):
         if name.endswith(ext):
             name = name[:-len(ext)]
             break
-    if name.endswith(".xml"):
-        name = name[:-4]
+    for ext in [".xml", ".cyg"]:
+        if name.endswith(ext):
+            name = name[:-len(ext)]
     return re.sub(r"[-_]\d[\d.]*$", "", name)
 
-for m in re.finditer(r"^\s*[\w-]+\s*=\s*(\[.*?\])", content, re.MULTILINE | re.DOTALL):
-    for url in re.findall(r'"([^"]*)"', m.group(1)):
-        print(stem(url) + "\t" + url)
+if re.search(r"^\s*\[\[\s*wordnet\s*\]\]", content, re.MULTILINE):
+    urls = re.findall(r'^\s*url\s*=\s*"([^"]*)"', content, re.MULTILINE)
+else:
+    urls = [url for m in re.finditer(r"^\s*[\w-]+\s*=\s*(\[.*?\])", content,
+                                     re.MULTILINE | re.DOTALL)
+            for url in re.findall(r'"([^"]*)"', m.group(1))]
+for url in urls:
+    print(stem(url) + "\t" + url)
 PYEOF
 }
 
@@ -501,7 +513,7 @@ if $DO_BUILD; then
         --cache bin/cygnets_presynth/.direction_check_cache.json
     echo
 
-    echo "=== Step 1: Clean wordnets into WN-LMF ==="
+    echo "=== Step 1: Clean wordnets into .cyg (bin/cyg) and WN-LMF ==="
     CLEAN_ARGS=()
     if $ALL_LANGUAGES; then CLEAN_ARGS+=(--all-languages); fi
     run_pipeline 01_clean.py ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"}

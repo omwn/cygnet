@@ -33,7 +33,9 @@ Kurdish (Kurmanji), Lao, Latvian, Lithuanian, Malay, Mongolian, Norwegian
 Albanian, Spanish, Swedish, Thai, Turkish, Urdu, Vietnamese, and
 [Abui](https://en.wikipedia.org/wiki/Abui_language).
 
-To add a language, append an entry to `wordnets.toml` and re-run `build.sh`.
+To add a wordnet, append a `[[wordnet]]` entry with its `url` to
+`wordnets.toml` and re-run `build.sh`; its languages are read from the
+files themselves.
 
 ---
 
@@ -80,11 +82,14 @@ re-running is fast if the sources haven't changed.
 1. links the CILI release (`bin/cili.tsv`) into `bin/cygnets_presynth/`
    and checks every wordnet's relation directions against OEWN (Step 0,
    `cygnet_build/steps/00_check_relation_directions.py`);
-2. cleans each source into the best WN-LMF 1.4 file it can make of it,
-   `bin/cygnets_presynth/<id>-<version>.xml`, with a `_log.json` beside it
-   listing every change (Step 1, `cygnet_build/clean.py`).  A cleaned file loads
-   in the `wn` library, validates, and can be sent upstream as the
-   wordnet with the fixes applied;
+2. cleans each source into a `.cyg` file, `bin/cyg/<id>-<version>.cyg`
+   (the Cygnet format, `docs/CYG_FORMAT.md`), and into the best WN-LMF 1.4
+   file it can make of it, `bin/cygnets_presynth/<id>-<version>.xml`, with
+   a `_log.json` beside it listing every change (Step 1,
+   `cygnet_build/clean.py`).  A cleaned WN-LMF file loads in the `wn`
+   library, validates, and can be sent upstream as the wordnet with the
+   fixes applied.  A source that is already a `.cyg` file is validated and
+   copied to `bin/cyg/` unchanged;
 3. optionally adds GlossTag sense annotations (Steps 2–3) and machine
    translations of definitions (Step 4) as sidecar files;
 4. merges the cleaned files and sidecars into `web/cygnet.db` and

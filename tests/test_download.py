@@ -56,10 +56,19 @@ def _make_archive(work: Path, stem: str, version: str, extras: dict[str, str] | 
     return f"file://src/{name}"
 
 
-def _run(work: Path, urls: list[str]) -> subprocess.CompletedProcess:
-    """Write wordnets.toml listing urls and run download_wordnets in work."""
-    listed = ", ".join(f'"{u}"' for u in urls)
-    (work / "wordnets.toml").write_text(f"xx = [{listed}]\n")
+def _run(work: Path, urls: list[str], old_format: bool = False) -> subprocess.CompletedProcess:
+    """Write wordnets.toml listing urls and run download_wordnets in work.
+
+    The file is a [[wordnet]] list, or with *old_format* the old
+    by-language format, which build.sh still reads."""
+    if old_format:
+        listed = ", ".join(f'"{u}"' for u in urls)
+        text = f"xx = [{listed}]\n"
+    else:
+        text = "".join(f'# a comment\n[[wordnet]]\nurl = "{u}"\ntruncated_suffixes = ["..."]\n\n'
+                       for u in urls)
+        text += '#[[wordnet]]\n#url = "file://src/commented-out.xml"\n'
+    (work / "wordnets.toml").write_text(text)
     script = (f"set -euo pipefail\nDATA_DIR={work}\n"
               + "".join(_function_source(f) for f in _FUNCTIONS)
               + "download_wordnets\n"
@@ -186,6 +195,27 @@ def test_unrecorded_old_release_removed(work):
     _run(work, [new])
 
     assert _raw_names(work) == ["wnb-xx-1.5.xml"]
+
+
+def test_old_format_still_read(work):
+    """A wordnets.toml in the old by-language format is still downloaded."""
+    url = _make_archive(work, "wnb-xx", "1.4")
+
+    _run(work, [url], old_format=True)
+
+    assert _raw_names(work) == ["wnb-xx-1.4.xml"]
+
+
+@pytest.mark.parametrize("name", ["cyg-zz.cyg", "cyg-zz.cyg.gz", "cyg-zz.cyg.xz"])
+def test_cyg_file_fetched_as_it_is(work, name):
+    """A .cyg source is a direct file, saved under its own name."""
+    (work / "src").mkdir(exist_ok=True)
+    (work / "src" / name).write_bytes(b"<CygnetResource/>")
+
+    _run(work, [f"file://src/{name}"])
+
+    assert _raw_names(work) == [name]
+    assert (work / "bin" / "raw_wns" / name).read_bytes() == b"<CygnetResource/>"
 
 
 def test_unrecorded_direct_xml_kept(work):

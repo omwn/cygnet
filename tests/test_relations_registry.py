@@ -1,0 +1,188 @@
+"""Tests for the relation registry (cygnet_build/relations.toml, relations.py)."""
+
+import pytest
+
+from cygnet_build.lmf import (
+    CONCEPT_REVERSE_RELATIONS,
+    DTD_SENSE_RELATION_TYPES,
+    DTD_SYNSET_RELATION_TYPES,
+    SENSE_REVERSE_RELATIONS,
+)
+from cygnet_build.relations import KINDS, Mapping, load_registry, registry
+
+# Table 5 of the WN-LMF 2026 paper, in lowercase.
+TABLE5_CONCEPT = {
+    'hyponym_of', 'class_hyponym_of', 'instance_hyponym_of',
+    'meronym_of', 'member_meronym_of', 'part_meronym_of', 'substance_meronym_of',
+    'location_meronym_of', 'portion_meronym_of',
+    'opposite', 'gradable_opposite', 'complementary_opposite', 'converse_opposite',
+    'similar', 'see_also', 'value_of', 'state_of', 'distinguished_by',
+    'causes', 'entails', 'subevent_of', 'classifier_of', 'restrictor_of',
+}
+TABLE5_SENSE = {
+    'antonym', 'gradable_antonym', 'complementary_antonym', 'converse_antonym',
+    'extension_of', 'metaphor_of', 'metonym_of', 'synecdoche_of',
+    'generalization_of', 'specialization_of', 'see_also',
+}
+SYMMETRIC = {
+    'concept': {'opposite', 'gradable_opposite', 'complementary_opposite',
+                'converse_opposite', 'similar', 'see_also'},
+    'sense': {'antonym', 'gradable_antonym', 'complementary_antonym',
+              'converse_antonym', 'see_also'},
+}
+
+
+def test_names_are_table5():
+    reg = registry()
+    assert set(reg.names('concept')) == TABLE5_CONCEPT
+    assert set(reg.names('sense')) == TABLE5_SENSE
+    assert 'other' not in reg.names('concept') + reg.names('sense')
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_symmetric_flags(kind):
+    reg = registry()
+    assert {n for n in reg.names(kind) if reg.get(kind, n).symmetric} == SYMMETRIC[kind]
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_hierarchy_has_no_cycles_and_known_parents(kind):
+    reg = registry()
+    for name in reg.names(kind):
+        parent = reg.get(kind, name).parent
+        assert parent is None or parent in reg.relations[kind]
+        reg.ancestors(kind, name)   # raises on a cycle
+
+
+def test_hierarchy_is_table5():
+    reg = registry()
+    assert set(reg.subtree('concept', 'hyponym_of')) == {
+        'hyponym_of', 'class_hyponym_of', 'instance_hyponym_of'}
+    assert len(reg.subtree('concept', 'meronym_of')) == 6
+    assert set(reg.subtree('concept', 'opposite')) == {
+        'opposite', 'gradable_opposite', 'complementary_opposite', 'converse_opposite'}
+    assert set(reg.subtree('sense', 'antonym')) == {
+        'antonym', 'gradable_antonym', 'complementary_antonym', 'converse_antonym'}
+    assert set(reg.subtree('sense', 'extension_of')) == {
+        'extension_of', 'metaphor_of', 'metonym_of', 'synecdoche_of',
+        'generalization_of', 'specialization_of'}
+    assert reg.ancestors('sense', 'synecdoche_of') == ['metonym_of', 'extension_of']
+    assert reg.subtree('concept', 'part_meronym_of') == ['part_meronym_of']
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_symmetric_parent_has_symmetric_children(kind):
+    reg = registry()
+    for name in reg.names(kind):
+        rel = reg.get(kind, name)
+        if rel.parent and reg.get(kind, rel.parent).symmetric:
+            assert rel.symmetric, name
+
+
+def test_cycle_is_detected(tmp_path):
+    path = tmp_path / 'r.toml'
+    path.write_text('[concept.a]\nparent = "b"\n[concept.b]\nparent = "a"\n')
+    with pytest.raises(ValueError, match='cycle'):
+        load_registry(path).ancestors('concept', 'a')
+
+
+def test_one_name_two_meanings_is_refused(tmp_path):
+    path = tmp_path / 'r.toml'
+    path.write_text('[concept.a]\nlmf = ["x"]\n[concept.b]\nlmf_inverse = ["x"]\n')
+    with pytest.raises(ValueError, match="'x'"):
+        load_registry(path)
+
+
+@pytest.mark.parametrize('kind, dtd, reverse', [
+    ('concept', DTD_SYNSET_RELATION_TYPES, CONCEPT_REVERSE_RELATIONS),
+    ('sense', DTD_SENSE_RELATION_TYPES, SENSE_REVERSE_RELATIONS),
+])
+def test_every_known_lmf_type_is_mapped_or_dropped(kind, dtd, reverse):
+    """Every relType the WN-LMF 1.4 DTD allows, and every type the cleaner's
+    direction tables know, is either mapped or explicitly listed as dropped."""
+    reg = registry()
+    known = set(dtd) | set(reverse) | {inv for inv in reverse.values() if inv}
+    mapped = reg.lmf_names(kind)
+    unaccounted = known - mapped - reg.dropped[kind]
+    assert not unaccounted
+    assert not (mapped & reg.dropped[kind])
+
+
+@pytest.mark.parametrize('kind, rel_type, expected', [
+    # LMF names and the direction they read in
+    ('concept', 'hypernym', Mapping('class_hyponym_of', False)),
+    ('concept', 'hyponym', Mapping('class_hyponym_of', True)),
+    ('concept', 'instance_hypernym', Mapping('instance_hyponym_of', False)),
+    ('concept', 'instance_hyponym', Mapping('instance_hyponym_of', True)),
+    ('concept', 'mero_part', Mapping('part_meronym_of', True)),
+    ('concept', 'holo_part', Mapping('part_meronym_of', False)),
+    ('concept', 'mero_member', Mapping('member_meronym_of', True)),
+    ('concept', 'holo_substance', Mapping('substance_meronym_of', False)),
+    ('concept', 'mero_location', Mapping('location_meronym_of', True)),
+    ('concept', 'holo_portion', Mapping('portion_meronym_of', False)),
+    ('concept', 'meronym', Mapping('meronym_of', True)),
+    ('concept', 'holonym', Mapping('meronym_of', False)),
+    ('concept', 'antonym', Mapping('opposite', False)),
+    ('concept', 'anto_gradable', Mapping('gradable_opposite', False)),
+    ('concept', 'anto_simple', Mapping('complementary_opposite', False)),
+    ('concept', 'anto_converse', Mapping('converse_opposite', False)),
+    ('concept', 'also', Mapping('see_also', False)),
+    ('concept', 'similar', Mapping('similar', False)),
+    ('concept', 'attribute', Mapping('value_of', False)),
+    ('concept', 'state_of', Mapping('state_of', False)),
+    ('concept', 'be_in_state', Mapping('state_of', True)),
+    ('concept', 'in_manner', Mapping('distinguished_by', False)),
+    ('concept', 'manner_of', Mapping('distinguished_by', True)),
+    ('concept', 'causes', Mapping('causes', False)),
+    ('concept', 'is_caused_by', Mapping('causes', True)),
+    ('concept', 'entails', Mapping('entails', False)),
+    ('concept', 'is_entailed_by', Mapping('entails', True)),
+    ('concept', 'is_subevent_of', Mapping('subevent_of', False)),
+    ('concept', 'subevent', Mapping('subevent_of', True)),
+    ('concept', 'classifies', Mapping('classifier_of', False)),
+    ('concept', 'classified_by', Mapping('classifier_of', True)),
+    ('concept', 'restricts', Mapping('restrictor_of', False)),
+    ('concept', 'restricted_by', Mapping('restrictor_of', True)),
+    # legacy aliases seen in sources
+    ('concept', 'class_hypernym', Mapping('class_hyponym_of', False)),
+    ('concept', 'part_meronym', Mapping('part_meronym_of', True)),
+    ('concept', 'member_meronym', Mapping('member_meronym_of', True)),
+    ('concept', 'opposite', Mapping('opposite', False)),
+    # a Cygnet name in its own direction
+    ('concept', 'part_meronym_of', Mapping('part_meronym_of', False)),
+    # sense relations
+    ('sense', 'antonym', Mapping('antonym', False)),
+    ('sense', 'anto_gradable', Mapping('gradable_antonym', False)),
+    ('sense', 'anto_simple', Mapping('complementary_antonym', False)),
+    ('sense', 'anto_converse', Mapping('converse_antonym', False)),
+    ('sense', 'metaphor', Mapping('metaphor_of', False)),
+    ('sense', 'has_metaphor', Mapping('metaphor_of', True)),
+    ('sense', 'metonym', Mapping('metonym_of', False)),
+    ('sense', 'has_metonym', Mapping('metonym_of', True)),
+    ('sense', 'also', Mapping('see_also', False)),
+])
+def test_lmf_mapping(kind, rel_type, expected):
+    assert registry().map_lmf(kind, rel_type) == expected
+
+
+@pytest.mark.parametrize('kind, rel_type', [
+    ('concept', 'other'), ('concept', 'domain_topic'), ('concept', 'eq_synonym'),
+    ('concept', 'agent'), ('concept', 'xpos_near_antonym'), ('concept', 'feminine'),
+    ('sense', 'derivation'), ('sense', 'pertainym'), ('sense', 'similar'),
+    ('sense', 'other'), ('sense', 'participle'),
+])
+def test_outside_table5_is_dropped(kind, rel_type):
+    assert registry().map_lmf(kind, rel_type) is None
+
+
+def test_value_of_is_oriented_by_class():
+    rel = registry().get('concept', 'value_of')
+    assert (rel.source_class, rel.target_class) == ('adj', 'noun')
+
+
+def test_every_relation_has_labels():
+    reg = registry()
+    for kind in KINDS:
+        for name in reg.names(kind):
+            rel = reg.get(kind, name)
+            assert rel.label and rel.inverse_label

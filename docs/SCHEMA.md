@@ -535,12 +535,18 @@ Step 5 (`05_merge.py`, `cygnet_build/merge.py`):
 | `cili_glosstag.json` | Step 3 (`--with-glosstag`) | `{ili: [[start, end, OEWN sense id], …]}`, the GlossTag sense annotations of the CILI definitions |
 | `mtg.tsv` | Step 4 (`--with-translate`) | English machine translations of the non-English definitions of local concepts |
 
+Step 1 also writes `bin/cyg/`: one `.cyg` file per source
+(`<lexicon id>-<version>.cyg`, the format of `docs/CYG_FORMAT.md`), the
+`.cyg` sources copied as they are, and a `manifest.txt` of the same kind.
+An output is reused only if both its cleaned file and its `.cyg` file are
+there.
+
 ### The cleaned files
 
 A cleaned file is the source edited, not rebuilt: anything the cleaner has
 no opinion on passes through (`status`, `confidenceScore`, `dc:*`, `Tag`,
 `Count`, `SyntacticBehaviour`, existing notes).  A file the cleaner changed
-gets `.🦢` appended to `Lexicon@version` and a `note` on the Lexicon naming
+gets `.clmf` appended to `Lexicon@version` and a `note` on the Lexicon naming
 its log; a file it did not change is copied byte for byte under the
 upstream version.  The passes, in order:
 
