@@ -1,0 +1,555 @@
+"""Tests for MergeBuilder.process_cyg_file(): merging the .cyg files Step 1
+makes of WN-LMF sources (tests/wordnets/lmf-xx.xml, cleaned as conftest's
+as_cyg() does, its test language 'xx' written as 'fi'), CILI's cili.cyg
+and the machine-translated glosses' mtg.cyg."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+from conftest import build_test_db
+
+from cygnet_build.cili import write_cili_cyg
+from cygnet_build.format import cyg
+from cygnet_build.merge import MergeBuilder, root_tag, shared_concept_ids
+from cygnet_build.mtg import mtg_tsv_to_cyg
+
+_WORDNETS_DIR = Path(__file__).parent / 'wordnets'
+
+
+@pytest.fixture(scope='module')
+def dbs(tmp_path_factory):
+    """wn-en then lmf-xx merged into one DB; returns a connection to it with
+    the provenance attached as p."""
+    build_dir = tmp_path_factory.mktemp('cyg_merge')
+    db_path, prov_path = build_dir / 'cygnet.db', build_dir / 'provenance.db'
+    build_test_db(db_path, prov_path, [_WORDNETS_DIR / 'wn-en.cyg', _WORDNETS_DIR / 'lmf-xx.xml'])
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(f"ATTACH '{prov_path}' AS p")
+    return conn
+
+
+def _concept(conn, ili):
+    return conn.execute('SELECT rowid FROM concepts WHERE ili = ?', (ili,)).fetchone()[0]
+
+
+def _senses_of(conn, lemma, lang='fi'):
+    """(concept rowid, sense rowid) of every sense of *lemma* in *lang*."""
+    return conn.execute('''
+        SELECT s.concept_rowid, s.rowid FROM senses s
+        JOIN lexemes x ON x.rowid = s.lexeme_rowid
+        JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+        JOIN languages l ON l.rowid = x.language_rowid
+        WHERE f.form = ? AND l.code = ?''', (lemma, lang)).fetchall()
+
+
+def _prov(conn, table, rowid):
+    return conn.execute('''
+        SELECT pr.code, pv.version, pv.original_id FROM p.provenance pv
+        JOIN p.prov_tables pt ON pt.rowid = pv.table_rowid
+        JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
+        WHERE pt.name = ? AND pv.item_rowid = ? ORDER BY pv.rowid''', (table, rowid)).fetchall()
+
+
+def _relations(conn, table, source_rowid):
+    return conn.execute(f'''
+        SELECT rt.type, r.target_rowid, r.subtype, r.subtype_label FROM {table} r
+        JOIN relation_types rt ON rt.rowid = r.type_rowid
+        WHERE r.source_rowid = ? ORDER BY rt.type''', (source_rowid,)).fetchall()
+
+
+class TestInput:
+    def test_root_tag_reads_only_the_root(self, tmp_path):
+        assert root_tag(_WORDNETS_DIR / 'lmf-xx.xml') == 'LexicalResource'
+        assert root_tag(_WORDNETS_DIR / 'wn-en.cyg') == 'CygnetResource'
+
+    def test_the_merge_reads_cyg_only(self, tmp_path):
+        builder = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        with pytest.raises(ValueError, match='.cyg only'):
+            builder.process_file(_WORDNETS_DIR / 'lmf-xx.xml')
+
+
+class TestSchema:
+    def test_build_info_has_the_schema_version(self, dbs):
+        assert dbs.execute('SELECT schema_version FROM build_info').fetchone()[0] == 2
+        assert dbs.execute('SELECT schema_version FROM p.build_info').fetchone()[0] == 2
+
+    def test_relation_types_carry_the_registry_hierarchy(self, dbs):
+        rows = dict(dbs.execute('''
+            SELECT t.type, p.type FROM relation_types t
+            LEFT JOIN relation_types p ON p.rowid = t.parent_rowid'''))
+        assert rows['class_hyponym_of'] == 'hyponym_of'
+        assert rows['part_meronym_of'] == 'meronym_of'
+        assert rows['hyponym_of'] is None
+        symmetric = {t for (t,) in dbs.execute('SELECT type FROM relation_types WHERE symmetric')}
+        assert {'similar', 'antonym', 'opposite'} <= symmetric
+        assert 'class_hyponym_of' not in symmetric
+
+
+class TestResource:
+    def test_cyg_header_becomes_the_resource(self, dbs):
+        row = dbs.execute('''
+            SELECT r.version, r.label, l.code, r.url, r.licence, r.licence_url, r.email, r.citation
+            FROM resources r JOIN languages l ON l.rowid = r.language_rowid
+            WHERE r.code = 'lmf-xx' ''').fetchone()
+        assert row == ('1.0', 'Test LMF WordNet', 'fi', 'https://example.org/lmf-xx',
+                       'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/',
+                       'x@example.org', 'Bond, F. 2026. A test LMF wordnet.')
+
+
+class TestConcepts:
+    def test_shared_ili_joins_the_existing_concept(self, dbs):
+        assert dbs.execute("SELECT COUNT(*) FROM concepts WHERE ili = 'i3'").fetchone()[0] == 1
+        # the concept came from wn-en; lmf-xx only leaves its id for it
+        assert all(code == 'wn-en' for code, _v, _o in _prov(dbs, 'concepts', _concept(dbs, 'i3')))
+        assert _prov(dbs, 'concept_ids', _concept(dbs, 'i3')) == [('lmf-xx', '1.0', 'xx-dog')]
+
+    def test_new_ili_creates_a_concept_with_provenance(self, dbs):
+        rowid = _concept(dbs, 'i10')
+        assert _prov(dbs, 'concepts', rowid) == [('lmf-xx', '1.0', 'xx-cat')]
+        assert dbs.execute('SELECT class FROM concepts WHERE rowid = ?', (rowid,)).fetchone()[0] == 'noun'
+
+    def test_concept_without_ili_is_a_local_concept(self, dbs):
+        (concept_rowid, _sense), = _senses_of(dbs, 'aave')
+        assert dbs.execute('SELECT ili FROM concepts WHERE rowid = ?', (concept_rowid,)).fetchone()[0] is None
+        assert _prov(dbs, 'concepts', concept_rowid) == [('lmf-xx', '1.0', 'xx-ghost')]
+
+
+class TestLexemesAndSenses:
+    def test_lemma_wordforms_and_pronunciation(self, dbs):
+        (concept_rowid, sense_rowid), = _senses_of(dbs, 'koira')
+        assert concept_rowid == _concept(dbs, 'i3')
+        lexeme_rowid = dbs.execute('SELECT lexeme_rowid FROM senses WHERE rowid = ?',
+                                   (sense_rowid,)).fetchone()[0]
+        forms = dbs.execute('SELECT form, rank FROM wordforms WHERE lexeme_rowid = ? ORDER BY rank',
+                            (lexeme_rowid,)).fetchall()
+        assert forms == [('koira', 0), ('koirat', 1)]
+        prons = dbs.execute('''
+            SELECT p.variety, p.pronunciation FROM pronunciations p
+            JOIN wordforms f ON f.rowid = p.wordform_rowid WHERE f.lexeme_rowid = ?''',
+            (lexeme_rowid,)).fetchall()
+        assert prons == [('xx', 'ˈkoi̯rɑ')]
+
+    def test_absorbed_entry_ids_are_the_lexemes_provenance(self, dbs):
+        (_concept_rowid, sense_rowid), = _senses_of(dbs, 'koira')
+        lexeme_rowid = dbs.execute('SELECT lexeme_rowid FROM senses WHERE rowid = ?',
+                                   (sense_rowid,)).fetchone()[0]
+        ids = [original for _c, _v, original in _prov(dbs, 'lexemes', lexeme_rowid)]
+        assert ids[0] == 'xx-koira-n' and 'xx-koira-n-dup' in ids
+        assert _prov(dbs, 'senses', sense_rowid)[0] == ('lmf-xx', '1.0', 'xx-koira-n-1')
+
+    def test_dangling_sense_skipped_unlexicalized_kept_outside_a_mul_release(self, dbs):
+        assert _senses_of(dbs, 'orpo') == []
+        (concept_rowid, _s), = _senses_of(dbs, 'gap')
+        assert concept_rowid == _concept(dbs, 'i2')
+
+
+class TestGlosses:
+    def test_gloss_language_defaults_to_the_lexicon(self, dbs):
+        rows = dbs.execute('''
+            SELECT l.code, d.gloss FROM glosses d
+            JOIN languages l ON l.rowid = d.language_rowid
+            WHERE d.concept_rowid = ? ORDER BY l.code''', (_concept(dbs, 'i3'),)).fetchall()
+        assert ('fi', 'kotieläin, joka haukkuu') in rows
+
+    def test_english_gloss_joins_the_existing_one(self, dbs):
+        """The first gloss per (concept, language) wins; a later one only
+        adds its provenance to it."""
+        rows = dbs.execute('''
+            SELECT d.rowid, pr.code FROM glosses d
+            JOIN languages l ON l.rowid = d.language_rowid
+            JOIN p.provenance pv ON pv.item_rowid = d.rowid
+            JOIN p.prov_tables pt ON pt.rowid = pv.table_rowid AND pt.name = 'glosses'
+            JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
+            WHERE d.concept_rowid = ? AND l.code = 'en' ORDER BY pv.rowid''',
+            (_concept(dbs, 'i3'),)).fetchall()
+        assert len({rowid for rowid, _code in rows}) == 1
+        assert [code for _rowid, code in rows] == ['wn-en', 'lmf-xx']
+
+
+class TestExamples:
+    def test_sense_examples_with_and_without_offsets(self, dbs):
+        (_concept_rowid, sense_rowid), = _senses_of(dbs, 'koira')
+        examples = dbs.execute('''
+            SELECT e.rowid, e.example FROM examples e
+            JOIN sense_examples se ON se.example_rowid = e.rowid
+            WHERE se.sense_rowid = ? ORDER BY e.rowid''', (sense_rowid,)).fetchall()
+        texts = [text for _r, text in examples]
+        assert {'Koira haukkuu.', 'Se on eläin.', 'Iso koira juoksee.'} <= set(texts)
+        spans = {
+            text: dbs.execute('''SELECT start_offset, end_offset, sense_rowid
+                                 FROM example_annotations WHERE example_rowid = ?''',
+                              (rowid,)).fetchall()
+            for rowid, text in examples
+        }
+        assert spans['Koira haukkuu.'] == [(0, 5, sense_rowid)]
+        assert spans['Iso koira juoksee.'] == [(4, 9, sense_rowid)]
+
+    def test_concept_example_is_not_merged(self, dbs):
+        assert dbs.execute("SELECT COUNT(*) FROM examples WHERE example LIKE '%synsetille%'"
+                           ).fetchone()[0] == 0
+
+
+class TestRelations:
+    def test_relation_stored_once_without_an_inverse(self, dbs):
+        dog, animal = _concept(dbs, 'i3'), _concept(dbs, 'i2')
+        assert ('class_hyponym_of', animal, None, None) in _relations(dbs, 'concept_relations', dog)
+        assert [r for r in _relations(dbs, 'concept_relations', animal) if r[1] == dog] == []
+
+    def test_types_outside_the_registry_are_not_merged(self, dbs):
+        types = {t for (t,) in dbs.execute('''SELECT DISTINCT rt.type FROM concept_relations r
+                                              JOIN relation_types rt ON rt.rowid = r.type_rowid''')}
+        assert not types & {'pet', 'other', 'diminutive', 'hypernym', 'hyponym'}
+
+    def test_lmf_relation_is_stored_in_the_registry_direction(self, dbs):
+        """'cat holo_part animal' in the file is 'cat part_meronym_of animal'."""
+        cat, animal = _concept(dbs, 'i10'), _concept(dbs, 'i2')
+        assert ('part_meronym_of', animal, None, None) in _relations(dbs, 'concept_relations', cat)
+
+    def test_relation_to_unknown_concept_is_skipped(self, dbs):
+        rels = _relations(dbs, 'concept_relations', _concept(dbs, 'i3'))
+        assert len([r for r in rels if r[0] == 'class_hyponym_of']) == 1
+
+    def test_symmetric_sense_relation_stored_once_lower_rowid_first(self, dbs):
+        (_d, koira), = _senses_of(dbs, 'koira')
+        (_c, kissa), = _senses_of(dbs, 'kissa')
+        rows = dbs.execute('''SELECT r.source_rowid, r.target_rowid FROM sense_relations r
+                              JOIN relation_types rt ON rt.rowid = r.type_rowid
+                              WHERE rt.type = 'antonym' ''').fetchall()
+        assert [r for r in rows if set(r) == {koira, kissa}] == [(min(koira, kissa), max(koira, kissa))]
+
+
+_MUL_HEADER = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+               '<!DOCTYPE LexicalResource SYSTEM "https://globalwordnet.github.io/schemas/WN-LMF-1.4.dtd">\n'
+               '<LexicalResource xmlns:dc="https://globalwordnet.github.io/schemas/dc/">\n')
+
+_MUL_CONCEPTS = _MUL_HEADER + """<Lexicon id="kin" label="Kin concepts" language="mul" email="e" license="l" version="0.2" url="u">
+  <LexicalEntry id="kin-dummy"><Lemma writtenForm="x" partOfSpeech="n"/><Sense id="kin-dummy-s" synset="kin-Fa" lexicalized="false"/></LexicalEntry>
+  <Synset id="kin-Fa" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Fa">
+    <Definition language="en">father</Definition>
+  </Synset>
+  <Synset id="kin-Mo" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Mo">
+    <Definition language="en">mother</Definition>
+    <SynsetRelation relType="antonym" target="kin-Fa"/>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+_MUL_MEMBER = _MUL_HEADER + """<Lexicon id="kin-fi" label="Kin Finnish" language="fi" email="e" license="l" version="0.2" url="u">
+  <Requires ref="kin" version="0.2"/>
+  <LexicalEntry id="kin-fi-isa"><Lemma writtenForm="isä" partOfSpeech="n"/><Sense id="kin-fi-isa-1" synset="kin-fi-Fa"/></LexicalEntry>
+  <LexicalEntry id="kin-fi-aiti"><Lemma writtenForm="äiti" partOfSpeech="n"/><Sense id="kin-fi-aiti-1" synset="kin-fi-Mo"/></LexicalEntry>
+  <Synset id="kin-fi-Fa" ili="" partOfSpeech="n" dc:identifier="k:Fa"/>
+  <Synset id="kin-fi-Mo" ili="" partOfSpeech="n" dc:identifier="k:Mo"/>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+class TestMulRelease:
+    """A concepts file (language mul) and a member share concepts by
+    Concept@identifier, so the member's senses land on the concepts file's
+    concepts, which carry the glosses."""
+
+    @pytest.fixture(scope='class')
+    def mul_db(self, tmp_path_factory):
+        d = tmp_path_factory.mktemp('mul')
+        (d / 'kin-0.2.xml').write_text(_MUL_CONCEPTS, encoding='utf-8')
+        (d / 'kin-fi-0.2.xml').write_text(_MUL_MEMBER, encoding='utf-8')
+        build_test_db(d / 'c.db', d / 'p.db', [d / 'kin-0.2.xml', d / 'kin-fi-0.2.xml'])
+        conn = sqlite3.connect(str(d / 'c.db'))
+        conn.execute(f"ATTACH '{d / 'p.db'}' AS p")
+        return conn
+
+    def test_member_senses_share_the_concepts(self, mul_db):
+        rows = mul_db.execute('''
+            SELECT f.form, d.gloss FROM senses s
+            JOIN lexemes x ON x.rowid = s.lexeme_rowid
+            JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+            JOIN glosses d ON d.concept_rowid = s.concept_rowid
+            ORDER BY f.form''').fetchall()
+        assert rows == [('isä', 'father'), ('äiti', 'mother')]
+        assert mul_db.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 2
+
+    def test_placeholder_of_the_concepts_file_is_skipped(self, mul_db):
+        forms = {row[0] for row in mul_db.execute("SELECT form FROM wordforms")}
+        assert 'x' not in forms
+
+    def test_concept_provenance_names_the_concepts_file(self, mul_db):
+        rows = _prov(mul_db, 'concepts', mul_db.execute(
+            "SELECT concept_rowid FROM glosses WHERE gloss = 'father'").fetchone()[0])
+        assert rows == [('kin', '0.2', 'kin-Fa')]
+
+    def test_the_concepts_file_counts_its_concepts(self, mul_db):
+        """It has no senses, so its concepts are counted from its concepts."""
+        counts = {code: (concepts, senses) for code, concepts, senses in mul_db.execute(
+            'SELECT code, concept_count, sense_count FROM resources')}
+        assert counts['kin'] == (2, 0)
+        assert counts['kin-fi'] == (2, 2)
+
+    def test_the_concepts_file_has_a_summary(self, mul_db):
+        db_file = Path(mul_db.execute('PRAGMA database_list').fetchone()[2])
+        summary = json.loads((db_file.parent / 'summaries' / 'kin.json').read_text(encoding='utf-8'))
+        assert summary['posStats'] == [{'pos': 'NOUN', 'cnt': 2, 'withIli': 0}]
+        # a symmetric relation is stored once; the web data has it both ways
+        assert [(r['type'], r['cnt']) for r in summary['relDist']] == [('antonym', 2)]
+        assert summary['examples'] == [] and summary['exCount'] == 0
+        assert summary['defCount'] == 2
+
+
+# A release that holds the concepts alone: 'Pa' has an ILI, the others none.
+_LINK_CONCEPTS = _MUL_HEADER + """<Lexicon id="kin" label="Kin concepts" language="mul" email="e" license="l" version="0.2" url="u">
+  <LexicalEntry id="kin-dummy"><Lemma writtenForm="x" partOfSpeech="n"/><Sense id="kin-dummy-s" synset="kin-Fa" lexicalized="false"/></LexicalEntry>
+  <Synset id="kin-Fa" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Fa">
+    <Definition language="en">father</Definition>
+  </Synset>
+  <Synset id="kin-Mo" ili="in" partOfSpeech="n" lexicalized="false" dc:identifier="k:Mo">
+    <Definition language="en">mother</Definition>
+  </Synset>
+  <Synset id="kin-Pa" ili="i2" partOfSpeech="n" lexicalized="false" dc:identifier="k:Pa">
+    <Definition language="en">parent</Definition>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+# A wordnet outside the release: it names 'Fa' (with a gloss of its own)
+# and 'Pa'; 'Mo' it has under an ILI of its own; and one concept's
+# identifier is not a concept's of the release.
+_LINKED = _MUL_HEADER + """<Lexicon id="wn-cs" label="Czech" language="cs" email="e" license="l" version="1.0" url="u">
+  <LexicalEntry id="wn-cs-otec"><Lemma writtenForm="otec" partOfSpeech="n"/><Sense id="wn-cs-otec-1" synset="wn-cs-Fa"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-rodic"><Lemma writtenForm="rodič" partOfSpeech="n"/><Sense id="wn-cs-rodic-1" synset="wn-cs-Pa"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-matka"><Lemma writtenForm="matka" partOfSpeech="n"/><Sense id="wn-cs-matka-1" synset="wn-cs-Mo"/></LexicalEntry>
+  <LexicalEntry id="wn-cs-pes"><Lemma writtenForm="pes" partOfSpeech="n"/><Sense id="wn-cs-pes-1" synset="wn-cs-dog"/></LexicalEntry>
+  <Synset id="wn-cs-Fa" ili="" partOfSpeech="n" dc:identifier="k:Fa">
+    <Definition>mužský rodič</Definition>
+  </Synset>
+  <Synset id="wn-cs-Pa" ili="" partOfSpeech="n" dc:identifier="k:Pa"/>
+  <Synset id="wn-cs-Mo" ili="i3" partOfSpeech="n" dc:identifier="k:Mo">
+    <Definition>ženský rodič</Definition>
+  </Synset>
+  <Synset id="wn-cs-dog" ili="" partOfSpeech="n" dc:identifier="other:dog">
+    <Definition>psovitá šelma</Definition>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+class TestLinkedWordnet:
+    """A wordnet outside a multi-lexicon release joins the release's
+    concepts by identifier, so a release may hold the concepts alone."""
+
+    @pytest.fixture(scope='class')
+    def files(self, tmp_path_factory):
+        d = tmp_path_factory.mktemp('linked')
+        (d / 'kin-0.2.xml').write_text(_LINK_CONCEPTS, encoding='utf-8')
+        (d / 'wn-cs-1.0.xml').write_text(_LINKED, encoding='utf-8')
+        return d
+
+    @pytest.fixture(scope='class')
+    def linked_db(self, files):
+        build_test_db(files / 'c.db', files / 'p.db', [files / 'kin-0.2.xml', files / 'wn-cs-1.0.xml'])
+        conn = sqlite3.connect(str(files / 'c.db'))
+        conn.execute(f"ATTACH '{files / 'p.db'}' AS p")
+        return conn
+
+    def _glosses(self, conn, lemma):
+        (concept, _sense), = _senses_of(conn, lemma, 'cs')
+        return {row[0] for row in conn.execute(
+            'SELECT gloss FROM glosses WHERE concept_rowid = ?', (concept,))}
+
+    def test_index_names_the_shared_concepts(self, files, linked_db):
+        cyg_dir = files / 'cyg'
+        shared = shared_concept_ids([cyg_dir / 'kin-0.2.cyg', cyg_dir / 'wn-cs-1.0.cyg'])
+        assert shared == {'k:Fa': 'kin.kin-Fa', 'k:Mo': 'kin.kin-Mo', 'k:Pa': 'cili.i2'}
+
+    def test_words_join_the_release_concepts(self, linked_db):
+        # 'Pa' has no gloss in the wordnet: it takes the release's
+        assert self._glosses(linked_db, 'rodič') == {'parent'}
+        assert linked_db.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 5
+
+    def test_own_gloss_of_a_shared_concept_is_kept(self, linked_db):
+        assert self._glosses(linked_db, 'otec') == {'father', 'mužský rodič'}
+
+    def test_linking_does_not_depend_on_merge_order(self, files, linked_db):
+        build_test_db(files / 'r.db', files / 'rp.db',
+                      [files / 'wn-cs-1.0.xml', files / 'kin-0.2.xml'])
+        reversed_db = sqlite3.connect(str(files / 'r.db'))
+        for lemma in ('otec', 'rodič', 'matka'):
+            assert self._glosses(reversed_db, lemma) == self._glosses(linked_db, lemma)
+
+    def test_own_ili_wins(self, linked_db):
+        (concept, _sense), = _senses_of(linked_db, 'matka', 'cs')
+        assert concept == _concept(linked_db, 'i3')
+        assert self._glosses(linked_db, 'matka') == {'ženský rodič'}
+
+    def test_other_identifier_is_left_alone(self, linked_db):
+        assert self._glosses(linked_db, 'pes') == {'psovitá šelma'}
+
+
+_CILI_TSV = ('ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n'
+             'i1\t1\t\tpwn-3.0:00001740-n\tthat which is perceived\n'
+             'i2\t1\t\tpwn-3.0:00015388-n\ta living  organism\n'
+             'i3\t1\t\tpwn-3.0:02084071-n\ta member of the genus Canis\n'
+             'i50\t0\ti3\tpwn-3.0:02084072-n\t\n')
+_MTG_TSV = ('concept\tlanguage\ttranslated_from\tdefinition\n'
+            'cili.i3\ten\tfi\ta barking pet\n'
+            'lmf-xx.xx-ghost\ten\tfi\ta local concept\n'
+            'cili.i9999\ten\tfi\tunknown concept\n')
+
+
+class TestCiliAndMtg:
+    """cili.cyg first and mtg.cyg last, around the wordnets."""
+
+    @pytest.fixture(scope='class')
+    def db(self, tmp_path_factory):
+        d = tmp_path_factory.mktemp('cili_mtg')
+        (d / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
+        write_cili_cyg(d / 'cili.tsv', d / 'cili.cyg', {'i3': [[12, 20, 'xx-koira-n-1']]})
+        (d / 'mtg.tsv').write_text(_MTG_TSV, encoding='utf-8')
+        mtg_tsv_to_cyg(d / 'mtg.tsv', d / 'mtg.cyg')
+        build_test_db(d / 'c.db', d / 'p.db',
+                      [d / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml', d / 'mtg.cyg'])
+        conn = sqlite3.connect(str(d / 'c.db'))
+        conn.execute(f"ATTACH '{d / 'p.db'}' AS p")
+        return conn
+
+    def test_cili_concepts_and_glosses_attributed_to_pwn(self, db):
+        rowid = _concept(db, 'i2')
+        assert _prov(db, 'concepts', rowid) == [('pwn', '3.0', '00015388-n')]
+        glosses = db.execute('''SELECT d.rowid, d.gloss FROM glosses d
+            JOIN languages l ON l.rowid = d.language_rowid
+            WHERE d.concept_rowid = ? AND l.code = 'en' ''', (rowid,)).fetchall()
+        assert [text for _r, text in glosses] == ['a living organism']
+        assert _prov(db, 'glosses', glosses[0][0]) == [('pwn', '3.0', '00015388-n')]
+        # i50 has no gloss in the TSV, so cascade_delete() removed it
+        assert db.execute("SELECT COUNT(*) FROM concepts WHERE ili = 'i50'").fetchone()[0] == 0
+
+    def test_cili_is_a_resource_without_a_language(self, db):
+        row = db.execute("SELECT language_rowid, licence, concept_count FROM resources "
+                         "WHERE code = 'cili'").fetchone()
+        assert row[0] is None and row[1] == 'CC BY 4.0' and row[2] >= 3
+
+    def test_a_concept_that_joins_another_leaves_its_id(self, db):
+        rowid = _concept(db, 'i3')
+        assert _prov(db, 'concepts', rowid) == [('pwn', '3.0', '02084071-n')]
+        assert _prov(db, 'concept_ids', rowid) == [('lmf-xx', '1.0', 'xx-dog')]
+
+    def test_a_concept_brought_in_is_recorded_once(self, db):
+        local = [rowid for (rowid,) in db.execute('SELECT rowid FROM concepts WHERE ili IS NULL')]
+        assert local
+        for rowid in local:
+            assert len(_prov(db, 'concepts', rowid)) == 1 and _prov(db, 'concept_ids', rowid) == []
+
+    def test_wordnet_gloss_joins_cilis_as_provenance(self, db):
+        rows = db.execute('''SELECT pr.code FROM glosses d
+            JOIN languages l ON l.rowid = d.language_rowid
+            JOIN p.provenance pv ON pv.item_rowid = d.rowid
+            JOIN p.prov_tables pt ON pt.rowid = pv.table_rowid AND pt.name = 'glosses'
+            JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
+            WHERE d.concept_rowid = ? AND l.code = 'en' ORDER BY pv.rowid''',
+            (_concept(db, 'i3'),)).fetchall()
+        assert [c for (c,) in rows] == ['pwn', 'lmf-xx', 'mtg']
+
+    def test_glosstag_annotation_resolves_once_its_wordnet_is_merged(self, db):
+        (_s, koira), = _senses_of(db, 'koira')
+        rows = db.execute('''SELECT a.start_offset, a.end_offset, a.sense_rowid
+            FROM gloss_annotations a JOIN glosses d ON d.rowid = a.gloss_rowid
+            WHERE d.concept_rowid = ?''', (_concept(db, 'i3'),)).fetchall()
+        assert rows == [(12, 20, koira)]
+
+    def test_mtg_glosses_land_with_translated_from(self, db):
+        rows = db.execute('''SELECT c.ili, d.gloss, l2.code FROM glosses d
+            JOIN concepts c ON c.rowid = d.concept_rowid
+            JOIN languages l ON l.rowid = d.language_rowid
+            LEFT JOIN languages l2 ON l2.rowid = d.translated_from_rowid
+            JOIN p.provenance pv ON pv.item_rowid = d.rowid
+            JOIN p.prov_tables pt ON pt.rowid = pv.table_rowid AND pt.name = 'glosses'
+            JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid AND pr.code = 'mtg'
+            ORDER BY c.ili''').fetchall()
+        # cili.i3 already has an English gloss (first wins; mtg only adds
+        # provenance); the local concept gets the translation
+        assert [(ili, text, src) for ili, text, src in rows if ili is None] == [
+            (None, 'a local concept', 'fi')]
+        assert any(ili == 'i3' for ili, _t, _s in rows)
+
+
+_PWN = _MUL_HEADER + """<Lexicon id="pwn" label="PWN" language="en" email="e" license="l" version="3.0" url="u">
+  <Synset id="00001740-n" ili="i1" partOfSpeech="n"/>
+  <Synset id="pwn-organism" ili="i2" partOfSpeech="n"/>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+def test_an_id_cili_recorded_for_a_wordnet_is_not_recorded_again(tmp_path):
+    """CILI's concepts carry PWN's synset ids; PWN's own file then joins them."""
+    (tmp_path / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
+    write_cili_cyg(tmp_path / 'cili.tsv', tmp_path / 'cili.cyg')
+    (tmp_path / 'pwn-3.0.xml').write_text(_PWN, encoding='utf-8')
+
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [tmp_path / 'cili.cyg', tmp_path / 'pwn-3.0.xml'])
+
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    conn.execute(f"ATTACH '{tmp_path / 'p.db'}' AS p")
+    assert _prov(conn, 'concepts', _concept(conn, 'i1')) == [('pwn', '3.0', '00001740-n')]
+    assert _prov(conn, 'concept_ids', _concept(conn, 'i1')) == []
+    assert _prov(conn, 'concept_ids', _concept(conn, 'i2')) == [('pwn', '3.0', 'pwn-organism')]
+
+
+_DEPENDENT = _MUL_HEADER + """<Lexicon id="dep" label="Depends on OEWN" language="xx" email="e" license="l" version="1.0" url="u">
+  <Requires ref="oewn" version="2025"/>
+  <LexicalEntry id="dep-e1"><Lemma writtenForm="vihreä" partOfSpeech="a"/><Sense id="dep-e1-1" synset="dep-s1" lexicalized="false"/></LexicalEntry>
+  <Synset id="dep-s1" ili="" partOfSpeech="a" dc:identifier="x:1">
+    <Definition language="xx">d</Definition>
+  </Synset>
+</Lexicon>
+</LexicalResource>
+"""
+
+
+def test_unlexicalized_sense_outside_a_release_is_kept(tmp_path):
+    """A Requires of a lexicon that is not a "mul" concepts lexicon makes no
+    multi-lexicon release: lexicalized="false" is left alone."""
+    path = tmp_path / 'dep-1.0.xml'
+    path.write_text(_DEPENDENT, encoding='utf-8')
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [path])
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    assert conn.execute("SELECT COUNT(*) FROM wordforms WHERE form = 'vihreä'").fetchone()[0] == 1
+
+
+def _write(path: Path, records: list) -> Path:
+    return cyg.write_cyg(path, cyg.Header(path.stem, path.stem, '1', 'en'), records)
+
+
+class TestLexemesSplitByClass:
+    """A lexeme's senses all point to concepts of one class: a source entry
+    with senses of two classes becomes two lexemes."""
+
+    def test_entry_with_noun_and_verb_senses_becomes_two_lexemes(self, tmp_path):
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('cili.i2', 'verb', 'i2'),
+            cyg.Lexeme('run', 'en', [cyg.Wordform('run')]),
+            cyg.Sense('run-1', 'run', 'cili.i1'), cyg.Sense('run-2', 'run', 'cili.i2'),
+        ]))
+        rows = b.cur.execute('''SELECT s.lexeme_rowid, c.class FROM senses s
+                                JOIN concepts c ON c.rowid = s.concept_rowid''').fetchall()
+        assert len({lexeme for lexeme, _cls in rows}) == 2
+        assert b.cur.execute('SELECT COUNT(*) FROM lexemes').fetchone()[0] == 2
+
+    def test_a_concept_takes_the_class_of_the_first_file(self, tmp_path):
+        """wn-b has i1 as a verb; it is a noun, as wn-a (merged first) has
+        it, and wn-b's sense joins wn-b's word as a noun lexeme."""
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [cyg.Concept('cili.i1', 'noun', 'i1')]))
+        b.process_file(_write(tmp_path / 'wn-b.cyg', [
+            cyg.Concept('cili.i1', 'verb', 'i1'),
+            cyg.Lexeme('walk', 'en', [cyg.Wordform('walk')]),
+            cyg.Sense('walk-1', 'walk', 'cili.i1'),
+        ]))
+        assert b.cur.execute('SELECT class FROM concepts').fetchall() == [('noun',)]
+        assert b.lexeme_id_to_rowid == {'en.noun.walk': 1}

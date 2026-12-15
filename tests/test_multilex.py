@@ -185,13 +185,16 @@ def test_plan_without_mul_key(tmp_path):
     assert batch.plan_multilexicon(toml, raw, files, all_languages=False) == ({}, set())
 
 
-def test_synthesise_detects_concepts_lexicon(tmp_path):
-    mul = _write(tmp_path / "kin-0.1.xml",
-                 '<LexicalResource><Lexicon id="kin" language="mul"/></LexicalResource>')
-    ar = _write(tmp_path / "kin-ar-0.1.xml",
-                '<LexicalResource><Lexicon id="kin-ar" language="arb"/></LexicalResource>')
-    assert synth.is_concepts_lexicon(mul)
-    assert not synth.is_concepts_lexicon(ar)
+def _cyg(path: Path, rid: str, language: str = "en") -> Path:
+    """A .cyg file with only its header."""
+    return _write(path, f'<CygnetResource id="{rid}" label="t" version="1" '
+                        f'language="{language}"/>')
+
+
+def test_merge_order_puts_concepts_files_before_their_members(tmp_path):
+    ar = _cyg(tmp_path / "kin-ar-0.1.cyg", "kin-ar", "arb")
+    mul = _cyg(tmp_path / "kin-0.1.cyg", "kin", "mul")
+    assert synth.merge_order([ar, mul]) == [mul, ar]
 
 
 @pytest.mark.parametrize("code, problem", [
@@ -212,32 +215,32 @@ def test_unusable_languages_are_skipped(tmp_path, capsys):
 
 
 def test_synthesise_merges_only_planned_files(tmp_path, capsys):
-    for name in ("cili-1.0.xml", "oewn-2025+.xml", "oewn-2025.xml",
-                 "kin-0.1.xml", "mtg-1.0.xml"):
-        _write(tmp_path / name, "<LexicalResource/>")
-    _write(tmp_path / "manifest.txt", "oewn-2025+.xml\nkin-0.1.xml\n")
+    for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "kin-0.1.cyg", "mtg.cyg"):
+        _cyg(tmp_path / name, name.split("-")[0].removesuffix(".cyg"))
+    _write(tmp_path / "manifest.txt", "oewn-2025+.cyg\nkin-0.1.cyg\n")
     names = [f.name for f in synth.select_files(tmp_path)]
     # CILI and mtg are always merged; the stale base edition is not
-    assert names == ["cili-1.0.xml", "kin-0.1.xml", "mtg-1.0.xml", "oewn-2025+.xml"]
-    assert "oewn-2025.xml" in capsys.readouterr().out
+    assert names == ["cili.cyg", "kin-0.1.cyg", "mtg.cyg", "oewn-2025+.cyg"]
+    assert "oewn-2025.cyg" in capsys.readouterr().out
 
 
 def test_synthesise_without_manifest_merges_everything(tmp_path):
-    for name in ("cili-1.0.xml", "a-1.xml", "b-1.xml"):
-        _write(tmp_path / name, "<LexicalResource/>")
+    for name in ("cili.cyg", "a-1.cyg", "b-1.cyg"):
+        _cyg(tmp_path / name, name.removesuffix(".cyg"))
+    _write(tmp_path / "notes.txt", "not a .cyg file")
     assert len(synth.select_files(tmp_path)) == 3
 
 
 def test_merge_order_puts_low_trust_last_worst_last(tmp_path, monkeypatch):
     """Low-trust wordnets go after all others (worst last) but before mtg."""
     monkeypatch.setattr(synth, "LOW_TRUST_RESOURCES", ("Uz-uz", "bad-xx"))
-    names = ("Uz-uz-1.0.xml", "bad-xx-2.xml", "cili-1.0.xml", "fr-1.xml",
-             "mtg-1.0.xml", "oewn-2025.xml", "zz-1.xml")
-    for name in names:
-        _write(tmp_path / name, "<LexicalResource/>")
-    order = [f.name for f in synth.merge_order(sorted(tmp_path.glob("*.xml")))]
-    assert order == ["cili-1.0.xml", "oewn-2025.xml", "fr-1.xml", "zz-1.xml",
-                     "bad-xx-2.xml", "Uz-uz-1.0.xml", "mtg-1.0.xml"]
+    ids = {"Uz-uz-1.0.cyg": "Uz-uz", "bad-xx-2.cyg": "bad-xx", "cili.cyg": "cili",
+           "fr-1.cyg": "fr", "mtg.cyg": "mtg", "oewn-2025.cyg": "oewn", "zz-1.cyg": "zz"}
+    for name, rid in ids.items():
+        _cyg(tmp_path / name, rid)
+    order = [f.name for f in synth.merge_order(sorted(tmp_path.glob("*.cyg")))]
+    assert order == ["cili.cyg", "oewn-2025.cyg", "fr-1.cyg", "zz-1.cyg",
+                     "bad-xx-2.cyg", "Uz-uz-1.0.cyg", "mtg.cyg"]
 
 
 class _FakeCleaner:
@@ -246,10 +249,11 @@ class _FakeCleaner:
     def __init__(self, source, cili, options=None):
         self.source = Path(source)
 
-    def clean(self, out_dir, cyg_dir=None):
+    def clean(self, out_dir, cyg_dir=None, write_lmf=True):
         h = read_lexicon_header(self.source)
         out = Path(out_dir) / f"{h.id}-{h.version}.xml"
-        out.write_text("<LexicalResource/>")
+        if write_lmf:
+            out.write_text("<LexicalResource/>")
         log = out.with_name(out.stem + "_log.json")
         log.write_text('{"changes": {}, "cyg": {"languages": ["ar"]}}')
         cyg = None
@@ -259,9 +263,11 @@ class _FakeCleaner:
         return CleanResult(out, log, False, cyg, ("ar",))
 
 
-def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str]) -> Path:
-    """Run Step 1 on the test release with presynth_files already in place
-    (each .xml with the .cyg file and log a reusable output has)."""
+def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str],
+               with_clmf: bool = True) -> Path:
+    """Run Step 1 (with --with-clmf unless told otherwise) on the test
+    release with presynth_files already in place (each .xml with the .cyg
+    file and log a reusable output has)."""
     raw, toml = _raw_release(tmp_path)
     out = tmp_path / "presynth"
     out.mkdir(exist_ok=True)
@@ -276,7 +282,8 @@ def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str]) -> Path:
                   "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
     monkeypatch.setattr(batch.clean, "LmfCleaner", _FakeCleaner)
-    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out)
+    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
+                    with_clmf=with_clmf)
     return out
 
 
@@ -323,7 +330,7 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
             super().__init__(source, cili, options)
             seen[self.source.name] = options
 
-        def clean(self, out_dir, cyg_dir=None):
+        def clean(self, out_dir, cyg_dir=None, write_lmf=True):
             h = read_lexicon_header(self.source)
             version = h.version + CHANGED_SUFFIX if h.language == "mul" else h.version
             out = Path(out_dir) / f"{h.id}-{h.version}.xml"
@@ -340,7 +347,8 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
     monkeypatch.setattr(batch.clean, "LmfCleaner", Suffixing)
 
-    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out)
+    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
+                    with_clmf=True)
 
     assert list(seen)[0] == "kin-0.1.xml"
     assert seen["kin-ar-0.1.xml"].requires == ("kin", "0.1" + CHANGED_SUFFIX)
@@ -396,6 +404,28 @@ def test_batch_reconverts_output_of_other_converter(tmp_path, monkeypatch, manif
     assert (out / "kin-ar-0.1.xml").read_text() == "<LexicalResource/>"
 
 
+def test_batch_without_clmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
+    """Without --with-clmf no cleaned WN-LMF file is written, one left by
+    an earlier build is removed, and the logs and .cyg files still are."""
+    manifest = f"# converter {_current_converter()}\nkin-ar-0.1.xml\n"
+    out = _run_batch(tmp_path, monkeypatch, {
+        "manifest.txt": manifest, "kin-ar-0.1.xml": "<old/>"}, with_clmf=False)
+    assert not list(out.glob("*-0.1.xml"))
+    assert (out / "kin-ar-0.1_log.json").exists()
+    assert sorted(p.name for p in (tmp_path / "cyg").glob("*-0.1.cyg")) == [
+        "kin-0.1.cyg", "kin-ar-0.1.cyg", "omw-arb-0.1.cyg"]
+    assert sorted(read_manifest(tmp_path / "cyg")) == [
+        "kin-0.1.cyg", "kin-ar-0.1.cyg", "omw-arb-0.1.cyg"]
+
+
+def test_batch_writes_cili_cyg(tmp_path, monkeypatch):
+    """Step 1 writes CILI as cili.cyg beside the cleaned files."""
+    from cygnet_build.format import cyg
+    _run_batch(tmp_path, monkeypatch, {}, with_clmf=False)
+    records = cyg.read_cyg(tmp_path / "cyg" / "cili.cyg")[1]
+    assert [r.id for r in records if isinstance(r, cyg.Concept)] == ["cili.i100"]
+
+
 def test_batch_reconverts_output_not_in_manifest(tmp_path, monkeypatch):
     """An output the manifest does not list is cleaned again."""
     manifest = f"# converter {_current_converter()}\nomw-arb-0.1.xml\n"
@@ -435,7 +465,7 @@ def test_batch_in_worker_processes_matches_one_at_a_time(tmp_path):
         cili = _write(work / "cili.tsv", cili_text)
         out = work / "presynth"
         errors = batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
-                                 output_dir=out, jobs=jobs)
+                                 output_dir=out, jobs=jobs, with_clmf=True)
         assert errors == 0
         outputs[jobs] = {p.name: p.read_bytes() for p in sorted(out.iterdir())
                          if p.suffix in (".xml", ".json") and not p.name.endswith("_log.json")}

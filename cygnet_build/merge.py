@@ -1,9 +1,25 @@
 """
-Core merge logic for synthesising the cleaned WN-LMF files and TSV sidecars
-of bin/cygnets_presynth into SQLite.
+The merge: stream the ``.cyg`` files of a build into ``cygnet.db`` and
+``provenance.db`` (schema v2, docs/SCHEMA.md), and write the static web
+data from the database.
+
+The inputs are the ``.cyg`` files of ``bin/cyg``: one per cleaned source
+(Step 1), any ``.cyg`` source copied there unchanged, ``cili.cyg`` (the
+CILI concepts and their English glosses, sense-tagged when GlossTag is
+used) and ``mtg.cyg`` (the machine-translated glosses).  Each file is
+streamed twice and freed before the next: once for its concepts and the
+concepts of each lexeme's senses, once for everything else.
+
+Concepts are unified by their id (``cili.<ili>`` for an ILI concept, the
+shared concept of a multi-lexicon release, else the source's own), and the
+first file to bring a concept in gives its class.  Lexemes are unified by
+(language, class, wordforms): a lexeme's senses all point to concepts of
+one class, so a source entry whose senses are of two classes becomes two
+lexemes.  Relations are stored once, in the direction the relation
+registry gives (cygnet_build/relations.toml); a symmetric one with the
+lower concept or sense rowid as its source.  No inverse is stored.
 """
 
-import csv
 import gzip
 import itertools
 import json
@@ -15,122 +31,108 @@ import sqlite3
 import sys
 import unicodedata
 from array import array
+from collections import defaultdict, deque
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 
 import langcodes
 from lxml import etree as ET
 
-from cygnet_build.cili import read_cili_tsv
+from cygnet_build.format import cyg
 from cygnet_build.graph import FORMAT as GRAPH_FORMAT
 from cygnet_build.graph import MAGIC as GRAPH_MAGIC
 from cygnet_build.graph import REVERSED as GRAPH_REVERSED
+from cygnet_build.licences import normalise_licence
 from cygnet_build.lmf import (
-    CONCEPT_FORWARD_OF_INVERSE,
+    CONCEPT_REVERSE_RELATIONS,
     CONFIDENCE_THRESHOLD,
     INVERSE_CONCEPT_RELATIONS,
     INVERSE_SENSE_RELATIONS,
-    LEXICON_TAGS,
     PARSER_OPTIONS,
-    SENSE_FORWARD_OF_INVERSE,
-    canonical_relation,
-    entry_written_forms,
-    iter_lmf,
+    SENSE_REVERSE_RELATIONS,
     lexeme_id,
-    note_offsets,
-    parse_note,
-    pos_label,
-    relation_subtype,
-    relation_type,
 )
-from cygnet_build.multilex import dc_identifier, encode_for_xml_id, open_xml
+from cygnet_build.multilex import open_xml
 from cygnet_build.pack import FORMAT as PACK_FORMAT
 from cygnet_build.pack import PackLayout, PackWriter, gzip_member
 from cygnet_build.package import package_name
 from cygnet_build.presynth import read_left_out
+from cygnet_build.relations import KINDS, registry
 
 logger = logging.getLogger(__name__)
 
-_COMBINING_RE = re.compile(r'[\u0300-\u036f\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]')
+_COMBINING_RE = re.compile(r'[̀-ͯ᷀-᷿⃐-⃿︠-︯]')
 # Full-width ASCII and half-width katakana: the only ranges fold_lemma()
-# NFKC-normalises, so that compatibility characters elsewhere (\u03c1/\u03f1, m\u00b2/\u33a1)
+# NFKC-normalises, so that compatibility characters elsewhere (ρ/ϱ, m²/㎡)
 # stay distinct.
-_WIDTH_RE = re.compile(r'[\uff01-\uff5e\uff61-\uff9f]+')
+_WIDTH_RE = re.compile(r'[！-～｡-ﾟ]+')
 
 # ---------------------------------------------------------------------------
 # Schema constants
 # ---------------------------------------------------------------------------
 
+# build_info.schema_version: what a reader (the cyg library) checks first.
+SCHEMA_VERSION = 2
+
 SCHEMA = """
 CREATE TABLE relation_types (
-    rowid INTEGER PRIMARY KEY,
-    type  TEXT NOT NULL UNIQUE
+    rowid        INTEGER PRIMARY KEY,
+    type         TEXT NOT NULL UNIQUE,
+    -- The relation this one is a subtype of (relations.toml, Table 5):
+    -- a query for a type covers the types below it.
+    parent_rowid INTEGER REFERENCES relation_types(rowid),
+    -- 1 if X r Y implies Y r X; such a relation is stored once, with the
+    -- lower rowid as its source.
+    symmetric    INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE languages (
     rowid INTEGER PRIMARY KEY,
     code  TEXT NOT NULL UNIQUE,
     name  TEXT
 );
-CREATE TABLE synsets (
+CREATE TABLE concepts (
     rowid INTEGER PRIMARY KEY,
     ili   TEXT,
-    pos   TEXT NOT NULL
+    class TEXT NOT NULL
 );
-CREATE TABLE entries (
+CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
-    language_rowid INTEGER NOT NULL REFERENCES languages(rowid),
-    pos            TEXT NOT NULL
+    language_rowid INTEGER NOT NULL REFERENCES languages(rowid)
 );
-CREATE TABLE forms (
+CREATE TABLE wordforms (
     rowid           INTEGER PRIMARY KEY,
-    entry_rowid     INTEGER NOT NULL REFERENCES entries(rowid),
+    lexeme_rowid    INTEGER NOT NULL REFERENCES lexemes(rowid),
     form            TEXT NOT NULL,
     normalized_form TEXT,
     rank            INTEGER DEFAULT 1
 );
 CREATE TABLE pronunciations (
-    rowid         INTEGER PRIMARY KEY,
-    form_rowid    INTEGER NOT NULL REFERENCES forms(rowid),
-    variety       TEXT,
-    pronunciation TEXT NOT NULL,
-    audio         TEXT
+    rowid          INTEGER PRIMARY KEY,
+    wordform_rowid INTEGER NOT NULL REFERENCES wordforms(rowid),
+    variety        TEXT,
+    pronunciation  TEXT NOT NULL,
+    audio          TEXT
 );
 CREATE TABLE senses (
-    rowid        INTEGER PRIMARY KEY,
-    entry_rowid  INTEGER NOT NULL REFERENCES entries(rowid),
-    synset_rowid INTEGER NOT NULL REFERENCES synsets(rowid),
-    sense_index  INTEGER DEFAULT 1
+    rowid         INTEGER PRIMARY KEY,
+    lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
+    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
+    sense_index   INTEGER DEFAULT 1
 );
-CREATE TABLE definitions (
+CREATE TABLE glosses (
     rowid                 INTEGER PRIMARY KEY,
-    synset_rowid          INTEGER NOT NULL REFERENCES synsets(rowid),
-    definition            TEXT,
-    language_rowid        INTEGER REFERENCES languages(rowid),
-    translated_from_rowid INTEGER REFERENCES languages(rowid)
+    concept_rowid         INTEGER NOT NULL REFERENCES concepts(rowid),
+    language_rowid        INTEGER NOT NULL REFERENCES languages(rowid),
+    gloss                 TEXT NOT NULL,
+    translated_from_rowid INTEGER REFERENCES languages(rowid),
+    truncated             INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE synset_relations (
-    rowid         INTEGER PRIMARY KEY,
-    source_rowid  INTEGER NOT NULL REFERENCES synsets(rowid),
-    target_rowid  INTEGER NOT NULL REFERENCES synsets(rowid),
-    type_rowid    INTEGER NOT NULL REFERENCES relation_types(rowid),
-    -- A finer-grained sub-relation code the source gives beyond type_rowid
-    -- (e.g. plWordnet's dc:type="plwn:56" on a relType="diminutive"
-    -- relation), when there is one. NULL for the vast majority of
-    -- relations, and for an inverse this builder generated itself.
-    subtype       TEXT,
-    -- Human-readable label for subtype (dc:description, or dc:relation for
-    -- the one case that names the general relation family instead of the
-    -- specific sub-code -- see plWordnet's "unresolved aspect orientation"
-    -- export-compatibility relations), in the source's own language.
-    subtype_label TEXT
-);
-CREATE TABLE sense_relations (
-    rowid         INTEGER PRIMARY KEY,
-    source_rowid  INTEGER NOT NULL REFERENCES senses(rowid),
-    target_rowid  INTEGER NOT NULL REFERENCES senses(rowid),
-    type_rowid    INTEGER NOT NULL REFERENCES relation_types(rowid),
-    subtype       TEXT,
-    subtype_label TEXT
+CREATE TABLE gloss_annotations (
+    rowid        INTEGER PRIMARY KEY,
+    gloss_rowid  INTEGER NOT NULL REFERENCES glosses(rowid),
+    start_offset INTEGER NOT NULL,
+    end_offset   INTEGER NOT NULL,
+    sense_rowid  INTEGER NOT NULL REFERENCES senses(rowid)
 );
 CREATE TABLE examples (
     rowid   INTEGER PRIMARY KEY,
@@ -141,13 +143,6 @@ CREATE TABLE sense_examples (
     sense_rowid   INTEGER NOT NULL REFERENCES senses(rowid),
     example_rowid INTEGER NOT NULL REFERENCES examples(rowid)
 );
-CREATE TABLE definition_annotations (
-    rowid            INTEGER PRIMARY KEY,
-    definition_rowid INTEGER NOT NULL REFERENCES definitions(rowid),
-    start_offset     INTEGER NOT NULL,
-    end_offset       INTEGER NOT NULL,
-    sense_rowid      INTEGER NOT NULL REFERENCES senses(rowid)
-);
 CREATE TABLE example_annotations (
     rowid         INTEGER PRIMARY KEY,
     example_rowid INTEGER NOT NULL REFERENCES examples(rowid),
@@ -155,31 +150,49 @@ CREATE TABLE example_annotations (
     end_offset    INTEGER NOT NULL,
     sense_rowid   INTEGER NOT NULL REFERENCES senses(rowid)
 );
+CREATE TABLE concept_relations (
+    rowid         INTEGER PRIMARY KEY,
+    source_rowid  INTEGER NOT NULL REFERENCES concepts(rowid),
+    target_rowid  INTEGER NOT NULL REFERENCES concepts(rowid),
+    type_rowid    INTEGER NOT NULL REFERENCES relation_types(rowid),
+    -- A finer sub-relation code the source gives beyond type_rowid (e.g.
+    -- plWordnet's dc:type="plwn:56"), and its label in the source's own
+    -- language; NULL for most relations.
+    subtype       TEXT,
+    subtype_label TEXT
+);
+CREATE TABLE sense_relations (
+    rowid         INTEGER PRIMARY KEY,
+    source_rowid  INTEGER NOT NULL REFERENCES senses(rowid),
+    target_rowid  INTEGER NOT NULL REFERENCES senses(rowid),
+    type_rowid    INTEGER NOT NULL REFERENCES relation_types(rowid),
+    subtype       TEXT,
+    subtype_label TEXT
+);
 CREATE TABLE resources (
-    rowid            INTEGER PRIMARY KEY,
-    code             TEXT NOT NULL,
-    version          TEXT,
-    label            TEXT,
-    language_rowid   INTEGER REFERENCES languages(rowid),
-    url              TEXT,
-    citation         TEXT,
-    licence          TEXT,
-    email            TEXT,
-    status           TEXT,
-    confidence_score REAL,
-    extra            TEXT,
-    synset_count     INTEGER,
-    sense_count      INTEGER
+    rowid          INTEGER PRIMARY KEY,
+    code           TEXT NOT NULL,
+    version        TEXT,
+    label          TEXT,
+    language_rowid INTEGER REFERENCES languages(rowid),
+    url            TEXT,
+    citation       TEXT,
+    licence        TEXT,
+    licence_url    TEXT,
+    email          TEXT,
+    concept_count  INTEGER,
+    sense_count    INTEGER
 );
 CREATE TABLE arasaac (
-    synset_rowid INTEGER NOT NULL REFERENCES synsets(rowid),
-    arasaac_id   INTEGER NOT NULL
+    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
+    arasaac_id    INTEGER NOT NULL
 );
-CREATE TABLE core_synsets (
-    synset_rowid INTEGER NOT NULL REFERENCES synsets(rowid)
+CREATE TABLE core_concepts (
+    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid)
 );
 CREATE TABLE build_info (
-    version TEXT NOT NULL
+    version        TEXT NOT NULL,
+    schema_version INTEGER NOT NULL
 );
 """
 
@@ -200,29 +213,37 @@ CREATE TABLE provenance (
     version        TEXT,
     original_id    TEXT
 );
-CREATE INDEX idx_provenance_lookup ON provenance(table_rowid, item_rowid);
 CREATE TABLE build_info (
-    version TEXT NOT NULL
+    version        TEXT NOT NULL,
+    schema_version INTEGER NOT NULL
 );
 """
 
 INDEXES = """
-CREATE INDEX idx_forms_normalized  ON forms(normalized_form);
-CREATE INDEX idx_forms_lower       ON forms(LOWER(form), rank, entry_rowid);
-CREATE INDEX idx_senses_entry      ON senses(entry_rowid);
-CREATE INDEX idx_senses_synset    ON senses(synset_rowid);
-CREATE INDEX idx_definitions_synset        ON definitions(synset_rowid);
-CREATE INDEX idx_synset_relations_source   ON synset_relations(source_rowid);
-CREATE INDEX idx_sense_relations_source    ON sense_relations(source_rowid);
-CREATE INDEX idx_sense_relations_target    ON sense_relations(target_rowid);
-CREATE INDEX idx_sense_examples_sense      ON sense_examples(sense_rowid);
+CREATE INDEX idx_wordforms_normalized  ON wordforms(normalized_form);
+CREATE INDEX idx_wordforms_lower       ON wordforms(LOWER(form), rank, lexeme_rowid);
+CREATE INDEX idx_senses_lexeme         ON senses(lexeme_rowid);
+CREATE INDEX idx_senses_concept        ON senses(concept_rowid);
+CREATE INDEX idx_glosses_concept       ON glosses(concept_rowid);
+CREATE INDEX idx_concept_relations_source ON concept_relations(source_rowid);
+CREATE INDEX idx_concept_relations_target ON concept_relations(target_rowid);
+CREATE INDEX idx_sense_relations_source   ON sense_relations(source_rowid);
+CREATE INDEX idx_sense_relations_target   ON sense_relations(target_rowid);
+CREATE INDEX idx_sense_examples_sense     ON sense_examples(sense_rowid);
 CREATE INDEX idx_example_annotations_example ON example_annotations(example_rowid);
 CREATE INDEX idx_example_annotations_sense ON example_annotations(sense_rowid);
-CREATE INDEX idx_definition_annotations_sense ON definition_annotations(sense_rowid);
-CREATE INDEX idx_arasaac_synset ON arasaac(synset_rowid);
-CREATE INDEX idx_core_synsets ON core_synsets(synset_rowid);
+CREATE INDEX idx_gloss_annotations_gloss  ON gloss_annotations(gloss_rowid);
+CREATE INDEX idx_gloss_annotations_sense  ON gloss_annotations(sense_rowid);
+CREATE INDEX idx_arasaac_concept ON arasaac(concept_rowid);
+CREATE INDEX idx_core_concepts ON core_concepts(concept_rowid);
 """
 
+# The resources of the build's own making: CILI and the machine-translated
+# glosses.  They are not wordnets, and have no language of their own in
+# the resources table.
+BOOKKEEPING_RESOURCES = ('cili', 'mtg')
+
+# Resources named in provenance that no .cyg header describes.
 IMPLICIT_RESOURCES = {
     'pwn': {
         'version': '3.0',
@@ -237,21 +258,6 @@ IMPLICIT_RESOURCES = {
     },
 }
 
-CILI_RESOURCE = {
-    'code':    'cili',
-    'version': '1.0',
-    'label':   'Collaborative Interlingual Index (CILI)',
-    'url':     'https://github.com/globalwordnet/cili',
-    'licence':  'https://creativecommons.org/licenses/by/4.0/',
-    'citation': (
-        'Francis Bond, Piek Vossen, John McCrae, and Christiane Fellbaum. 2016. '
-        'CILI: the Collaborative Interlingual Index. '
-        'In *Proceedings of the 8th Global WordNet Conference (GWC)*, '
-        'pages 50\u201357, Bucharest, Romania. Global Wordnet Association. '
-        'DOI: 10.18653/v1/2016.gwc-1.9'	
-    ),
-}
-
 # Resources with a documented, systematic hypernym-direction bug in their
 # source data, ordered WORST FIRST, that ISN'T corrected automatically by
 # cygnet_build.lmf.load_direction_swap_config() (e.g. a resource whose
@@ -259,9 +265,9 @@ CILI_RESOURCE = {
 # low-trust reason unrelated to a clean directional swap). Per-file cycle
 # removal already catches most direction bugs when the reversed edge
 # closes a cycle against relations from files merged before it; this list
-# only affects resolve_residual_cycles()'s tie-break, for the cases that
-# only become cyclic once a later file supplies the correct-direction edge
-# for the same concept pair.
+# only affects the merge order, for the cases that only become cyclic once
+# a later file supplies the correct-direction edge for the same concept
+# pair.
 #
 # Previously held ('UzWordnet-uz', 'own-pt'): both had ~100% reversed
 # hypernym/instance_hypernym vs OEWN. Once cygnet_build/steps/
@@ -284,9 +290,10 @@ LOW_TRUST_RESOURCES: tuple[str, ...] = ()
 
 BATCH_SIZE = 50_000
 
-# Relation types that make up the IS-A hierarchy, which must stay acyclic.
-HYPERNYM_TYPES = frozenset({'hypernym', 'instance_hypernym'})
-HYPONYM_TYPES = frozenset({'hyponym', 'instance_hyponym'})
+# The relation types that make up the hyponymy hierarchy, which must stay
+# acyclic and join concepts of one class: hyponym_of and its subtypes.  X
+# r Y reads "X is a kind (or an instance) of Y".
+HYPONYM_TYPES = frozenset(registry().subtree('concept', 'hyponym_of'))
 
 # A non-English definition identical to an English one for the same concept is
 # an untranslated copy (e.g. FinnWordNet keeps the PWN glosses) and is dropped.
@@ -294,26 +301,70 @@ HYPONYM_TYPES = frozenset({'hyponym', 'instance_hyponym'})
 # 'guppies' are spelled the same in both languages.
 MIN_ENGLISH_COPY_WORDS = 2
 
-# ---------------------------------------------------------------------------
-# Utilities
-# ---------------------------------------------------------------------------
-
 # Static data layouts (see cygnet_build.pack).  A search group holds the forms of
 # about 32 KB of match rows, whatever their number; a group of the sense
-# index is some 4,000 "sense<TAB>synset" lines.
+# index is some 4,000 "sense<TAB>concept" lines.
 SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
 SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
 IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
 
-# The tables whose items the page shows the sources of.
-SOURCE_TABLES = ('synsets', 'senses', 'definitions')
-# The provenance "table" of a synset that joined a concept another wordnet
-# had already brought in: the row keeps the synset's id, and item_rowid is
-# the concept's rowid.  The wordnet that brought the concept in has an
-# ordinary 'synsets' row, and only that one is shown as the concept's source.
-SYNSET_IDS = 'synset_ids'
+# The provenance tables whose items the page shows the sources of, as the
+# page names them in the sources pack (see write_sources()).
+SOURCE_TABLES = {'synsets': 'concepts', 'senses': 'senses', 'definitions': 'glosses'}
+# The provenance "table" of a source's concept that joined a concept another
+# source had already brought in: the row keeps the source's id for it (its
+# synset id), and item_rowid is the concept's rowid.  The source that
+# brought the concept in has an ordinary 'concepts' row, and only that one
+# is shown as the concept's source.
+CONCEPT_IDS = 'concept_ids'
 # A language code that can name a labels file, <code>.json.
 LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
+
+# ---------------------------------------------------------------------------
+# The static web data keeps the shape of schema 1 until the page reads
+# schema 2 (Phase 2b): the WN-LMF relation names, both directions of each
+# relation, and the old part-of-speech labels.
+# ---------------------------------------------------------------------------
+
+# A concept's class -> the part-of-speech label the page knows.  The classes
+# WN-LMF 1.4 had no letter for were "unknown" there.
+WEB_POS = {'noun': 'NOUN', 'verb': 'VERB', 'adj': 'ADJ', 'adv': 'ADV', 'cconj': 'CONJ',
+           'adp': 'ADP', 'nref': 'NREF'}
+
+
+def web_pos(cls: str | None) -> str:
+    """The page's part-of-speech label for a class ('noun' -> 'NOUN')."""
+    return WEB_POS.get(cls or '', 'UNK')
+
+
+# Relations with no WN-LMF name of their own, shown as their subtypes are.
+_WEB_RELATION_OVERRIDES = {'hyponym_of': ('hypernym', 'hyponym')}
+
+
+def web_relation_names(name: str) -> tuple[str, str | None]:
+    """The WN-LMF names the page shows a relation under.
+
+    Args:
+        name: A relation of the registry, e.g. 'part_meronym_of'.
+
+    Returns:
+        (the name of the relation from its source to its target, the name
+        of the inverse from its target to its source, or None when it has
+        none), e.g. ('holo_part', 'mero_part'); a symmetric relation has
+        its own name both ways.
+    """
+    if name in _WEB_RELATION_OVERRIDES:
+        return _WEB_RELATION_OVERRIDES[name]
+    reg = registry()
+    kind = next(k for k in KINDS if name in reg.relations[k])
+    rel = reg.get(kind, name)
+    reverse = CONCEPT_REVERSE_RELATIONS if kind == 'concept' else SENSE_REVERSE_RELATIONS
+    forward = rel.lmf[0] if rel.lmf else name
+    if rel.lmf_inverse:
+        return forward, rel.lmf_inverse[0]
+    if rel.symmetric:
+        return forward, forward
+    return forward, reverse.get(forward)
 
 
 # A concept with no pictogram of its own shows that of a related concept,
@@ -431,10 +482,10 @@ def is_english(code: str | None) -> bool:
 
 
 def fold_gloss(text: str) -> str:
-    """Fold a definition for comparison: case-folded, whitespace collapsed.
+    """Fold a gloss for comparison: case-folded, whitespace collapsed.
 
     Args:
-        text: The definition.
+        text: The gloss.
 
     Returns:
         The folded text, e.g. 'a pet dog' for '  A pet\\tDog '.
@@ -443,27 +494,27 @@ def fold_gloss(text: str) -> str:
 
 
 def reading_clusters(signatures: dict[int, frozenset]) -> list[list[int]]:
-    """Partition entries into groups whose readings are compatible.
+    """Partition lexemes into groups whose readings are compatible.
 
-    An entry's signature is its set of non-lemma forms and pronunciations.
+    A lexeme's signature is its set of non-lemma forms and pronunciations.
     Two signatures are compatible when one contains the other (an empty
-    signature is compatible with any).  Each entry joins the one maximal
-    signature that contains its own; an entry compatible with several
+    signature is compatible with any).  Each lexeme joins the one maximal
+    signature that contains its own; a lexeme compatible with several
     maximal signatures (e.g. a bare 物 beside 物/もの and 物/ぶつ) is
-    ambiguous and only groups with entries of the same signature.
+    ambiguous and only groups with lexemes of the same signature.
 
     Args:
-        signatures: Entry rowid -> signature.
+        signatures: Lexeme rowid -> signature.
 
     Returns:
-        Lists of entry rowids, each sorted, in order of their first rowid.
+        Lists of lexeme rowids, each sorted, in order of their first rowid.
     """
     distinct = set(signatures.values())
     maximal = [s for s in distinct if not any(s < t for t in distinct)]
     clusters: dict[frozenset, list[int]] = {}
-    for entry, sig in sorted(signatures.items()):
+    for lexeme, sig in sorted(signatures.items()):
         homes = [m for m in maximal if sig <= m]
-        clusters.setdefault(homes[0] if len(homes) == 1 else sig, []).append(entry)
+        clusters.setdefault(homes[0] if len(homes) == 1 else sig, []).append(lexeme)
     return sorted(clusters.values())
 
 
@@ -472,7 +523,7 @@ def root_tag(xml_file: Path) -> str | None:
     the rest.
 
     Args:
-        xml_file: An XML file (.xml, .xml.gz or .xml.xz).
+        xml_file: An XML file (compressed or not).
 
     Returns:
         The tag, or None for an empty file.
@@ -483,124 +534,40 @@ def root_tag(xml_file: Path) -> str | None:
     return None
 
 
-def synset_concept_id(elem: ET._Element, lexicon: str, concepts_owner: str | None,
-                      shared: Mapping[str, str] | None = None) -> str:
-    """The concept a Synset names.
+def shared_concept_ids(cyg_files: Iterable[Path]) -> dict[str, str]:
+    """The concepts of the multi-lexicon releases' concepts files, by the
+    release's identifier (``Concept@identifier``, a ``dc:identifier``).
 
-    Its ILI names it ('cili.<ili>'); without one it is a local concept
-    '<lexicon id>.<synset id>', except in a multi-lexicon release, where
-    the concepts lexicon (language "mul") and the members that Require it
-    share a concept per dc:identifier: '<concepts lexicon>.<identifier>'.
-    A synset of a wordnet outside the release joins a concept of a release
-    whose dc:identifier it carries ('linked'); a dc:identifier that is not
-    a concept's is left alone.
+    A concept of any other resource that has no ILI joins the concept
+    whose identifier it carries (see MergeBuilder.process_cyg_file()).  If
+    two releases use the same identifier, the file listed first wins.
 
     Args:
-        elem: The Synset.
-        lexicon: Its lexicon's id.
-        concepts_owner: The lexicon whose dc:identifiers key the release's
-            concepts (itself for a "mul" lexicon, the required lexicon for a
-            member), or None.
-        shared: dc:identifier -> concept id for the concepts of the "mul"
-            lexicons (shared_concept_ids()), for a lexicon outside them.
+        cyg_files: .cyg files; those whose language is not "mul" are
+            passed over.
 
     Returns:
-        The concept id.
-    """
-    ili = elem.get('ili')
-    if ili and ili != 'in':
-        return f'cili.{ili}'
-    identifier = dc_identifier(elem) if concepts_owner or shared else None
-    if identifier and concepts_owner:
-        return f'{concepts_owner}.{encode_for_xml_id(identifier)}'
-    if identifier and identifier in shared:
-        return shared[identifier]
-    return f'{lexicon}.{elem.get("id")}'
-
-
-def shared_concept_ids(xml_files: Iterable[Path]) -> dict[str, str]:
-    """The concepts of the "mul" lexicons in some WN-LMF files, by dc:identifier.
-
-    A wordnet outside a multi-lexicon release names one of its concepts by
-    giving a synset the concept's dc:identifier (see synset_concept_id()).
-    If two releases use the same identifier, the file listed first wins.
-
-    Args:
-        xml_files: LMF files; lexicons that are not "mul" are passed over.
-
-    Returns:
-        dc:identifier -> concept id.
+        identifier -> concept id.
     """
     shared: dict[str, str] = {}
-    for xml_file in xml_files:
-        owner: str | None = None
-        for event, elem in iter_lmf(xml_file, (*LEXICON_TAGS, 'Synset')):
-            if event == 'start':
-                if elem.tag in LEXICON_TAGS:
-                    owner = elem.get('id') if elem.get('language') == 'mul' else None
-            elif elem.tag == 'Synset' and owner:
-                identifier = dc_identifier(elem)
-                if identifier:
-                    shared.setdefault(identifier, synset_concept_id(elem, owner, owner))
+    for path in cyg_files:
+        header = cyg.read_header(path)
+        if header.language != 'mul' or header.id in BOOKKEEPING_RESOURCES:
+            continue
+        for rec in cyg.iter_records(path):
+            if not isinstance(rec, cyg.Concept):
+                break
+            if rec.identifier:
+                shared.setdefault(rec.identifier, rec.id)
     return shared
 
 
-def lmf_concept_index(xml_file: Path, mul_lexicons: Collection[str] = (),
-                      shared: Mapping[str, str] | None = None
-                      ) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
-    """The lexicon headers of a WN-LMF file and the concept each of its
-    synsets names (synset_concept_id()); the merge and the MT-gloss step
-    both use this, so their concept ids agree.
-
-    A "mul" lexicon keys its concepts by dc:identifier, and so does a
-    lexicon that Requires a "mul" lexicon, with the required lexicon's id.
-    Many wordnets Require an ordinary lexicon (the OMW ones omw-en); that
-    makes no release, so only a Requires of a known "mul" lexicon counts.
-    A synset of any other lexicon joins the concept in *shared* that its
-    dc:identifier names, unless its own ILI says which concept it is.
-
-    Args:
-        xml_file: The LMF file.
-        mul_lexicons: Ids of the "mul" lexicons of files merged before this
-            one; those declared in the file itself are known anyway.
-        shared: dc:identifier -> concept id for the concepts of the "mul"
-            lexicons merged before this file (shared_concept_ids()).
-
-    Returns:
-        ([{'id', 'version', 'language', 'attrib', 'concepts_owner',
-           'linked'} per lexicon, concepts_owner being the lexicon whose
-          concepts it shares (itself for a "mul" lexicon, the required one
-          for a member, else None) and linked the number of its synsets
-          that joined a concept in *shared*],
-         {synset id: (concept id, POS label, index into the lexicon list)}).
-    """
-    lexicons: list[dict] = []
-    index: dict[str, tuple[str, str, int]] = {}
-    known_mul = set(mul_lexicons)
-    concepts_owner: str | None = None
-    for event, elem in iter_lmf(xml_file, (*LEXICON_TAGS, 'Requires', 'Synset')):
-        if event == 'start':
-            if elem.tag in LEXICON_TAGS:
-                concepts_owner = elem.get('id') if elem.get('language') == 'mul' else None
-                if concepts_owner:
-                    known_mul.add(concepts_owner)
-                lexicons.append({'id': elem.get('id'), 'version': elem.get('version'),
-                                 'language': elem.get('language'), 'attrib': dict(elem.attrib),
-                                 'concepts_owner': concepts_owner, 'linked': 0})
-            continue
-        if elem.tag == 'Requires':
-            if concepts_owner is None and elem.get('ref') in known_mul:
-                concepts_owner = elem.get('ref')
-                lexicons[-1]['concepts_owner'] = concepts_owner
-        elif elem.tag == 'Synset':
-            lexicon = lexicons[-1]['id']
-            cid = synset_concept_id(elem, lexicon, concepts_owner, shared)
-            # Linked: neither its own ILI's concept nor a local one
-            if (shared and concepts_owner is None
-                    and cid not in (f'cili.{elem.get("ili")}', f'{lexicon}.{elem.get("id")}')):
-                lexicons[-1]['linked'] += 1
-            index[elem.get('id')] = (cid, pos_label(elem.get('partOfSpeech')), len(lexicons) - 1)
-    return lexicons, index
+def concept_of(concept: 'cyg.Concept', shared: Mapping[str, str]) -> str:
+    """The id of the merged concept a .cyg concept is: its own, or the
+    shared concept its identifier names when it has no ILI."""
+    if concept.ili is None and concept.identifier and concept.identifier in shared:
+        return shared[concept.identifier]
+    return concept.id
 
 
 def cleaning_losses(record: Mapping) -> dict:
@@ -635,30 +602,30 @@ def cleaning_losses(record: Mapping) -> dict:
     return losses
 
 
-class _LmfFileState:
-    """What process_lmf_file() carries through one file."""
+def _prov(provenance: Iterable['cyg.Provenance'], default: tuple) -> list[tuple]:
+    """Provenance rows of a .cyg record: its own, else *default*."""
+    rows = [(p.resource, p.version, p.original_id) for p in provenance]
+    return rows or [default]
 
-    def __init__(self, index: dict[str, tuple[str, str, int]], mul_release: set[str]) -> None:
-        self.index = index                       # synset id -> (concept id, POS, lexicon index)
-        self.mul_release = mul_release           # lexicons whose lexicalized="false" senses are gaps
-        self.lexicon = self.version = self.language = None
-        self.sense_ids: dict[str, str] = {}      # source sense id -> merged sense id
-        self.sense_relations: list[tuple] = []   # deferred until every sense exists
-        self.skipped: dict[str, int] = {
-            'entries of a concepts lexicon': 0,
-            'entries without a lemma': 0,
-            'non-lexicalised senses of a multi-lexicon release': 0,
-            'senses of an unknown synset': 0,
-            'sense relations to an unknown sense': 0,
-            'synset relations to an unknown synset': 0,
-            'synset-level examples (no sense)': 0,
-        }
 
-    def enter_lexicon(self, elem) -> None:
-        """Note the Lexicon (or LexiconExtension) the next elements belong to."""
-        self.lexicon = elem.get('id')
-        self.version = elem.get('version')
-        self.language = elem.get('language')
+class _CygFileState:
+    """What process_cyg_file() carries through one file."""
+
+    def __init__(self, header: 'cyg.Header') -> None:
+        self.resource = header.id
+        self.version = header.version
+        self.remap: dict[str, str] = {}               # .cyg concept id -> merged, where they differ
+        self.sense_concepts: dict[str, list[str]] = defaultdict(list)  # lexeme id -> concept ids
+        self.lexemes: dict[tuple[str, str], str] = {}  # (lexeme id, class) -> merged lexeme id
+        self.senses: dict[str, str] = {}              # .cyg sense id -> merged sense id
+        self.linked = 0
+        self.skipped: dict[str, int] = defaultdict(int)
+
+    def concept(self, cid: str) -> str:
+        return self.remap.get(cid, cid)
+
+    def default(self, original_id: str | None = None) -> tuple:
+        return (self.resource, self.version, original_id)
 
 
 # ---------------------------------------------------------------------------
@@ -667,8 +634,8 @@ class _LmfFileState:
 
 class MergeBuilder:
     """
-    Accumulates the pre-synth WN-LMF files and TSV sidecars into a single
-    SQLite DB.  Each file is streamed, inserted, and freed before the next.
+    Merges .cyg files into a single SQLite database (and its provenance
+    database).  Each file is streamed, inserted, and freed before the next.
     """
 
     def __init__(self, db_path: Path, prov_db_path: Path) -> None:
@@ -684,13 +651,13 @@ class MergeBuilder:
             self.cur.execute(pragma)
         self.cur.executescript(SCHEMA)
         # Create this index immediately (empty table = zero cost) so that
-        # the duplicate-lexeme lookup 'SELECT form FROM forms WHERE entry_rowid=?'
+        # the duplicate-lexeme lookup 'SELECT form FROM wordforms WHERE lexeme_rowid=?'
         # is O(log n) rather than O(n) for all subsequent duplicate checks.
-        self.cur.execute('CREATE INDEX idx_forms_entry ON forms(entry_rowid)')
+        self.cur.execute('CREATE INDEX idx_wordforms_lexeme ON wordforms(lexeme_rowid)')
         # Likewise for the pronunciations of an existing form when a lexeme
         # from a later wordnet merges into one already loaded.
         self.cur.execute(
-            'CREATE INDEX idx_pronunciations_form ON pronunciations(form_rowid)'
+            'CREATE INDEX idx_pronunciations_wordform ON pronunciations(wordform_rowid)'
         )
 
         self.prov_conn = sqlite3.connect(str(prov_db_path))
@@ -706,96 +673,121 @@ class MergeBuilder:
         self._rel_type_cache: dict[str, int] = {}
         self._prov_resource_cache: dict[str, int] = {}
         self._prov_table_cache: dict[str, int] = {}
+        self._symmetric: set[int] = set()
+        self._insert_relation_types()
+        self._web_views()
 
         # Cross-file ID → rowid maps (persist for the entire build)
-        self.synset_id_to_rowid: dict[str, int] = {}
-        self.entry_id_to_rowid: dict[str, int] = {}
+        self.concept_id_to_rowid: dict[str, int] = {}
+        self.lexeme_id_to_rowid: dict[str, int] = {}
         self.sense_id_to_rowid: dict[str, int] = {}
+        # The class of each concept, by rowid, as an index into cyg.CLASSES
+        self._classes = array('B', [0])
 
         # Deduplication sets (avoid re-inserting identical rows)
         self._gloss_keys: dict[tuple[int, int], int] = {}
         self._sense_keys: set[tuple[int, int]] = set()
-        # Maps (source, target, type_rowid) → resource_code ('' for auto-generated)
-        self._synset_rel_keys: dict[tuple[int, int, int], str] = {}
+        # Maps (source, target, type_rowid) → resource_code
+        self._concept_rel_keys: dict[tuple[int, int, int], str] = {}
         self._sense_rel_keys: dict[tuple[int, int, int], str] = {}
 
-        # Reverse maps for human-readable conflict log messages
-        self._synset_rowid_to_ili: dict[int, str] = {}
+        # Reverse maps for human-readable log messages
+        self._concept_rowid_to_id: dict[int, str] = {}
         self._sense_rowid_to_id: dict[int, str] = {}
 
-        # (resource code, synset id) of every synset id in the provenance
-        self._synset_ids: set[tuple[str, str]] = set()
+        # (resource code, original id) of every concept id in the provenance
+        self._concept_ids: set[tuple[str, str]] = set()
         # Rowids of what cascade_delete() removed because a concept had no
-        # definition, by table; the wordnet summaries say what each lost.
+        # gloss, by table; the wordnet summaries say what each lost.
         self.left_out: dict[str, set[int]] = {
-            'synsets': set(), 'senses': set(), 'synset_relations': set()}
+            'concepts': set(), 'senses': set(), 'concept_relations': set()}
 
-        # Resource metadata collected from file root attributes
-        self._resources: dict[str, dict] = {}
-        # dc:identifier -> concept id, for the "mul" lexicons (share_concepts())
+        # The header of each resource merged, by code
+        self._resources: dict[str, cyg.Header] = {}
+        # identifier -> concept id, for the "mul" concepts files (share_concepts())
         self._shared_concepts: dict[str, str] = {}
 
         # Pre-assigned rowid counters (avoid lastrowid round-trips)
-        self._next_synset_id = 1
-        self._next_entry_id = 1
-        self._next_form_id = 1
+        self._next_concept_id = 1
+        self._next_lexeme_id = 1
+        self._next_wordform_id = 1
         self._next_pronunciation_id = 1
         self._next_sense_id = 1
-        self._next_def_id = 1
+        self._next_gloss_id = 1
         self._next_example_id = 1
         self._next_sense_rel_id = 1
-        self._next_synset_rel_id = 1
+        self._next_concept_rel_id = 1
 
         # Per-file INSERT buffers (flushed via executemany after each file)
-        self._synsets_buf: list[tuple] = []
-        self._entries_buf: list[tuple] = []
-        self._forms_buf: list[tuple] = []
+        self._concepts_buf: list[tuple] = []
+        self._lexemes_buf: list[tuple] = []
+        self._wordforms_buf: list[tuple] = []
         self._pronunciations_buf: list[tuple] = []
         self._senses_buf: list[tuple] = []
-        self._defs_buf: list[tuple] = []
-        self._def_ann_buf: list[tuple] = []
+        self._glosses_buf: list[tuple] = []
+        self._gloss_ann_buf: list[tuple] = []
         self._examples_buf: list[tuple] = []
         self._ex_ann_buf: list[tuple] = []
         self._sense_ex_buf: list[tuple] = []
         self._sense_rels_buf: list[tuple] = []
-        self._synset_rels_buf: list[tuple] = []
+        self._concept_rels_buf: list[tuple] = []
         self._prov_buf: list[tuple] = []
 
-        # The hypernym graph, kept in memory so that the per-file cycle check
+        # The hyponymy graph, kept in memory so that the per-file cycle check
         # only has to search from the new edges (see check_and_remove_new_cycles).
-        # Hypernym rows are deleted during Phase 1 only by that check.
+        # Hyponymy rows are deleted during Phase 1 only by that check.
         self._hyp_children: dict[int, list[int]] = {}
-        # One concept pair can have several rows (e.g. both 'hypernym' and
-        # 'instance_hypernym'): (src, tgt) -> [(rowid, type_rowid), ...]
+        # One concept pair can have several rows (e.g. both 'class_hyponym_of'
+        # and 'instance_hyponym_of'): (src, tgt) -> [(rowid, type_rowid), ...]
         self._hyp_pair_rows: dict[tuple[int, int], list[tuple[int, int]]] = {}
-        self._hyp_type_names: dict[int, str] = {}
-        # Hypernym rows buffered since the last cycle check:
+        # Hyponymy rows buffered since the last cycle check:
         # (rowid, src, tgt, type_rowid)
         self._hyp_new: list[tuple[int, int, int, int]] = []
-        # Rowids of hyponym rows, so that the inverse of a removed hypernym can
-        # be deleted by rowid: synset_relations has no index during Phase 1.
-        self._hypo_rowids: dict[tuple[int, int, int], int] = {}
 
         # Structured conflict records (written to JSON at the end of synthesis)
         self._conflicts: dict[str, list] = {
             'reversed_relations': [],
             'cycles': [],
         }
+        # What remove_cross_class_hyponymy() did, by resource
+        self.class_report: dict[str, dict[str, list]] = {}
 
-        # Definition annotations waiting for their senses (see process_cili_tsv)
-        self._pending_def_annotations: list[tuple[int, int, int, str]] = []
+        # Gloss annotations waiting for their senses: (gloss rowid, start,
+        # end, the sense's original id)
+        self._pending_gloss_annotations: list[tuple[int, int, int, str]] = []
 
-        # Folded English definitions of each synset, and the number of
-        # non-English definitions dropped as copies of them, by resource.
+        # Folded English glosses of each concept, and the number of
+        # non-English glosses dropped as copies of them, by resource.
         self._english_glosses: dict[int, set[str]] = {}
         self.english_glosses_dropped: dict[str, int] = {}
 
         # Counters for progress reporting
-        self.n_synsets = self.n_entries = self.n_forms = self.n_pronunciations = 0
-        self.n_senses = self.n_defs = self.n_examples = 0
-        self.n_sense_rels = self.n_synset_rels = self.n_prov = self.n_rel_conflicts = 0
+        self.n_concepts = self.n_lexemes = self.n_wordforms = self.n_pronunciations = 0
+        self.n_senses = self.n_glosses = self.n_examples = 0
+        self.n_sense_rels = self.n_concept_rels = self.n_prov = self.n_rel_conflicts = 0
 
     # --- Lookup helpers ---
+
+    def _insert_relation_types(self) -> None:
+        """Fill relation_types from the relation registry, parents first."""
+        reg = registry()
+        rows: list[tuple] = []
+        parents: dict[str, str | None] = {}
+        for kind in KINDS:
+            for name in reg.names(kind):
+                rel = reg.get(kind, name)
+                if name in parents:
+                    continue   # see_also is both a concept and a sense relation
+                parents[name] = rel.parent
+                self._rel_type_cache[name] = len(parents)
+                rows.append((len(parents), name, int(rel.symmetric)))
+        self.cur.executemany(
+            'INSERT INTO relation_types (rowid, type, symmetric) VALUES (?, ?, ?)', rows)
+        self.cur.executemany(
+            'UPDATE relation_types SET parent_rowid = ? WHERE rowid = ?',
+            [(self._rel_type_cache[parent], self._rel_type_cache[name])
+             for name, parent in parents.items() if parent])
+        self._symmetric = {rowid for rowid, _name, symmetric in rows if symmetric}
 
     @staticmethod
     def _get_or_insert_rowid(
@@ -821,9 +813,7 @@ class MergeBuilder:
                 # returns a descriptive placeholder string instead (e.g.
                 # "Unknown language [ua]"). Treat that the same as an
                 # exception rather than storing it as if it were a real
-                # name: a source using an invalid/non-standard code (e.g.
-                # 'ua' instead of ISO 639-1 'uk' for Ukrainian) would
-                # otherwise have that placeholder displayed everywhere.
+                # name.
                 if name == f'Unknown language [{code}]':
                     name = None
             except Exception:
@@ -835,9 +825,12 @@ class MergeBuilder:
         return self._lang_cache[code]
 
     def _rel_type_rowid(self, rel_type: str) -> int:
-        return self._get_or_insert_rowid(
-            self._rel_type_cache, self.cur, 'relation_types', 'type', rel_type,
-        )
+        """The rowid of a relation type of the registry.
+
+        Raises:
+            KeyError: If the registry has no such type.
+        """
+        return self._rel_type_cache[rel_type]
 
     def _prov_resource_rowid(self, code: str) -> int:
         return self._get_or_insert_rowid(
@@ -849,6 +842,10 @@ class MergeBuilder:
             self._prov_table_cache, self.prov_cur, 'prov_tables', 'name', name,
         )
 
+    def _class_of(self, concept_rowid: int) -> str:
+        """The class of a concept, by its rowid."""
+        return cyg.CLASSES[self._classes[concept_rowid]]
+
     def _insert_prov(
         self, table_name: str, item_rowid: int,
         prov: list[tuple[str, str | None, str | None]],
@@ -856,7 +853,7 @@ class MergeBuilder:
         """Record where an item came from.
 
         Args:
-            table_name: The item's table ('synsets', 'senses', ...).
+            table_name: The item's table ('concepts', 'senses', ...).
             item_rowid: Its rowid.
             prov: (resource code, version, original id) per contributing
                 source; version and original id may be None.
@@ -879,68 +876,71 @@ class MergeBuilder:
             self._flush_prov()
         return len(prov)
 
-    # --- Element workers (called by process_lmf_file and the sidecar readers) ---
+    # --- Element workers (called by process_cyg_file) ---
 
-    def _add_concept(self, cid: str, pos: str | None, prov: list[tuple]) -> None:
+    def _add_concept(self, cid: str, ili: str | None, cls: str, prov: list[tuple]) -> None:
         """Create a concept.
 
         Args:
             cid: Its id: 'cili.<ili>' for an ILI concept, else a local id.
-            pos: Its part of speech label.
+            ili: Its ILI, if it has one.
+            cls: Its class (cyg.CLASSES).
             prov: Provenance rows (see _insert_prov).
 
         Raises:
             ValueError: If the id was already created.
         """
-        if cid in self.synset_id_to_rowid:
+        if cid in self.concept_id_to_rowid:
             raise ValueError(f'Duplicate concept id: {cid}')
-        ili = cid.removeprefix('cili.') if cid.startswith('cili.') else None
-        rowid = self._next_synset_id
-        self._next_synset_id += 1
-        self._synsets_buf.append((rowid, ili, pos))
-        self.synset_id_to_rowid[cid] = rowid
-        self._synset_rowid_to_ili[rowid] = cid
-        self.n_prov += self._insert_prov('synsets', rowid, prov)
-        self._synset_ids.update((resource, original_id) for resource, _version, original_id in prov)
-        self.n_synsets += 1
+        if ili is None and cid.startswith('cili.'):
+            ili = cid.removeprefix('cili.')
+        rowid = self._next_concept_id
+        self._next_concept_id += 1
+        self._concepts_buf.append((rowid, ili, cls))
+        self._classes.append(cyg.CLASSES.index(cls))
+        self.concept_id_to_rowid[cid] = rowid
+        self._concept_rowid_to_id[rowid] = cid
+        self.n_prov += self._insert_prov('concepts', rowid, prov)
+        self._concept_ids.update((resource, original_id) for resource, _version, original_id in prov)
+        self.n_concepts += 1
 
     def _add_lexeme(
-        self, lid: str, language: str, pos: str | None,
+        self, lid: str, language: str,
         forms: list[tuple[str, list[tuple[str | None, str, str | None]]]],
         prov: list[tuple],
     ) -> None:
-        """Create a lexical entry, or merge into the one with the same id.
+        """Create a lexeme, or merge into the one with the same id.
 
         Args:
-            lid: The id entries are unified by (see cygnet_build.lmf.lexeme_id).
+            lid: The id lexemes are unified by (see cygnet_build.lmf.lexeme_id,
+                given the class).
             language: Language code.
-            pos: Part of speech label.
             forms: (written form, [(variety, pronunciation, audio), ...]) in
                 rank order; a form seen twice keeps its first occurrence.
             prov: Provenance rows (see _insert_prov).
         """
-        if lid in self.entry_id_to_rowid:
+        if lid in self.lexeme_id_to_rowid:
             # Merge: same lexeme in a second wordnet -- add new wordforms and
             # any new pronunciations (including audio) for existing wordforms.
-            entry_rowid = self.entry_id_to_rowid[lid]
-            # The first entry's forms may still be buffered (same file).
-            self._flush_forms()
+            lexeme_rowid = self.lexeme_id_to_rowid[lid]
+            # The first lexeme's forms may still be buffered (same file).
+            self._flush_wordforms()
             existing_rows = self.cur.execute(
-                'SELECT rowid, form, rank FROM forms WHERE entry_rowid = ?', (entry_rowid,)
+                'SELECT rowid, form, rank FROM wordforms WHERE lexeme_rowid = ?', (lexeme_rowid,)
             ).fetchall()
             existing = {form: rowid for rowid, form, _rank in existing_rows}
             new_rank = (max(r for _, _, r in existing_rows) + 1) if existing_rows else 0
             for form, prons in forms:
                 form = normalize_form(form)
                 if form not in existing:
-                    fid = self._next_form_id
-                    self._next_form_id += 1
-                    self._forms_buf.append(
-                        (fid, entry_rowid, form, remove_accents(form.lower()), new_rank)
+                    fid = self._next_wordform_id
+                    self._next_wordform_id += 1
+                    self._wordforms_buf.append(
+                        (fid, lexeme_rowid, form, remove_accents(form.lower()), new_rank)
                     )
                     existing[form] = fid
                     new_rank += 1
-                    self.n_forms += 1
+                    self.n_wordforms += 1
                     for variety, ptext, audio in prons:
                         pid = self._next_pronunciation_id
                         self._next_pronunciation_id += 1
@@ -954,7 +954,7 @@ class MergeBuilder:
                     self._flush_pronunciations()
                     existing_prons = self.cur.execute(
                         'SELECT variety, pronunciation, audio FROM pronunciations'
-                        ' WHERE form_rowid = ?', (fid,)
+                        ' WHERE wordform_rowid = ?', (fid,)
                     ).fetchall()
                     for variety, ptext, audio in prons:
                         if any(ev == variety and ep == ptext for ev, ep, _ in existing_prons):
@@ -965,7 +965,7 @@ class MergeBuilder:
                             if len(without_audio) == 1:
                                 self.cur.execute(
                                     'UPDATE pronunciations SET audio = ?'
-                                    ' WHERE form_rowid = ? AND variety IS ? AND pronunciation = ?',
+                                    ' WHERE wordform_rowid = ? AND variety IS ? AND pronunciation = ?',
                                     (audio, fid, without_audio[0][0], without_audio[0][1])
                                 )
                                 ev, ep, _ = without_audio[0]
@@ -977,10 +977,10 @@ class MergeBuilder:
                         self._pronunciations_buf.append((pid, fid, variety, ptext, audio))
                         existing_prons.append((variety, ptext, audio))
                         self.n_pronunciations += 1
-            self.n_prov += self._insert_prov('entries', entry_rowid, prov)
+            self.n_prov += self._insert_prov('lexemes', lexeme_rowid, prov)
             return
 
-        # Build form rows first; skip the entry entirely if it has no form.
+        # Build form rows first; skip the lexeme entirely if it has no form.
         seen: set[str] = set()
         form_rows: list[tuple] = []
         pron_rows: list[tuple] = []  # (fid, variety, text, audio)
@@ -989,26 +989,26 @@ class MergeBuilder:
             if form in seen:
                 continue
             seen.add(form)
-            fid = self._next_form_id
-            self._next_form_id += 1
+            fid = self._next_wordform_id
+            self._next_wordform_id += 1
             form_rows.append((fid, form, remove_accents(form.lower()), len(form_rows)))
             pron_rows.extend((fid, variety, ptext, audio) for variety, ptext, audio in prons)
         if not form_rows:
             return
 
         lang_rowid = self._lang_rowid(language)
-        entry_rowid = self._next_entry_id
-        self._next_entry_id += 1
-        self._entries_buf.append((entry_rowid, lang_rowid, pos))
-        self.entry_id_to_rowid[lid] = entry_rowid
-        self.n_prov += self._insert_prov('entries', entry_rowid, prov)
-        self.n_entries += 1
+        lexeme_rowid = self._next_lexeme_id
+        self._next_lexeme_id += 1
+        self._lexemes_buf.append((lexeme_rowid, lang_rowid))
+        self.lexeme_id_to_rowid[lid] = lexeme_rowid
+        self.n_prov += self._insert_prov('lexemes', lexeme_rowid, prov)
+        self.n_lexemes += 1
 
         for fid, form, norm, rank in form_rows:
-            self._forms_buf.append((fid, entry_rowid, form, norm, rank))
-        self.n_forms += len(form_rows)
-        if len(self._forms_buf) >= BATCH_SIZE:
-            self._flush_forms()
+            self._wordforms_buf.append((fid, lexeme_rowid, form, norm, rank))
+        self.n_wordforms += len(form_rows)
+        if len(self._wordforms_buf) >= BATCH_SIZE:
+            self._flush_wordforms()
 
         for fid, variety, text, audio in pron_rows:
             pid = self._next_pronunciation_id
@@ -1017,26 +1017,26 @@ class MergeBuilder:
         self.n_pronunciations += len(pron_rows)
 
     def _add_sense(self, sid: str, lexeme: str, concept: str, prov: list[tuple]) -> None:
-        """Create a sense, unless its entry or concept is unknown or the pair
+        """Create a sense, unless its lexeme or concept is unknown or the pair
         already has one.
 
         Args:
-            sid: The sense id later relations and examples refer to.
-            lexeme: The entry's id (see _add_lexeme).
+            sid: The merged sense id later relations and examples refer to.
+            lexeme: The lexeme's id (see _add_lexeme).
             concept: The concept's id (see _add_concept).
             prov: Provenance rows (see _insert_prov).
         """
-        entry_rowid = self.entry_id_to_rowid.get(lexeme)
-        synset_rowid = self.synset_id_to_rowid.get(concept)
-        if not entry_rowid or not synset_rowid:
+        lexeme_rowid = self.lexeme_id_to_rowid.get(lexeme)
+        concept_rowid = self.concept_id_to_rowid.get(concept)
+        if not lexeme_rowid or not concept_rowid:
             return
-        key = (entry_rowid, synset_rowid)
+        key = (lexeme_rowid, concept_rowid)
         if key in self._sense_keys:
             return
         self._sense_keys.add(key)
         sense_rowid = self._next_sense_id
         self._next_sense_id += 1
-        self._senses_buf.append((sense_rowid, entry_rowid, synset_rowid))
+        self._senses_buf.append((sense_rowid, lexeme_rowid, concept_rowid))
         self.sense_id_to_rowid[sid] = sense_rowid
         self._sense_rowid_to_id[sense_rowid] = sid
         self.n_prov += self._insert_prov('senses', sense_rowid, prov)
@@ -1045,75 +1045,78 @@ class MergeBuilder:
             self._flush_senses()
 
     def _add_gloss(
-        self, concept: str, language: str | None, text: str, annotations: list[dict],
-        translated_from: str | None, prov: list[tuple],
+        self, concept: str, language: str, text: str,
+        annotations: list[tuple[int, int, int | str]],
+        translated_from: str | None, truncated: bool, prov: list[tuple],
     ) -> None:
-        """Add a definition: the first per (concept, language) is kept, a
-        later one only adds its provenance, and a non-English copy of an
-        English one is dropped.
+        """Add a gloss: the first per (concept, language) is kept, a later
+        one only adds its provenance, and a non-English copy of an English
+        one is dropped.
 
         Args:
             concept: The defined concept's id.
-            language: The definition's language code.
-            text: The definition.
-            annotations: {'sense', 'start', 'end'} per annotated span.
+            language: The gloss's language code.
+            text: The gloss.
+            annotations: (start, end, sense) per annotated span: the sense's
+                rowid, or its original id when it is not merged yet (it is
+                then resolved by resolve_pending_annotations()).
             translated_from: Source language of a machine translation, if any.
+            truncated: The source cut the gloss short.
             prov: Provenance rows (see _insert_prov).
         """
-        synset_rowid = self.synset_id_to_rowid.get(concept)
-        if not synset_rowid:
+        concept_rowid = self.concept_id_to_rowid.get(concept)
+        if not concept_rowid:
             return
-        if self._is_english_copy(synset_rowid, language, text):
+        if self._is_english_copy(concept_rowid, language, text):
             resource = prov[0][0] if prov else ''
             self.english_glosses_dropped[resource] = (
                 self.english_glosses_dropped.get(resource, 0) + 1)
             return
         lang_rowid = self._lang_rowid(language)
-        key = (synset_rowid, lang_rowid)
+        key = (concept_rowid, lang_rowid)
         if key in self._gloss_keys:
-            self.n_prov += self._insert_prov('definitions', self._gloss_keys[key], prov)
+            self.n_prov += self._insert_prov('glosses', self._gloss_keys[key], prov)
             return
-        def_rowid = self._next_def_id
-        self._next_def_id += 1
-        self._gloss_keys[key] = def_rowid
+        gloss_rowid = self._next_gloss_id
+        self._next_gloss_id += 1
+        self._gloss_keys[key] = gloss_rowid
         translated_from_rowid = self._lang_rowid(translated_from) if translated_from else None
-        self._defs_buf.append(
-            (def_rowid, synset_rowid, text, lang_rowid, translated_from_rowid)
+        self._glosses_buf.append(
+            (gloss_rowid, concept_rowid, text, lang_rowid, translated_from_rowid, int(truncated))
         )
-        self.n_prov += self._insert_prov('definitions', def_rowid, prov)
-        self.n_defs += 1
+        self.n_prov += self._insert_prov('glosses', gloss_rowid, prov)
+        self.n_glosses += 1
 
-        for ann in annotations:
-            sense_rowid = self.sense_id_to_rowid.get(ann['sense'])
-            if sense_rowid:
-                self._def_ann_buf.append(
-                    (def_rowid, ann['start'], ann['end'], sense_rowid)
-                )
+        for start, end, sense in annotations:
+            if isinstance(sense, int):
+                self._gloss_ann_buf.append((gloss_rowid, start, end, sense))
+            else:
+                self._pending_gloss_annotations.append((gloss_rowid, start, end, sense))
 
     def _is_english_copy(
-        self, synset_rowid: int, language: str | None, text: str,
+        self, concept_rowid: int, language: str | None, text: str,
     ) -> bool:
-        """Record an English definition, or spot an untranslated copy of one.
+        """Record an English gloss, or spot an untranslated copy of one.
 
-        English definitions are remembered (folded) for their synset.  A
-        definition in another language is a copy if, folded, it equals one of
-        them and has at least MIN_ENGLISH_COPY_WORDS words.  CILI and OEWN are
-        merged first, so the English definitions are already known.
+        English glosses are remembered (folded) for their concept.  A gloss
+        in another language is a copy if, folded, it equals one of them and
+        has at least MIN_ENGLISH_COPY_WORDS words.  CILI and OEWN are merged
+        first, so the English glosses are already known.
 
         Args:
-            synset_rowid: The defined synset.
-            language: The definition's language code.
-            text: The definition.
+            concept_rowid: The defined concept.
+            language: The gloss's language code.
+            text: The gloss.
 
         Returns:
-            True if the definition should be dropped.
+            True if the gloss should be dropped.
         """
         folded = fold_gloss(text)
         if is_english(language):
-            self._english_glosses.setdefault(synset_rowid, set()).add(folded)
+            self._english_glosses.setdefault(concept_rowid, set()).add(folded)
             return False
         return (len(folded.split()) >= MIN_ENGLISH_COPY_WORDS
-                and folded in self._english_glosses.get(synset_rowid, ()))
+                and folded in self._english_glosses.get(concept_rowid, ()))
 
     def _add_example(
         self, text: str, annotations: list[dict], owners: set[str], prov: list[tuple],
@@ -1123,10 +1126,8 @@ class MergeBuilder:
         Args:
             text: The sentence.
             annotations: {'sense', 'start', 'end'} per span marking a sense's
-                word; each annotated sense is an owner too.
-            owners: Ids of further senses the example belongs to (an LMF
-                Example sits under its Sense whether or not a word in it
-                could be located).
+                word (merged sense ids); each annotated sense is an owner too.
+            owners: Merged ids of further senses the example belongs to.
             prov: Provenance rows (see _insert_prov).
         """
         referenced = {
@@ -1152,199 +1153,131 @@ class MergeBuilder:
                     (ex_rowid, ann['start'], ann['end'], sense_rowid)
                 )
 
-    def _add_sense_relation(
-        self, rel_type: str, source_id: str, target_id: str,
+    def _add_relation(
+        self, kind: str, rel_type: str, source: int, target: int,
         subtype: str | None, subtype_label: str | None, prov: list[tuple],
     ) -> None:
-        """Add a sense relation and its inverse, unless the reversed relation
-        is already there (a conflict, recorded) or either sense is unknown.
-        A relation given as its inverse-only type ('has_feminine') is
-        stored the forward way round.
+        """Add a concept or sense relation, once, in the registry's direction.
+
+        A symmetric relation is stored with the lower rowid as its source.
+        A relation whose reverse (same type, source and target swapped) is
+        already there is a conflict: it is skipped and recorded.  A second
+        copy of a relation is skipped.
 
         Args:
-            rel_type: The relation type.
-            source_id: The source sense's id.
-            target_id: The target sense's id.
+            kind: 'concept' or 'sense'.
+            rel_type: The relation type, a name of the registry.
+            source: The source's rowid.
+            target: The target's rowid.
             subtype: A finer sub-relation code, if the source gives one.
             subtype_label: Its label.
             prov: Provenance rows (see _insert_prov); the first names the
                 resource the relation is attributed to.
         """
-        rel_type, source_id, target_id = canonical_relation(
-            rel_type, source_id, target_id, SENSE_FORWARD_OF_INVERSE)
-        source = self.sense_id_to_rowid.get(source_id)
-        target = self.sense_id_to_rowid.get(target_id)
-        if not source or not target:
+        if source == target:
+            return
+        type_rowid = self._rel_type_cache[rel_type]
+        symmetric = type_rowid in self._symmetric
+        if symmetric and target < source:
+            source, target = target, source
+        current_resource = prov[0][0] if prov else ''
+        keys = self._concept_rel_keys if kind == 'concept' else self._sense_rel_keys
+        names = self._concept_rowid_to_id if kind == 'concept' else self._sense_rowid_to_id
+
+        if not symmetric and (target, source, type_rowid) in keys:
+            src_id = names.get(source, f'#{source}')
+            tgt_id = names.get(target, f'#{target}')
+            prior = keys[(target, source, type_rowid)]
+            logger.warning(
+                'Reversed %s relation skipped [%s]: %s %s %s '
+                '(conflicts with %s %s %s from [%s])',
+                kind, current_resource, src_id, rel_type, tgt_id,
+                tgt_id, rel_type, src_id, prior,
+            )
+            self._conflicts['reversed_relations'].append({
+                'resource_id': current_resource,
+                'kind': kind,
+                'src': src_id,
+                'rel': rel_type,
+                'tgt': tgt_id,
+                'prior_resource': prior,
+            })
+            self.n_rel_conflicts += 1
             return
 
-        current_resource = prov[0][0] if prov else ''
-        type_rowid = self._rel_type_rowid(rel_type)
-        # Unknown types (e.g. a resource's own relType="other" + dc:type
-        # subtype, like plWordnet's "fuzzynimia"/"bliskoznaczność") default
-        # to symmetric, same as 'other' itself (mapped to None -- no fixed
-        # inverse -- in SENSE_REVERSE_RELATIONS) -- a type we have no
-        # curated inverse for is far more often a resource's own reciprocal
-        # sub-relation (declared both ways on purpose) than a genuinely
-        # directional one we just haven't catalogued yet.
-        inv = INVERSE_SENSE_RELATIONS.get(rel_type, rel_type)
-
-        # Conflict: same relation type exists with source/target reversed
-        if inv != rel_type:
-            reverse_key = (target, source, type_rowid)
-            if reverse_key in self._sense_rel_keys:
-                src_id = self._sense_rowid_to_id.get(source, f'#{source}')
-                tgt_id = self._sense_rowid_to_id.get(target, f'#{target}')
-                prior = self._sense_rel_keys[reverse_key] or 'auto-generated'
-                logger.warning(
-                    'Reversed sense_relation skipped [%s]: %s %s %s '
-                    '(conflicts with %s %s %s from [%s])',
-                    current_resource, src_id, rel_type, tgt_id,
-                    tgt_id, rel_type, src_id, prior,
-                )
-                self._conflicts['reversed_relations'].append({
-                    'resource_id': current_resource,
-                    'kind': 'sense',
-                    'src': src_id,
-                    'rel': rel_type,
-                    'tgt': tgt_id,
-                    'prior_resource': prior,
-                })
-                self.n_rel_conflicts += 1
-                return
-
         key = (source, target, type_rowid)
-        if key not in self._sense_rel_keys:
-            self._sense_rel_keys[key] = current_resource
-            sr_rowid = self._next_sense_rel_id
+        if key in keys:
+            return
+        keys[key] = current_resource
+        if kind == 'concept':
+            rowid = self._next_concept_rel_id
+            self._next_concept_rel_id += 1
+            self._concept_rels_buf.append(
+                (rowid, source, target, type_rowid, subtype, subtype_label))
+            self.n_prov += self._insert_prov('concept_relations', rowid, prov)
+            self.n_concept_rels += 1
+            if rel_type in HYPONYM_TYPES:
+                self._hyp_new.append((rowid, source, target, type_rowid))
+        else:
+            rowid = self._next_sense_rel_id
             self._next_sense_rel_id += 1
             self._sense_rels_buf.append(
-                (sr_rowid, source, target, type_rowid, subtype, subtype_label))
-            self.n_prov += self._insert_prov('sense_relations', sr_rowid, prov)
+                (rowid, source, target, type_rowid, subtype, subtype_label))
+            self.n_prov += self._insert_prov('sense_relations', rowid, prov)
             self.n_sense_rels += 1
-
-        if inv:
-            inv_type = self._rel_type_rowid(inv)
-            inv_key = (target, source, inv_type)
-            if inv_key not in self._sense_rel_keys:
-                self._sense_rel_keys[inv_key] = ''
-                inv_rowid = self._next_sense_rel_id
-                self._next_sense_rel_id += 1
-                self._sense_rels_buf.append(
-                    (inv_rowid, target, source, inv_type, None, None))
-                self.n_sense_rels += 1
 
     def _add_concept_relation(
         self, rel_type: str, source_id: str, target_id: str,
         subtype: str | None, subtype_label: str | None, prov: list[tuple],
     ) -> None:
-        """Add a concept relation and its inverse; see _add_sense_relation.
+        """Add a concept relation by the concepts' ids; see _add_relation."""
+        source = self.concept_id_to_rowid.get(source_id)
+        target = self.concept_id_to_rowid.get(target_id)
+        if source and target:
+            self._add_relation('concept', rel_type, source, target, subtype, subtype_label, prov)
 
-        Args:
-            rel_type: The relation type.
-            source_id: The source concept's id.
-            target_id: The target concept's id.
-            subtype: A finer sub-relation code, if the source gives one.
-            subtype_label: Its label.
-            prov: Provenance rows (see _insert_prov); the first names the
-                resource the relation is attributed to.
-        """
-        rel_type, source_id, target_id = canonical_relation(
-            rel_type, source_id, target_id, CONCEPT_FORWARD_OF_INVERSE)
-        source = self.synset_id_to_rowid.get(source_id)
-        target = self.synset_id_to_rowid.get(target_id)
-        if not source or not target:
-            return
-
-        current_resource = prov[0][0] if prov else ''
-        type_rowid = self._rel_type_rowid(rel_type)
-        # See the matching comment in _add_sense_relation: unknown types
-        # default to symmetric rather than directional.
-        inv = INVERSE_CONCEPT_RELATIONS.get(rel_type, rel_type)
-
-        if inv != rel_type:
-            reverse_key = (target, source, type_rowid)
-            if reverse_key in self._synset_rel_keys:
-                src_ili = self._synset_rowid_to_ili.get(source, f'#{source}')
-                tgt_ili = self._synset_rowid_to_ili.get(target, f'#{target}')
-                prior = self._synset_rel_keys[reverse_key] or 'auto-generated'
-                logger.warning(
-                    'Reversed synset_relation skipped [%s]: %s %s %s '
-                    '(conflicts with %s %s %s from [%s])',
-                    current_resource, src_ili, rel_type, tgt_ili,
-                    tgt_ili, rel_type, src_ili, prior,
-                )
-                self._conflicts['reversed_relations'].append({
-                    'resource_id': current_resource,
-                    'kind': 'synset',
-                    'src': src_ili,
-                    'rel': rel_type,
-                    'tgt': tgt_ili,
-                    'prior_resource': prior,
-                })
-                self.n_rel_conflicts += 1
-                return
-
-        key = (source, target, type_rowid)
-        if key not in self._synset_rel_keys:
-            self._synset_rel_keys[key] = current_resource
-            cr_rowid = self._next_synset_rel_id
-            self._next_synset_rel_id += 1
-            self._synset_rels_buf.append(
-                (cr_rowid, source, target, type_rowid, subtype, subtype_label))
-            self.n_prov += self._insert_prov('synset_relations', cr_rowid, prov)
-            self.n_synset_rels += 1
-            if rel_type in HYPERNYM_TYPES:
-                self._track_hypernym(cr_rowid, source, target, type_rowid, rel_type)
-            elif rel_type in HYPONYM_TYPES:
-                self._hypo_rowids[key] = cr_rowid
-
-        if inv:
-            inv_type = self._rel_type_rowid(inv)
-            inv_key = (target, source, inv_type)
-            if inv_key not in self._synset_rel_keys:
-                self._synset_rel_keys[inv_key] = ''
-                inv_rowid = self._next_synset_rel_id
-                self._next_synset_rel_id += 1
-                self._synset_rels_buf.append(
-                    (inv_rowid, target, source, inv_type, None, None))
-                self.n_synset_rels += 1
-                if inv in HYPERNYM_TYPES:
-                    self._track_hypernym(inv_rowid, target, source, inv_type, inv)
-                elif inv in HYPONYM_TYPES:
-                    self._hypo_rowids[inv_key] = inv_rowid
+    def _add_sense_relation(
+        self, rel_type: str, source_id: str, target_id: str,
+        subtype: str | None, subtype_label: str | None, prov: list[tuple],
+    ) -> None:
+        """Add a sense relation by the senses' merged ids; see _add_relation."""
+        source = self.sense_id_to_rowid.get(source_id)
+        target = self.sense_id_to_rowid.get(target_id)
+        if source and target:
+            self._add_relation('sense', rel_type, source, target, subtype, subtype_label, prov)
 
     # --- Flush helpers ---
 
-    def _flush_synsets(self) -> None:
-        if self._synsets_buf:
+    def _flush_concepts(self) -> None:
+        if self._concepts_buf:
             self.cur.executemany(
-                'INSERT INTO synsets (rowid, ili, pos) VALUES (?, ?, ?)',
-                self._synsets_buf,
+                'INSERT INTO concepts (rowid, ili, class) VALUES (?, ?, ?)',
+                self._concepts_buf,
             )
-            self._synsets_buf.clear()
+            self._concepts_buf.clear()
 
-    def _flush_entries(self) -> None:
-        if self._entries_buf:
+    def _flush_lexemes(self) -> None:
+        if self._lexemes_buf:
             self.cur.executemany(
-                'INSERT INTO entries (rowid, language_rowid, pos) VALUES (?, ?, ?)',
-                self._entries_buf,
+                'INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)',
+                self._lexemes_buf,
             )
-            self._entries_buf.clear()
+            self._lexemes_buf.clear()
 
-    def _flush_forms(self) -> None:
-        if self._forms_buf:
+    def _flush_wordforms(self) -> None:
+        if self._wordforms_buf:
             self.cur.executemany(
-                'INSERT INTO forms '
-                '(rowid, entry_rowid, form, normalized_form, rank) VALUES (?, ?, ?, ?, ?)',
-                self._forms_buf,
+                'INSERT INTO wordforms '
+                '(rowid, lexeme_rowid, form, normalized_form, rank) VALUES (?, ?, ?, ?, ?)',
+                self._wordforms_buf,
             )
-            self._forms_buf.clear()
+            self._wordforms_buf.clear()
 
     def _flush_pronunciations(self) -> None:
         if self._pronunciations_buf:
             self.cur.executemany(
                 'INSERT INTO pronunciations '
-                '(rowid, form_rowid, variety, pronunciation, audio) VALUES (?, ?, ?, ?, ?)',
+                '(rowid, wordform_rowid, variety, pronunciation, audio) VALUES (?, ?, ?, ?, ?)',
                 self._pronunciations_buf,
             )
             self._pronunciations_buf.clear()
@@ -1352,30 +1285,30 @@ class MergeBuilder:
     def _flush_senses(self) -> None:
         if self._senses_buf:
             self.cur.executemany(
-                'INSERT INTO senses (rowid, entry_rowid, synset_rowid) VALUES (?, ?, ?)',
+                'INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (?, ?, ?)',
                 self._senses_buf,
             )
             self._senses_buf.clear()
 
-    def _flush_defs(self) -> None:
-        if self._defs_buf:
+    def _flush_glosses(self) -> None:
+        if self._glosses_buf:
             self.cur.executemany(
-                'INSERT INTO definitions '
-                '(rowid, synset_rowid, definition, language_rowid, translated_from_rowid) '
-                'VALUES (?, ?, ?, ?, ?)',
-                self._defs_buf,
+                'INSERT INTO glosses '
+                '(rowid, concept_rowid, gloss, language_rowid, translated_from_rowid, truncated) '
+                'VALUES (?, ?, ?, ?, ?, ?)',
+                self._glosses_buf,
             )
-            self._defs_buf.clear()
+            self._glosses_buf.clear()
 
-    def _flush_def_ann(self) -> None:
-        if self._def_ann_buf:
+    def _flush_gloss_ann(self) -> None:
+        if self._gloss_ann_buf:
             self.cur.executemany(
-                'INSERT INTO definition_annotations '
-                '(definition_rowid, start_offset, end_offset, sense_rowid) '
+                'INSERT INTO gloss_annotations '
+                '(gloss_rowid, start_offset, end_offset, sense_rowid) '
                 'VALUES (?, ?, ?, ?)',
-                self._def_ann_buf,
+                self._gloss_ann_buf,
             )
-            self._def_ann_buf.clear()
+            self._gloss_ann_buf.clear()
 
     def _flush_examples(self) -> None:
         if self._examples_buf:
@@ -1413,15 +1346,15 @@ class MergeBuilder:
             )
             self._sense_rels_buf.clear()
 
-    def _flush_synset_rels(self) -> None:
-        if self._synset_rels_buf:
+    def _flush_concept_rels(self) -> None:
+        if self._concept_rels_buf:
             self.cur.executemany(
-                'INSERT INTO synset_relations '
+                'INSERT INTO concept_relations '
                 '(rowid, source_rowid, target_rowid, type_rowid, subtype, subtype_label) '
                 'VALUES (?, ?, ?, ?, ?, ?)',
-                self._synset_rels_buf,
+                self._concept_rels_buf,
             )
-            self._synset_rels_buf.clear()
+            self._concept_rels_buf.clear()
 
     def _flush_prov(self) -> None:
         if self._prov_buf:
@@ -1435,105 +1368,205 @@ class MergeBuilder:
 
     def _flush_all(self) -> None:
         """Flush all per-file INSERT buffers using executemany."""
-        self._flush_synsets()
-        self._flush_entries()
-        self._flush_forms()
+        self._flush_concepts()
+        self._flush_lexemes()
+        self._flush_wordforms()
         self._flush_pronunciations()
         self._flush_senses()
-        self._flush_defs()
-        self._flush_def_ann()
+        self._flush_glosses()
+        self._flush_gloss_ann()
         self._flush_examples()
         self._flush_ex_ann()
         self._flush_sense_ex()
         self._flush_sense_rels()
-        self._flush_synset_rels()
+        self._flush_concept_rels()
         self._flush_prov()
 
     # --- File processing ---
 
-    def process_file(self, xml_file: Path) -> None:
-        """Stream one pre-synth file into the DB: a WN-LMF file, or one of
-        the TSV sidecars (cili.tsv, mtg.tsv).
+    def process_file(self, path: Path) -> None:
+        """Stream one .cyg file (.cyg, .cyg.gz or .cyg.xz) into the DB.
 
         Args:
-            xml_file: The file to merge.
+            path: The file to merge.
 
         Raises:
-            ValueError: If the file is neither.
+            ValueError: If the file is not a .cyg file: the merge reads
+                nothing else (a WN-LMF source is cleaned into one first).
         """
-        if xml_file.suffix == '.tsv':
-            if xml_file.stem.startswith('cili'):
-                self.process_cili_tsv(xml_file)
-            elif xml_file.stem.startswith('mtg'):
-                self.process_mtg_tsv(xml_file)
-            else:
-                raise ValueError(f'unknown sidecar {xml_file.name}')
-            return
-        if root_tag(xml_file) != 'LexicalResource':
-            raise ValueError(f'{xml_file.name}: not a WN-LMF file')
-        self.process_lmf_file(xml_file)
+        path = Path(path)
+        if not cyg.is_cyg(path) and root_tag(path) != 'CygnetResource':
+            raise ValueError(f'{path.name}: not a .cyg file (the merge reads .cyg only)')
+        self.process_cyg_file(path)
 
-    # --- Sidecars ---
+    def share_concepts(self, cyg_files: Iterable[Path]) -> None:
+        """Let concepts of any resource join the multi-lexicon releases'
+        shared concepts by their identifier.
 
-    def process_cili_tsv(self, tsv_file: Path) -> None:
-        """Merge the CILI release file: one concept per ILI, with its English
-        definition, both attributed to PWN 3.0 as the CILI XML was.
-
-        A ``cili_glosstag.json`` beside it ({ili: [[start, end, sense id],
-        ...]}, sense ids as the annotating wordnet writes them) annotates
-        the definitions; those senses only exist once that wordnet is
-        merged, so the annotations wait for resolve_pending_annotations().
+        Call it with every file before merging: a concept joins the concept
+        its identifier names however the files are ordered, as in the
+        MT-gloss step (cygnet_build.mtg), so the two name the concepts alike.
 
         Args:
-            tsv_file: bin/cili.tsv.
+            cyg_files: .cyg files; only their "mul" concepts files are read.
         """
-        glosstag_path = tsv_file.with_name('cili_glosstag.json')
-        glosstag = json.loads(glosstag_path.read_text(encoding='utf-8')) \
-            if glosstag_path.exists() else {}
-        self._resources.setdefault(CILI_RESOURCE['code'], {
-            'id': CILI_RESOURCE['code'], 'version': CILI_RESOURCE['version'],
-            'label': CILI_RESOURCE['label']})
-        for row in read_cili_tsv(tsv_file):
-            cid = f'cili.{row.ili}'
-            prov = [(row.resource, row.version, row.original_id)]
-            self._add_concept(cid, row.pos, prov)
-            if not row.definition:
+        for identifier, cid in shared_concept_ids(cyg_files).items():
+            self._shared_concepts.setdefault(identifier, cid)
+
+    def process_cyg_file(self, path: Path) -> None:
+        """Stream one .cyg file into the DB.
+
+        The file is trusted (the cleaner wrote it, or it was validated
+        against the schema): only the cross-resource work happens here.
+
+        A first pass creates the file's concepts (a concept already there
+        leaves the source's id for it, see CONCEPT_IDS) and notes the
+        concepts of each lexeme's senses; a second merges everything else.
+        A concept without an ILI whose identifier names a shared concept of
+        a multi-lexicon release (share_concepts()) joins that concept.  A
+        lexeme becomes one merged lexeme per class of its senses' concepts
+        (as merged: the first file to bring a concept in gives its class).
+        An example that names only a concept (no sense) is not merged.  A
+        gloss annotation naming a sense of another file waits for that
+        file (resolve_pending_annotations()).
+
+        Args:
+            path: The .cyg file.
+        """
+        header = cyg.read_header(path)
+        self._resources.setdefault(header.id, header)
+        state = _CygFileState(header)
+        for rec in cyg.iter_records(path):
+            if isinstance(rec, cyg.Concept):
+                self._cyg_concept(rec, state)
+            elif isinstance(rec, cyg.Sense):
+                state.sense_concepts[rec.signifier].append(state.concept(rec.signified))
+            elif not isinstance(rec, cyg.Lexeme):
+                break
+        self._flush_concepts()
+        if state.linked:
+            logger.info('  %s: %d concepts joined shared concepts by identifier',
+                        header.id, state.linked)
+        for rec in cyg.iter_records(path):
+            if isinstance(rec, cyg.Concept):
                 continue
-            self._add_gloss(cid, 'en', row.definition, [], None, prov)
-            def_rowid = self._gloss_keys.get((self.synset_id_to_rowid[cid], self._lang_rowid('en')))
-            for start, end, sense_id in glosstag.get(row.ili, ()):
-                self._pending_def_annotations.append((def_rowid, start, end, sense_id))
+            if isinstance(rec, cyg.Lexeme):
+                self._cyg_lexeme(rec, state)
+            elif isinstance(rec, cyg.Sense):
+                self._cyg_sense(rec, state)
+            elif isinstance(rec, cyg.Gloss):
+                self._cyg_gloss(rec, state)
+            elif isinstance(rec, cyg.Example):
+                self._cyg_example(rec, state)
+            elif isinstance(rec, cyg.Relation):
+                self._cyg_relation(rec, state)
         self._flush_all()
+        for what, n in sorted(state.skipped.items()):
+            if n:
+                logger.info('  %s: %d %s', path.name, n, what)
 
-    def process_mtg_tsv(self, tsv_file: Path) -> None:
-        """Merge the machine-translated glosses (columns concept, language,
-        translated_from, definition), attributed to the 'mtg' resource.
+    def _cyg_concept(self, rec: 'cyg.Concept', state: _CygFileState) -> None:
+        cid = concept_of(rec, self._shared_concepts)
+        if cid != rec.id:
+            state.remap[rec.id] = cid
+            state.linked += 1
+        prov = _prov(rec.provenance, state.default(rec.id))
+        if cid not in self.concept_id_to_rowid:
+            self._add_concept(cid, rec.ili, rec.cls, prov)
+            return
+        rowid = self.concept_id_to_rowid[cid]
+        for row in prov:
+            if (row[0], row[2]) not in self._concept_ids:
+                self._concept_ids.add((row[0], row[2]))
+                self.n_prov += self._insert_prov(CONCEPT_IDS, rowid, [row])
 
-        Args:
-            tsv_file: The mtg.tsv Step 4 wrote.
-        """
-        prov = [('mtg', '1.0', None)]
-        with open(tsv_file, encoding='utf-8', newline='') as f:
-            reader = csv.DictReader(f, delimiter='\t')
-            for row in reader:
-                text = (row.get('definition') or '').strip()
-                if text:
-                    self._add_gloss(row['concept'], row['language'], text, [],
-                                    row.get('translated_from') or None, prov)
-        self._flush_all()
+    def _cyg_lexeme(self, rec: 'cyg.Lexeme', state: _CygFileState) -> None:
+        concepts = state.sense_concepts.pop(rec.id, None)
+        if not concepts:
+            state.skipped['lexemes without senses'] += 1
+            return
+        written = [wf.form for wf in rec.wordforms if wf.form]
+        if not rec.wordforms or not rec.wordforms[0].form:
+            state.skipped['lexemes without a lemma'] += 1
+            return
+        lemma = written[0]
+        forms = [lemma, *sorted(set(written[1:]) - {lemma})]
+        prons: dict[str, list] = defaultdict(list)
+        for wf in rec.wordforms:
+            prons[wf.form].extend((p.variety, p.text, p.audio) for p in wf.pronunciations
+                                  if p.text or p.audio)
+        classes = {self._class_of(rowid) for rowid in
+                   (self.concept_id_to_rowid.get(c) for c in concepts) if rowid}
+        prov = _prov(rec.provenance, state.default(rec.id))
+        for cls in sorted(classes):
+            lid = lexeme_id(rec.language, cls, forms)
+            self._add_lexeme(lid, rec.language, [(f, prons.get(f, [])) for f in forms], prov)
+            state.lexemes[(rec.id, cls)] = lid
+
+    def _cyg_sense(self, rec: 'cyg.Sense', state: _CygFileState) -> None:
+        cid = state.concept(rec.signified)
+        rowid = self.concept_id_to_rowid.get(cid)
+        lid = state.lexemes.get((rec.signifier, self._class_of(rowid))) if rowid else None
+        if lid is None:
+            state.skipped['senses of an unknown lexeme or concept'] += 1
+            return
+        sid = f'{lid}.{cid}'
+        state.senses[rec.id] = sid
+        self._add_sense(sid, lid, cid, _prov(rec.provenance, state.default(rec.id)))
+
+    def _cyg_gloss(self, rec: 'cyg.Gloss', state: _CygFileState) -> None:
+        annotations: list[tuple[int, int, int | str]] = []
+        for start, end, sense in rec.annotations:
+            merged = state.senses.get(sense)
+            rowid = self.sense_id_to_rowid.get(merged) if merged else None
+            annotations.append((start, end, rowid or sense))
+        self._add_gloss(state.concept(rec.definiendum), rec.language, rec.text, annotations,
+                        rec.translated_from, rec.truncated,
+                        _prov(rec.provenance, state.default()))
+
+    def _cyg_example(self, rec: 'cyg.Example', state: _CygFileState) -> None:
+        if rec.sense is None:
+            state.skipped['examples of a concept (no sense)'] += 1
+            return
+        owner = state.senses.get(rec.sense)
+        if owner is None:
+            state.skipped['examples of an unknown sense'] += 1
+            return
+        annotations = [{'sense': state.senses[sense], 'start': start, 'end': end}
+                       for start, end, sense in rec.annotations if sense in state.senses]
+        self._add_example(rec.text, annotations, {owner},
+                          _prov(rec.provenance, state.default()))
+
+    def _cyg_relation(self, rec: 'cyg.Relation', state: _CygFileState) -> None:
+        prov = _prov(rec.provenance, state.default())
+        if rec.relation_type not in self._rel_type_cache:
+            state.skipped[f'relations of an unknown type ({rec.relation_type})'] += 1
+            return
+        if rec.kind == 'concept':
+            self._add_concept_relation(rec.relation_type, state.concept(rec.source),
+                                       state.concept(rec.target), rec.subtype,
+                                       rec.subtype_label, prov)
+            return
+        source, target = state.senses.get(rec.source), state.senses.get(rec.target)
+        if source is None or target is None:
+            state.skipped['sense relations to an unknown sense'] += 1
+            return
+        self._add_sense_relation(rec.relation_type, source, target, rec.subtype,
+                                 rec.subtype_label, prov)
 
     def resolve_pending_annotations(self) -> int:
-        """Write the definition annotations whose senses were not merged yet
-        when their definitions were: the senses are looked up by their
-        original ids in the provenance written since.
+        """Write the gloss annotations whose senses were not merged yet
+        when their glosses were (CILI's GlossTag annotations name OEWN's
+        senses): the senses are looked up by their original ids in the
+        provenance written since.
 
         Returns:
             The number of annotations written.
         """
-        if not self._pending_def_annotations:
+        if not self._pending_gloss_annotations:
             return 0
         self._flush_prov()
-        wanted = {sense_id for _d, _s, _e, sense_id in self._pending_def_annotations}
+        wanted = {sense_id for _g, _s, _e, sense_id in self._pending_gloss_annotations}
         self.prov_cur.execute('CREATE TEMP TABLE wanted_senses (original_id TEXT PRIMARY KEY)')
         self.prov_cur.executemany('INSERT OR IGNORE INTO wanted_senses VALUES (?)',
                                   [(w,) for w in wanted])
@@ -1543,218 +1576,41 @@ class MergeBuilder:
             'WHERE p.table_rowid = ?', (self._prov_table_rowid('senses'),)))
         self.prov_cur.execute('DROP TABLE wanted_senses')
         n = 0
-        for def_rowid, start, end, sense_id in self._pending_def_annotations:
+        for gloss_rowid, start, end, sense_id in self._pending_gloss_annotations:
             rowid = rowids.get(sense_id)
-            if def_rowid and rowid:
-                self._def_ann_buf.append((def_rowid, start, end, rowid))
+            if gloss_rowid and rowid:
+                self._gloss_ann_buf.append((gloss_rowid, start, end, rowid))
                 n += 1
-        self._pending_def_annotations.clear()
-        self._flush_def_ann()
+        self._pending_gloss_annotations.clear()
+        self._flush_gloss_ann()
         return n
-
-    # --- WN-LMF input ---
-
-    def process_lmf_file(self, xml_file: Path) -> None:
-        """Stream one WN-LMF 1.4 file into the DB.
-
-        The file is a cleaned source (docs/history/2026-11-lmf-migration.md,
-        "Replace the Cygnet XML schema with GWA WN-LMF") and is trusted: no
-        confidence filtering, within-file dedup or direction swapping
-        happens here, only the cross-wordnet work.
-
-        An LMF file lists LexicalEntries before the Synsets their Senses
-        point at, so a first pass indexes every Synset and the concepts are
-        created from that index; a second pass streams entries and synsets.
-        Sense relations may point at a sense declared later, so they are
-        added after the second pass.  A Synset's ILI names its concept; a
-        synset without one is a local concept '<lexicon id>.<synset id>',
-        except in a multi-lexicon release: there the concepts lexicon
-        (language "mul") and the member lexicons that Require it share a
-        concept per dc:identifier, '<concepts lexicon id>.<identifier>'.
-        A synset of any other wordnet whose dc:identifier is that of a
-        concept of a release merged earlier joins that concept, unless its
-        own ILI says which concept it is; a definition it gives is kept.
-        Examples under a Sense belong to it, with the sense's word at the
-        spans in note="offsets=..."; Examples left under a Synset have no
-        sense and are not merged.  A "mul" lexicon contributes concepts,
-        not entries: its LexicalEntries (placeholders the DTD demands) are
-        skipped.  A lexicalized="false" Sense in such a release is a gap
-        marker (the English kin lexicon puts descriptions like "woman's
-        brother" on them) and is skipped; elsewhere the flag is not acted
-        on, since COW puts it on 19K ordinary adjective senses.
-
-        Args:
-            xml_file: The LMF file (.xml, .xml.gz or .xml.xz).
-        """
-        lexicons, index = self._index_lmf_synsets(xml_file)
-        state = _LmfFileState(index, {lx['id'] for lx in lexicons if lx['concepts_owner']})
-        for event, elem in iter_lmf(xml_file, (*LEXICON_TAGS, 'LexicalEntry', 'Synset')):
-            if event == 'start':
-                if elem.tag in LEXICON_TAGS:
-                    state.enter_lexicon(elem)
-            elif elem.tag == 'LexicalEntry':
-                self._lmf_entry(elem, state)
-            elif elem.tag == 'Synset':
-                self._lmf_synset(elem, state)
-        for old_source, target, rel_type, subtype, label, prov in state.sense_relations:
-            source_id = state.sense_ids.get(old_source)
-            target_id = state.sense_ids.get(target)
-            if source_id and target_id:
-                self._add_sense_relation(rel_type, source_id, target_id, subtype, label, prov)
-            else:
-                state.skipped['sense relations to an unknown sense'] += 1
-        self._flush_all()
-        for what, n in sorted(state.skipped.items()):
-            if n:
-                logger.info('  %s: %d %s', xml_file.name, n, what)
-
-    def share_concepts(self, xml_files: Iterable[Path]) -> None:
-        """Let synsets of any wordnet join the "mul" lexicons' concepts.
-
-        Call it with every file before merging: a synset joins the concept
-        its dc:identifier names however the files are ordered, as in the
-        MT-gloss step (cygnet_build.mtg), so the two name the concepts alike.
-
-        Args:
-            xml_files: LMF files; only their "mul" lexicons are read.
-        """
-        for identifier, cid in shared_concept_ids(xml_files).items():
-            self._shared_concepts.setdefault(identifier, cid)
-
-    def _index_lmf_synsets(self, xml_file: Path) -> tuple[list[dict], dict[str, tuple[str, str, int]]]:
-        """First pass over an LMF file: record each lexicon's header and
-        create its concepts (see lmf_concept_index()).  A synset whose
-        concept is there already leaves its id (see SYNSET_IDS).
-
-        Args:
-            xml_file: The LMF file.
-
-        Returns:
-            What lmf_concept_index() returns: the lexicon headers and
-            {synset id: (concept id, POS label, lexicon index)} for every Synset.
-        """
-        lexicons, index = lmf_concept_index(
-            xml_file, {rid for rid, attrib in self._resources.items() if attrib.get('language') == 'mul'},
-            self._shared_concepts)
-        for lexicon in lexicons:
-            if lexicon['id'] and lexicon['id'] not in self._resources:
-                self._resources[lexicon['id']] = lexicon['attrib']
-            if lexicon['linked']:
-                logger.info('  %s: %d synsets joined shared concepts by dc:identifier',
-                            lexicon['id'], lexicon['linked'])
-        for sid, (cid, pos, i) in index.items():
-            resource = lexicons[i]['id']
-            prov = [(resource, lexicons[i]['version'], sid)]
-            if cid not in self.synset_id_to_rowid:
-                self._add_concept(cid, pos, prov)
-            elif (resource, sid) not in self._synset_ids:
-                self._synset_ids.add((resource, sid))
-                self.n_prov += self._insert_prov(SYNSET_IDS, self.synset_id_to_rowid[cid], prov)
-        return lexicons, index
-
-    def _lmf_entry(self, elem, state: '_LmfFileState') -> None:
-        """Merge one LexicalEntry: its entry, senses and sense examples;
-        its sense relations are deferred to the end of the file."""
-        if state.language == 'mul':
-            state.skipped['entries of a concepts lexicon'] += 1
-            return
-        forms = entry_written_forms(elem)
-        if not forms:
-            state.skipped['entries without a lemma'] += 1
-            return
-        lemma = elem.find('Lemma')
-        pos = pos_label(lemma.get('partOfSpeech'))
-        lid = lexeme_id(state.language, pos, forms)
-        prons: dict[str, list] = {}
-        for form_elem in elem.iterchildren('Lemma', 'Form', 'ExternalForm'):
-            written = form_elem.get('writtenForm')
-            if written:
-                prons.setdefault(written, []).extend(
-                    (p.get('variety'), p.text or '', p.get('audio'))
-                    for p in form_elem.iterchildren('Pronunciation')
-                    if p.text or p.get('audio'))
-        prov = [(state.lexicon, state.version, elem.get('id'))]
-        prov.extend((state.lexicon, state.version, merged)
-                    for merged in parse_note(elem.get('note')).get('merged', '').split())
-        self._add_lexeme(lid, state.language, pos, [(f, prons.get(f, [])) for f in forms], prov)
-
-        gap_marker = state.lexicon in state.mul_release
-        for sense in elem.iterchildren('Sense', 'ExternalSense'):
-            if gap_marker and sense.get('lexicalized') == 'false':
-                state.skipped['non-lexicalised senses of a multi-lexicon release'] += 1
-                continue
-            old_sid = sense.get('id')
-            concept = state.index.get(sense.get('synset'))
-            if concept is None:
-                state.skipped['senses of an unknown synset'] += 1
-                continue
-            cid = concept[0]
-            sid = f'{lid}.{cid}'
-            state.sense_ids[old_sid] = sid
-            self._add_sense(sid, lid, cid, [(state.lexicon, state.version, old_sid)])
-            rel_prov = [(state.lexicon, state.version, None)]
-            for example in sense.iterchildren('Example'):
-                text = example.text or ''
-                if not text.strip():
-                    continue
-                spans = note_offsets(example.get('note'), text)
-                annotations = [{'sense': sid, 'start': a, 'end': b} for a, b in spans]
-                self._add_example(text, annotations, {sid}, rel_prov)
-            for rel in sense.iterchildren('SenseRelation'):
-                rel_type = relation_type(rel)
-                subtype, label = relation_subtype(rel, rel_type)
-                state.sense_relations.append(
-                    (old_sid, rel.get('target'), rel_type, subtype, label, rel_prov))
-
-    def _lmf_synset(self, elem, state: '_LmfFileState') -> None:
-        """Merge one Synset's definitions and relations (its concept was
-        created in the first pass)."""
-        cid, _pos, _lexicon = state.index[elem.get('id')]
-        prov = [(state.lexicon, state.version, None)]
-        for definition in elem.iterchildren('Definition'):
-            text = definition.text or ''
-            if not text.strip():
-                continue
-            language = definition.get('language') or state.language
-            translated_from = parse_note(definition.get('note')).get('translated_from')
-            self._add_gloss(cid, language, text, [], translated_from, prov)
-        for rel in elem.iterchildren('SynsetRelation'):
-            target = state.index.get(rel.get('target'))
-            if target is None:
-                state.skipped['synset relations to an unknown synset'] += 1
-                continue
-            rel_type = relation_type(rel)
-            subtype, label = relation_subtype(rel, rel_type)
-            self._add_concept_relation(rel_type, cid, target[0], subtype, label, prov)
-        state.skipped['synset-level examples (no sense)'] += sum(
-            1 for _ in elem.iterchildren('Example'))
 
     # --- Post-processing (run after all files are loaded) ---
 
     def merge_case_variants(self) -> dict[str, int]:
         """
-        Consolidate senses where variant lexemes map to the same synset.
+        Consolidate senses where variant lexemes map to the same concept.
 
-        Entries in the same language and part of speech whose lemmas are
-        equal under fold_lemma() (e.g. 'Bank'/'bank', 'ＶＩＰ'/'VIP') and
-        that have a sense for the same concept are merged: all wordforms
-        move to the lowest-rowid entry, the duplicate sense is deleted, and
-        all references are updated.  Entries whose readings differ
-        (homographs such as 物 もの/ぶつ) are left apart; see
+        Lexemes in the same language whose lemmas are equal under
+        fold_lemma() (e.g. 'Bank'/'bank', 'ＶＩＰ'/'VIP') and that have a
+        sense for the same concept (so of the same class) are merged: all
+        wordforms move to the lowest-rowid lexeme, the duplicate sense is
+        deleted, and all references are updated.  Lexemes whose readings
+        differ (homographs such as 物 もの/ぶつ) are left apart; see
         reading_clusters().
 
         Returns:
             Senses removed, as {'identical': n, 'variant': n}: 'identical'
-            for entries with exactly the same lemma, 'variant' for case or
+            for lexemes with exactly the same lemma, 'variant' for case or
             width variants.
         """
         self.conn.create_function('fold_lemma', 1, fold_lemma, deterministic=True)
         groups = self.cur.execute("""
-            SELECT GROUP_CONCAT(s.rowid || ':' || e.rowid)
+            SELECT GROUP_CONCAT(s.rowid || ':' || x.rowid)
             FROM senses s
-            JOIN entries e ON s.entry_rowid = e.rowid
-            JOIN forms   f ON f.entry_rowid = e.rowid AND f.rank = 0
-            GROUP BY fold_lemma(f.form), e.language_rowid, e.pos, s.synset_rowid
+            JOIN lexemes   x ON s.lexeme_rowid = x.rowid
+            JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+            GROUP BY fold_lemma(f.form), x.language_rowid, s.concept_rowid
             HAVING COUNT(*) > 1
         """).fetchall()
 
@@ -1762,23 +1618,37 @@ class MergeBuilder:
         for (members,) in groups:
             sense_of: dict[int, int] = {}
             for pair in members.split(','):
-                sense_rowid, entry_rowid = map(int, pair.split(':'))
-                if sense_rowid < sense_of.get(entry_rowid, sense_rowid + 1):
-                    sense_of[entry_rowid] = sense_rowid
+                sense_rowid, lexeme_rowid = map(int, pair.split(':'))
+                if sense_rowid < sense_of.get(lexeme_rowid, sense_rowid + 1):
+                    sense_of[lexeme_rowid] = sense_rowid
             if len(sense_of) < 2:
                 continue
             for cluster in reading_clusters(self._reading_signatures(list(sense_of))):
                 if len(cluster) < 2:
                     continue
-                keep_entry, *others = cluster
+                keep_lexeme, *others = cluster
                 identical, variant = self._merge_variant_senses(
-                    keep_entry, sense_of[keep_entry],
-                    [(sense_of[e], e) for e in others],
+                    keep_lexeme, sense_of[keep_lexeme],
+                    [(sense_of[x], x) for x in others],
                 )
                 removed['identical'] += identical
                 removed['variant'] += variant
 
         # Dedup any sense_relations that became identical after the redirect
+        self._dedup_sense_relations()
+        return removed
+
+    def _dedup_sense_relations(self) -> None:
+        """Remove sense relations that became copies of others (or loops)
+        when senses were merged; a symmetric one is put back in its order."""
+        if self._symmetric:
+            marks = ','.join('?' * len(self._symmetric))
+            self.cur.execute(f"""
+                UPDATE sense_relations
+                SET source_rowid = target_rowid, target_rowid = source_rowid
+                WHERE type_rowid IN ({marks}) AND source_rowid > target_rowid
+            """, sorted(self._symmetric))
+        self.cur.execute('DELETE FROM sense_relations WHERE source_rowid = target_rowid')
         self.cur.execute("""
             DELETE FROM sense_relations WHERE rowid NOT IN (
                 SELECT MIN(rowid)
@@ -1786,138 +1656,334 @@ class MergeBuilder:
                 GROUP BY source_rowid, target_rowid, type_rowid
             )
         """)
-        return removed
 
-    def _reading_signatures(self, entries: list[int]) -> dict[int, frozenset]:
-        """Return each entry's non-lemma forms and pronunciations.
+    def _reading_signatures(self, lexemes: list[int]) -> dict[int, frozenset]:
+        """Return each lexeme's non-lemma forms and pronunciations.
 
         Forms that only vary the lemma (e.g. 'bank' moved onto 'Bank' by an
         earlier merge) are not readings and are left out.
 
         Args:
-            entries: Entry rowids.
+            lexemes: Lexeme rowids.
 
         Returns:
-            Entry rowid -> frozenset of ('form', text) and ('pron', text) items.
+            Lexeme rowid -> frozenset of ('form', text) and ('pron', text) items.
         """
-        sigs: dict[int, set] = {e: set() for e in entries}
-        marks = ','.join('?' * len(entries))
+        sigs: dict[int, set] = {x: set() for x in lexemes}
+        marks = ','.join('?' * len(lexemes))
         rows = self.cur.execute(f"""
-            SELECT f.entry_rowid, f.form, f.rank, p.pronunciation
-            FROM forms f
-            LEFT JOIN pronunciations p ON p.form_rowid = f.rowid
-            WHERE f.entry_rowid IN ({marks})
-        """, entries).fetchall()
-        lemma_folds = {(e, fold_lemma(form)) for e, form, rank, _ in rows if rank == 0}
-        for entry_rowid, form, rank, pron in rows:
-            if rank > 0 and (entry_rowid, fold_lemma(form)) not in lemma_folds:
-                sigs[entry_rowid].add(('form', form))
+            SELECT f.lexeme_rowid, f.form, f.rank, p.pronunciation
+            FROM wordforms f
+            LEFT JOIN pronunciations p ON p.wordform_rowid = f.rowid
+            WHERE f.lexeme_rowid IN ({marks})
+        """, lexemes).fetchall()
+        lemma_folds = {(x, fold_lemma(form)) for x, form, rank, _ in rows if rank == 0}
+        for lexeme_rowid, form, rank, pron in rows:
+            if rank > 0 and (lexeme_rowid, fold_lemma(form)) not in lemma_folds:
+                sigs[lexeme_rowid].add(('form', form))
             if pron:
-                sigs[entry_rowid].add(('pron', pron))
-        return {e: frozenset(s) for e, s in sigs.items()}
+                sigs[lexeme_rowid].add(('pron', pron))
+        return {x: frozenset(s) for x, s in sigs.items()}
+
+    def _copy_wordforms(self, source_lexeme: int, target_lexeme: int,
+                        existing_forms: set[str], next_rank: int) -> int:
+        """Copy a lexeme's wordforms (and their pronunciations) that another
+        lexeme lacks onto it, ranked after its own.
+
+        Returns:
+            The next free rank of the target lexeme.
+        """
+        for old_form_rowid, form, norm_form in self.cur.execute(
+            'SELECT rowid, form, normalized_form FROM wordforms '
+            'WHERE lexeme_rowid = ? ORDER BY rank', (source_lexeme,),
+        ).fetchall():
+            if form in existing_forms:
+                continue
+            self.cur.execute(
+                'INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) '
+                'VALUES (?, ?, ?, ?)', (target_lexeme, form, norm_form, next_rank))
+            next_rank += 1
+            existing_forms.add(form)
+            self.cur.execute(
+                'INSERT INTO pronunciations (wordform_rowid, variety, pronunciation, audio)'
+                ' SELECT ?, variety, pronunciation, audio'
+                ' FROM pronunciations WHERE wordform_rowid = ?',
+                (self.cur.lastrowid, old_form_rowid),
+            )
+        return next_rank
+
+    def _merge_sense_into(self, keep_sense: int, sense_rowid: int) -> None:
+        """Merge one sense into another: its provenance joins the kept
+        sense's, every reference to it is redirected, and it is deleted."""
+        prov_senses_rowid = self._prov_table_rowid('senses')
+        existing_prov = set(
+            r[0] for r in self.prov_cur.execute(
+                'SELECT original_id FROM provenance '
+                'WHERE table_rowid = ? AND item_rowid = ?',
+                (prov_senses_rowid, keep_sense),
+            ).fetchall()
+        )
+        for res_rowid, version, orig_id in self.prov_cur.execute(
+            'SELECT resource_rowid, version, original_id FROM provenance '
+            'WHERE table_rowid = ? AND item_rowid = ?',
+            (prov_senses_rowid, sense_rowid),
+        ).fetchall():
+            if orig_id not in existing_prov:
+                self.prov_cur.execute(
+                    'INSERT INTO provenance '
+                    '(table_rowid, item_rowid, resource_rowid, version, original_id) '
+                    'VALUES (?, ?, ?, ?, ?)',
+                    (prov_senses_rowid, keep_sense, res_rowid, version, orig_id),
+                )
+                existing_prov.add(orig_id)
+
+        for table, col in [
+            ('sense_relations',     'source_rowid'),
+            ('sense_relations',     'target_rowid'),
+            ('example_annotations', 'sense_rowid'),
+            ('gloss_annotations',   'sense_rowid'),
+            ('sense_examples',      'sense_rowid'),
+        ]:
+            self.cur.execute(
+                f'UPDATE {table} SET {col} = ? WHERE {col} = ?',
+                (keep_sense, sense_rowid),
+            )
+        self.cur.execute('DELETE FROM senses WHERE rowid = ?', (sense_rowid,))
+        self.prov_cur.execute(
+            'DELETE FROM provenance WHERE table_rowid = ? AND item_rowid = ?',
+            (prov_senses_rowid, sense_rowid),
+        )
 
     def _merge_variant_senses(
-        self, keep_entry: int, keep_sense: int,
+        self, keep_lexeme: int, keep_sense: int,
         variants: list[tuple[int, int]],
     ) -> tuple[int, int]:
-        """Merge variant entries' senses into one surviving sense.
+        """Merge variant lexemes' senses into one surviving sense.
 
         Args:
-            keep_entry: Entry that receives the variants' wordforms.
-            keep_sense: keep_entry's sense, which survives.
-            variants: (sense rowid, entry rowid) pairs to merge and delete.
+            keep_lexeme: Lexeme that receives the variants' wordforms.
+            keep_sense: keep_lexeme's sense, which survives.
+            variants: (sense rowid, lexeme rowid) pairs to merge and delete.
 
         Returns:
-            Senses removed whose lemma was identical to keep_entry's, and
+            Senses removed whose lemma was identical to keep_lexeme's, and
             those that were case or width variants of it.
         """
         identical_count = 0
-        prov_senses_rowid = self._prov_table_rowid('senses')
         rows = self.cur.execute(
-            'SELECT form, rank FROM forms WHERE entry_rowid = ?', (keep_entry,)
+            'SELECT form, rank FROM wordforms WHERE lexeme_rowid = ?', (keep_lexeme,)
         ).fetchall()
         existing_forms = {form for form, _ in rows}
         lemmas = {form for form, rank in rows if rank == 0}
         next_rank = max(rank for _, rank in rows) + 1
 
-        for sense_rowid, entry_rowid in variants:
-            forms = self.cur.execute(
-                'SELECT rowid, form, normalized_form, rank FROM forms '
-                'WHERE entry_rowid = ? ORDER BY rank',
-                (entry_rowid,),
-            ).fetchall()
-            identical_count += any(r == 0 and f in lemmas for _, f, _, r in forms)
-
-            # Move wordforms from the non-canonical entry to keep_entry,
+        for sense_rowid, lexeme_rowid in variants:
+            identical_count += any(form in lemmas for (form,) in self.cur.execute(
+                'SELECT form FROM wordforms WHERE lexeme_rowid = ? AND rank = 0', (lexeme_rowid,)))
+            # Move wordforms from the non-canonical lexeme to keep_lexeme,
             # ranked after its own so that it keeps a single lemma
-            for old_form_rowid, form, norm_form, _rank in forms:
-                if form not in existing_forms:
-                    self.cur.execute(
-                        'INSERT INTO forms '
-                        '(entry_rowid, form, normalized_form, rank) '
-                        'VALUES (?, ?, ?, ?)',
-                        (keep_entry, form, norm_form, next_rank),
-                    )
-                    next_rank += 1
-                    new_form_rowid = self.cur.lastrowid
-                    existing_forms.add(form)
-                    self.cur.execute(
-                        'INSERT INTO pronunciations (form_rowid, variety, pronunciation, audio)'
-                        ' SELECT ?, variety, pronunciation, audio'
-                        ' FROM pronunciations WHERE form_rowid = ?',
-                        (new_form_rowid, old_form_rowid),
-                    )
-
-            # Merge provenance into the surviving sense
-            existing_prov = set(
-                r[0] for r in self.prov_cur.execute(
-                    'SELECT original_id FROM provenance '
-                    'WHERE table_rowid = ? AND item_rowid = ?',
-                    (prov_senses_rowid, keep_sense),
-                ).fetchall()
-            )
-            for res_rowid, version, orig_id in self.prov_cur.execute(
-                'SELECT resource_rowid, version, original_id FROM provenance '
-                'WHERE table_rowid = ? AND item_rowid = ?',
-                (prov_senses_rowid, sense_rowid),
-            ).fetchall():
-                if orig_id not in existing_prov:
-                    self.prov_cur.execute(
-                        'INSERT INTO provenance '
-                        '(table_rowid, item_rowid, resource_rowid, version, original_id) '
-                        'VALUES (?, ?, ?, ?, ?)',
-                        (prov_senses_rowid, keep_sense, res_rowid, version, orig_id),
-                    )
-                    existing_prov.add(orig_id)
-
-            # Redirect all references to the surviving sense
-            for table, col in [
-                ('sense_relations',       'source_rowid'),
-                ('sense_relations',       'target_rowid'),
-                ('example_annotations',   'sense_rowid'),
-                ('definition_annotations','sense_rowid'),
-                ('sense_examples',        'sense_rowid'),
-            ]:
-                self.cur.execute(
-                    f'UPDATE {table} SET {col} = ? WHERE {col} = ?',
-                    (keep_sense, sense_rowid),
-                )
-
-            self.cur.execute(
-                'DELETE FROM senses WHERE rowid = ?', (sense_rowid,)
-            )
-            self.prov_cur.execute(
-                'DELETE FROM provenance WHERE table_rowid = ? AND item_rowid = ?',
-                (prov_senses_rowid, sense_rowid),
-            )
+            next_rank = self._copy_wordforms(lexeme_rowid, keep_lexeme, existing_forms, next_rank)
+            self._merge_sense_into(keep_sense, sense_rowid)
         return identical_count, len(variants) - identical_count
+
+    # --- No cross-class hyponymy ---
+
+    def remove_cross_class_hyponymy(self) -> dict[str, int]:
+        """Make every hyponymy relation join two concepts of one class.
+
+        The Cygnet paper's relabelling (§5.1, "Merging Ontologies"), run
+        once the concepts are unified and the cycles removed:
+
+        1. A CILI concept's class is fixed: CILI is the reference.
+        2. The hyponymy hierarchy (hyponym_of and its subtypes) is walked
+           from its roots down.  A concept without an ILI whose hypernyms
+           all have one class, other than its own, takes that class.  As
+           its hypernyms are relabelled before it, a chain of mislabelled
+           concepts is fixed in one pass.
+        3. A hyponymy relation that still joins two classes (two CILI
+           concepts, a concept whose hypernyms disagree) is removed.
+        4. A relabelled concept's senses move to the lexeme of its new
+           class (see _move_senses_to_class()).
+
+        Each relabelling and removal is logged and kept, by the resource
+        it came from, in ``class_report`` (write_class_report()).
+
+        Returns:
+            {'relabelled': concepts relabelled, 'removed': relations removed}.
+        """
+        self._flush_all()
+        family = [self._rel_type_cache[name] for name in HYPONYM_TYPES]
+        marks = ','.join('?' * len(family))
+        edges = self.cur.execute(
+            f'SELECT rowid, source_rowid, target_rowid, type_rowid FROM concept_relations '
+            f'WHERE type_rowid IN ({marks}) ORDER BY rowid', family).fetchall()
+        hypernyms: dict[int, list[int]] = defaultdict(list)
+        hyponyms: dict[int, list[int]] = defaultdict(list)
+        for _rowid, src, tgt, _type in edges:
+            hypernyms[src].append(tgt)
+            hyponyms[tgt].append(src)
+        nodes = set(hypernyms) | set(hyponyms)
+        fixed = {rowid for (rowid,) in self.cur.execute(
+            'SELECT rowid FROM concepts WHERE ili IS NOT NULL')} & nodes
+
+        # Top-down: a concept is reached once all its hypernyms have been.
+        waiting = {n: len(hypernyms.get(n, ())) for n in nodes}
+        queue = deque(sorted(n for n, k in waiting.items() if k == 0))
+        relabelled: list[tuple[int, str, str]] = []
+        while queue:
+            node = queue.popleft()
+            if node in hypernyms and node not in fixed:
+                found = {self._classes[h] for h in hypernyms[node]}
+                if len(found) == 1:
+                    new = found.pop()
+                    if new != self._classes[node]:
+                        relabelled.append((node, self._class_of(node), cyg.CLASSES[new]))
+                        self._classes[node] = new
+            for child in hyponyms.get(node, ()):
+                waiting[child] -= 1
+                if waiting[child] == 0:
+                    queue.append(child)
+
+        self.cur.executemany('UPDATE concepts SET class = ? WHERE rowid = ?',
+                             [(new, node) for node, _old, new in relabelled])
+        removed = [(rowid, src, tgt, type_rowid) for rowid, src, tgt, type_rowid in edges
+                   if self._classes[src] != self._classes[tgt]]
+        self.cur.executemany('DELETE FROM concept_relations WHERE rowid = ?',
+                             [(rowid,) for rowid, *_ in removed])
+        for rowid, src, tgt, type_rowid in removed:
+            self._concept_rel_keys.pop((src, tgt, type_rowid), None)
+            rows = self._hyp_pair_rows.get((src, tgt), [])
+            if (rowid, type_rowid) in rows:
+                rows.remove((rowid, type_rowid))
+                if not rows:
+                    del self._hyp_pair_rows[(src, tgt)]
+                    self._hyp_children[src].remove(tgt)
+        self.n_concept_rels -= len(removed)
+        self._move_senses_to_class({node: new for node, _old, new in relabelled})
+        self._report_cross_class(relabelled, removed)
+        return {'relabelled': len(relabelled), 'removed': len(removed)}
+
+    def _resources_of(self, table: str, rowids: Collection[int]) -> dict[int, list[str]]:
+        """The resources the provenance names for some items of a table."""
+        if not rowids:
+            return {}
+        self._flush_prov()
+        table_rowid = self._prov_table_rowid(table)
+        found: dict[int, list[str]] = defaultdict(list)
+        wanted = sorted(set(rowids))
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start:start + 500]
+            for item, code in self.prov_cur.execute(
+                'SELECT p.item_rowid, r.code FROM provenance p '
+                'JOIN prov_resources r ON r.rowid = p.resource_rowid '
+                f'WHERE p.table_rowid = ? AND p.item_rowid IN ({",".join("?" * len(chunk))}) '
+                'ORDER BY p.rowid', (table_rowid, *chunk)):
+                if code not in found[item]:
+                    found[item].append(code)
+        return found
+
+    def _report_cross_class(self, relabelled: list[tuple[int, str, str]],
+                            removed: list[tuple[int, int, int, int]]) -> None:
+        """Log what remove_cross_class_hyponymy() did, by resource."""
+        names = {rowid: name for name, rowid in self._rel_type_cache.items()}
+        concept_sources = self._resources_of('concepts', [node for node, _o, _n in relabelled])
+        relation_sources = self._resources_of('concept_relations', [r[0] for r in removed])
+        cid = self._concept_rowid_to_id.get
+        for node, old, new in relabelled:
+            for code in concept_sources.get(node) or ['']:
+                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
+                    'relabelled'].append({'concept': cid(node, f'#{node}'), 'from': old, 'to': new})
+                logger.warning('Relabelled [%s]: %s %s -> %s (its hypernyms are %s)',
+                               code, cid(node, f'#{node}'), old, new, new)
+        for rowid, src, tgt, type_rowid in removed:
+            for code in relation_sources.get(rowid) or ['']:
+                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
+                    'removed'].append({'source': cid(src, f'#{src}'), 'type': names[type_rowid],
+                                       'target': cid(tgt, f'#{tgt}'),
+                                       'classes': [self._class_of(src), self._class_of(tgt)]})
+                logger.warning('Cross-class hyponymy removed [%s]: %s (%s) %s %s (%s)',
+                               code, cid(src, f'#{src}'), self._class_of(src), names[type_rowid],
+                               cid(tgt, f'#{tgt}'), self._class_of(tgt))
+
+    def write_class_report(self, path: Path) -> None:
+        """Write what remove_cross_class_hyponymy() did, by resource, as JSON:
+        {resource: {'relabelled': [{'concept', 'from', 'to'}], 'removed':
+        [{'source', 'type', 'target', 'classes'}]}}.
+
+        Args:
+            path: Where to write it (beside the cleaning logs).
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(sorted(self.class_report.items())), indent=1,
+                                   ensure_ascii=False), encoding='utf-8')
+
+    def _move_senses_to_class(self, new_class: dict[int, str]) -> int:
+        """Move the senses of relabelled concepts to the lexemes of their
+        new class: the lexeme of the same language and wordforms, made (as a
+        copy of the old one) when there is none.  A lexeme left with no
+        senses goes in remove_orphans().
+
+        Args:
+            new_class: Concept rowid -> its new class.
+
+        Returns:
+            The number of senses moved.
+        """
+        if not new_class:
+            return 0
+        rows: list[tuple[int, int, int]] = []
+        concepts = sorted(new_class)
+        for start in range(0, len(concepts), 500):
+            chunk = concepts[start:start + 500]
+            rows += self.cur.execute(
+                'SELECT rowid, lexeme_rowid, concept_rowid FROM senses '
+                f'WHERE concept_rowid IN ({",".join("?" * len(chunk))}) ORDER BY rowid',
+                chunk).fetchall()
+        wanted = {lexeme for _s, lexeme, _c in rows}
+        lexeme_ids = {rowid: lid for lid, rowid in self.lexeme_id_to_rowid.items()
+                      if rowid in wanted}
+        moved = 0
+        for sense, lexeme, concept in rows:
+            language, _cls, forms = lexeme_ids[lexeme].split('.', 2)
+            lid = f'{language}.{new_class[concept]}.{forms}'
+            target = self.lexeme_id_to_rowid.get(lid) or self._copy_lexeme(lexeme, lid)
+            self._sense_keys.discard((lexeme, concept))
+            if (target, concept) in self._sense_keys:
+                (keep,) = self.cur.execute(
+                    'SELECT rowid FROM senses WHERE lexeme_rowid = ? AND concept_rowid = ?',
+                    (target, concept)).fetchone()
+                self._merge_sense_into(keep, sense)
+            else:
+                self._sense_keys.add((target, concept))
+                self.cur.execute('UPDATE senses SET lexeme_rowid = ? WHERE rowid = ?',
+                                 (target, sense))
+            moved += 1
+        self._dedup_sense_relations()
+        return moved
+
+    def _copy_lexeme(self, lexeme: int, lid: str) -> int:
+        """A new lexeme with the language, wordforms, pronunciations and
+        provenance of another; returns its rowid."""
+        rowid = self._next_lexeme_id
+        self._next_lexeme_id += 1
+        self.cur.execute('INSERT INTO lexemes (rowid, language_rowid) '
+                         'SELECT ?, language_rowid FROM lexemes WHERE rowid = ?', (rowid, lexeme))
+        self._copy_wordforms(lexeme, rowid, set(), 0)
+        table = self._prov_table_rowid('lexemes')
+        self.prov_cur.execute(
+            'INSERT INTO provenance (table_rowid, item_rowid, resource_rowid, version, original_id) '
+            'SELECT table_rowid, ?, resource_rowid, version, original_id FROM provenance '
+            'WHERE table_rowid = ? AND item_rowid = ?', (rowid, table, lexeme))
+        self.lexeme_id_to_rowid[lid] = rowid
+        self.n_lexemes += 1
+        return rowid
 
     def _leave_out(self, table: str, where: str) -> int:
         """Delete the rows of a table that match, remembering their rowids
         in ``left_out``.
 
         Args:
-            table: 'synsets', 'senses' or 'synset_relations'.
+            table: 'concepts', 'senses' or 'concept_relations'.
             where: The SQL condition for a row to go.
 
         Returns:
@@ -1929,37 +1995,28 @@ class MergeBuilder:
         return len(gone)
 
     def cascade_delete(self) -> dict[str, int]:
-        """Remove synsets with no definitions and cascade to dependent rows.
+        """Remove concepts with no gloss and cascade to dependent rows.
 
         Returns:
             The number of rows removed, by table.  The rowids of the
-            synsets, senses and synset relations removed stay in
+            concepts, senses and concept relations removed stay in
             ``left_out``, for write_wordnet_summaries().
         """
         counts: dict[str, int] = {}
 
-        # Synsets with no definitions
-        counts['synsets'] = self._leave_out(
-            'synsets', 'rowid NOT IN (SELECT synset_rowid FROM definitions)')
-
-        # Senses pointing to deleted synsets
+        counts['concepts'] = self._leave_out(
+            'concepts', 'rowid NOT IN (SELECT concept_rowid FROM glosses)')
         counts['senses'] = self._leave_out(
-            'senses', 'synset_rowid NOT IN (SELECT rowid FROM synsets)')
-
-        # Sense relations referencing deleted senses
+            'senses', 'concept_rowid NOT IN (SELECT rowid FROM concepts)')
         self.cur.execute("""
             DELETE FROM sense_relations
             WHERE source_rowid NOT IN (SELECT rowid FROM senses)
                OR target_rowid NOT IN (SELECT rowid FROM senses)
         """)
         counts['sense_relations'] = self.cur.rowcount
-
-        # Synset relations referencing deleted synsets
-        counts['synset_relations'] = self._leave_out(
-            'synset_relations', 'source_rowid NOT IN (SELECT rowid FROM synsets) '
-            'OR target_rowid NOT IN (SELECT rowid FROM synsets)')
-
-        # Sense_examples and annotations referencing deleted senses
+        counts['concept_relations'] = self._leave_out(
+            'concept_relations', 'source_rowid NOT IN (SELECT rowid FROM concepts) '
+            'OR target_rowid NOT IN (SELECT rowid FROM concepts)')
         self.cur.execute("""
             DELETE FROM sense_examples
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
@@ -1969,25 +2026,19 @@ class MergeBuilder:
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
         """)
         self.cur.execute("""
-            DELETE FROM definition_annotations
+            DELETE FROM gloss_annotations
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
         """)
-
-        # Definitions referencing deleted synsets
         self.cur.execute("""
-            DELETE FROM definitions
-            WHERE synset_rowid NOT IN (SELECT rowid FROM synsets)
+            DELETE FROM glosses
+            WHERE concept_rowid NOT IN (SELECT rowid FROM concepts)
         """)
-        counts['definitions'] = self.cur.rowcount
-
-        # Examples with no remaining sense_examples
+        counts['glosses'] = self.cur.rowcount
         self.cur.execute("""
             DELETE FROM examples
             WHERE rowid NOT IN (SELECT example_rowid FROM sense_examples)
         """)
         counts['examples'] = self.cur.rowcount
-
-        # Clean orphaned example_annotations
         self.cur.execute("""
             DELETE FROM example_annotations
             WHERE example_rowid NOT IN (SELECT rowid FROM examples)
@@ -1995,35 +2046,35 @@ class MergeBuilder:
         return counts
 
     def remove_orphans(self) -> int:
-        """Remove entries (and their forms/pronunciations) that have no remaining senses."""
+        """Remove lexemes (and their wordforms/pronunciations) that have no remaining senses."""
         self.cur.execute("""
-            DELETE FROM entries
-            WHERE rowid NOT IN (SELECT DISTINCT entry_rowid FROM senses)
+            DELETE FROM lexemes
+            WHERE rowid NOT IN (SELECT DISTINCT lexeme_rowid FROM senses)
         """)
         n = self.cur.rowcount
         self.cur.execute("""
-            DELETE FROM forms
-            WHERE entry_rowid NOT IN (SELECT rowid FROM entries)
+            DELETE FROM wordforms
+            WHERE lexeme_rowid NOT IN (SELECT rowid FROM lexemes)
         """)
         self.cur.execute("""
             DELETE FROM pronunciations
-            WHERE form_rowid NOT IN (SELECT rowid FROM forms)
+            WHERE wordform_rowid NOT IN (SELECT rowid FROM wordforms)
         """)
         return n
 
     def compute_sense_indices(self) -> None:
-        """Assign sense_index: position among senses sharing (language, lemma_lower, pos)."""
+        """Assign sense_index: position among senses sharing (language, lemma_lower, class)."""
         self.cur.execute("""
             UPDATE senses SET sense_index = sub.idx FROM (
                 SELECT s.rowid AS sid,
                        ROW_NUMBER() OVER (
-                           PARTITION BY e.language_rowid, LOWER(f.form), syn.pos
+                           PARTITION BY x.language_rowid, LOWER(f.form), c.class
                            ORDER BY s.rowid
                        ) AS idx
                 FROM senses s
-                JOIN entries e  ON s.entry_rowid  = e.rowid
-                JOIN forms   f  ON f.entry_rowid  = e.rowid AND f.rank = 0
-                JOIN synsets syn ON s.synset_rowid = syn.rowid
+                JOIN lexemes   x ON s.lexeme_rowid  = x.rowid
+                JOIN wordforms f ON f.lexeme_rowid  = x.rowid AND f.rank = 0
+                JOIN concepts  c ON s.concept_rowid = c.rowid
             ) sub WHERE senses.rowid = sub.sid
         """)
 
@@ -2093,7 +2144,6 @@ class MergeBuilder:
         exclude_edge: tuple[int, int],
     ) -> list[int]:
         """BFS from start to end within scc_set, skipping one specific edge."""
-        from collections import deque
         queue: deque[list[int]] = deque([[start]])
         visited = {start}
         while queue:
@@ -2109,21 +2159,14 @@ class MergeBuilder:
                     queue.append(path + [nbr])
         return [start, end]
 
-    def _track_hypernym(
-        self, rowid: int, src: int, tgt: int, type_rowid: int, rel_type: str
-    ) -> None:
-        """Note a buffered hypernym row for the next cycle check."""
-        self._hyp_type_names[type_rowid] = rel_type
-        self._hyp_new.append((rowid, src, tgt, type_rowid))
-
     def check_and_remove_new_cycles(
         self, resource_code: str, first_new_rowid: int
     ) -> int:
-        """Remove hypernym relations introduced by a file that create cycles.
+        """Remove hyponymy relations introduced by a file that create cycles.
 
         Identifies edges with rowid >= first_new_rowid that lie within a cyclic
-        SCC, removes them and their auto-inverses, and logs a human-readable
-        description suitable for filing upstream bug reports.
+        SCC, removes them, and logs a human-readable description suitable for
+        filing upstream bug reports.
 
         The graph was acyclic before the file, so every new cycle contains one
         of its edges, and the SCC of that edge is reachable from the edge's
@@ -2132,7 +2175,7 @@ class MergeBuilder:
 
         Args:
             resource_code: Resource identifier for logging.
-            first_new_rowid: Lowest synset_relation rowid assigned to this file.
+            first_new_rowid: Lowest concept_relation rowid assigned to this file.
 
         Returns:
             Number of cycle-causing edges removed.
@@ -2173,7 +2216,7 @@ class MergeBuilder:
     def _remove_cycle_edge(
         self, resource_code: str, edge: tuple[int, int, int, int], chain: list[int],
     ) -> None:
-        """Delete one cycle-closing hypernym row and its auto-inverse; log it.
+        """Delete one cycle-closing hyponymy row; log it.
 
         Args:
             resource_code: Resource identifier for logging.
@@ -2181,38 +2224,28 @@ class MergeBuilder:
             chain: The existing path from target back to source.
         """
         edge_rowid, src, tgt, type_rowid = edge
-        rel_type = self._hyp_type_names[type_rowid]
-        src_ili = self._synset_rowid_to_ili.get(src, f'#{src}')
-        tgt_ili = self._synset_rowid_to_ili.get(tgt, f'#{tgt}')
-        chain_ilis = [self._synset_rowid_to_ili.get(n) or f'#{n}' for n in chain]
+        rel_type = next(name for name, rowid in self._rel_type_cache.items() if rowid == type_rowid)
+        src_id = self._concept_rowid_to_id.get(src, f'#{src}')
+        tgt_id = self._concept_rowid_to_id.get(tgt, f'#{tgt}')
+        chain_ids = [self._concept_rowid_to_id.get(n) or f'#{n}' for n in chain]
         logger.warning(
             'Cycle removed [%s]: %s %s %s (existing chain: %s → %s)',
-            resource_code, src_ili, rel_type, tgt_ili,
-            ' → '.join(chain_ilis), src_ili,
+            resource_code, src_id, rel_type, tgt_id,
+            ' → '.join(chain_ids), src_id,
         )
         self._conflicts['cycles'].append({
             'xml_stem': resource_code,
-            'src': src_ili,
+            'src': src_id,
             'rel': rel_type,
-            'tgt': tgt_ili,
-            'chain': chain_ilis,
+            'tgt': tgt_id,
+            'chain': chain_ids,
         })
+        self._flush_concept_rels()
         self.cur.execute(
-            'DELETE FROM synset_relations WHERE rowid = ?', (edge_rowid,)
+            'DELETE FROM concept_relations WHERE rowid = ?', (edge_rowid,)
         )
-        self._synset_rel_keys.pop((src, tgt, type_rowid), None)
-        self.n_synset_rels -= 1
-        inv_name = INVERSE_CONCEPT_RELATIONS.get(rel_type)
-        if not inv_name:
-            return
-        inv_key = (tgt, src, self._rel_type_rowid(inv_name))
-        inv_rowid = self._hypo_rowids.pop(inv_key, None)
-        if inv_rowid is not None:
-            self.cur.execute(
-                'DELETE FROM synset_relations WHERE rowid = ?', (inv_rowid,)
-            )
-            self.n_synset_rels -= self.cur.rowcount
-        self._synset_rel_keys.pop(inv_key, None)
+        self._concept_rel_keys.pop((src, tgt, type_rowid), None)
+        self.n_concept_rels -= 1
 
     def write_conflicts_json(self, path: Path) -> None:
         """Write all collected conflict records to a structured JSON file.
@@ -2225,26 +2258,20 @@ class MergeBuilder:
             json.dump(self._conflicts, fh, indent=2, ensure_ascii=False)
 
     def detect_cycles(self) -> int:
-        """Validate that no cycles remain in the IS-A hierarchy.
+        """Validate that no cycles remain in the hyponymy hierarchy.
 
-        Runs Tarjan's SCC on all hypernym edges; logs a WARNING per cyclic SCC.
+        Runs Tarjan's SCC on all hyponymy edges; logs a WARNING per cyclic SCC.
         Returns the number of cyclic SCCs found. This should always be 0
         after check_and_remove_new_cycles() has run for every file: if the
         graph was acyclic before a file, any new cycle uses one of that
         file's rows, and all such rows are removed.
         """
-        hypernym_types = {r[0] for r in self.cur.execute(
-            "SELECT rowid FROM relation_types "
-            "WHERE type IN ('hypernym', 'instance_hypernym')"
-        ).fetchall()}
-        if not hypernym_types:
-            return 0
-
-        ph = ','.join('?' * len(hypernym_types))
+        family = [self._rel_type_cache[name] for name in HYPONYM_TYPES]
+        ph = ','.join('?' * len(family))
         edges = self.cur.execute(
-            f"SELECT source_rowid, target_rowid FROM synset_relations "
+            f"SELECT source_rowid, target_rowid FROM concept_relations "
             f"WHERE type_rowid IN ({ph})",
-            list(hypernym_types),
+            family,
         ).fetchall()
 
         children: dict[int, list[int]] = {}
@@ -2256,45 +2283,30 @@ class MergeBuilder:
 
         cyclic_sccs = self._tarjan_cyclic_sccs(nodes, children)
         for scc in cyclic_sccs:
-            ili_map = dict(self.cur.execute(
-                f"SELECT rowid, ili FROM synsets "
-                f"WHERE rowid IN ({','.join('?' * len(scc))})",
-                scc,
-            ).fetchall())
-            nodes_str = ', '.join(ili_map.get(n) or str(n) for n in scc)
+            nodes_str = ', '.join(self._concept_rowid_to_id.get(n) or str(n) for n in scc)
             logger.warning('Cyclic SCC remaining after cleanup (%d nodes): %s',
                            len(scc), nodes_str)
         return len(cyclic_sccs)
 
     def insert_resources(self) -> None:
-        """Write collected resource metadata and back-fill implicit resources."""
-        known_lmf = {'id', 'version', 'label', 'language', 'url', 'citation',
-                     'license', 'email', 'status', 'confidenceScore'}
-        for attrib in self._resources.values():
-            extra = {k: v for k, v in attrib.items() if k not in known_lmf}
-            lang_code = attrib.get('language')
-            score_raw = attrib.get('confidenceScore')
+        """Write the resources: one per .cyg file merged (its header), plus
+        those only named in provenance (IMPLICIT_RESOURCES), with the
+        number of concepts and senses each contributes."""
+        for header in self._resources.values():
+            language = None if header.id in BOOKKEEPING_RESOURCES else header.language
             self.cur.execute(
                 'INSERT INTO resources '
                 '(code, version, label, language_rowid, url, citation, '
-                'licence, email, status, confidence_score, extra) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (
-                    attrib.get('id'),
-                    attrib.get('version'),
-                    attrib.get('label'),
-                    self._lang_rowid(lang_code) if lang_code else None,
-                    attrib.get('url'),
-                    attrib.get('citation'),
-                    attrib.get('license'),
-                    attrib.get('email'),
-                    attrib.get('status'),
-                    float(score_raw) if score_raw else None,
-                    json.dumps(extra) if extra else None,
-                ),
+                'licence, licence_url, email) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (header.id, header.version, header.label,
+                 self._lang_rowid(language) if language else None,
+                 header.url, header.citation, header.licence, header.licence_url,
+                 header.email),
             )
 
-        # Back-fill resources that appear in provenance but have no LMF metadata
+        # Back-fill resources that appear in provenance but have no header
+        self._flush_prov()
         self.prov_cur.execute('SELECT code FROM prov_resources')
         prov_codes = {r[0] for r in self.prov_cur.fetchall()}
         self.cur.execute('SELECT code FROM resources')
@@ -2302,71 +2314,73 @@ class MergeBuilder:
         for code in sorted(prov_codes - existing):
             meta = IMPLICIT_RESOURCES.get(code, {})
             lang = meta.get('language')
+            licence = licence_url = None
+            if meta.get('licence'):
+                licence, licence_url = normalise_licence(meta['licence'])
             self.cur.execute(
                 'INSERT INTO resources '
-                '(code, version, label, language_rowid, url, licence, citation) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?)',
+                '(code, version, label, language_rowid, url, licence, licence_url, citation) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                 (code, meta.get('version'), meta.get('label'),
                  self._lang_rowid(lang) if lang else None,
-                 meta.get('url'), meta.get('licence'), meta.get('citation')),
+                 meta.get('url'), licence, licence_url, meta.get('citation')),
             )
             print(f'  Added implicit resource: {code}')
 
-        # Compute per-resource synset and sense coverage
+        # Compute per-resource concept and sense coverage
         prov_senses_table = self._prov_table_rowid('senses')
-        resource_senses: dict[str, list[int]] = {}
+        resource_senses: dict[str, set[int]] = {}
         for code, sense_rowid in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
             'WHERE p.table_rowid = ?',
             (prov_senses_table,),
         ):
-            resource_senses.setdefault(code, []).append(sense_rowid)
+            resource_senses.setdefault(code, set()).add(sense_rowid)
 
         if resource_senses:
-            sense_to_synset = dict(self.cur.execute(
-                'SELECT rowid, synset_rowid FROM senses'
+            sense_to_concept = dict(self.cur.execute(
+                'SELECT rowid, concept_rowid FROM senses'
             ).fetchall())
             for code, sense_rowids in resource_senses.items():
-                synsets = len({
-                    sense_to_synset[r] for r in sense_rowids if r in sense_to_synset
-                })
+                kept = [r for r in sense_rowids if r in sense_to_concept]
                 self.cur.execute(
-                    'UPDATE resources SET synset_count = ?, sense_count = ? '
+                    'UPDATE resources SET concept_count = ?, sense_count = ? '
                     'WHERE code = ?',
-                    (synsets, len(sense_rowids), code),
+                    (len({sense_to_concept[r] for r in kept}), len(kept), code),
                 )
-        for code, synset_rowids in self._concept_lexicon_synsets(resource_senses).items():
+        for code, concept_rowids in self._concept_lexicon_concepts(resource_senses).items():
             self.cur.execute(
-                'UPDATE resources SET synset_count = ?, sense_count = 0 WHERE code = ?',
-                (len(synset_rowids), code),
+                'UPDATE resources SET concept_count = ?, sense_count = 0 WHERE code = ?',
+                (len(concept_rowids), code),
             )
 
-        # Insert or update CILI resource with synset_count = all ILI-mapped concepts.
-        # CILI may already appear in self._resources (from the XML header), so use
-        # DELETE + INSERT to ensure the canonical metadata from CILI_RESOURCE wins.
-        cili_synset_count = self.cur.execute(
-            'SELECT COUNT(*) FROM synsets WHERE ili IS NOT NULL'
-        ).fetchone()[0]
-        self.cur.execute('DELETE FROM resources WHERE code = ?', (CILI_RESOURCE['code'],))
-        self.cur.execute(
-            'INSERT INTO resources '
-            '(code, version, label, url, licence, citation, synset_count) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (CILI_RESOURCE['code'], CILI_RESOURCE['version'], CILI_RESOURCE['label'],
-             CILI_RESOURCE['url'], CILI_RESOURCE['licence'], CILI_RESOURCE['citation'],
-             cili_synset_count),
-        )
+        # CILI's row counts every ILI concept, and is there even when no
+        # cili.cyg was merged.
+        from cygnet_build.cili import CILI_HEADER
+        cili_count = self.cur.execute(
+            'SELECT COUNT(*) FROM concepts WHERE ili IS NOT NULL').fetchone()[0]
+        if self.cur.execute("SELECT COUNT(*) FROM resources WHERE code = 'cili'").fetchone()[0]:
+            self.cur.execute("UPDATE resources SET concept_count = ? WHERE code = 'cili'",
+                             (cili_count,))
+        else:
+            h = CILI_HEADER
+            self.cur.execute(
+                'INSERT INTO resources '
+                '(code, version, label, url, licence, licence_url, citation, concept_count) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (h.id, h.version, h.label, h.url, h.licence, h.licence_url, h.citation,
+                 cili_count))
 
-    def load_core_synsets(self, tab_path: Path | None = None) -> int:
-        """Populate core_synsets from a tab file of ILI codes (one per line).
+    def load_core_concepts(self, tab_path: Path | None = None) -> int:
+        """Populate core_concepts from a tab file of ILI codes (one per line).
 
         Args:
             tab_path: Path to the ILI tab file. Defaults to
                       ``cygnet_build/data/wn-core-ili.tab`` relative to this file.
 
         Returns:
-            Number of core synsets inserted.
+            Number of core concepts inserted.
         """
         if tab_path is None:
             tab_path = Path(__file__).parent / 'data' / 'wn-core-ili.tab'
@@ -2377,17 +2391,17 @@ class MergeBuilder:
             line.strip() for line in tab_path.read_text().splitlines() if line.strip()
         }
         rows = self.cur.execute(
-            'SELECT rowid FROM synsets WHERE ili IN (%s)' % ','.join('?' * len(ilis)),
+            'SELECT rowid FROM concepts WHERE ili IN (%s)' % ','.join('?' * len(ilis)),
             list(ilis),
         ).fetchall()
         self.cur.executemany(
-            'INSERT INTO core_synsets (synset_rowid) VALUES (?)',
+            'INSERT INTO core_concepts (concept_rowid) VALUES (?)',
             rows,
         )
         return len(rows)
 
     def load_arasaac(self, mapping_path: Path) -> int:
-        """Populate the arasaac table: the pictogram of each synset whose
+        """Populate the arasaac table: the pictogram of each concept whose
         ILI has one.
 
         This must run before write_concept_details(), which copies the
@@ -2398,7 +2412,7 @@ class MergeBuilder:
                 pictogram ids]}}; the first id of an ILI is used.
 
         Returns:
-            The number of synsets given a pictogram; 0 if the file is missing.
+            The number of concepts given a pictogram; 0 if the file is missing.
         """
         if not mapping_path.exists():
             logger.warning('ARASAAC mapping not found: %s', mapping_path)
@@ -2408,13 +2422,13 @@ class MergeBuilder:
         first_id = {ili: next((ids[0] for ids in by_lemma.values() if ids), None)
                     for ili, by_lemma in raw.items()}
         rows = [(rowid, first_id[ili]) for rowid, ili in self.cur.execute(
-                    'SELECT rowid, ili FROM synsets WHERE ili IS NOT NULL')
+                    'SELECT rowid, ili FROM concepts WHERE ili IS NOT NULL')
                 if first_id.get(ili) is not None]
         self.cur.execute('DELETE FROM arasaac')
-        self.cur.executemany('INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows)
+        self.cur.executemany('INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', rows)
         return len(rows)
 
-    def _concept_lexicon_synsets(self, with_senses: Collection[str]) -> dict[str, set[int]]:
+    def _concept_lexicon_concepts(self, with_senses: Collection[str]) -> dict[str, set[int]]:
         """The concepts of the concepts lexicons: those of language "mul",
         which state concepts for their member lexicons and have no senses
         of their own, so nothing counted through senses finds them.
@@ -2423,8 +2437,8 @@ class MergeBuilder:
             with_senses: Codes of the resources that have senses.
 
         Returns:
-            {resource code: rowids of the synsets in the build that the
-            lexicon has a synset for}, for each "mul" resource without
+            {resource code: rowids of the concepts in the build that the
+            lexicon has a concept for}, for each "mul" resource without
             senses.
         """
         codes = {code for (code,) in self.cur.execute(
@@ -2433,52 +2447,92 @@ class MergeBuilder:
         if not codes:
             return {}
         self._flush_prov()
-        kept = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        kept = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM concepts')}
         found: dict[str, set[int]] = {code: set() for code in codes}
-        for code, synset in self.prov_cur.execute(
+        for code, concept in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
             'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
-            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+            "WHERE pt.name IN ('concepts', ?)", (CONCEPT_IDS,),
         ):
-            if code in found and synset in kept:
-                found[code].add(synset)
+            if code in found and concept in kept:
+                found[code].add(concept)
         return found
 
     def _left_out_by_resource(self) -> dict[str, dict[str, int]]:
         """What each wordnet lost when cascade_delete() removed the concepts
-        that have no definition.
+        that have no gloss.
 
         Returns:
-            {resource code: {'synsets': its synsets that were removed,
-            'ofSynsets': all its synsets, 'relations': the synset relations
+            {resource code: {'synsets': its concepts that were removed,
+            'ofSynsets': all its concepts, 'relations': the concept relations
             it states that were removed with them}}, for the wordnets that
-            lost a synset.
+            lost a concept (the keys are the web data's).
         """
-        if not self.left_out['synsets']:
+        if not self.left_out['concepts']:
             return {}
         self._flush_prov()
         lost: dict[str, dict[str, int]] = {}
-        gone = self.left_out['synsets']
-        for code, synset in self.prov_cur.execute(
+        gone = self.left_out['concepts']
+        for code, concept in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
             'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
-            "WHERE pt.name IN ('synsets', ?)", (SYNSET_IDS,),
+            "WHERE pt.name IN ('concepts', ?)", (CONCEPT_IDS,),
         ):
             counts = lost.setdefault(code, {'synsets': 0, 'ofSynsets': 0, 'relations': 0})
             counts['ofSynsets'] += 1
-            counts['synsets'] += synset in gone
+            counts['synsets'] += concept in gone
         lost = {code: counts for code, counts in lost.items() if counts['synsets']}
-        gone = self.left_out['synset_relations']
+        gone = self.left_out['concept_relations']
         for code, relation in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
-            'WHERE p.table_rowid = ?', (self._prov_table_rowid('synset_relations'),),
+            'WHERE p.table_rowid = ?', (self._prov_table_rowid('concept_relations'),),
         ):
             if code in lost and relation in gone:
                 lost[code]['relations'] += 1
         return lost
+
+    # --- Static web data (still in the shape of schema 1; see web_relation_names()) ---
+
+    def _web_views(self) -> None:
+        """Make the temporary views the web-data writers read relations
+        from, as schema 1 had them: ``_web_concept_relations`` and
+        ``_web_sense_relations`` hold each relation in both directions,
+        typed by ``_web_relation_types``, whose names are WN-LMF's (see
+        web_relation_names()).  A relation's row has rowid 2n, its inverse
+        2n + 1 (with the subtype only if the relation is symmetric).  The views read the tables as they are
+        when queried; the SQL function web_pos() gives a class's
+        part-of-speech label (web_pos())."""
+        self.conn.create_function('web_pos', 1, web_pos, deterministic=True)
+        names: dict[str, int] = {}
+        rows: list[tuple[int, int, int | None]] = []
+        for name, rowid in self._rel_type_cache.items():
+            forward, inverse = web_relation_names(name)
+            fwd = names.setdefault(forward, len(names) + 1)
+            inv = names.setdefault(inverse, len(names) + 1) if inverse else None
+            rows.append((rowid, fwd, inv))
+        self.cur.execute('CREATE TEMP TABLE _web_relation_types '
+                         '(rowid INTEGER PRIMARY KEY, type TEXT NOT NULL UNIQUE)')
+        self.cur.executemany('INSERT INTO _web_relation_types VALUES (?, ?)',
+                             [(rowid, name) for name, rowid in names.items()])
+        self.cur.execute('CREATE TEMP TABLE _web_relation_names '
+                         '(type_rowid INTEGER PRIMARY KEY, fwd INTEGER NOT NULL, inv INTEGER)')
+        self.cur.executemany('INSERT INTO _web_relation_names VALUES (?, ?, ?)', rows)
+        for table in ('concept_relations', 'sense_relations'):
+            self.cur.execute(f"""
+                CREATE TEMP VIEW _web_{table} AS
+                SELECT r.rowid * 2 AS rowid, r.source_rowid, r.target_rowid, w.fwd AS type_rowid,
+                       r.subtype, r.subtype_label
+                FROM main.{table} r JOIN _web_relation_names w ON w.type_rowid = r.type_rowid
+                UNION ALL
+                SELECT r.rowid * 2 + 1, r.target_rowid, r.source_rowid, w.inv,
+                       CASE WHEN w.inv = w.fwd THEN r.subtype END,
+                       CASE WHEN w.inv = w.fwd THEN r.subtype_label END
+                FROM main.{table} r JOIN _web_relation_names w ON w.type_rowid = r.type_rowid
+                WHERE w.inv IS NOT NULL
+            """)
 
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
@@ -2559,19 +2613,19 @@ class MergeBuilder:
             v for k, v in INVERSE_SENSE_RELATIONS.items() if k != v
         }
         has_core = self.cur.execute(
-            'SELECT COUNT(*) FROM core_synsets'
+            'SELECT COUNT(*) FROM core_concepts'
         ).fetchone()[0] > 0
         core_ex_join = (
-            'LEFT JOIN core_synsets cs ON cs.synset_rowid = syn.rowid' if has_core else ''
+            'LEFT JOIN core_concepts cs ON cs.concept_rowid = syn.rowid' if has_core else ''
         )
-        core_ex_order = '(cs.synset_rowid IS NULL),' if has_core else ''
+        core_ex_order = '(cs.concept_rowid IS NULL),' if has_core else ''
         core_rel_join = (
-            'LEFT JOIN core_synsets cs ON cs.synset_rowid = sr.source_rowid' if has_core else ''
+            'LEFT JOIN core_concepts cs ON cs.concept_rowid = sr.source_rowid' if has_core else ''
         )
-        core_rel_order = '(cs.synset_rowid IS NULL),' if has_core else ''
+        core_rel_order = '(cs.concept_rowid IS NULL),' if has_core else ''
 
         senses_table = self._prov_table_rowid('senses')
-        defs_table = self._prov_table_rowid('definitions')
+        defs_table = self._prov_table_rowid('glosses')
 
         # One pass over each provenance subset, grouped by resource in
         # Python -- avoids re-scanning provenance.db once per resource
@@ -2606,37 +2660,37 @@ class MergeBuilder:
         # The resource being summarised: its senses, and its synsets (those
         # of its senses, or what a concepts lexicon states: it has no senses).
         self.cur.execute('CREATE TEMP TABLE _sum_senses (id INTEGER PRIMARY KEY)')
-        self.cur.execute('CREATE TEMP TABLE _sum_synsets (id INTEGER PRIMARY KEY)')
-        concept_lexicons = self._concept_lexicon_synsets(resource_senses)
+        self.cur.execute('CREATE TEMP TABLE _sum_concepts (id INTEGER PRIMARY KEY)')
+        concept_lexicons = self._concept_lexicon_concepts(resource_senses)
         resource_senses.update((code, set()) for code in concept_lexicons)
         n_written = 0
 
         for code, sense_rowids in resource_senses.items():
             self.cur.execute('DELETE FROM _sum_senses')
-            self.cur.execute('DELETE FROM _sum_synsets')
+            self.cur.execute('DELETE FROM _sum_concepts')
             self.cur.executemany(
                 'INSERT OR IGNORE INTO _sum_senses VALUES (?)',
                 [(r,) for r in sense_rowids],
             )
             if code in concept_lexicons:
                 self.cur.executemany(
-                    'INSERT OR IGNORE INTO _sum_synsets VALUES (?)',
+                    'INSERT OR IGNORE INTO _sum_concepts VALUES (?)',
                     [(r,) for r in concept_lexicons[code]],
                 )
             else:
                 self.cur.execute(
-                    'INSERT OR IGNORE INTO _sum_synsets '
-                    'SELECT DISTINCT s.synset_rowid FROM senses s '
+                    'INSERT OR IGNORE INTO _sum_concepts '
+                    'SELECT DISTINCT s.concept_rowid FROM senses s '
                     'WHERE s.rowid IN (SELECT id FROM _sum_senses)')
 
             pos_rows = self.cur.execute("""
                 WITH src AS (
-                    SELECT id AS synset_rowid FROM _sum_synsets
+                    SELECT id AS synset_rowid FROM _sum_concepts
                 )
-                SELECT syn.pos, COUNT(*) AS cnt,
+                SELECT web_pos(syn.class), COUNT(*) AS cnt,
                        SUM(CASE WHEN syn.ili IS NOT NULL THEN 1 ELSE 0 END) AS with_ili
-                FROM src JOIN synsets syn ON syn.rowid = src.synset_rowid
-                GROUP BY syn.pos ORDER BY cnt DESC
+                FROM src JOIN concepts syn ON syn.rowid = src.synset_rowid
+                GROUP BY web_pos(syn.class) ORDER BY cnt DESC
             """).fetchall()
             pos_stats = [
                 {'pos': pos, 'cnt': cnt, 'withIli': with_ili}
@@ -2655,22 +2709,22 @@ class MergeBuilder:
 
             example_rows = self.cur.execute(f"""
                 WITH src_senses AS (
-                    SELECT s.rowid, s.synset_rowid, s.sense_index, s.entry_rowid
+                    SELECT s.rowid, s.concept_rowid, s.sense_index, s.lexeme_rowid
                     FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
                 ),
                 ranked AS (
-                    SELECT syn.pos, f.form, syn.rowid AS synset_rowid,
+                    SELECT web_pos(syn.class) AS pos, f.form, syn.rowid AS synset_rowid,
                            ROW_NUMBER() OVER (
-                               PARTITION BY syn.pos
+                               PARTITION BY web_pos(syn.class)
                                ORDER BY {core_ex_order}
                                         (CASE WHEN UNICODE(SUBSTR(f.form,1,1)) BETWEEN 97 AND 122
                                                    OR UNICODE(SUBSTR(f.form,1,1)) >= 128 THEN 0 ELSE 1 END),
                                         ss.sense_index, f.form
                            ) AS rn
                     FROM src_senses ss
-                    JOIN synsets syn ON syn.rowid = ss.synset_rowid
-                    JOIN entries e ON e.rowid = ss.entry_rowid
-                    JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
+                    JOIN concepts syn ON syn.rowid = ss.concept_rowid
+                    JOIN lexemes e ON e.rowid = ss.lexeme_rowid
+                    JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
                     JOIN languages l ON l.rowid = e.language_rowid
                     {core_ex_join}
                     WHERE l.code = ?
@@ -2684,7 +2738,7 @@ class MergeBuilder:
 
             rel_rows = self.cur.execute(f"""
                 WITH src AS (
-                    SELECT id AS synset_rowid FROM _sum_synsets
+                    SELECT id AS synset_rowid FROM _sum_concepts
                 ),
                 rels AS (
                     SELECT rt.type, sr.source_rowid, sr.target_rowid,
@@ -2694,15 +2748,15 @@ class MergeBuilder:
                                ORDER BY {core_rel_order}
                                         (CASE WHEN NOT EXISTS(
                                             SELECT 1 FROM senses s2
-                                            JOIN entries e2 ON e2.rowid = s2.entry_rowid
+                                            JOIN lexemes e2 ON e2.rowid = s2.lexeme_rowid
                                             JOIN languages l2 ON l2.rowid = e2.language_rowid
-                                            WHERE s2.synset_rowid = sr.target_rowid AND l2.code = ?
+                                            WHERE s2.concept_rowid = sr.target_rowid AND l2.code = ?
                                         ) THEN 1 ELSE 0 END),
                                         sr.rowid
                            ) AS rn
-                    FROM synset_relations sr
+                    FROM _web_concept_relations sr
                     JOIN src ON src.synset_rowid = sr.source_rowid
-                    JOIN relation_types rt ON rt.rowid = sr.type_rowid
+                    JOIN _web_relation_types rt ON rt.rowid = sr.type_rowid
                     {core_rel_join}
                 )
                 SELECT type, cnt, source_rowid, target_rowid
@@ -2720,15 +2774,15 @@ class MergeBuilder:
                            sr.source_rowid, sr.target_rowid,
                            COUNT(*) OVER (PARTITION BY rt.type) AS cnt,
                            ROW_NUMBER() OVER (PARTITION BY rt.type ORDER BY sr.rowid) AS rn
-                    FROM sense_relations sr
+                    FROM _web_sense_relations sr
                     JOIN _sum_senses ws ON ws.id = sr.source_rowid
-                    JOIN relation_types rt ON rt.rowid = sr.type_rowid
+                    JOIN _web_relation_types rt ON rt.rowid = sr.type_rowid
                 )
                 SELECT r.type, r.cnt, r.source_rowid, r.target_rowid,
-                       (SELECT f.form FROM forms f WHERE f.entry_rowid =
-                           (SELECT entry_rowid FROM senses WHERE rowid = r.source_rowid) AND f.rank = 0 LIMIT 1) AS src_form,
-                       (SELECT f.form FROM forms f WHERE f.entry_rowid =
-                           (SELECT entry_rowid FROM senses WHERE rowid = r.target_rowid) AND f.rank = 0 LIMIT 1) AS tgt_form
+                       (SELECT f.form FROM wordforms f WHERE f.lexeme_rowid =
+                           (SELECT lexeme_rowid FROM senses WHERE rowid = r.source_rowid) AND f.rank = 0 LIMIT 1) AS src_form,
+                       (SELECT f.form FROM wordforms f WHERE f.lexeme_rowid =
+                           (SELECT lexeme_rowid FROM senses WHERE rowid = r.target_rowid) AND f.rank = 0 LIMIT 1) AS tgt_form
                 FROM rels r WHERE rn = 1
                 ORDER BY r.cnt DESC
             """).fetchall()
@@ -2770,7 +2824,7 @@ class MergeBuilder:
             n_written += 1
 
         self.cur.execute('DROP TABLE _sum_senses')
-        self.cur.execute('DROP TABLE _sum_synsets')
+        self.cur.execute('DROP TABLE _sum_concepts')
         return n_written
 
     def write_search_index(self, data_dir: Path, version: str,
@@ -2804,12 +2858,12 @@ class MergeBuilder:
         # SQLite's default collation compares UTF-8 bytes, which is
         # code-point order: the order the pack's keys must be in.
         for norm_form, sid, syn, lg, pos, ind, lemma, rank in self.cur.execute("""
-            SELECT f.normalized_form, s.rowid, syn.rowid, l.code, syn.pos,
+            SELECT f.normalized_form, s.rowid, syn.rowid, l.code, web_pos(syn.class),
                    s.sense_index, f.form, f.rank
-            FROM forms f
-            JOIN entries e ON f.entry_rowid = e.rowid
-            JOIN senses s ON s.entry_rowid = e.rowid
-            JOIN synsets syn ON s.synset_rowid = syn.rowid
+            FROM wordforms f
+            JOIN lexemes e ON f.lexeme_rowid = e.rowid
+            JOIN senses s ON s.lexeme_rowid = e.rowid
+            JOIN concepts syn ON s.concept_rowid = syn.rowid
             JOIN languages l ON e.language_rowid = l.rowid
             ORDER BY f.normalized_form, s.rowid, f.rank, f.rowid
         """):
@@ -2877,7 +2931,7 @@ class MergeBuilder:
 
         forms_by_entry: dict[int, list[tuple[int, str, int]]] = {}
         for entry_rowid, form_rowid, form, rank in self.cur.execute(
-            'SELECT entry_rowid, rowid, form, rank FROM forms ORDER BY entry_rowid, rank'
+            'SELECT lexeme_rowid, rowid, form, rank FROM wordforms ORDER BY lexeme_rowid, rank'
         ):
             forms_by_entry.setdefault(entry_rowid, []).append((form_rowid, form, rank))
 
@@ -2891,7 +2945,7 @@ class MergeBuilder:
 
         pron_by_form: dict[int, list[dict]] = {}
         for form_rowid, variety, pronunciation, audio in self.cur.execute(
-            'SELECT form_rowid, variety, pronunciation, audio FROM pronunciations ORDER BY rowid'
+            'SELECT wordform_rowid, variety, pronunciation, audio FROM pronunciations ORDER BY rowid'
         ):
             pron_by_form.setdefault(form_rowid, []).append({
                 'variety': variety, 'pronunciation': pronunciation, 'audio': audio,
@@ -2904,8 +2958,8 @@ class MergeBuilder:
         sense_to_synset: dict[int, int] = {}
         sense_to_lemma: dict[int, str] = {}
         for sid, entry_rowid, synset_rowid, sense_index, lang_rowid in self.cur.execute("""
-            SELECT s.rowid, s.entry_rowid, s.synset_rowid, s.sense_index, e.language_rowid
-            FROM senses s JOIN entries e ON s.entry_rowid = e.rowid
+            SELECT s.rowid, s.lexeme_rowid, s.concept_rowid, s.sense_index, e.language_rowid
+            FROM senses s JOIN lexemes e ON s.lexeme_rowid = e.rowid
             ORDER BY s.rowid  -- a concept's senses in a fixed order, whatever the query plan
         """):
             sense_base.setdefault(synset_rowid, []).append(
@@ -2954,7 +3008,7 @@ class MergeBuilder:
         for source_rowid, rel_type, target_rowid, rid, subtype, subtype_label in self.cur.execute("""
             SELECT sr.source_rowid, rt.type, sr.target_rowid, sr.rowid,
                    sr.subtype, sr.subtype_label
-            FROM sense_relations sr JOIN relation_types rt ON sr.type_rowid = rt.rowid
+            FROM _web_sense_relations sr JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
         """):
             entry = {
                 'type': rel_type, 'to': target_rowid, 'rid': rid,
@@ -2971,7 +3025,7 @@ class MergeBuilder:
         for source_rowid, rel_type, target_rowid, rid, subtype, subtype_label in self.cur.execute("""
             SELECT sr.source_rowid, rt.type, sr.target_rowid, sr.rowid,
                    sr.subtype, sr.subtype_label
-            FROM synset_relations sr JOIN relation_types rt ON sr.type_rowid = rt.rowid
+            FROM _web_concept_relations sr JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
         """):
             entry = {'type': rel_type, 'to': target_rowid, 'rid': rid}
             if subtype:
@@ -2982,8 +3036,8 @@ class MergeBuilder:
 
         defs_by_synset: dict[int, list[tuple]] = {}
         for def_rowid, synset_rowid, definition, def_lang_rowid, translated_from in self.cur.execute(
-            'SELECT rowid, synset_rowid, definition, language_rowid, translated_from_rowid '
-            'FROM definitions ORDER BY language_rowid'
+            'SELECT rowid, concept_rowid, gloss, language_rowid, translated_from_rowid '
+            'FROM glosses ORDER BY language_rowid'
         ):
             defs_by_synset.setdefault(synset_rowid, []).append(
                 (def_rowid, definition, def_lang_rowid, translated_from)
@@ -2991,8 +3045,8 @@ class MergeBuilder:
 
         def_anns_by_def: dict[int, list[dict]] = {}
         for definition_rowid, start_offset, end_offset, ann_sense in self.cur.execute(
-            'SELECT definition_rowid, start_offset, end_offset, sense_rowid '
-            'FROM definition_annotations'
+            'SELECT gloss_rowid, start_offset, end_offset, sense_rowid '
+            'FROM gloss_annotations'
         ):
             def_anns_by_def.setdefault(definition_rowid, []).append(
                 {'so': start_offset, 'eo': end_offset, 's': ann_sense}
@@ -3000,17 +3054,17 @@ class MergeBuilder:
 
         arasaac_by_synset: dict[int, list[int]] = {}
         for synset_rowid, arasaac_id in self.cur.execute(
-            'SELECT synset_rowid, arasaac_id FROM arasaac'
+            'SELECT concept_rowid, arasaac_id FROM arasaac'
         ):
             arasaac_by_synset.setdefault(synset_rowid, []).append(arasaac_id)
 
         core_synsets = {
-            r[0] for r in self.cur.execute('SELECT synset_rowid FROM core_synsets')
+            r[0] for r in self.cur.execute('SELECT concept_rowid FROM core_concepts')
         }
 
         writer = PackWriter(Path(data_dir), 'concepts', version, layout or PackLayout())
         for synset_rowid, oc, ili in self.cur.execute(
-                'SELECT rowid, pos, ili FROM synsets ORDER BY rowid'):
+                'SELECT rowid, web_pos(class), ili FROM concepts ORDER BY rowid'):
             senses_out: dict[str, dict] = {}
             s_by_lang: dict[str, list[int]] = {}
             for sid, entry_rowid, sense_index, lang_rowid in sense_base.get(synset_rowid, []):
@@ -3111,11 +3165,11 @@ class MergeBuilder:
         by_lang: dict[str, dict[int, str]] = {}
         fallback: dict[int, list[str]] = {}
         for synset_rowid, lang_rowid, form in self.cur.execute("""
-            SELECT s.synset_rowid, e.language_rowid, f.form
+            SELECT s.concept_rowid, e.language_rowid, f.form
             FROM senses s
-            JOIN entries e ON s.entry_rowid = e.rowid
-            JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
-            ORDER BY s.synset_rowid, s.sense_index, s.rowid
+            JOIN lexemes e ON s.lexeme_rowid = e.rowid
+            JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
+            ORDER BY s.concept_rowid, s.sense_index, s.rowid
         """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
@@ -3164,7 +3218,7 @@ class MergeBuilder:
         """
         writer = PackWriter(Path(data_dir), 'senses', version, layout or SENSES_LAYOUT)
         for sense_rowid, synset_rowid in self.cur.execute(
-            'SELECT rowid, synset_rowid FROM senses ORDER BY rowid'
+            'SELECT rowid, concept_rowid FROM senses ORDER BY rowid'
         ):
             writer.add(sense_rowid, synset_rowid)
         _remove_loose(Path(data_dir) / 'sense-index')
@@ -3196,15 +3250,15 @@ class MergeBuilder:
             ValueError: If there are too many relation types for the
                 format.
         """
-        ids = [rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets ORDER BY rowid')]
+        ids = [rowid for (rowid,) in self.cur.execute('SELECT rowid FROM concepts ORDER BY rowid')]
         index = {rowid: n for n, rowid in enumerate(ids)}
         types: list[str] = []
         type_index: dict[str, int] = {}
         neighbours: list[dict[int, int]] = [{} for _ in ids]
         for source, target, name in self.cur.execute("""
             SELECT sr.source_rowid, sr.target_rowid, rt.type
-            FROM synset_relations sr
-            JOIN relation_types rt ON sr.type_rowid = rt.rowid
+            FROM _web_concept_relations sr
+            JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
             ORDER BY sr.source_rowid, sr.target_rowid, rt.type
         """):
             if source not in index or target not in index or source == target:
@@ -3271,9 +3325,9 @@ class MergeBuilder:
 
         for norm_form, language in self.cur.execute("""
             SELECT DISTINCT f.normalized_form, l.code
-            FROM forms f
-            JOIN entries e ON f.entry_rowid = e.rowid
-            JOIN senses s ON s.entry_rowid = e.rowid
+            FROM wordforms f
+            JOIN lexemes e ON f.lexeme_rowid = e.rowid
+            JOIN senses s ON s.lexeme_rowid = e.rowid
             JOIN languages l ON e.language_rowid = l.rowid
             ORDER BY f.normalized_form, l.code
         """):
@@ -3313,10 +3367,10 @@ class MergeBuilder:
         )
         by_lang: dict[str, dict[int, str]] = {}
         for synset_rowid, lang_rowid, definition in self.cur.execute("""
-            SELECT synset_rowid, language_rowid, definition
-            FROM definitions
-            WHERE definition IS NOT NULL AND definition != ''
-            ORDER BY synset_rowid, rowid
+            SELECT concept_rowid, language_rowid, gloss
+            FROM glosses
+            WHERE gloss != ''
+            ORDER BY concept_rowid, rowid
         """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
@@ -3398,22 +3452,22 @@ class MergeBuilder:
             ``names``.
         """
         names: dict[tuple[str, str | None], int] = {}
-        of = {table: self._item_sources(table, names) for table in SOURCE_TABLES}
-        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM synset_relations '
+        of = {part: self._item_sources(table, names) for part, table in SOURCE_TABLES.items()}
+        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM _web_concept_relations '
                    'ORDER BY source_rowid, target_rowid')
-        sense_targets = ('SELECT DISTINCT s.synset_rowid, sr.target_rowid '
-                         'FROM sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
-                         'ORDER BY s.synset_rowid, sr.target_rowid')
+        sense_targets = ('SELECT DISTINCT s.concept_rowid, sr.target_rowid '
+                         'FROM _web_sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
+                         'ORDER BY s.concept_rowid, sr.target_rowid')
         parts = [
-            ('n', 'senses', 'SELECT synset_rowid, rowid FROM senses ORDER BY synset_rowid, rowid'),
-            ('d', 'definitions', 'SELECT synset_rowid, rowid FROM definitions ORDER BY synset_rowid, rowid'),
+            ('n', 'senses', 'SELECT concept_rowid, rowid FROM senses ORDER BY concept_rowid, rowid'),
+            ('d', 'definitions', 'SELECT concept_rowid, rowid FROM glosses ORDER BY concept_rowid, rowid'),
             ('r', 'synsets', targets),
             ('t', 'senses', sense_targets),
         ]
         runs = [(key, of[table], _Runs(self.conn.cursor().execute(query)))
                 for key, table, query in parts]
         writer = PackWriter(Path(data_dir), 'sources', version, layout)
-        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM synsets ORDER BY rowid'):
+        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM concepts ORDER BY rowid'):
             record: dict[str, object] = {}
             if synset in of['synsets']:
                 record['s'] = of['synsets'][synset]
@@ -3454,16 +3508,16 @@ class MergeBuilder:
             ``names``.
         """
         self._flush_prov()
-        existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM synsets')}
+        existing = {rowid for (rowid,) in self.cur.execute('SELECT rowid FROM concepts')}
         codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
         names: dict[str, int] = {}
         rows: list[tuple[str, bool, int, int]] = []  # key, whole, wordnet, concept
         for original_id, resource, synset in self.prov_cur.execute("""
             SELECT p.original_id, p.resource_rowid, p.item_rowid
             FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
-            WHERE t.name IN ('synsets', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
+            WHERE t.name IN ('concepts', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
             ORDER BY p.rowid
-        """, (SYNSET_IDS,)):
+        """, (CONCEPT_IDS,)):
             code = codes[resource]
             rest = original_id.removeprefix(f'{code}-')
             whole = rest == original_id or not rest
@@ -3496,7 +3550,7 @@ class MergeBuilder:
             Number of ILI-mapped synsets indexed.
         """
         rows = self.cur.execute(
-            'SELECT ili, rowid FROM synsets WHERE ili IS NOT NULL'
+            'SELECT ili, rowid FROM concepts WHERE ili IS NOT NULL'
         ).fetchall()
         index = {ili: rowid for ili, rowid in rows}
 
@@ -3543,22 +3597,18 @@ class MergeBuilder:
             )
         ]
 
-        cols = {row[1] for row in self.cur.execute('PRAGMA table_info(resources)')}
-        coverage = (
-            ', r.synset_count, r.sense_count'
-            if 'synset_count' in cols else
-            ', NULL AS synset_count, NULL AS sense_count'
-        )
+        # The keys of schema 1, which the page reads; 'licence' is the
+        # licence's URL where there is one, as the page links it.
         resources = [
             dict(zip((
                 'code', 'version', 'label', 'language', 'url', 'citation',
                 'licence', 'email', 'status', 'confidence_score', 'extra',
                 'synset_count', 'sense_count',
             ), row))
-            for row in self.cur.execute(f"""
+            for row in self.cur.execute("""
                 SELECT r.code, r.version, r.label, l.code AS language,
-                       r.url, r.citation, r.licence, r.email, r.status,
-                       r.confidence_score, r.extra{coverage}
+                       r.url, r.citation, COALESCE(r.licence_url, r.licence), r.email,
+                       NULL, NULL, NULL, r.concept_count, r.sense_count
                 FROM resources r
                 LEFT JOIN languages l ON r.language_rowid = l.rowid
                 ORDER BY r.label
@@ -3569,10 +3619,10 @@ class MergeBuilder:
             return self.cur.execute(sql).fetchone()[0]
 
         stats = {
-            'synsets': count('SELECT COUNT(*) FROM synsets'),
-            'entries': count('SELECT COUNT(*) FROM entries'),
+            'synsets': count('SELECT COUNT(*) FROM concepts'),
+            'entries': count('SELECT COUNT(*) FROM lexemes'),
             'senses': count('SELECT COUNT(*) FROM senses'),
-            'languages': count('SELECT COUNT(DISTINCT language_rowid) FROM entries'),
+            'languages': count('SELECT COUNT(DISTINCT language_rowid) FROM lexemes'),
             'wordnets': count(
                 # 'mtg' is the synthetic machine-translated-glosses pseudo-resource
                 # 04_translate.py writes (see cygnet_build/steps/04_translate.py)
@@ -3582,13 +3632,8 @@ class MergeBuilder:
             ),
         }
 
-        has_core_table = count(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='core_synsets'"
-        ) > 0
-        has_translated_from = any(
-            row[1] == 'translated_from_rowid'
-            for row in self.cur.execute('PRAGMA table_info(definitions)')
-        )
+        has_core_table = True
+        has_translated_from = True
 
         manifest = {
             'version': version,
@@ -3632,17 +3677,17 @@ class MergeBuilder:
                 headers may not be readable) against ``manifest.json``'s
                 ``version`` without depending on HTTP headers at all.
         """
-        # idx_forms_lower only speeds up merge_case_variants()/compute_sense_indices()
+        # idx_wordforms_lower only speeds up merge_case_variants()/compute_sense_indices()
         # during the build itself -- the shipped web UI never queries LOWER(form)
         # (it uses the normalized_form column instead), so keeping this index in
         # the exported database just costs ~87MB for every visitor to download.
         print('Dropping build-only indexes...')
-        self.cur.execute('DROP INDEX IF EXISTS idx_forms_lower')
+        self.cur.execute('DROP INDEX IF EXISTS idx_wordforms_lower')
 
-        self.cur.execute('DELETE FROM build_info')
-        self.cur.execute('INSERT INTO build_info (version) VALUES (?)', (version,))
-        self.prov_cur.execute('DELETE FROM build_info')
-        self.prov_cur.execute('INSERT INTO build_info (version) VALUES (?)', (version,))
+        for cur in (self.cur, self.prov_cur):
+            cur.execute('DELETE FROM build_info')
+            cur.execute('INSERT INTO build_info (version, schema_version) VALUES (?, ?)',
+                        (version, SCHEMA_VERSION))
 
         print('Running ANALYZE...')
         self.cur.execute('ANALYZE')

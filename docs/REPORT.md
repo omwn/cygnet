@@ -1,7 +1,8 @@
 # Wordnet Quality Reports
 
-`scripts/report.py` scans one or more cleaned WN-LMF files (Step 1's output
-in `bin/cygnets_presynth/`) and produces a human-readable summary of every issue that would cause Cygnet to
+`scripts/report.py` scans one or more cleaned wordnets (Step 1's `.cyg`
+files in `bin/cyg/`, with their logs in `bin/cygnets_presynth/`; a cleaned
+WN-LMF file written with `--with-clmf` works too) and produces a human-readable summary of every issue that would cause Cygnet to
 silently drop or modify data — phrased for upstream wordnet maintainers who
 may not be familiar with Cygnet's internals.
 
@@ -12,8 +13,8 @@ what's it made of" — see `paper/db_statistics.py`:
 uv run python paper/db_statistics.py --md > reports/_statistics.md
 ```
 
-It reports overall counts (languages, concepts, senses, relations,
-definitions, examples) plus breakdowns by part of speech and relation type,
+It reports overall counts (languages, concepts, lexemes, senses, relations,
+glosses, examples) plus breakdowns by class and relation type,
 read directly from the built `web/cygnet.db`.
 
 ---
@@ -22,7 +23,7 @@ read directly from the built `web/cygnet.db`.
 
 ```bash
 # Report for a single wordnet
-uv run python scripts/report.py bin/cygnets_presynth/own-pt-1.0.0.xml
+uv run python scripts/report.py bin/cyg/own-pt-1.0.0.cyg
 
 # Report for every wordnet (appends a separator between each)
 uv run python scripts/report.py --all
@@ -31,7 +32,7 @@ uv run python scripts/report.py --all
 uv run python scripts/report.py --all > reports/all.txt
 
 # Markdown output (suitable for GitHub Issues or wikis)
-uv run python scripts/report.py --md bin/cygnets_presynth/dn-2025-07-03.xml
+uv run python scripts/report.py --md bin/cyg/dn-2025-07-03.cyg
 ```
 
 The report is purely informational — it writes to stdout and always exits 0.
@@ -43,12 +44,12 @@ The report is purely informational — it writes to stdout and always exits 0.
 `--all`/`--md` concatenates every wordnet into a single stream. To get one
 Markdown file per wordnet instead (e.g. for browsing individually in
 `reports/`, or linking a specific wordnet's report from an issue), loop over
-the pre-synth files yourself and redirect each invocation:
+the .cyg files yourself and redirect each invocation:
 
 ```bash
 mkdir -p reports
-for f in bin/cygnets_presynth/*.xml; do
-  stem=$(basename "$f" .xml)
+for f in bin/cyg/*.cyg; do
+  stem=$(basename "$f" .cyg)
   uv run python scripts/report.py --md "$f" > "reports/${stem}.md"
 done
 ```
@@ -69,14 +70,14 @@ definitions") is distributed across every wordnet at a glance, ranked
 worst-first:
 
 ```bash
-# Plain text, every wordnet in bin/cygnets_presynth/
+# Plain text, every wordnet in bin/cyg/
 uv run python scripts/report.py --summary
 
 # Markdown
 uv run python scripts/report.py --md --summary > reports/_summary.md
 
 # Restrict to specific files (otherwise --summary implies --all)
-uv run python scripts/report.py --summary bin/cygnets_presynth/wordnet_lv-1.0.xml bin/cygnets_presynth/estwn-2.7.0.xml
+uv run python scripts/report.py --summary bin/cyg/wordnet_lv-1.0.cyg bin/cyg/estwn-2.7.0.cyg
 ```
 
 This is the better tool when the question is "which wordnets have issue X

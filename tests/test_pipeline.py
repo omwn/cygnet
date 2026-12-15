@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import build_test_db, wn_xml
 
+from cygnet_build.format import cyg
 from cygnet_build.merge import fold_lemma, reading_clusters
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
@@ -178,9 +179,9 @@ class TestCascadeDelete:
 
     def test_synset_without_definition_removed(self, builder_cascade):
         counts = builder_cascade.cascade_delete()
-        assert counts['synsets'] == 1
+        assert counts['concepts'] == 1
         ilis = {r[0] for r in builder_cascade.cur.execute(
-            'SELECT ili FROM synsets'
+            'SELECT ili FROM concepts'
         ).fetchall()}
         assert ilis == {'c1'}
 
@@ -194,16 +195,16 @@ class TestCascadeDelete:
     def test_defined_synset_sense_survives(self, builder_cascade):
         builder_cascade.cascade_delete()
         forms = {r[0] for r in builder_cascade.cur.execute(
-            'SELECT f.form FROM forms f '
-            'JOIN entries e ON f.entry_rowid = e.rowid '
-            'JOIN senses s ON s.entry_rowid = e.rowid'
+            'SELECT f.form FROM wordforms f '
+            'JOIN lexemes e ON f.lexeme_rowid = e.rowid '
+            'JOIN senses s ON s.lexeme_rowid = e.rowid'
         ).fetchall()}
         assert 'foo' in forms
         assert 'bar' not in forms
 
     def test_returns_counts_dict(self, builder_cascade):
         counts = builder_cascade.cascade_delete()
-        assert {'synsets', 'senses', 'synset_relations'} <= counts.keys()
+        assert {'concepts', 'senses', 'concept_relations'} <= counts.keys()
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +225,7 @@ class TestMergeCaseVariants:
     def test_both_wordforms_kept_in_merged_entry(self, builder_case_variants):
         builder_case_variants.merge_case_variants()
         forms = {r[0] for r in builder_case_variants.cur.execute(
-            'SELECT form FROM forms'
+            'SELECT form FROM wordforms'
         ).fetchall()}
         assert {'dog', 'Dog'} <= forms
 
@@ -242,14 +243,16 @@ class TestMergeCaseVariants:
         NFD-encoded copy of "café" are stored as the same bytes, not two
         distinct forms."""
         forms = {r[0] for r in builder_unicode_variants.cur.execute(
-            'SELECT form FROM forms'
+            'SELECT form FROM wordforms'
         ).fetchall()}
         assert forms == {'café'}
 
     def test_nfc_and_nfd_variants_merged_to_one_sense(self, builder_unicode_variants):
-        """Same concept, same lemma once normalized — must be merged."""
+        """Same concept, same lemma once normalized — one sense: the cleaner
+        (Step 1) already makes one lexeme of the two, so the merge has
+        nothing left to do."""
         removed = builder_unicode_variants.merge_case_variants()
-        assert removed == {'identical': 1, 'variant': 0}
+        assert removed == {'identical': 0, 'variant': 0}
         n = builder_unicode_variants.cur.execute(
             'SELECT COUNT(*) FROM senses'
         ).fetchone()[0]
@@ -260,7 +263,7 @@ class TestMergeCaseVariants:
         """The moved variant becomes a non-lemma form, not a second lemma."""
         builder_case_variants.merge_case_variants()
         lemmas = [r[0] for r in builder_case_variants.cur.execute(
-            'SELECT f.form FROM forms f JOIN senses s USING (entry_rowid) '
+            'SELECT f.form FROM wordforms f JOIN senses s USING (lexeme_rowid) '
             'WHERE f.rank = 0'
         ).fetchall()]
         assert lemmas == ['dog']
@@ -269,11 +272,11 @@ class TestMergeCaseVariants:
     def test_reading_lookup_uses_pronunciation_index(self, builder_case_variants):
         """Signatures look pronunciations up by form without a table scan."""
         plan = ' '.join(r[3] for r in builder_case_variants.cur.execute(
-            'EXPLAIN QUERY PLAN SELECT p.pronunciation FROM forms f '
-            'LEFT JOIN pronunciations p ON p.form_rowid = f.rowid '
-            'WHERE f.entry_rowid = 1'
+            'EXPLAIN QUERY PLAN SELECT p.pronunciation FROM wordforms f '
+            'LEFT JOIN pronunciations p ON p.wordform_rowid = f.rowid '
+            'WHERE f.lexeme_rowid = 1'
         ).fetchall())
-        assert 'idx_pronunciations_form' in plan
+        assert 'idx_pronunciations_wordform' in plan
 
 def _variant_lexeme(lid: str, lemma: str, others: tuple[str, ...] = (),
                     lang: str = 'ja') -> str:
@@ -407,8 +410,8 @@ class TestRemoveOrphans:
         removed = builder_cascade.remove_orphans()
         assert removed == 1
         entries = {r[0] for r in builder_cascade.cur.execute(
-            'SELECT f.form FROM forms f '
-            'JOIN entries e ON f.entry_rowid = e.rowid'
+            'SELECT f.form FROM wordforms f '
+            'JOIN lexemes e ON f.lexeme_rowid = e.rowid'
         ).fetchall()}
         assert 'bar' not in entries
 
@@ -416,8 +419,8 @@ class TestRemoveOrphans:
         builder_cascade.cascade_delete()
         builder_cascade.remove_orphans()
         entries = {r[0] for r in builder_cascade.cur.execute(
-            'SELECT f.form FROM forms f '
-            'JOIN entries e ON f.entry_rowid = e.rowid'
+            'SELECT f.form FROM wordforms f '
+            'JOIN lexemes e ON f.lexeme_rowid = e.rowid'
         ).fetchall()}
         assert 'foo' in entries
 
@@ -425,7 +428,7 @@ class TestRemoveOrphans:
         builder_cascade.cascade_delete()
         builder_cascade.remove_orphans()
         n_forms = builder_cascade.cur.execute(
-            'SELECT COUNT(*) FROM forms'
+            'SELECT COUNT(*) FROM wordforms'
         ).fetchone()[0]
         # Only "foo" entry survives, with its single form
         assert n_forms == 1
@@ -516,7 +519,7 @@ class TestResources:
     def test_synset_count_populated(self, built_db):
         with sqlite3.connect(built_db) as conn:
             row = conn.execute(
-                "SELECT synset_count FROM resources WHERE code = 'wn-en'"
+                "SELECT concept_count FROM resources WHERE code = 'wn-en'"
             ).fetchone()
         assert row is not None
         assert row[0] > 0
@@ -608,7 +611,7 @@ class TestDetectCycles:
 
     def test_wn_en_has_no_cycles(self, builder):
         """The curated test wordnet must be cycle-free."""
-        builder.process_file(_WORDNETS_DIR / 'wn-en.xml')
+        builder.process_file(_WORDNETS_DIR / 'wn-en.cyg')
         builder.create_indexes()
         assert builder.detect_cycles() == 0
 
@@ -621,10 +624,10 @@ class TestCheckAndRemoveNewCycles:
     """check_and_remove_new_cycles() removes cycle-closing edges per-file."""
 
     def test_cycle_edge_removed_from_db(self, builder, tmp_path):
-        """The back-edge that closes a cycle is deleted from synset_relations."""
+        """The back-edge that closes a cycle is deleted from concept_relations."""
         chain_file = tmp_path / 'wn-chain.xml'
         chain_file.write_text(wn_xml('wn-a', _CHAIN_BODY))
-        first = builder._next_synset_rel_id
+        first = builder._next_concept_rel_id
         builder.process_file(chain_file)
         builder.check_and_remove_new_cycles('wn-a', first)
         # Chain has no cycles — nothing removed
@@ -642,7 +645,7 @@ class TestCheckAndRemoveNewCycles:
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
-        first = builder._next_synset_rel_id
+        first = builder._next_concept_rel_id
         builder.process_file(back_file)
         removed = builder.check_and_remove_new_cycles('wn-b', first)
 
@@ -663,13 +666,13 @@ class TestCheckAndRemoveNewCycles:
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
-        first = builder._next_synset_rel_id
+        first = builder._next_concept_rel_id
         builder.process_file(back_file)
         with caplog.at_level(logging.WARNING, logger='synthesise'):
             builder.check_and_remove_new_cycles('wn-b', first)
 
         assert 'wn-b' in caplog.text
-        assert 'hypernym' in caplog.text
+        assert 'hyponym_of' in caplog.text
         assert 'existing chain' in caplog.text
 
 
@@ -681,12 +684,12 @@ def _count_hyper_rows(builder, src_ili: str, tgt_ili: str) -> int:
     """Rows of hypernym or instance_hypernym from src to tgt."""
     return builder.cur.execute(
         """
-        SELECT COUNT(*) FROM synset_relations sr
-        JOIN synsets s1 ON s1.rowid = sr.source_rowid
-        JOIN synsets s2 ON s2.rowid = sr.target_rowid
+        SELECT COUNT(*) FROM concept_relations sr
+        JOIN concepts s1 ON s1.rowid = sr.source_rowid
+        JOIN concepts s2 ON s2.rowid = sr.target_rowid
         JOIN relation_types rt ON rt.rowid = sr.type_rowid
         WHERE s1.ili = ? AND s2.ili = ?
-          AND rt.type IN ('hypernym', 'instance_hypernym')
+          AND rt.type IN ('class_hyponym_of', 'instance_hyponym_of')
         """,
         (src_ili.replace('cili.', ''), tgt_ili.replace('cili.', '')),
     ).fetchone()[0]
@@ -708,7 +711,7 @@ class TestDoubledPairCycle:
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
-        first = builder._next_synset_rel_id
+        first = builder._next_concept_rel_id
         builder.process_file(tmp_path / 'back.xml')
         removed = builder.check_and_remove_new_cycles('wn-b', first)
 
@@ -717,7 +720,7 @@ class TestDoubledPairCycle:
         assert builder.detect_cycles() == 0
         # One log record per removed row, not one row logged twice
         rels = sorted(c['rel'] for c in builder._conflicts['cycles'])
-        assert rels == ['hypernym', 'instance_hypernym']
+        assert rels == ['class_hyponym_of', 'instance_hyponym_of']
 
 
 # ---------------------------------------------------------------------------
@@ -780,7 +783,7 @@ class TestLowTrustMergedLast:
             (tmp_path / name).write_text(xml)
         order = synth.merge_order(sorted(tmp_path.glob('*.xml')))
         for f in order:
-            first = builder._next_synset_rel_id
+            first = builder._next_concept_rel_id
             builder.process_file(f)
             builder.check_and_remove_new_cycles(f.stem, first)
         return [f.name for f in order]
@@ -806,8 +809,8 @@ def _translated_from(builder, concept_id: str) -> str | None:
     or None (including when there is no English definition at all)."""
     row = builder.cur.execute(
         """
-        SELECT l.code FROM definitions d
-        JOIN synsets s ON s.rowid = d.synset_rowid
+        SELECT l.code FROM glosses d
+        JOIN concepts s ON s.rowid = d.concept_rowid
         JOIN languages el ON el.rowid = d.language_rowid AND el.code = 'en'
         LEFT JOIN languages l ON l.rowid = d.translated_from_rowid
         WHERE s.ili = ?
@@ -821,17 +824,12 @@ class TestTranslatedFromGloss:
     """A machine-translated gloss records which language it came from."""
 
     def test_translated_from_attribute_stored(self, builder, tmp_path):
-        body = """\
-<Concept id="cili.i1" ontological_category="NOUN" status="1">
-  <Provenance resource="wn-a" version="1.0"/>
-</Concept>
-<Gloss definiendum="cili.i1" language="en" translated_from="hu">
-  <AnnotatedSentence>a dog</AnnotatedSentence>
-  <Provenance resource="mtg" version="1.0"/>
-</Gloss>
-"""
-        (tmp_path / 'wn.xml').write_text(wn_xml('wn-a', body))
-        builder.process_file(tmp_path / 'wn.xml')
+        header = cyg.Header('wn-a', 'Test wn-a', '1.0', 'en')
+        builder.process_file(cyg.write_cyg(tmp_path / 'wn.cyg', header, [
+            cyg.Concept('cili.i1', 'noun', 'i1'),
+            cyg.Gloss('cili.i1', 'en', 'a dog', translated_from='hu',
+                      provenance=[cyg.Provenance('mtg', '1.0')]),
+        ]))
 
         assert _translated_from(builder, 'cili.i1') == 'hu'
 

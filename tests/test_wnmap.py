@@ -58,11 +58,11 @@ class TestClasses:
         with sqlite3.connect(db_path) as db:
             db.executescript("""
                 CREATE TABLE languages (rowid INTEGER PRIMARY KEY, code TEXT);
-                CREATE TABLE entries (rowid INTEGER PRIMARY KEY,
+                CREATE TABLE lexemes (rowid INTEGER PRIMARY KEY,
                                       language_rowid INTEGER);
-                CREATE TABLE senses (entry_rowid INTEGER, synset_rowid INTEGER);
+                CREATE TABLE senses (lexeme_rowid INTEGER, concept_rowid INTEGER);
                 INSERT INTO languages VALUES (1, 'en'), (2, 'cmn-Hans'), (3, 'la');
-                INSERT INTO entries VALUES (1, 1), (2, 2), (3, 3);
+                INSERT INTO lexemes VALUES (1, 1), (2, 2), (3, 3);
             """)
             db.executemany('INSERT INTO senses VALUES (?, ?)',
                            [(1, i) for i in range(1500)] + [(2, 1), (3, 1)])

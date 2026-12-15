@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CygnetResource id="wn-fr" label="Test French WordNet" version="1.0" language="fr" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="&lt;script&gt;window.__citation_xss_fired=true;&lt;/script&gt;&lt;img src=x onerror=&quot;window.__citation_xss_fired=true;&quot;&gt;Legitimate text with *italic* and a `Link &lt;https://example.com&gt;`_." email="test@example.org">
+  <ConceptLayer>
+    <Concept id="cili.i3" class="noun" ili="i3">
+      <Provenance resource="wn-fr" version="1.0" original_id="cili.i3"/>
+    </Concept>
+    <Concept id="wn-fr.wn-fr-sans-definition-n" class="noun">
+      <Provenance resource="wn-fr" version="1.0" original_id="wn-fr-sans-definition-n"/>
+    </Concept>
+  </ConceptLayer>
+  <LexemeLayer>
+    <Lexeme id="chien-n" language="fr">
+      <Wordform form="chien"/>
+      <Provenance resource="wn-fr" version="1.0" original_id="chien-n"/>
+    </Lexeme>
+  </LexemeLayer>
+  <SenseLayer>
+    <Sense id="sense.chien" signifier="chien-n" signified="cili.i3">
+      <Provenance resource="wn-fr" version="1.0" original_id="sense.chien"/>
+    </Sense>
+  </SenseLayer>
+</CygnetResource>

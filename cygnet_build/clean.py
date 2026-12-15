@@ -1,5 +1,5 @@
-"""Clean one source wordnet into a ``.cyg`` file, and into the best WN-LMF 1.4
-file we can make of it.
+"""Clean one source wordnet into a ``.cyg`` file, and (with ``build.sh
+--with-clmf``) into the best WN-LMF 1.4 file we can make of it.
 
 Step 1 of the pipeline (docs/history/2026-11-lmf-migration.md, "Replace
 the Cygnet XML schema with GWA WN-LMF").  The cleaner edits the source
@@ -372,15 +372,20 @@ class LmfCleaner:
 
     # --------------------------------------------------------------- driver
 
-    def clean(self, out_dir: Path, cyg_dir: Path | None = None) -> CleanResult:
+    def clean(self, out_dir: Path, cyg_dir: Path | None = None,
+              write_lmf: bool = True) -> CleanResult:
         """Clean the source into *out_dir*, and into a .cyg file in *cyg_dir*.
 
         Args:
             out_dir: Where the cleaned WN-LMF file and its log go.
             cyg_dir: Where the .cyg file goes; None writes none.
+            write_lmf: Write the cleaned WN-LMF file (``build.sh
+                --with-clmf``).  Without it only the log goes in
+                *out_dir*, named as if the file were there.
 
         Returns:
-            The paths written and whether the WN-LMF file changed.
+            The paths written (``output`` is where the WN-LMF file is, or
+            would be) and whether the WN-LMF file changed.
 
         Raises:
             ValueError: If a .cyg file is wanted and a lexicon's language
@@ -399,7 +404,9 @@ class LmfCleaner:
         stem = f"{lexicon['id']}-{version}"
         output = out_dir / f'{stem}.xml'
         changed = bool(self.changes) or not self.header_ok
-        if changed:
+        if not write_lmf:
+            output.unlink(missing_ok=True)
+        elif changed:
             self._write(output, stem)
         else:
             with open_xml(self.source) as src, open(output, 'wb') as dst:
@@ -1523,8 +1530,8 @@ def _cili_index(cili_file: Path) -> CiliIndex:
 
 
 def clean_source(source: Path, cili_file: Path, options: CleanOptions | None,
-                 out_dir: Path, validate: bool = False, cyg_dir: Path | None = None
-                 ) -> tuple[CleanResult, list[str], list[str]]:
+                 out_dir: Path, validate: bool = False, cyg_dir: Path | None = None,
+                 write_lmf: bool = True) -> tuple[CleanResult, list[str], list[str]]:
     """Clean one source, as a task for a pool of worker processes.
 
     Everything it takes and returns can be pickled, and the CILI index is
@@ -1535,16 +1542,18 @@ def clean_source(source: Path, cili_file: Path, options: CleanOptions | None,
         cili_file: The CILI release file (cili.tsv).
         options: How the source is cleaned beyond the defaults.
         out_dir: Where the cleaned file and its log go.
-        validate: Check the cleaned file with wn (validate_lmf()).
+        validate: Check the cleaned file with wn (validate_lmf()); only
+            done when it is written.
         cyg_dir: Where the .cyg file goes; None writes none.
+        write_lmf: Write the cleaned WN-LMF file (see LmfCleaner.clean()).
 
     Returns:
         (what was written, wn's errors, wn's warnings); the lists are
         empty unless *validate* is set.
     """
     cleaner = LmfCleaner(source, _cili_index(Path(cili_file)), options)
-    result = cleaner.clean(out_dir) if cyg_dir is None else cleaner.clean(out_dir, cyg_dir)
-    errors, warnings = validate_lmf(result.output) if validate else ([], [])
+    result = cleaner.clean(out_dir, cyg_dir, write_lmf=write_lmf)
+    errors, warnings = validate_lmf(result.output) if validate and write_lmf else ([], [])
     return result, errors, warnings
 
 

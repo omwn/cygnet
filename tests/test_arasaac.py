@@ -26,7 +26,7 @@ populate = _mod.populate
 SAMPLE_MAPPING_DATA = {
     'i100': {'dog': [101, 102], 'hound': [103]},
     'i200': {'cat': [201]},
-    'i999': {'nonexistent': [999]},  # no matching synset
+    'i999': {'nonexistent': [999]},  # no matching concept
 }
 
 
@@ -40,26 +40,26 @@ def mapping_file(tmp_path):
 
 @pytest.fixture()
 def sample_db(tmp_path):
-    """SQLite DB with synsets and arasaac tables matching the sample mapping.
+    """SQLite DB with concepts and arasaac tables matching the sample mapping.
 
     ILIs are stored without the 'cili.' prefix (e.g. 'i100', not 'cili.i100').
     """
     db = tmp_path / 'cygnet.db'
     conn = sqlite3.connect(str(db))
     conn.executescript("""
-        CREATE TABLE synsets (
+        CREATE TABLE concepts (
             rowid INTEGER PRIMARY KEY,
             ili   TEXT,
-            pos   TEXT NOT NULL
+            class TEXT NOT NULL
         );
         CREATE TABLE arasaac (
-            synset_rowid INTEGER NOT NULL REFERENCES synsets(rowid),
-            arasaac_id   INTEGER NOT NULL
+            concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
+            arasaac_id    INTEGER NOT NULL
         );
-        CREATE INDEX idx_arasaac_synset ON arasaac(synset_rowid);
-        INSERT INTO synsets (rowid, ili, pos) VALUES (1, 'i100', 'NOUN');
-        INSERT INTO synsets (rowid, ili, pos) VALUES (2, 'i200', 'NOUN');
-        INSERT INTO synsets (rowid, ili, pos) VALUES (3, NULL,   'VERB');
+        CREATE INDEX idx_arasaac_concept ON arasaac(concept_rowid);
+        INSERT INTO concepts (rowid, ili, class) VALUES (1, 'i100', 'noun');
+        INSERT INTO concepts (rowid, ili, class) VALUES (2, 'i200', 'noun');
+        INSERT INTO concepts (rowid, ili, class) VALUES (3, NULL,   'verb');
     """)
     conn.commit()
     conn.close()
@@ -103,20 +103,20 @@ class TestPopulate:
         mapping = {'i100': 101, 'i200': 201}
         populate(sample_db, mapping)
         conn = sqlite3.connect(str(sample_db))
-        rows = conn.execute('SELECT synset_rowid, arasaac_id FROM arasaac ORDER BY synset_rowid').fetchall()
+        rows = conn.execute('SELECT concept_rowid, arasaac_id FROM arasaac ORDER BY concept_rowid').fetchall()
         conn.close()
         assert rows == [(1, 101), (2, 201)]
 
-    def test_synset_with_null_ili_skipped(self, sample_db):
+    def test_concept_with_null_ili_skipped(self, sample_db):
         mapping = {'i100': 101, 'i200': 201}
         populate(sample_db, mapping)
         conn = sqlite3.connect(str(sample_db))
         count = conn.execute('SELECT COUNT(*) FROM arasaac').fetchone()[0]
         conn.close()
-        assert count == 2  # synset 3 (NULL ili) not inserted
+        assert count == 2  # concept 3 (NULL ili) not inserted
 
     def test_unmatched_ili_skipped(self, sample_db):
-        mapping = {'i999': 999}  # i999 not in synsets
+        mapping = {'i999': 999}  # i999 not in concepts
         n = populate(sample_db, mapping)
         assert n == 0
 
@@ -135,8 +135,8 @@ class TestPopulate:
         db = tmp_path / 'bare.db'
         conn = sqlite3.connect(str(db))
         conn.executescript("""
-            CREATE TABLE synsets (rowid INTEGER PRIMARY KEY, ili TEXT, pos TEXT NOT NULL);
-            INSERT INTO synsets VALUES (1, 'i100', 'NOUN');
+            CREATE TABLE concepts (rowid INTEGER PRIMARY KEY, ili TEXT, class TEXT NOT NULL);
+            INSERT INTO concepts VALUES (1, 'i100', 'noun');
         """)
         conn.commit()
         conn.close()

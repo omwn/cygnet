@@ -810,3 +810,46 @@ read with a warning).  `CHANGED_SUFFIX` is `.clmf`.  Decisions:
   out of the `.cyg`, as the merge leaves them out.
 - **`.cyg` inputs** are validated and copied to `bin/cyg` but not merged
   yet (Phase 2).
+
+## Phase 2a done (2026-12-15)
+
+Decisions made in Phase 2a (merge reads `.cyg`, schema v2):
+
+- **Inputs**: the merge reads `.cyg` files only (`bin/cyg/`); a WN-LMF
+  file is refused.  CILI is `bin/cyg/cili.cyg` (Step 1 writes it; Step 3
+  rewrites it with the GlossTag annotations; concepts and glosses carry
+  `pwn 3.0 <offset>` provenance); the MT glosses are `bin/cyg/mtg.cyg`
+  (`release.yml` fetches it, or converts an old `mtg.tsv` with
+  `python -m cygnet_build.mtg`).  Merge order: cili, oewn*, mul, others,
+  low trust, mtg.  The `cili` and `mtg` resources have no language.
+- **Cleaned LMF** is written only with `--with-clmf`; without it Step 1
+  removes a stale one.  `scripts/report.py` reads `.cyg` (logs from
+  `bin/cygnets_presynth/`).
+- **Schema v2** as planned; `relation_types` is filled from the registry
+  (rowids in registry order, parents first).  Lexemes are keyed by
+  (language, class, forms), so a source entry with senses of two classes
+  becomes two lexemes.  `resources.licence` is the short name,
+  `licence_url` the URL; `status`, `confidence_score` and `extra` are
+  gone.  Provenance tables are named as the DB tables, plus `concept_ids`.
+- **Directions**: each relation once, in the registry's direction; a
+  symmetric one with `source_rowid < target_rowid`.  A later file's
+  reversed duplicate is a conflict (skipped, logged); relation types
+  outside the registry are skipped.
+- **Cross-class hyponymy** (Phase 1c of Step 5, after the cycle check):
+  ILI concepts fixed; Kahn walk from the roots relabels a non-ILI concept
+  whose hypernyms all share one other class; remaining cross-class
+  `hyponym_of`-family edges removed; senses move to the lexeme of the new
+  class; report in `bin/cygnets_presynth/cross_class_hyponymy.json`.  A
+  smoke merge of inaf + welsh-cy relabelled nothing (both CILI-based).
+- **Web data** unchanged in shape: temporary views `_web_concept_relations`
+  / `_web_sense_relations` give both directions under the WN-LMF names
+  (`hyponym_of` family as hypernym/hyponym); the inverse of a symmetric
+  relation keeps its subtype.  The page's database mode (no static data)
+  cannot read v2: those UI tests are skipped until Phase 2b.
+- **Exports**: `--with-cyg-xml` (merged `cygnet.cyg`, concept ids
+  `cili.<ili>` or `cygnet.<rowid>`) and `--with-lmf-xml` (relType = the
+  registry's first `lmf` name, else `other` + `dc:type`; class to the
+  WN-LMF 1.4 POS, closed classes as `x`) replace `--with-xml`.
+  Cross-language sense relations are not written to the LMF export.
+- **Paper facts** renamed `cygnet.synsets/entries/definitions` to
+  `cygnet.concepts/lexemes/glosses`.

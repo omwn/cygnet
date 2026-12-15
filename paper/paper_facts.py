@@ -51,7 +51,7 @@ NEVER_RELEASED = {"dn"}
 # (TUFS uses ar and zh) and the individual language other wordnets use.
 SAME_LANGUAGE = {"ar": "arb", "zh": "cmn-Hans"}
 # Tables whose size the paper cites, and which provenance.db tracks.
-SIZE_TABLES = ("synsets", "senses", "entries", "definitions", "examples")
+SIZE_TABLES = ("concepts", "senses", "lexemes", "glosses", "examples")
 # Language of the concepts lexicon of a multilingual release (concepts +
 # language lexicons); each release counts as one wordnet, however many
 # lexicons it has.
@@ -156,7 +156,7 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         releases: Resource codes of the multilingual releases.
         prov: provenance.db of the same build, if available.
         extra_languages: Language codes to count though the database has no
-            entries in them (wordnets whose download failed).
+            lexemes in them (wordnets whose download failed).
 
     Returns:
         Facts under 'cygnet': languages (excluding 'mul', counting the
@@ -180,8 +180,8 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
 
     lang_codes = {c for (c,) in con.execute(f"""
         SELECT DISTINCT l.code
-        FROM entries e JOIN languages l ON l.rowid = e.language_rowid
-        WHERE l.code != 'mul' AND {keep.format(table='entries', alias='e')}
+        FROM lexemes x JOIN languages l ON l.rowid = x.language_rowid
+        WHERE l.code != 'mul' AND {keep.format(table='lexemes', alias='x')}
     """)}
     facts = {
         "languages": len({SAME_LANGUAGE.get(c, c)

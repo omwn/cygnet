@@ -2,47 +2,67 @@ erDiagram
     languages {
         INTEGER rowid PK
         TEXT code UK "e.g. en, de, cmn-Hans"
+        TEXT name
     }
 
-    synsets {
+    concepts {
         INTEGER rowid PK
         TEXT ili "e.g. i85041"
-        TEXT pos "NOUN, VERB, ADJ, ADV"
+        TEXT class "noun, verb, adj, adv, ..."
     }
 
-    entries {
+    lexemes {
         INTEGER rowid PK
         INTEGER language_rowid FK
-        TEXT pos "NOUN, VERB, ADJ, ADV"
     }
 
-    forms {
+    wordforms {
         INTEGER rowid PK
-        INTEGER entry_rowid FK
+        INTEGER lexeme_rowid FK
         TEXT form "surface form"
         TEXT normalized_form "accent-stripped lowercase"
         INTEGER rank "0 = lemma"
     }
 
+    pronunciations {
+        INTEGER rowid PK
+        INTEGER wordform_rowid FK
+        TEXT variety
+        TEXT pronunciation
+        TEXT audio
+    }
+
     senses {
         INTEGER rowid PK
-        INTEGER entry_rowid FK
-        INTEGER synset_rowid FK
+        INTEGER lexeme_rowid FK
+        INTEGER concept_rowid FK
         INTEGER sense_index "disambiguation index"
     }
 
-    definitions {
+    glosses {
         INTEGER rowid PK
-        INTEGER synset_rowid FK
-        TEXT definition
+        INTEGER concept_rowid FK
         INTEGER language_rowid FK
+        TEXT gloss
+        INTEGER translated_from_rowid FK
+        INTEGER truncated
     }
 
-    synset_relations {
+    gloss_annotations {
+        INTEGER rowid PK
+        INTEGER gloss_rowid FK
+        INTEGER start_offset
+        INTEGER end_offset
+        INTEGER sense_rowid FK
+    }
+
+    concept_relations {
         INTEGER rowid PK
         INTEGER source_rowid FK
         INTEGER target_rowid FK
         INTEGER type_rowid FK
+        TEXT subtype
+        TEXT subtype_label
     }
 
     sense_relations {
@@ -50,11 +70,15 @@ erDiagram
         INTEGER source_rowid FK
         INTEGER target_rowid FK
         INTEGER type_rowid FK
+        TEXT subtype
+        TEXT subtype_label
     }
 
     relation_types {
         INTEGER rowid PK
-        TEXT type UK "e.g. antonym, class_hypernym"
+        TEXT type UK "e.g. class_hyponym_of, antonym"
+        INTEGER parent_rowid FK
+        INTEGER symmetric
     }
 
     examples {
@@ -76,14 +100,6 @@ erDiagram
         INTEGER sense_rowid FK
     }
 
-    definition_annotations {
-        INTEGER rowid PK
-        INTEGER definition_rowid FK
-        INTEGER start_offset
-        INTEGER end_offset
-        INTEGER sense_rowid FK
-    }
-
     resources {
         INTEGER rowid PK
         TEXT code "source wordnet id"
@@ -92,29 +108,47 @@ erDiagram
         INTEGER language_rowid FK
         TEXT url
         TEXT citation
-        TEXT licence
+        TEXT licence "e.g. CC BY 4.0"
+        TEXT licence_url
         TEXT email
-        TEXT status
-        REAL confidence_score
-        TEXT extra "JSON: non-standard attributes"
+        INTEGER concept_count
+        INTEGER sense_count
     }
 
-    languages ||--o{ entries : "language_rowid"
-    languages ||--o{ definitions : "language_rowid"
-    entries ||--o{ forms : "entry_rowid"
-    entries ||--o{ senses : "entry_rowid"
-    synsets ||--o{ senses : "synset_rowid"
-    synsets ||--o{ definitions : "synset_rowid"
-    synsets ||--o{ synset_relations : "source_rowid"
-    synsets ||--o{ synset_relations : "target_rowid"
+    core_concepts {
+        INTEGER concept_rowid FK
+    }
+
+    arasaac {
+        INTEGER concept_rowid FK
+        INTEGER arasaac_id
+    }
+
+    build_info {
+        TEXT version
+        INTEGER schema_version "2"
+    }
+
+    languages ||--o{ lexemes : "language_rowid"
+    languages ||--o{ glosses : "language_rowid"
+    lexemes ||--o{ wordforms : "lexeme_rowid"
+    wordforms ||--o{ pronunciations : "wordform_rowid"
+    lexemes ||--o{ senses : "lexeme_rowid"
+    concepts ||--o{ senses : "concept_rowid"
+    concepts ||--o{ glosses : "concept_rowid"
+    concepts ||--o{ concept_relations : "source_rowid"
+    concepts ||--o{ concept_relations : "target_rowid"
+    concepts ||--o{ core_concepts : "concept_rowid"
+    concepts ||--o{ arasaac : "concept_rowid"
     senses ||--o{ sense_relations : "source_rowid"
     senses ||--o{ sense_relations : "target_rowid"
     senses ||--o{ sense_examples : "sense_rowid"
     senses ||--o{ example_annotations : "sense_rowid"
-    senses ||--o{ definition_annotations : "sense_rowid"
+    senses ||--o{ gloss_annotations : "sense_rowid"
     examples ||--o{ sense_examples : "example_rowid"
     examples ||--o{ example_annotations : "example_rowid"
-    definitions ||--o{ definition_annotations : "definition_rowid"
-    relation_types ||--o{ synset_relations : "type_rowid"
+    glosses ||--o{ gloss_annotations : "gloss_rowid"
+    relation_types ||--o{ concept_relations : "type_rowid"
     relation_types ||--o{ sense_relations : "type_rowid"
+    relation_types ||--o{ relation_types : "parent_rowid"
     languages ||--o{ resources : "language_rowid"

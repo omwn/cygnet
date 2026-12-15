@@ -1,6 +1,7 @@
-"""Test fixtures written in the old Cygnet XML vocabulary, turned into WN-LMF.
+"""Test fixtures written in the old Cygnet XML vocabulary, turned into WN-LMF
+and from that into .cyg.
 
-The pipeline merges WN-LMF only, but the test suite's inline fixtures were
+The pipeline merges .cyg only, but the test suite's inline fixtures were
 written as Cygnet XML (Concept / Lexeme / Sense / Gloss / Example /
 ConceptRelation / SenseRelation with Provenance children), a compact way
 to state exactly what a merge should see.  cygnet_to_lmf() maps that
@@ -21,13 +22,24 @@ vocabulary onto WN-LMF so those fixtures stay readable:
 - a relation goes under its source as ``relType`` (or ``other`` +
   ``dc:type`` for a type outside the DTD), ``subtype`` to ``dc:type`` and
   ``subtype_label`` to ``dc:description``.
+
+lmf_to_cyg() then cleans a WN-LMF file into .cyg as Step 1 does
+(cygnet_build.clean), with a CILI that has every ILI the file names, and
+cygnet_to_cyg() does both: what the merge reads is what the pipeline would
+give it.
 """
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from collections import defaultdict
+from pathlib import Path
 
 from lxml import etree
+
+from cygnet_build.cili import CiliIndex
+from cygnet_build.clean import CleanOptions, LmfCleaner
 
 from cygnet_build.lmf import (
     DC_NS,
@@ -54,11 +66,13 @@ def _relation(tag: str, elem: etree._Element, target: str, allowed: frozenset) -
                             elem.get('subtype_label'), allowed)
 
 
-def cygnet_to_lmf(text: str) -> str:
+def cygnet_to_lmf(text: str, stub_pos: str = 'u') -> str:
     """Turn a Cygnet XML document into a WN-LMF 1.4 document.
 
     Args:
         text: The Cygnet XML.
+        stub_pos: The partOfSpeech of a stub Synset no sense of the file
+            points at (one with a sense gets 'u', for its lemma's).
 
     Returns:
         The WN-LMF XML, as text with the header wn requires.
@@ -84,10 +98,12 @@ def cygnet_to_lmf(text: str) -> str:
     referenced = ([g.get('definiendum') for g in root.iter('Gloss')]
                   + [s.get('signified') for s in root.iter('Sense')]
                   + [r.get(a) for r in root.iter('ConceptRelation') for a in ('source', 'target')])
+    signified = {s.get('signified') for s in root.iter('Sense')}
     for cid in referenced:
         if cid and cid not in synsets and cid.startswith('cili.'):
             synset_ids[cid] = cid
-            synsets[cid] = etree.Element('Synset', id=cid, ili=cid[5:], partOfSpeech='u')
+            synsets[cid] = etree.Element('Synset', id=cid, ili=cid[5:],
+                                         partOfSpeech='u' if cid in signified else stub_pos)
     for gloss in root.iter('Gloss'):
         synset = synsets.get(gloss.get('definiendum'))
         if synset is None:
@@ -179,3 +195,42 @@ def cygnet_to_lmf(text: str) -> str:
                 lexicon.append(synset)
     etree.indent(out, space='  ')
     return HEADER + etree.tostring(out, encoding='unicode') + '\n'
+
+
+def lmf_to_cyg(lmf: Path, out: Path, language: str | None = None) -> Path:
+    """Clean a WN-LMF file into a .cyg file, as Step 1 does.
+
+    Args:
+        lmf: The WN-LMF file.
+        out: The .cyg file to write.
+        language: A language code to write instead of the file's (a .cyg
+            file needs a valid one; test files use 'xx').
+
+    Returns:
+        *out*.
+    """
+    ilis = {elem.get('ili') for _event, elem in etree.iterparse(str(lmf), tag='Synset')}
+    cili = CiliIndex({ili: None for ili in ilis if ili and ili != 'in'})
+    with tempfile.TemporaryDirectory() as tmp:
+        result = LmfCleaner(Path(lmf), cili, CleanOptions(language=language)).clean(
+            Path(tmp), Path(tmp), write_lmf=False)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(result.cyg, out)
+    return out
+
+
+def cygnet_to_cyg(text: str) -> str:
+    """Turn a Cygnet XML document into a .cyg document (cygnet_to_lmf(),
+    then lmf_to_cyg()).  A concept only referred to is a noun unless a
+    sense of the file gives it a class.
+
+    Args:
+        text: The Cygnet XML.
+
+    Returns:
+        The .cyg XML, as text.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        lmf = Path(tmp) / 'source.xml'
+        lmf.write_text(cygnet_to_lmf(text, stub_pos='n'), encoding='utf-8')
+        return lmf_to_cyg(lmf, Path(tmp) / 'out.cyg').read_text(encoding='utf-8')

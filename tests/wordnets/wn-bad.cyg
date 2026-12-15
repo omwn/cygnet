@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Intentionally erroneous wordnet used by conflict-detection tests: it
+  states animal (i2) as a kind of dog (i3), the reverse of wn-en.  Merged
+  after wn-en, the relation must be skipped with a warning.
+-->
+<CygnetResource id="wn-bad" label="Bad Test WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" email="test@example.org">
+  <ConceptLayer>
+    <Concept id="cili.i2" class="noun" ili="i2">
+      <Provenance resource="wn-bad" version="1.0" original_id="cili.i2"/>
+    </Concept>
+    <Concept id="cili.i3" class="noun" ili="i3">
+      <Provenance resource="wn-bad" version="1.0" original_id="cili.i3"/>
+    </Concept>
+  </ConceptLayer>
+  <ConceptRelationLayer>
+    <ConceptRelation relation_type="class_hyponym_of" source="cili.i2" target="cili.i3"/>
+  </ConceptRelationLayer>
+</CygnetResource>

@@ -43,11 +43,18 @@ jobs:
       - name: Fetch pre-translated glosses (best-effort)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # The merge reads bin/cyg/mtg.cyg.  A release published before the
+        # .cyg format has mtg.tsv only, which is converted.
         run: |
-          mkdir -p bin/cygnets_presynth
-          gh release download translated-glosses \
-            --pattern mtg.tsv --dir bin/cygnets_presynth/ \
-            || echo "No translated-glosses release found; continuing without translations"
+          mkdir -p bin/cyg
+          rm -f bin/cyg/mtg.cyg
+          if gh release download translated-glosses --pattern mtg.cyg --dir bin/cyg/ --clobber; then
+            echo "Fetched mtg.cyg"
+          elif gh release download translated-glosses --pattern mtg.tsv --dir bin/ --clobber; then
+            uv run python -m cygnet_build.mtg bin/mtg.tsv bin/cyg/mtg.cyg
+          else
+            echo "No translated-glosses release found; continuing without translations"
+          fi
 
       - name: Build databases
         run: bash build.sh --build-only --skip-tests

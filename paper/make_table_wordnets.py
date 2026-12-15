@@ -37,8 +37,8 @@ def main() -> None:
     main_con = sqlite3.connect(_DB)
     prov_con = sqlite3.connect(_PROV_DB)
 
-    entries_tid = prov_con.execute(
-        "SELECT rowid FROM prov_tables WHERE name='entries'"
+    lexemes_tid = prov_con.execute(
+        "SELECT rowid FROM prov_tables WHERE name='lexemes'"
     ).fetchone()[0]
     prov_word_counts: dict[str, int] = {
         code: cnt
@@ -48,13 +48,13 @@ def main() -> None:
                JOIN prov_resources pr ON p.resource_rowid = pr.rowid
                WHERE p.table_rowid = ?
                GROUP BY pr.code""",
-            (entries_tid,),
+            (lexemes_tid,),
         )
     }
 
     raw_rows = main_con.execute(
         """SELECT r.code, r.label, l.code, l.name,
-                  r.synset_count, r.sense_count, r.licence
+                  r.concept_count, r.sense_count, r.licence
            FROM resources r
            LEFT JOIN languages l ON r.language_rowid = l.rowid
            WHERE r.code NOT IN ('cili', 'pwn')""",

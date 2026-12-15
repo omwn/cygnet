@@ -2,8 +2,8 @@
 """Report summary statistics for the merged Cygnet database.
 
 Answers "how big is this wordnet and what's it made of" — languages,
-concepts, senses, relations, definitions, examples, with breakdowns by
-part of speech and relation type. Complements scripts/report.py, which
+concepts, lexemes, senses, relations, glosses, examples, with breakdowns by
+class and relation type. Complements scripts/report.py, which
 reports data-quality *issues* rather than overall size.
 
 Usage:
@@ -33,13 +33,13 @@ def fetch_overview(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
     return [
         ("Languages", count("languages")),
         ("Source resources", count("resources")),
-        ("Concepts (synsets)", count("synsets")),
-        ("Entries (lexemes)", count("entries")),
-        ("Wordforms", count("forms")),
+        ("Concepts", count("concepts")),
+        ("Lexemes", count("lexemes")),
+        ("Wordforms", count("wordforms")),
         ("Senses", count("senses")),
-        ("Definitions", count("definitions")),
+        ("Glosses", count("glosses")),
         ("Examples", count("examples")),
-        ("Concept relations", count("synset_relations")),
+        ("Concept relations", count("concept_relations")),
         ("Sense relations", count("sense_relations")),
     ]
 
@@ -54,19 +54,31 @@ def fetch_column_breakdown(
     ).fetchall()
 
 
-def fetch_senses_by_pos(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
-    """Senses grouped by their concept's part of speech."""
+def fetch_senses_by_class(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
+    """Senses grouped by their concept's class."""
     return cur.execute("""
-        SELECT syn.pos, COUNT(*)
+        SELECT c.class, COUNT(*)
         FROM senses se
-        JOIN synsets syn ON syn.rowid = se.synset_rowid
-        GROUP BY syn.pos
+        JOIN concepts c ON c.rowid = se.concept_rowid
+        GROUP BY c.class
         ORDER BY COUNT(*) DESC
     """).fetchall()
 
 
+def fetch_lexemes_by_class(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
+    """Lexemes grouped by the class of their concepts (a lexeme's senses
+    all have concepts of one class)."""
+    return cur.execute("""
+        SELECT c.class, COUNT(DISTINCT se.lexeme_rowid)
+        FROM senses se
+        JOIN concepts c ON c.rowid = se.concept_rowid
+        GROUP BY c.class
+        ORDER BY COUNT(DISTINCT se.lexeme_rowid) DESC
+    """).fetchall()
+
+
 def fetch_relation_breakdown(cur: sqlite3.Cursor, table: str) -> list[tuple[str, int]]:
-    """Relation counts grouped by type, for synset_relations or sense_relations."""
+    """Relation counts grouped by type, for concept_relations or sense_relations."""
     return cur.execute(f"""
         SELECT rt.type, COUNT(*)
         FROM {table} r
@@ -81,8 +93,8 @@ def fetch_senses_by_language(cur: sqlite3.Cursor) -> list[tuple[str, str, int]]:
     return cur.execute("""
         SELECT l.code, l.name, COUNT(*)
         FROM senses se
-        JOIN entries e ON e.rowid = se.entry_rowid
-        JOIN languages l ON l.rowid = e.language_rowid
+        JOIN lexemes x ON x.rowid = se.lexeme_rowid
+        JOIN languages l ON l.rowid = x.language_rowid
         GROUP BY l.rowid
         ORDER BY COUNT(*) DESC
     """).fetchall()
@@ -122,10 +134,10 @@ def format_statistics(markdown: bool) -> str:
     try:
         overview = fetch_overview(cur)
         languages = fetch_senses_by_language(cur)
-        concepts_by_pos = fetch_column_breakdown(cur, "synsets", "pos")
-        entries_by_pos = fetch_column_breakdown(cur, "entries", "pos")
-        senses_by_pos = fetch_senses_by_pos(cur)
-        concept_rel_by_type = fetch_relation_breakdown(cur, "synset_relations")
+        concepts_by_class = fetch_column_breakdown(cur, "concepts", "class")
+        lexemes_by_class = fetch_lexemes_by_class(cur)
+        senses_by_class = fetch_senses_by_class(cur)
+        concept_rel_by_type = fetch_relation_breakdown(cur, "concept_relations")
         sense_rel_by_type = fetch_relation_breakdown(cur, "sense_relations")
     finally:
         con.close()
@@ -147,14 +159,14 @@ def format_statistics(markdown: bool) -> str:
         markdown,
     )
 
-    _section(lines, "Concepts by part of speech", markdown)
-    _table(lines, ["POS", "Concepts"], concepts_by_pos, markdown)
+    _section(lines, "Concepts by class", markdown)
+    _table(lines, ["Class", "Concepts"], concepts_by_class, markdown)
 
-    _section(lines, "Entries by part of speech", markdown)
-    _table(lines, ["POS", "Entries"], entries_by_pos, markdown)
+    _section(lines, "Lexemes by class", markdown)
+    _table(lines, ["Class", "Lexemes"], lexemes_by_class, markdown)
 
-    _section(lines, "Senses by part of speech (of their concept)", markdown)
-    _table(lines, ["POS", "Senses"], senses_by_pos, markdown)
+    _section(lines, "Senses by class (of their concept)", markdown)
+    _table(lines, ["Class", "Senses"], senses_by_class, markdown)
 
     _section(lines, "Concept relations by type", markdown)
     _table(lines, ["Relation type", "Count"], concept_rel_by_type, markdown)

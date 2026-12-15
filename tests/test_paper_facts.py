@@ -33,7 +33,7 @@ def _seed_db(path: Path) -> None:
                     (code,))
     for rowid, lang in enumerate([1, 2, 3], 1):
         con.execute(
-            "INSERT INTO entries (rowid, language_rowid, pos) VALUES (?, ?, 'NOUN')",
+            "INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)",
             (rowid, lang),
         )
     con.commit()
@@ -143,8 +143,8 @@ def test_languages_include_failed_downloads(tmp_path):
 def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
     """cygnet.db and provenance.db with omw-da, TUFS Arabic and unreleased dn.
 
-    Entries: 1 Arabic (arb), 2 Arabic (ar), 3 Danish from omw-da and dn,
-    4 Danish from dn alone.  Synset 1 is from both Danish wordnets, 2 from dn.
+    Lexemes: 1 Arabic (arb), 2 Arabic (ar), 3 Danish from omw-da and dn,
+    4 Danish from dn alone.  Concept 1 is from both Danish wordnets, 2 from dn.
     """
     db, prov = tmp_path / "cygnet.db", tmp_path / "provenance.db"
     con = sqlite3.connect(db)
@@ -154,10 +154,9 @@ def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
     for code in ["cili", "omw-arb", "tufs-ar", "omw-da", "dn"]:
         con.execute("INSERT INTO resources (code, version) VALUES (?, '1')", (code,))
     for rowid, lang in [(1, 1), (2, 2), (3, 3), (4, 3)]:
-        con.execute("INSERT INTO entries (rowid, language_rowid, pos) "
-                    "VALUES (?, ?, 'NOUN')", (rowid, lang))
+        con.execute("INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)", (rowid, lang))
     for rowid in [1, 2]:
-        con.execute("INSERT INTO synsets (rowid, pos) VALUES (?, 'NOUN')", (rowid,))
+        con.execute("INSERT INTO concepts (rowid, class) VALUES (?, 'noun')", (rowid,))
     con.commit()
     con.close()
 
@@ -166,7 +165,7 @@ def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
     con.executemany("INSERT INTO prov_resources (rowid, code) VALUES (?, ?)",
                     [(1, "omw-arb"), (2, "tufs-ar"), (3, "omw-da"), (4, "dn")])
     con.executemany("INSERT INTO prov_tables (rowid, name) VALUES (?, ?)",
-                    [(1, "synsets"), (2, "entries")])
+                    [(1, "concepts"), (2, "lexemes")])
     rows = [(2, 1, 1), (2, 2, 2), (2, 3, 3), (2, 3, 4), (2, 4, 4),
             (1, 1, 3), (1, 1, 4), (1, 2, 4)]
     con.executemany("INSERT INTO provenance (table_rowid, item_rowid, resource_rowid) "
@@ -186,15 +185,15 @@ def test_unreleased_dannet_and_its_rows_not_counted(tmp_path):
     cygnet = baseline_facts(db, (), prov)
     assert cygnet["wordnets"] == 3        # omw-arb, tufs-ar, omw-da; not dn
     assert cygnet["lexicons"] == 3
-    assert cygnet["entries"] == 3         # entry 4 came from dn alone
-    assert cygnet["synsets"] == 1         # synset 2 came from dn alone
+    assert cygnet["lexemes"] == 3         # lexeme 4 came from dn alone
+    assert cygnet["concepts"] == 1        # concept 2 came from dn alone
 
 
 def test_unreleased_without_provenance_omits_sizes(tmp_path):
     db, _ = _seed_dannet(tmp_path)
     cygnet = baseline_facts(db, ())
     assert cygnet["wordnets"] == 3
-    assert "entries" not in cygnet and "synsets" not in cygnet
+    assert "lexemes" not in cygnet and "concepts" not in cygnet
 
 
 def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):

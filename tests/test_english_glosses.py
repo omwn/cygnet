@@ -37,10 +37,10 @@ def _merge(builder, tmp_path, second: str, language: str = 'fi'):
     builder.process_file(first)
     builder.process_file(other)
     rows = builder.cur.execute("""
-        SELECT l.code, d.definition
-        FROM definitions d
+        SELECT l.code, d.gloss
+        FROM glosses d
         JOIN languages l ON l.rowid = d.language_rowid
-        JOIN synsets s ON s.rowid = d.synset_rowid
+        JOIN concepts s ON s.rowid = d.concept_rowid
         WHERE s.ili = 'i1'
     """).fetchall()
     found: dict[str, list[str]] = {}
@@ -107,6 +107,6 @@ class TestEnglishCopies:
             SELECT COUNT(*) FROM provenance p
             JOIN prov_tables t ON t.rowid = p.table_rowid
             JOIN prov_resources r ON r.rowid = p.resource_rowid
-            WHERE t.name = 'definitions' AND r.code = 'wn-fi'
+            WHERE t.name = 'glosses' AND r.code = 'wn-fi'
         """).fetchone()[0]
         assert n == 1

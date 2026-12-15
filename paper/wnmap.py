@@ -143,10 +143,10 @@ def classes_from_cygnet(db_path: str) -> dict[str, str]:
     sizes: dict[str, int] = {}
     with sqlite3.connect(db_path) as db:
         rows = db.execute("""
-            SELECT l.code, COUNT(DISTINCT s.synset_rowid)
+            SELECT l.code, COUNT(DISTINCT s.concept_rowid)
             FROM senses s
-            JOIN entries e ON e.rowid = s.entry_rowid
-            JOIN languages l ON l.rowid = e.language_rowid
+            JOIN lexemes x ON x.rowid = s.lexeme_rowid
+            JOIN languages l ON l.rowid = x.language_rowid
             GROUP BY l.code
         """).fetchall()
     for code, n in rows:

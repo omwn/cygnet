@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Report data-quality issues in a cleaned WN-LMF wordnet file (Step 1 output).
+"""Report data-quality issues in a cleaned wordnet (Step 1 output): its
+.cyg file, or the cleaned WN-LMF file build.sh --with-clmf writes.
 
 Each issue section explains what Cygnet silently drops or modifies, phrased
-for upstream wordnet maintainers who may not know Cygnet's internals.
+for upstream wordnet maintainers who may not know Cygnet's internals.  The
+cleaning log is read from bin/cygnets_presynth/ (beside a cleaned WN-LMF
+file, or under the .cyg file's name).
 
 Usage:
-    uv run python scripts/report.py bin/cygnets_presynth/LANG.xml [...]
-    uv run python scripts/report.py --all      # scan every pre-synth file
-    uv run python scripts/report.py --md wn.xml  # Markdown output
+    uv run python scripts/report.py bin/cyg/LANG.cyg [...]
+    uv run python scripts/report.py --all      # scan every .cyg file in bin/cyg
+    uv run python scripts/report.py --md wn.cyg  # Markdown output
 """
 from __future__ import annotations
 
@@ -18,15 +21,21 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cygnet_build.format import cyg
 from cygnet_build.lmf import LEXICON_TAGS, iter_lmf, parse_note, pos_label, relation_type
-from cygnet_build.merge import INVERSE_CONCEPT_RELATIONS, INVERSE_SENSE_RELATIONS
+from cygnet_build.merge import INVERSE_CONCEPT_RELATIONS, INVERSE_SENSE_RELATIONS, root_tag
 from cygnet_build.presynth import log_path
+from cygnet_build.relations import registry
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PRESYNTH_DIR = PROJECT_ROOT / "bin" / "cygnets_presynth"
+CYG_DIR = PROJECT_ROOT / "bin" / "cyg"
 CONFLICTS_JSON = PROJECT_ROOT / "bin" / "relation_conflicts.json"
 
-HYPERNYM_TYPES = frozenset({"hypernym", "instance_hypernym"})
+_REGISTRY = registry()
+# The hyponymy relations: WN-LMF's names, and the registry's (.cyg files).
+HYPERNYM_TYPES = frozenset({"hypernym", "instance_hypernym"}) | frozenset(
+    _REGISTRY.subtree("concept", "hyponym_of"))
 
 # cygnet_build.merge.INVERSE_CONCEPT_RELATIONS / INVERSE_SENSE_RELATIONS are the
 # single source of truth for which relation types Cygnet actually handles
@@ -55,7 +64,8 @@ STANDARD_CONCEPT_RELATIONS = frozenset({
     "domain_region", "has_domain_region",
     "domain_usage", "has_domain_usage",
     "state",
-}) | frozenset(INVERSE_CONCEPT_RELATIONS) | frozenset(INVERSE_CONCEPT_RELATIONS.values())
+}) | frozenset(INVERSE_CONCEPT_RELATIONS) | frozenset(INVERSE_CONCEPT_RELATIONS.values()) \
+    | frozenset(_REGISTRY.names("concept"))
 
 STANDARD_SENSE_RELATIONS = frozenset({
     "other",
@@ -65,7 +75,8 @@ STANDARD_SENSE_RELATIONS = frozenset({
     "domain_region", "has_domain_region",
     "domain_usage", "has_domain_usage",
     "exemplifies", "is_exemplified_by",
-}) | frozenset(INVERSE_SENSE_RELATIONS) | frozenset(INVERSE_SENSE_RELATIONS.values())
+}) | frozenset(INVERSE_SENSE_RELATIONS) | frozenset(INVERSE_SENSE_RELATIONS.values()) \
+    | frozenset(_REGISTRY.names("sense"))
 
 # Relation types where asserting A→B and B→A simultaneously is a contradiction
 # (symmetric relations, where forward == inverse, are excluded — both
@@ -86,6 +97,9 @@ DIRECTED_RELATION_TYPES = frozenset({
     for forward, inverse in INVERSE_CONCEPT_RELATIONS.items()
     if forward != inverse
     for name in (forward, inverse)
+) | frozenset(
+    name for name in _REGISTRY.names("concept")
+    if not _REGISTRY.get("concept", name).symmetric
 )
 
 MAX_EXAMPLES = 10
@@ -210,7 +224,55 @@ def parse_lmf(path: Path) -> WordnetData:
     return data
 
 
-parse_xml = parse_lmf
+def parse_cyg(path: Path) -> WordnetData:
+    """Read a .cyg file (cygnet_build.format.cyg) into a WordnetData.
+
+    Lexemes stand where a WN-LMF file has entries; an example with
+    annotations counts as annotated with their senses, an example of a
+    concept alone as unmatched.  Relations carry the registry's names.
+    """
+    data = WordnetData()
+    header = cyg.read_header(path)
+    data.resource_id = header.id
+    data.label = header.label or header.id
+    data.language = header.language
+    data.version = header.version
+    for record in cyg.iter_records(path):
+        if isinstance(record, cyg.Concept):
+            if record.id in data.concepts:
+                data.duplicate_concept_ids.append(record.id)
+            else:
+                data.concepts[record.id] = record.cls
+        elif isinstance(record, cyg.Gloss):
+            data.glossed.add(record.definiendum)
+        elif isinstance(record, cyg.Lexeme):
+            if record.id in data.entries:
+                data.duplicate_entry_ids.append(record.id)
+                continue
+            data.entries[record.id] = record.language
+            if record.wordforms and record.wordforms[0].form:
+                data.entries_with_forms.add(record.id)
+                data.entry_forms[record.id] = record.wordforms[0].form
+        elif isinstance(record, cyg.Sense):
+            if record.id in data.senses:
+                data.duplicate_sense_ids.append(record.id)
+            else:
+                data.senses[record.id] = (record.signifier, record.signified)
+                data.concept_senses.setdefault(record.signified, []).append(record.id)
+        elif isinstance(record, cyg.Example):
+            senses = frozenset(sense for _start, _end, sense in record.annotations)
+            data.examples.append((record.text.strip()[:80], senses))
+        elif isinstance(record, cyg.Relation):
+            rels = data.concept_rels if record.kind == "concept" else data.sense_rels
+            rels.append((record.source, record.relation_type, record.target))
+    return data
+
+
+def parse_xml(path: Path) -> WordnetData:
+    """A cleaned wordnet, .cyg or WN-LMF, as a WordnetData."""
+    if root_tag(path) == "CygnetResource":
+        return parse_cyg(path)
+    return parse_lmf(path)
 
 
 # ---------------------------------------------------------------------------
@@ -592,8 +654,11 @@ def check_glossed_concepts_without_senses(data: WordnetData) -> Issue | None:
 # ---------------------------------------------------------------------------
 
 def load_json_log(xml_path: Path) -> dict:
-    """Load the per-file cleaner log (``{stem}_log.json``) alongside *xml_path*."""
+    """Load the per-file cleaner log (``{stem}_log.json``): beside
+    *xml_path*, or, for a .cyg file, in bin/cygnets_presynth."""
     path = log_path(xml_path)
+    if not path.exists() and cyg.is_cyg(xml_path):
+        path = log_path(PRESYNTH_DIR / Path(xml_path).name)
     if not path.exists():
         return {}
     with open(path, encoding='utf-8') as f:
@@ -1350,11 +1415,11 @@ def format_summary(paths: list[Path], markdown: bool) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Report data-quality issues in a cleaned WN-LMF wordnet file (Step 1 output).",
+        description="Report data-quality issues in a cleaned wordnet (Step 1 output, .cyg or WN-LMF).",
     )
-    parser.add_argument("files", nargs="*", type=Path, help="XML file(s) to check")
+    parser.add_argument("files", nargs="*", type=Path, help=".cyg (or cleaned WN-LMF) file(s) to check")
     parser.add_argument("--all", action="store_true",
-                        help=f"Check all *.xml files in {PRESYNTH_DIR}")
+                        help=f"Check all *.cyg files in {CYG_DIR}")
     parser.add_argument("--md", action="store_true", help="Output in Markdown format")
     parser.add_argument("--summary", action="store_true",
                         help="Print one cross-wordnet count per issue type "
@@ -1364,7 +1429,7 @@ def main() -> None:
 
     paths: list[Path] = list(args.files)
     if args.all or (args.summary and not paths):
-        paths = sorted(PRESYNTH_DIR.glob("*.xml"))
+        paths = sorted(p for p in CYG_DIR.glob("*.cyg") if p.stem not in ("cili", "mtg"))
 
     if not paths:
         parser.print_help()

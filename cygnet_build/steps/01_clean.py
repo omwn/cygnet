@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 Step 1: clean every source wordnet listed in wordnets.toml (cygnet_build.clean)
-into a .cyg file in bin/cyg and a cleaned WN-LMF file in
-bin/cygnets_presynth (which the merge reads), one of each per source.  A source that
-is already a .cyg file is validated and copied to bin/cyg as it is.
+into a .cyg file in bin/cyg, which the merge reads, with its cleaning log in
+bin/cygnets_presynth; with --with-clmf, also into a cleaned WN-LMF file
+there.  A source that is already a .cyg file is validated and copied to
+bin/cyg as it is.  CILI (bin/cili.tsv) is written as bin/cyg/cili.cyg.
 """
 
 import dataclasses
@@ -340,7 +341,10 @@ def _is_concepts_file(options: CleanOptions | None) -> bool:
 
 
 def _note_concept_version(output: Path, concept_versions: dict[str, str]) -> None:
-    """Record the version a cleaned concepts lexicon carries, for its members."""
+    """Record the version a cleaned concepts lexicon carries, for its members
+    (if the cleaned file was written)."""
+    if not output.exists():
+        return
     header = read_lexicon_header(output)
     if header.language == MUL_KEY and header.id and header.version:
         concept_versions[header.id] = header.version
@@ -355,12 +359,15 @@ def clean_all(
     validate=False,
     jobs=1,
     cyg_dir=None,
+    with_clmf=False,
 ) -> int:
-    """Clean every source listed in wordnets.toml into a .cyg file and a
-    WN-LMF file (cygnet_build.clean).
+    """Clean every source listed in wordnets.toml into a .cyg file and,
+    with *with_clmf*, a WN-LMF file (cygnet_build.clean); write CILI as
+    cili.cyg (cygnet_build.cili.write_cili_cyg()).
 
     An existing output is reused when the manifest says this cleaner made
-    it and its .cyg file is there; otherwise the source is cleaned again.
+    it and its .cyg file and log (and WN-LMF file, if wanted) are there;
+    otherwise the source is cleaned again.
     The direction-swap config is read from the output directory, where
     Step 0 writes it.  A .cyg source is validated against docs/cygnet.xsd
     and copied to *cyg_dir* unchanged.  Both directories get a manifest.
@@ -377,6 +384,9 @@ def clean_all(
             at a time, as their members Require the versions they get.
         cyg_dir: Where the .cyg files and their manifest go (default: cyg/
             beside *output_dir*, so bin/cyg for bin/cygnets_presynth).
+        with_clmf: Also write the cleaned WN-LMF files (``build.sh
+            --with-clmf``); without it, one left by an earlier build is
+            removed.
 
     Returns:
         The number of sources that failed.
@@ -450,7 +460,10 @@ def clean_all(
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
         reused_languages = _cyg_languages_of(output_path / output_name)
-        if (output_name in reusable and (output_path / output_name).exists()
+        if not with_clmf:
+            (output_path / output_name).unlink(missing_ok=True)
+        if (output_name in reusable
+                and (not with_clmf or (output_path / output_name).exists())
                 and (cyg_path / cyg_name).exists() and reused_languages is not None):
             print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Reusing {output_name} and {cyg_name}")
@@ -492,13 +505,15 @@ def clean_all(
             cyg_planned_at[i] = result.cyg.name
             build_languages.update(result.languages)
         _note_concept_version(result.output, concept_versions)
+        written = " and ".join(path.name for path in (result.output, result.cyg)
+                               if path is not None and path.exists())
         if result.changed:
             changes = json.loads(result.log.read_text(encoding="utf-8"))["changes"]
             summary = ", ".join(f"{k} {v}" for k, v in sorted(changes.items())[:8])
-            print(f"  Cleaned to {result.output.name} ({summary})")
+            print(f"  Cleaned to {written} ({summary})")
             counts["cleaned"] += 1
         else:
-            print(f"  Unchanged: {result.output.name}")
+            print(f"  Unchanged: {written}")
             counts["unchanged"] += 1
         for line in warnings:
             print(f"  wn warning {line}")
@@ -513,7 +528,7 @@ def clean_all(
         try:
             outcome = clean_source(xml_file, Path(cili_file),
                                    options_for(xml_file, lexicon_id), output_path, validate,
-                                   cyg_path)
+                                   cyg_path, with_clmf)
         except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
             outcome = e
         record(i, xml_file, outcome)
@@ -545,7 +560,7 @@ def clean_all(
             def submit(tasks):
                 return {pool.submit(clean_source, xml_file, Path(cili_file),
                                     options_for(xml_file, lexicon_id), output_path,
-                                    validate, cyg_path): (i, xml_file)
+                                    validate, cyg_path, with_clmf): (i, xml_file)
                         for i, xml_file, lexicon_id in tasks}
 
             futures = submit(others)
@@ -572,6 +587,12 @@ def clean_all(
 
     write_manifest(output_path, planned, cleaner_hash)
     write_manifest(cyg_path, cyg_planned, cleaner_hash)
+    if Path(cili_file).exists():
+        written = cili.write_cili_cyg(Path(cili_file), cyg_path / cili.CILI_CYG_NAME)
+        print(f"CILI: {written['concepts']:,} concepts, {written['glosses']:,} glosses "
+              f"-> {cyg_path / cili.CILI_CYG_NAME}")
+    else:
+        print(f"Warning: {cili_file} not found: no {cili.CILI_CYG_NAME}")
 
     write_sources(output_path, {k: v for k, v in sources.items() if v['file'] in planned})
     print("=" * 70)
@@ -579,7 +600,8 @@ def clean_all(
     for key, n in counts.items():
         print(f"  {key.capitalize():10} {n}")
     print(f"  Total:     {len(xml_files) + len(cyg_inputs)}")
-    print(f"  Output:    {cyg_path} (.cyg), {output_dir} (WN-LMF)")
+    print(f"  Output:    {cyg_path} (.cyg), {output_dir} (logs"
+          f"{', WN-LMF' if with_clmf else ''})")
     print("=" * 70)
     languages.assert_language_levels(build_languages)
     return counts["errors"]
@@ -647,6 +669,11 @@ def main():
              "language (for local builds)",
     )
     parser.add_argument(
+        "--with-clmf",
+        action="store_true",
+        help="also write each source's cleaned WN-LMF file (not part of a release)",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=DEFAULT_JOBS,
@@ -664,6 +691,7 @@ def main():
             validate=args.validate,
             jobs=args.jobs,
             cyg_dir=args.cyg_dir,
+            with_clmf=args.with_clmf,
         )
     except LanguageLevelError as exc:
         print(f"\nError: {exc}", file=sys.stderr)

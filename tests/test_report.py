@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
+from cygnet_build.format import cyg
+
 _REPORT_PATH = Path(__file__).parent.parent / "scripts" / "report.py"
 _spec = importlib.util.spec_from_file_location("report", _REPORT_PATH)
 _mod = importlib.util.module_from_spec(_spec)
@@ -51,6 +53,13 @@ def _write_xml(tmp_path: Path, body: str, wn_id: str = "wn-test") -> Path:
 
 def _parse(tmp_path: Path, body: str, wn_id: str = "wn-test"):
     return parse_xml(_write_xml(tmp_path, body, wn_id))
+
+
+def _parse_cyg(tmp_path: Path, records: list, wn_id: str = "wn-test"):
+    """Parse a .cyg file written directly, for shapes the cleaner never
+    writes (a lexeme without wordforms, a self-loop)."""
+    path = cyg.write_cyg(tmp_path / f"{wn_id}.cyg", cyg.Header(wn_id, "Test", "1.0", "en"), records)
+    return parse_xml(path)
 
 
 def _parse_lmf(tmp_path: Path, inner: str, wn_id: str = "wn-test", language: str = "en"):
@@ -166,12 +175,7 @@ class TestCheckEmptyEntries:
         assert check_empty_entries(data) is None
 
     def test_flags_entry_without_wordform(self, tmp_path):
-        body = """\
-<Lexeme id="en.NOUN.empty" language="en" grammatical_category="NOUN">
-  <Provenance resource="wn-test" version="1.0"/>
-</Lexeme>
-"""
-        data = _parse(tmp_path, body)
+        data = _parse_cyg(tmp_path, [cyg.Lexeme("en.NOUN.empty", "en", [])])
         issue = check_empty_entries(data)
         assert issue is not None
         assert issue.severity == "CRITICAL"
@@ -179,18 +183,9 @@ class TestCheckEmptyEntries:
         assert "en.NOUN.empty" in issue.items
 
     def test_counts_lost_senses(self, tmp_path):
-        body = """\
-<Concept id="cili.i1" ontological_category="NOUN" status="1">
-  <Provenance resource="wn-test" version="1.0"/>
-</Concept>
-<Lexeme id="en.NOUN.empty" language="en" grammatical_category="NOUN">
-  <Provenance resource="wn-test" version="1.0"/>
-</Lexeme>
-<Sense id="sense.empty" signifier="en.NOUN.empty" signified="cili.i1">
-  <Provenance resource="wn-test" version="1.0"/>
-</Sense>
-"""
-        data = _parse(tmp_path, body)
+        data = _parse_cyg(tmp_path, [
+            cyg.Concept("cili.i1", "noun", "i1"), cyg.Lexeme("en.NOUN.empty", "en", []),
+            cyg.Sense("sense.empty", "en.NOUN.empty", "cili.i1")])
         issue = check_empty_entries(data)
         assert issue is not None
         assert "1 sense" in issue.explanation
@@ -301,12 +296,9 @@ class TestCheckSelfLoops:
         assert check_self_loops(data) is None
 
     def test_detects_concept_self_loop(self, tmp_path):
-        body = """\
-<ConceptRelation relation_type="hypernym" source="cili.i1" target="cili.i1">
-  <Provenance resource="wn-test" version="1.0"/>
-</ConceptRelation>
-"""
-        data = _parse(tmp_path, body)
+        data = _parse_cyg(tmp_path, [
+            cyg.Concept("cili.i1", "noun", "i1"),
+            cyg.Relation("concept", "class_hyponym_of", "cili.i1", "cili.i1")])
         issue = check_self_loops(data)
         assert issue is not None
         assert issue.severity == "WARNING"
@@ -472,14 +464,14 @@ class TestCheckNonStandardRelations:
         assert check_non_standard_relations(data) is None
 
     def test_flags_unknown_concept_relation(self, tmp_path):
-        """A source's own type travels as relType="other" + dc:type in LMF
-        (the Cygnet vocabulary's relation_type), and is read back as that type."""
-        body = """\
-<ConceptRelation relation_type="made_of_cheese" source="cili.i1" target="cili.i2">
-  <Provenance resource="wn-test" version="1.0"/>
-</ConceptRelation>
-"""
-        data = _parse(tmp_path, body)
+        """A source's own type travels as relType="other" + dc:type in LMF,
+        and is read back as that type."""
+        data = _parse_lmf(tmp_path, """\
+<LexicalEntry id="e"><Lemma writtenForm="x" partOfSpeech="n"/><Sense id="s" synset="y1"/></LexicalEntry>
+<Synset id="y1" ili="i1" partOfSpeech="n">
+  <SynsetRelation relType="other" dc:type="made_of_cheese" target="y2"/></Synset>
+<Synset id="y2" ili="i2" partOfSpeech="n"/>
+""")
         issue = check_non_standard_relations(data)
         assert issue is not None
         assert issue.severity == "INFO"
@@ -683,6 +675,13 @@ class TestLoadJsonLog:
         log.write_text('{"missing_cili_concepts": {"count": 5}}')
         result = load_json_log(xml)
         assert result["missing_cili_concepts"]["count"] == 5
+
+    def test_a_cyg_files_log_is_in_the_presynth_dir(self, tmp_path, monkeypatch):
+        presynth = tmp_path / "presynth"
+        presynth.mkdir()
+        (presynth / "wn-test-1.0_log.json").write_text('{"cyg": {"concepts": 3}}')
+        monkeypatch.setattr(_mod, "PRESYNTH_DIR", presynth)
+        assert load_json_log(tmp_path / "wn-test-1.0.cyg") == {"cyg": {"concepts": 3}}
 
 
 # ---------------------------------------------------------------------------
@@ -1016,14 +1015,11 @@ class TestLabelConcept:
 
     def test_label_used_in_cycle_items(self, tmp_path):
         """Hypernym cycle items include the human-readable label."""
-        body = _LABELLED_BODY + """\
-<ConceptRelation relation_type="hypernym" source="cili.i1" target="cili.i1">
-  <Provenance resource="wn-id" version="1.0"/>
-</ConceptRelation>
-"""
         p = tmp_path / "wn-id.xml"
-        p.write_text(wn_xml("wn-id", body, language="id"))
+        p.write_text(wn_xml("wn-id", _LABELLED_BODY, language="id"))
         data = parse_xml(p)
+        # a self-loop, which the cleaner would have removed
+        data.concept_rels.append(("cili.i1", "class_hyponym_of", "cili.i1"))
         issue = check_hypernym_cycles(data)
         assert issue is not None
         assert any("anjing/dog" in item for item in issue.items)

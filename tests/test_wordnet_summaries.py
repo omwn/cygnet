@@ -47,7 +47,7 @@ _SUMMARY_BODY = """\
 <ConceptRelation relation_type="hypernym" source="cili.dog" target="cili.animal">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
-<SenseRelation relation_type="similar" source="sense.dog" target="sense.animal">
+<SenseRelation relation_type="antonym" source="sense.dog" target="sense.animal">
   <Provenance resource="wn-a" version="1.0"/>
 </SenseRelation>
 <Example>
@@ -67,7 +67,7 @@ def builder_summaries(builder, tmp_path):
     builder.remove_orphans()
     builder.compute_sense_indices()
     builder.insert_resources()
-    builder.load_core_synsets()
+    builder.load_core_concepts()
     return builder
 
 
@@ -114,7 +114,7 @@ class TestLeftOut:
 
         summary = _write_and_load(builder, tmp_path / 'summaries')
 
-        assert (removed['synsets'], removed['senses']) == (1, 1)
+        assert (removed['concepts'], removed['senses']) == (1, 1)
         assert summary['leftOut'] == {
             'synsets': 1, 'ofSynsets': 3, 'senses': 1, 'ofSenses': 3, 'relations': 1}
         assert {r['pos']: r['cnt'] for r in summary['posStats']} == {'NOUN': 2}
@@ -286,12 +286,12 @@ class TestWriteWordnetSummaries:
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
         assert len(summary['senseRelDist']) == 1
         rel = summary['senseRelDist'][0]
-        assert rel['type'] == 'similar'
-        # 'similar' is symmetric -- _do_sense_relation() stores both
-        # directions, so the one declared relation yields a count of 2.
+        assert rel['type'] == 'antonym'
+        # 'antonym' is symmetric: stored once, but the web data has it
+        # both ways (as schema 1 did), so the one relation counts 2.
         assert rel['cnt'] == 2
-        assert rel['src_form'] == 'dog'
-        assert rel['tgt_form'] == 'animal'
+        # stored from the sense with the lower rowid
+        assert {rel['src_form'], rel['tgt_form']} == {'dog', 'animal'}
 
     def test_stale_summary_files_are_cleared(self, builder_summaries, tmp_path):
         out_dir = tmp_path / 'summaries'

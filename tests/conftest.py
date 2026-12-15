@@ -17,9 +17,10 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from cygnet_fixtures import cygnet_to_lmf
+from cygnet_fixtures import cygnet_to_cyg, lmf_to_cyg
 
-from cygnet_build.merge import MergeBuilder
+from cygnet_build.merge import MergeBuilder, root_tag
+from cygnet_build.multilex import read_lexicon_header
 from cygnet_build.pack import PackLayout
 
 
@@ -48,11 +49,11 @@ _DEFAULT_DATABASES = {
 # ---------------------------------------------------------------------------
 
 def wn_xml(wn_id: str, body: str, language: str = 'en', version: str = '1.0') -> str:
-    """A WN-LMF document for a fixture written in the Cygnet XML vocabulary
-    (see cygnet_fixtures.cygnet_to_lmf): *body* is wrapped in a
-    CygnetResource root and converted."""
+    """A .cyg document for a fixture written in the old Cygnet XML vocabulary
+    (see cygnet_fixtures.cygnet_to_cyg): *body* is wrapped in a
+    CygnetResource root, converted to WN-LMF and cleaned as Step 1 does."""
     inner = textwrap.indent(textwrap.dedent(body).strip(), '  ')
-    return cygnet_to_lmf(
+    return cygnet_to_cyg(
         f"<?xml version='1.0' encoding='UTF-8'?>\n"
         f'<CygnetResource id="{wn_id}" label="Test {wn_id}"'
         f' language="{language}" version="{version}">\n'
@@ -144,10 +145,12 @@ def builder(tmp_path):
 # ---------------------------------------------------------------------------
 # Test corpus helpers
 # ---------------------------------------------------------------------------
-# Test wordnets live in tests/wordnets/ as readable XML files:
-#   wn-en.xml  — English wordnet: all concepts, English senses, relations
-#   wn-fr.xml  — French wordnet:  adds French senses for ILIs in wn-en
-#   wn-bad.xml — Erroneous wordnet: reversed hypernym for conflict tests
+# Test wordnets live in tests/wordnets/ as WN-LMF files and as the .cyg
+# files Step 1 makes of them (cygnet_fixtures.lmf_to_cyg, then edited by
+# hand where a comment says so):
+#   wn-en  — English wordnet: all concepts, English senses, relations
+#   wn-fr  — French wordnet:  adds French senses for ILIs in wn-en
+#   wn-bad — Erroneous wordnet: reversed hypernym for conflict tests
 #
 # Expected search results after merging wn-en + wn-fr:
 #   "dog"        exact  → 1 result  (en:dog)                       1 language
@@ -158,12 +161,28 @@ def builder(tmp_path):
 #   "def:animal" + English filter → 2 results                       1 language
 
 
+# The language test WN-LMF files use, which a .cyg file cannot carry, and
+# the one it is written as (their words are loosely Finnish).
+TEST_LANGUAGE = ('xx', 'fi')
+
+
+def as_cyg(path: Path, out_dir: Path) -> Path:
+    """A .cyg file as it is, or a WN-LMF file cleaned into one in *out_dir*
+    (its language written as TEST_LANGUAGE says, if it is 'xx')."""
+    if root_tag(path) == 'CygnetResource':
+        return path
+    language = TEST_LANGUAGE[1] if read_lexicon_header(path).language == TEST_LANGUAGE[0] else None
+    return lmf_to_cyg(path, out_dir / f'{path.stem}.cyg', language)
+
+
 def build_test_db(db_path: Path, prov_path: Path,
                   xml_files: list[Path]) -> None:
-    """Run MergeBuilder on *xml_files* in order and write gzipped DBs."""
+    """Run MergeBuilder on *xml_files* in order and write gzipped DBs.  A
+    WN-LMF file among them is first cleaned into .cyg (as_cyg())."""
+    files = [as_cyg(Path(f), db_path.parent / 'cyg') for f in xml_files]
     b = MergeBuilder(db_path, prov_path)
-    b.share_concepts(f for f in xml_files if f.suffix == '.xml')
-    for f in xml_files:
+    b.share_concepts(files)
+    for f in files:
         b.process_file(f)
     b.resolve_pending_annotations()
 
@@ -171,12 +190,13 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.cur.execute("UPDATE languages SET name = 'French' WHERE code = 'fr'")
 
     b.create_indexes()
+    b.remove_cross_class_hyponymy()
     b.merge_case_variants()
     b.cascade_delete()
     b.remove_orphans()
     b.compute_sense_indices()
     b.insert_resources()
-    b.load_core_synsets()
+    b.load_core_concepts()
 
     # Insert known ARASAAC pictogram IDs for UI tests:
     #   dog (i3)    → id 2253  (direct image test)
@@ -245,8 +265,8 @@ def test_db_dir(tmp_path_factory):
     db_path = build_dir / 'cygnet.db'
     prov_path = build_dir / 'provenance.db'
     build_test_db(db_path, prov_path, [
-        _WORDNETS_DIR / 'wn-en.xml',
-        _WORDNETS_DIR / 'wn-fr.xml',
+        _WORDNETS_DIR / 'wn-en.cyg',
+        _WORDNETS_DIR / 'wn-fr.cyg',
     ])
 
     # Assemble the server root: index.html + compressed DBs

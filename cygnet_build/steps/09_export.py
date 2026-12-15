@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-Step 9: export cygnet.db + provenance.db as WN-LMF 1.4 and validate the
-result against the DTD.
+Step 9: export cygnet.db + provenance.db, and validate what is written.
 
-Writes cygnet.xml (sources in dc:source) and cygnet_small.xml (without),
-each a multi-lexicon release: a concepts lexicon and one lexicon per
-language (see cygnet_build.export).
+Both exports are off by default (build.sh --with-cyg-xml, --with-lmf-xml):
+
+--cyg   writes cygnet.cyg, the whole database as one merged .cyg file,
+        validated against docs/cygnet.xsd;
+--lmf   writes cygnet.xml (sources in dc:source) and cygnet_small.xml
+        (without), each a multi-lexicon WN-LMF 1.4 release (a concepts
+        lexicon and one lexicon per language), validated against the DTD.
+
+See cygnet_build.export.
 """
 
 import argparse
@@ -15,7 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cygnet_build.export import DTD_PATH, LmfExporter, validate_dtd
+from cygnet_build.export import DTD_PATH, CygExporter, LmfExporter, validate_dtd
+from cygnet_build.format import cyg
 
 
 def _write_lexicon_parts(xml_path: Path, header: str):
@@ -86,32 +92,63 @@ def validate(xml_path: Path, dtd_path: Path = DTD_PATH) -> bool:
     return ok
 
 
+def export_cyg(db_path: Path, prov_db_path: Path | None, out: Path) -> bool:
+    """Write the merged .cyg file and validate it; returns whether it is valid."""
+    conn = sqlite3.connect(str(db_path))
+    print(f'Writing {out}...')
+    counts = CygExporter(conn, prov_db_path).write(out)
+    conn.close()
+    print('  ' + ', '.join(f'{v:,} {k}' for k, v in counts.items() if v)
+          + f' ({out.stat().st_size / 1e6:.1f} MB)')
+    print('Validating against docs/cygnet.xsd...')
+    problems = cyg.validate(out)
+    for line in problems[:20]:
+        print(f'    {line}')
+    print(f'  {"INVALID" if problems else "valid"}: {out.name}')
+    return not problems
+
+
+def export_lmf(db_path: Path, prov_db_path: Path | None, out_dir: Path) -> bool:
+    """Write the two WN-LMF variants and validate them; returns whether
+    both are valid."""
+    conn = sqlite3.connect(str(db_path))
+    full, small = out_dir / 'cygnet.xml', out_dir / 'cygnet_small.xml'
+    print(f'Writing {full} and {small}...')
+    counts = LmfExporter(conn, prov_db_path).write(full, small)
+    conn.close()
+    print('  ' + ', '.join(f'{v:,} {k}' for k, v in counts.items())
+          + f' ({full.stat().st_size / 1e6:.1f} MB and {small.stat().st_size / 1e6:.1f} MB)')
+    print('Validating against the WN-LMF 1.4 DTD...')
+    results = [validate(path) for path in (full, small)]   # validate both, then judge
+    return all(results)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--web-dir', type=Path, default=Path('web'),
                         help='where cygnet.db and provenance.db are')
     parser.add_argument('--out-dir', type=Path, default=Path('.'),
-                        help='where cygnet.xml and cygnet_small.xml go')
+                        help='where the exports go')
+    parser.add_argument('--cyg', action='store_true', help='write cygnet.cyg')
+    parser.add_argument('--lmf', action='store_true', help='write cygnet.xml and cygnet_small.xml')
     args = parser.parse_args()
+    if not (args.cyg or args.lmf):
+        parser.error('nothing to export: give --cyg, --lmf or both')
 
     db_path = args.web_dir / 'cygnet.db'
     prov_db_path = args.web_dir / 'provenance.db'
     if not db_path.exists():
         print(f'Error: {db_path} not found', file=sys.stderr)
         sys.exit(1)
+    prov = prov_db_path if prov_db_path.exists() else None
 
-    conn = sqlite3.connect(str(db_path))
-    full, small = args.out_dir / 'cygnet.xml', args.out_dir / 'cygnet_small.xml'
-    print(f'Writing {full} and {small}...')
-    counts = LmfExporter(conn, prov_db_path if prov_db_path.exists() else None).write(full, small)
-    conn.close()
-    print('  ' + ', '.join(f'{v:,} {k}' for k, v in counts.items())
-          + f' ({full.stat().st_size / 1e6:.1f} MB and {small.stat().st_size / 1e6:.1f} MB)')
-    outputs = [full, small]
-
-    print('\nValidating against the WN-LMF 1.4 DTD...')
-    results = [validate(path) for path in outputs]   # validate both, then judge
-    sys.exit(0 if all(results) else 1)
+    ok = True
+    if args.cyg:
+        ok = export_cyg(db_path, prov, args.out_dir / 'cygnet.cyg') and ok
+    if args.lmf:
+        ok = export_lmf(db_path, prov, args.out_dir) and ok
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == '__main__':

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """
-Step 5: stream the cleaned WN-LMF files and TSV sidecars directly into SQLite.
+Step 5: stream the .cyg files of bin/cyg into SQLite (cygnet_build.merge).
 
-Each source file is parsed, merged into the databases, and freed before
-the next is loaded — so peak memory is one file at a time plus the
-ID-mapping dictionaries (~300 MB), not the entire merged dataset.
+The files are the ones Step 1 planned (its manifest in bin/cyg), CILI's
+(cili.cyg, written by Step 1 and annotated by Step 3) and the
+machine-translated glosses (mtg.cyg, Step 4).  Each is merged and freed
+before the next, so peak memory is one file at a time plus the id maps,
+not the merged dataset.  The cleaning logs, sources.json and the direction
+swaps are read from bin/cygnets_presynth, and the cross-class hyponymy
+report is written there.
 """
 
 import argparse
@@ -13,100 +17,85 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from cygnet_build.cili import CILI_CYG_NAME
+from cygnet_build.format import cyg
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
-from cygnet_build.multilex import read_lexicon_header
-from cygnet_build.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest, stem_resource
+from cygnet_build.mtg import MTG_CYG_NAME
+from cygnet_build.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest
 
 # {ILI: {lemma: [ARASAAC pictogram ids]}}, committed; 08_arasaac.py makes it.
 ARASAAC_MAPPING_PATH = Path('data/araasac-ili.json')
+# What remove_cross_class_hyponymy() did, beside the cleaning logs.
+CLASS_REPORT_NAME = 'cross_class_hyponymy.json'
 
 
-def select_files(input_dir: Path) -> list[Path]:
-    """Pre-synth files to merge: CILI, this build's Step 1 outputs, and mtg.
+def select_files(cyg_dir: Path) -> list[Path]:
+    """The .cyg files to merge: CILI's, this build's Step 1 outputs, and
+    the machine-translated glosses.
 
-    Step 1 lists the outputs it planned in manifest.txt; any other wordnet
-    output in the directory is left over from an earlier build and ignored.
+    Step 1 lists the files it planned in the directory's manifest; any
+    other .cyg file there is left over from an earlier build and ignored.
     Without a manifest (Step 1 not run), every file is used.
 
     Args:
-        input_dir: The pre-synth directory
+        cyg_dir: The .cyg directory (bin/cyg).
 
     Returns:
-        Files to merge, sorted by name
+        Files to merge, sorted by name.
     """
-    all_files = sorted(list(input_dir.glob('*.xml')) + list(input_dir.glob('*.tsv')))
-    manifest = read_manifest(input_dir)
+    all_files = sorted(f for f in cyg_dir.iterdir() if f.is_file() and cyg.is_cyg(f))
+    manifest = read_manifest(cyg_dir)
     if manifest is None:
-        print(f'  Warning: no {MANIFEST_NAME}; merging every file in {input_dir}')
+        print(f'  Warning: no {MANIFEST_NAME}; merging every file in {cyg_dir}')
         return all_files
-    planned = set(manifest)
-    keep, ignored = [], []
-    for f in all_files:
-        if f.name in planned or 'cili' in f.stem or 'mtg' in f.stem:
-            keep.append(f)
-        else:
-            ignored.append(f.name)
+    planned = set(manifest) | {CILI_CYG_NAME, MTG_CYG_NAME}
+    keep = [f for f in all_files if f.name in planned]
+    ignored = [f.name for f in all_files if f.name not in planned]
     if ignored:
         print(f'  Ignoring {len(ignored)} file(s) not planned by Step 1: '
               f'{" ".join(ignored)}')
-    missing = planned - {f.name for f in all_files}
+    missing = set(manifest) - {f.name for f in all_files}
     if missing:
         print(f'  Warning: planned but missing: {" ".join(sorted(missing))}')
     return keep
 
 
-def is_concepts_lexicon(path: Path) -> bool:
-    """True if a pre-synth file is a 'mul' concepts lexicon, merged before
-    its members so that their concepts carry its definitions and
-    provenance."""
-    return path.suffix == '.xml' and read_lexicon_header(path).language == 'mul'
+def merge_order(files: list[Path]) -> list[Path]:
+    """Order .cyg files for merging.
 
-
-def low_trust_rank(path: Path) -> int | None:
-    """Position of the file's resource in LOW_TRUST_RESOURCES, or None.
-
-    A pre-synth stem is the resource code plus a version ('UzWordnet-uz-1.0').
-    """
-    code = stem_resource(path.stem, LOW_TRUST_RESOURCES)
-    return None if code is None else LOW_TRUST_RESOURCES.index(code)
-
-
-def merge_order(all_files: list[Path]) -> list[Path]:
-    """Order pre-synth files for merging.
-
-    When two wordnets disagree, the one merged first wins: a reversed
-    relation is skipped, and a cycle is broken by removing the edge from the
-    file that closed it. So the order is: CILI, the English base (most
-    trusted), the 'mul' concept lexicons (their members need their concepts),
-    every other wordnet, then LOW_TRUST_RESOURCES with the worst last, and
-    finally the machine-translated glosses (mtg).
+    When two wordnets disagree, the one merged first wins: a concept takes
+    the class of the first file to bring it in, a reversed relation is
+    skipped, and a cycle is broken by removing the edge from the file that
+    closed it. So the order is: CILI, the English base (most trusted), the
+    'mul' concepts files (their members need their concepts), every other
+    wordnet, then LOW_TRUST_RESOURCES with the worst last, and finally the
+    machine-translated glosses, which name the concepts of all the others.
     """
     def group(f: Path) -> tuple[int, int]:
-        if 'cili' in f.stem:
+        header = cyg.read_header(f)
+        if header.id == 'cili':
             return (0, 0)
-        if 'oewn' in f.stem:
+        if header.id.startswith('oewn'):
             return (1, 0)
-        # Machine-translated glosses (mtg) reference definiendum concepts from
-        # every other resource — _add_gloss() silently drops a Gloss if its
-        # concept isn't registered yet, so mtg must be processed last.
-        if 'mtg' in f.stem:
+        if header.id == 'mtg':
             return (5, 0)
-        if is_concepts_lexicon(f):
+        if header.language == 'mul':
             return (2, 0)
-        rank = low_trust_rank(f)
-        if rank is not None:
-            return (4, -rank)  # list is worst first; merge worst last
+        if header.id in LOW_TRUST_RESOURCES:
+            return (4, -LOW_TRUST_RESOURCES.index(header.id))  # worst first; merge worst last
         return (3, 0)
 
-    return sorted(all_files, key=group)  # stable: keeps name order in a group
+    return sorted(files, key=group)  # stable: keeps name order in a group
 
 
 def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description='Merge the pre-synth files into the databases.')
+    parser = argparse.ArgumentParser(description='Merge the .cyg files into the databases.')
+    parser.add_argument('--cyg-dir', type=Path, default=Path('bin/cyg'),
+                        help='the .cyg files to merge, with their manifest')
     parser.add_argument('--input-dir', type=Path, default=Path('bin/cygnets_presynth'),
-                        help='pre-synth directory: WN-LMF files and TSV sidecars')
+                        help='pre-synth directory: cleaning logs, sources.json, direction swaps')
     parser.add_argument('--web-dir', type=Path, default=Path('web'),
                         help='where cygnet.db, provenance.db, summaries/ and data/ go')
     parser.add_argument('--with-clmf', action='store_true',
@@ -127,39 +116,39 @@ def main() -> None:
 
     db_path.parent.mkdir(exist_ok=True)
 
-    xml_files = merge_order(select_files(input_dir))
-    print(f'Found {len(xml_files)} pre-synth files to merge')
+    files = merge_order(select_files(args.cyg_dir))
+    print(f'Found {len(files)} .cyg files to merge')
 
     builder = MergeBuilder(db_path, prov_db_path)
-    builder.share_concepts(f for f in xml_files if is_concepts_lexicon(f))
+    builder.share_concepts(files)
 
     n_cycles_removed = 0
     print('\nPhase 1: Streaming files into SQLite...')
-    for xml_file in xml_files:
-        print(f'  {xml_file.name}', flush=True)
-        first_new_rowid = builder._next_synset_rel_id
-        builder.process_file(xml_file)
-        resource_code = xml_file.stem
+    for path in files:
+        print(f'  {path.name}', flush=True)
+        first_new_rowid = builder._next_concept_rel_id
+        builder.process_file(path)
+        resource_code = cyg.read_header(path).id
         removed = builder.check_and_remove_new_cycles(resource_code, first_new_rowid)
         if removed:
             print(f'    Removed {removed} cycle-causing relation(s) from {resource_code}',
                   flush=True)
             n_cycles_removed += removed
 
-    print(f'\n  Synsets: {builder.n_synsets:,}')
-    print(f'  Entries: {builder.n_entries:,},  Forms: {builder.n_forms:,},'
+    print(f'\n  Concepts: {builder.n_concepts:,}')
+    print(f'  Lexemes: {builder.n_lexemes:,},  Wordforms: {builder.n_wordforms:,},'
           f'  Pronunciations: {builder.n_pronunciations:,}')
     print(f'  Languages: {len(builder._lang_cache)}')
     print(f'  Senses: {builder.n_senses:,}')
-    print(f'  Definitions: {builder.n_defs:,}')
+    print(f'  Glosses: {builder.n_glosses:,}')
     dropped = builder.english_glosses_dropped
     if dropped:
-        print(f'  Untranslated English definitions dropped: {sum(dropped.values()):,}')
+        print(f'  Untranslated English glosses dropped: {sum(dropped.values()):,}')
         for resource, n in sorted(dropped.items(), key=lambda kv: -kv[1]):
             print(f'    {resource}: {n:,}')
     print(f'  Examples: {builder.n_examples:,}')
     print(f'  Sense relations: {builder.n_sense_rels:,}')
-    print(f'  Synset relations: {builder.n_synset_rels:,}')
+    print(f'  Concept relations: {builder.n_concept_rels:,}')
     print(f'  Provenance rows: {builder.n_prov:,}')
     if builder.n_rel_conflicts:
         print(f'  Relation conflicts skipped: {builder.n_rel_conflicts:,}'
@@ -174,7 +163,7 @@ def main() -> None:
     # The per-file check above should leave no cycles; this is a release gate.
     n_ann = builder.resolve_pending_annotations()
     if n_ann:
-        print(f'  {n_ann:,} definition annotation(s) resolved against the English base')
+        print(f'  {n_ann:,} gloss annotation(s) resolved against the English base')
 
     print('\nPhase 1b: Checking that no cycles remain...')
     n_cycles = builder.detect_cycles()
@@ -188,20 +177,30 @@ def main() -> None:
     print(f'\nWriting conflict log to {conflicts_path}...')
     builder.write_conflicts_json(conflicts_path)
 
+    print('\nPhase 1c: Removing cross-class hyponymy...')
+    class_counts = builder.remove_cross_class_hyponymy()
+    class_report = input_dir / CLASS_REPORT_NAME
+    builder.write_class_report(class_report)
+    print(f'  {class_counts["relabelled"]:,} concept(s) relabelled, '
+          f'{class_counts["removed"]:,} relation(s) removed (see {class_report})')
+    for code, done in sorted(builder.class_report.items()):
+        print(f'    {code or "?"}: {len(done["relabelled"]):,} relabelled, '
+              f'{len(done["removed"]):,} removed')
+
     print('\nPhase 2: Merging case-variant lexemes...')
     removed = builder.merge_case_variants()
     print(f'  Removed {removed["identical"]:,} duplicate senses of identical lemmas '
           f'and {removed["variant"]:,} of case/width variants')
 
-    print('\nPhase 3: Cascade-deleting synsets without definitions...')
+    print('\nPhase 3: Cascade-deleting concepts without glosses...')
     counts = builder.cascade_delete()
     for name, n in counts.items():
         if n:
             print(f'  Removed {n:,} {name}')
 
-    print('\nPhase 4: Removing orphaned entries...')
+    print('\nPhase 4: Removing orphaned lexemes...')
     n_orphans = builder.remove_orphans()
-    print(f'  Removed {n_orphans:,} orphaned entries')
+    print(f'  Removed {n_orphans:,} orphaned lexemes')
 
     print('\nPhase 5: Computing sense indices...')
     builder.compute_sense_indices()
@@ -209,14 +208,14 @@ def main() -> None:
     print('\nPhase 6: Inserting resource metadata...')
     builder.insert_resources()
 
-    print('\nPhase 7: Loading core synsets...')
-    n_core = builder.load_core_synsets()
-    print(f'  {n_core:,} core synsets loaded')
+    print('\nPhase 7: Loading core concepts...')
+    n_core = builder.load_core_concepts()
+    print(f'  {n_core:,} core concepts loaded')
 
     # Before the concept files are written (Phase 10): they carry the ids.
     print('\nPhase 7b: Loading ARASAAC pictogram ids...')
     n_pictograms = builder.load_arasaac(ARASAAC_MAPPING_PATH)
-    print(f'  {n_pictograms:,} synsets with a pictogram')
+    print(f'  {n_pictograms:,} concepts with a pictogram')
 
     print('\nPhase 8: Writing per-wordnet summaries...')
     summaries_dir = db_path.parent / 'summaries'
@@ -269,7 +268,7 @@ def main() -> None:
     packs['ids'] = builder.write_original_ids(data_dir, build_version)
     print(f'  sources of {packs["sources"]["records"]:,} concept(s), '
           f'{packs["sources"]["bytes"] / 1e6:.1f} MB, from {len(packs["sources"]["names"])} '
-          f'wordnet(s); synset ids of {len(packs["ids"]["names"])} wordnet(s) under '
+          f'wordnet(s); original ids of {len(packs["ids"]["names"])} wordnet(s) under '
           f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
 
     print('\nPhase 12: Writing build manifest...')

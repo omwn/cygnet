@@ -8,10 +8,10 @@ from pathlib import Path
 import argostranslate.package
 import argostranslate.translate
 
-from cygnet_build.mtg import MTG_TSV_NAME, glosses_to_translate, write_mtg_tsv
+from cygnet_build.mtg import MTG_CYG_NAME, glosses_to_translate, write_mtg_cyg
 
-# Where Step 1 wrote the pre-synth files; mtg.tsv is written back there.
-PRESYNTH_DIR = Path('bin/cygnets_presynth')
+# Where Step 1 wrote the .cyg files; mtg.cyg is written there too.
+CYG_DIR = Path('bin/cyg')
 
 N_ITER = 100
 RETRY_ATTEMPTS = 3
@@ -36,7 +36,7 @@ def _retry_network_call(fn, description):
             time.sleep(delay)
 
 def extract_glosses():
-    """The non-English definitions of non-CILI concepts in PRESYNTH_DIR, from
+    """The non-English glosses of non-CILI concepts in CYG_DIR, from
     a cache (bin/extra_glosses.json) when one exists."""
     cache_file = Path('bin/extra_glosses.json')
 
@@ -47,8 +47,8 @@ def extract_glosses():
         print(f"Loaded {len(glosses)} glosses from cache")
         return glosses
 
-    print(f'Extracting non-English glosses from {PRESYNTH_DIR}')
-    glosses = glosses_to_translate(PRESYNTH_DIR)
+    print(f'Extracting non-English glosses from {CYG_DIR}')
+    glosses = glosses_to_translate(CYG_DIR)
 
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     with open(cache_file, 'w', encoding='utf-8') as f:
@@ -228,26 +228,26 @@ def main():
         print(f"Output written to: {output_file}")
         print("=" * 60)
 
-    create_tsv_from_translations()
+    create_cyg_from_translations()
 
 
-def create_tsv_from_translations():
-    """Write the translated glosses as mtg.tsv for the WN-LMF path."""
+def create_cyg_from_translations():
+    """Write the translated glosses as mtg.cyg, which the merge reads."""
     jsonl_file = Path('bin/translated_glosses.jsonl')
     translations = []
     with open(jsonl_file, 'r', encoding='utf-8') as f:
         for line in f:
             if line.strip():
                 translations.append(json.loads(line))
-    output = PRESYNTH_DIR / MTG_TSV_NAME
-    n = write_mtg_tsv(translations, output)
-    print(f"TSV output written to: {output} ({n} glosses)")
+    output = CYG_DIR / MTG_CYG_NAME
+    n = write_mtg_cyg(translations, output)
+    print(f"Written: {output} ({n} glosses)")
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Translate non-English definitions to English.')
-    parser.add_argument('--presynth-dir', type=Path, default=PRESYNTH_DIR,
-                        help='pre-synth directory to read definitions from and write into')
+    parser.add_argument('--cyg-dir', type=Path, default=CYG_DIR,
+                        help='the .cyg directory to read glosses from and write mtg.cyg into')
     args = parser.parse_args()
-    PRESYNTH_DIR = args.presynth_dir
+    CYG_DIR = args.cyg_dir
     main()

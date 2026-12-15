@@ -1,93 +1,129 @@
-"""The machine-translated glosses sidecar (Step 4): which definitions need
-translating, and the ``mtg.tsv`` the merge reads.
+"""The machine-translated glosses (Step 4): which glosses need translating,
+and ``mtg.cyg``, the .cyg file of their English translations the merge
+reads.
 
-The concept a definition belongs to is named the way the merge names it
-(:func:`cygnet_build.merge.synset_concept_id`), so the translations land on the
-same concepts.
+The concept a gloss belongs to is named the way the merge names it
+(:func:`cygnet_build.merge.concept_of`), so the translations land on the
+same concepts.  The translations are published as ``mtg.cyg``; ``mtg.tsv``
+(columns concept, language, translated_from, definition), the format of
+earlier releases, can be converted with ``python -m cygnet_build.mtg``.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 from collections.abc import Iterable
 from pathlib import Path
 
-from cygnet_build.lmf import LEXICON_TAGS, collapse_whitespace, iter_lmf
-from cygnet_build.merge import shared_concept_ids, synset_concept_id
-from cygnet_build.multilex import read_lexicon_header
+from cygnet_build.format import cyg
+from cygnet_build.lmf import collapse_whitespace
+from cygnet_build.merge import concept_of, is_english, shared_concept_ids
+from cygnet_build.presynth import read_manifest
 
 MTG_TSV_COLUMNS = ('concept', 'language', 'translated_from', 'definition')
 MTG_TSV_NAME = 'mtg.tsv'
+MTG_CYG_NAME = 'mtg.cyg'
+MTG_HEADER = cyg.Header(id='mtg', label='Machine-translated glosses', version='1.0',
+                        language='en')
+MTG_PROVENANCE = [cyg.Provenance('mtg', '1.0')]
 
 
-def glosses_to_translate(presynth_dir: Path) -> list[dict]:
-    """The non-English definitions of non-CILI concepts in the pre-synth
-    directory, as {'definition', 'definiendum_id', 'language'} records.
+def _sources(cyg_dir: Path) -> list[Path]:
+    """The .cyg files of the wordnets in a .cyg directory: those its
+    manifest lists (all of them if it has none), without CILI's and the
+    translations' own."""
+    files = sorted(f for f in cyg_dir.iterdir() if f.is_file() and cyg.is_cyg(f))
+    manifest = read_manifest(cyg_dir)
+    if manifest is not None:
+        files = [f for f in files if f.name in set(manifest)]
+    return [f for f in files if f.name not in ('cili.cyg', MTG_CYG_NAME)]
+
+
+def glosses_to_translate(cyg_dir: Path) -> list[dict]:
+    """The non-English glosses of non-CILI concepts in the .cyg files, as
+    {'definition', 'definiendum_id', 'language'} records.
 
     Args:
-        presynth_dir: bin/cygnets_presynth.
+        cyg_dir: bin/cyg.
 
     Returns:
         The records, in file order.
     """
-    files = sorted(presynth_dir.glob('*.xml'))
-    # A member of a multi-lexicon release keys its concepts by the "mul"
-    # lexicon it Requires, so the merge and this step name them alike.
-    headers = {path: read_lexicon_header(path) for path in files}
-    mul_lexicons = {header.id for header in headers.values() if header.language == 'mul'}
-    # A synset of any other wordnet joins the concept its dc:identifier names.
-    shared = shared_concept_ids(path for path, header in headers.items() if header.language == 'mul')
+    files = _sources(cyg_dir)
+    shared = shared_concept_ids(files)
     glosses: list[dict] = []
     for path in files:
-        glosses.extend(_lmf_glosses(path, mul_lexicons, shared))
+        remap: dict[str, str] = {}
+        for rec in cyg.iter_records(path):
+            if isinstance(rec, cyg.Concept):
+                cid = concept_of(rec, shared)
+                if cid != rec.id:
+                    remap[rec.id] = cid
+            elif isinstance(rec, cyg.Gloss):
+                cid = remap.get(rec.definiendum, rec.definiendum)
+                text = collapse_whitespace(rec.text)
+                if (not cid.startswith('cili.') and not is_english(rec.language)
+                        and not rec.translated_from and text):
+                    glosses.append({'definition': text, 'definiendum_id': cid,
+                                    'language': rec.language})
+            elif not isinstance(rec, (cyg.Lexeme, cyg.Sense)):
+                break
     return glosses
 
 
-def _lmf_glosses(path: Path, mul_lexicons: set[str], shared: dict[str, str]) -> list[dict]:
-    out = []
-    lexicon = language = concepts_owner = None
-    for event, elem in iter_lmf(path, (*LEXICON_TAGS, 'Requires', 'Synset')):
-        if event == 'start':
-            if elem.tag in LEXICON_TAGS:
-                lexicon, language = elem.get('id'), elem.get('language')
-                concepts_owner = lexicon if language == 'mul' else None
-            continue
-        if elem.tag == 'Requires':
-            if concepts_owner is None and elem.get('ref') in mul_lexicons:
-                concepts_owner = elem.get('ref')
-            continue
-        if elem.tag != 'Synset':
-            continue
-        cid = synset_concept_id(elem, lexicon, concepts_owner, shared)
-        if cid.startswith('cili.'):
-            continue
-        for definition in elem.iterchildren('Definition'):
-            lang = definition.get('language') or language
-            text = collapse_whitespace(definition.text)
-            if lang != 'en' and text:
-                out.append({'definition': text, 'definiendum_id': cid, 'language': lang})
-    return out
-
-
-def write_mtg_tsv(translations: Iterable[dict], path: Path) -> int:
-    """Write the translated glosses as the merge reads them.
+def write_mtg_cyg(translations: Iterable[dict], path: Path) -> int:
+    """Write the translated glosses as the merge reads them: English
+    glosses with ``translated_from``, attributed to the 'mtg' resource.
 
     Args:
         translations: Records with 'definiendum_id', 'source_language' and
             'translated_definition' (the translated_glosses.jsonl format).
-        path: The TSV to write (mtg.tsv in the pre-synth directory).
+        path: The .cyg file to write (bin/cyg/mtg.cyg).
 
     Returns:
-        The number of rows written.
+        The number of glosses written.
     """
     n = 0
-    with open(path, 'w', encoding='utf-8', newline='') as f:
-        writer = csv.writer(f, delimiter='\t', lineterminator='\n')
-        writer.writerow(MTG_TSV_COLUMNS)
+    with cyg.CygWriter(path, MTG_HEADER) as out:
         for record in translations:
             text = collapse_whitespace(record.get('translated_definition'))
             if not text:
                 continue
-            writer.writerow((record['definiendum_id'], 'en', record['source_language'], text))
+            out.write(cyg.Gloss(record['definiendum_id'], 'en', text,
+                                translated_from=record['source_language'],
+                                provenance=MTG_PROVENANCE))
             n += 1
     return n
+
+
+def mtg_tsv_to_cyg(tsv_path: Path, path: Path) -> int:
+    """Convert an mtg.tsv of an earlier release into mtg.cyg.
+
+    Args:
+        tsv_path: The TSV (columns concept, language, translated_from,
+            definition).
+        path: The .cyg file to write.
+
+    Returns:
+        The number of glosses written.
+    """
+    with open(tsv_path, encoding='utf-8', newline='') as f:
+        rows = csv.DictReader(f, delimiter='\t')
+        return write_mtg_cyg(({'definiendum_id': row['concept'],
+                               'source_language': row.get('translated_from') or None,
+                               'translated_definition': row.get('definition')}
+                              for row in rows), path)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='Convert an mtg.tsv into mtg.cyg.')
+    parser.add_argument('tsv', type=Path)
+    parser.add_argument('out', type=Path, nargs='?', default=Path('bin/cyg') / MTG_CYG_NAME)
+    args = parser.parse_args()
+    n = mtg_tsv_to_cyg(args.tsv, args.out)
+    print(f'{n:,} glosses written to {args.out}')
+
+
+if __name__ == '__main__':
+    main()

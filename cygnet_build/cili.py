@@ -1,6 +1,7 @@
 """The Collaborative Interlingual Index as the pipeline needs it: which ILIs
-exist, the part of speech of each, and (for the merge) the rows of the
-``cili.tsv`` release file -- status, origin in PWN 3.0 and definition."""
+exist, the part of speech of each, and the rows of the ``cili.tsv`` release
+file -- status, origin in PWN 3.0 and definition -- which Step 1 writes as
+``bin/cyg/cili.cyg`` for the merge (write_cili_cyg())."""
 
 from __future__ import annotations
 
@@ -9,7 +10,30 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from cygnet_build.format import cyg
 from cygnet_build.lmf import collapse_whitespace, pos_label
+
+# The .cyg file of CILI, in bin/cyg.
+CILI_CYG_NAME = 'cili.cyg'
+
+# CILI as a resource.  Its language is "mul": it is an interlingual index,
+# though its glosses are English.
+CILI_HEADER = cyg.Header(
+    id='cili',
+    label='Collaborative Interlingual Index (CILI)',
+    version='1.0',
+    language='mul',
+    licence='CC BY 4.0',
+    licence_url='https://creativecommons.org/licenses/by/4.0/',
+    url='https://github.com/globalwordnet/cili',
+    citation=(
+        'Francis Bond, Piek Vossen, John McCrae, and Christiane Fellbaum. 2016. '
+        'CILI: the Collaborative Interlingual Index. '
+        'In *Proceedings of the 8th Global WordNet Conference (GWC)*, '
+        'pages 50\u201357, Bucharest, Romania. Global Wordnet Association. '
+        'DOI: 10.18653/v1/2016.gwc-1.9'
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -92,3 +116,51 @@ class CiliIndex:
     def pos(self, ili: str) -> str | None:
         """The part of speech recorded for *ili*, or None."""
         return self._pos.get(ili)
+
+
+def write_cili_cyg(
+    tsv_path: Path, out: Path, annotations: dict[str, list] | None = None,
+) -> dict[str, int]:
+    """Write CILI as a .cyg file: one concept per ILI (``cili.<ili>``), of
+    the class its PWN 3.0 synset's part of speech gives, and its English
+    gloss, both attributed to PWN 3.0, as the CILI release does.
+
+    Args:
+        tsv_path: bin/cili.tsv.
+        out: Where to write it (bin/cyg/cili.cyg).
+        annotations: {ili: [[start, end, sense id], ...]}: the senses
+            words of the glosses are tagged with (Step 3, GlossTag), by
+            their ids in the annotating wordnet (OEWN).  A span outside
+            the gloss is left out.
+
+    Returns:
+        Counts: 'concepts', 'glosses', 'annotations' written and
+        'annotations dropped'.
+
+    Raises:
+        ValueError: If a PWN synset id ends in a letter with no class.
+    """
+    annotations = annotations or {}
+    counts = {'concepts': 0, 'glosses': 0, 'annotations': 0, 'annotations dropped': 0}
+    with cyg.CygWriter(out, CILI_HEADER) as writer:
+        for row in read_cili_tsv(tsv_path):
+            letter = row.original_id[-1:].lower()
+            if letter not in cyg.CLASS_OF_POS:
+                raise ValueError(f'{row.ili}: no class for {row.original_id!r}')
+            cid = f'cili.{row.ili}'
+            prov = [cyg.Provenance(row.resource, row.version, row.original_id)]
+            writer.write(cyg.Concept(cid, cyg.CLASS_OF_POS[letter], row.ili, provenance=prov))
+            counts['concepts'] += 1
+            if not row.definition:
+                continue
+            spans = []
+            for start, end, sense in sorted(annotations.get(row.ili, ())):
+                if 0 <= start < end <= len(row.definition) and (
+                        not spans or start >= spans[-1][1]):
+                    spans.append((start, end, sense))
+                else:
+                    counts['annotations dropped'] += 1
+            writer.write(cyg.Gloss(cid, 'en', row.definition, spans, provenance=prov))
+            counts['glosses'] += 1
+            counts['annotations'] += len(spans)
+    return counts

@@ -80,7 +80,7 @@ def test_writes_a_cyg_file_per_source(tmp_path):
     errors, out, cyg = _run(tmp_path)
     assert errors == 0
     names = sorted(p.name for p in cyg.glob("*.cyg"))
-    assert names == ["kin-0.1.cyg", "kin-ar-0.1.cyg", "omw-arb-0.1.cyg"]
+    assert names == ["cili.cyg", "kin-0.1.cyg", "kin-ar-0.1.cyg", "omw-arb-0.1.cyg"]
     assert read_manifest(cyg) == ["kin-0.1.cyg", "kin-ar-0.1.cyg", "omw-arb-0.1.cyg"]
     for name in names:
         assert validate(cyg / name) == []
@@ -89,8 +89,9 @@ def test_writes_a_cyg_file_per_source(tmp_path):
     assert header.built_by.startswith("cygnet-clean ")
     gloss = next(r for r in records if type(r).__name__ == "Gloss")
     assert gloss.truncated                     # truncated_suffixes from wordnets.toml
-    # the cleaned WN-LMF is written as before, for the merge
-    assert (out / "omw-arb-0.1.xml").exists()
+    # the cleaned WN-LMF is only written with --with-clmf; the log is
+    assert not (out / "omw-arb-0.1.xml").exists()
+    assert (out / "omw-arb-0.1_log.json").exists()
 
 
 def test_reuses_only_with_the_cyg_file(tmp_path):

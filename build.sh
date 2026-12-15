@@ -20,19 +20,23 @@
 #                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
 #   --with-translate   Machine-translate non-English glosses to English
 #                      (requires argostranslate; very slow)
-#   --with-xml         Also export and validate cygnet.xml and cygnet_small.xml (WN-LMF)
-#                      (requires xmlstarlet; slow — 678 MB output)
-#   --with-clmf        Also package each source's cleaned WN-LMF file, with its
-#                      cleaning log, citation and licence, as
-#                      web/lmf/<id>-<version>.tar.gz (Step 6), and link each
-#                      wordnet's summary page to its archive.  Off by default:
-#                      the archives are not part of a Cygnet release.
+#   --with-cyg-xml     Also export the merged database as cygnet.cyg, one
+#                      .cyg file, and validate it against docs/cygnet.xsd (Step 9)
+#   --with-lmf-xml     Also export and validate cygnet.xml and cygnet_small.xml
+#                      (WN-LMF 1.4; xmlstarlet makes validation faster; slow,
+#                      large output) (Step 9)
+#   --with-clmf        Also write each source's cleaned WN-LMF file beside its
+#                      .cyg file (Step 1), package it, with its cleaning log,
+#                      citation and licence, as web/lmf/<id>-<version>.tar.gz
+#                      (Step 6), and link each wordnet's summary page to its
+#                      archive.  Off by default: the merge reads the .cyg
+#                      files only, and the archives are not part of a release.
 #   --download-only    Download data without running the build
 #   --build-only       Run the build without downloading (assumes data exists)
 #   --translate-only   Run only through Step 4 (translate definitions) and
 #                      stop — implies --with-translate. Used by
 #                      scripts/upload_translations.sh to produce
-#                      bin/cygnets_presynth/mtg.tsv for local, manual
+#                      bin/cyg/mtg.cyg for local, manual
 #                      publishing (translation takes hours, so it isn't run
 #                      in CI — see .github/workflows/check-wordnets.yml).
 #   --skip-tests       Skip the test suite
@@ -50,7 +54,8 @@ CILI_PWN_MAP_URL="https://raw.githubusercontent.com/globalwordnet/cili/master/il
 # --- Parse arguments ---
 WITH_GLOSSTAG=false
 WITH_TRANSLATE=false
-WITH_XML=false
+WITH_CYG_XML=false
+WITH_LMF_XML=false
 WITH_CLMF=false
 DO_DOWNLOAD=true
 DO_BUILD=true
@@ -72,7 +77,8 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with-glosstag)  WITH_GLOSSTAG=true;  shift ;;
         --with-translate) WITH_TRANSLATE=true; shift ;;
-        --with-xml)       WITH_XML=true;        shift ;;
+        --with-cyg-xml)   WITH_CYG_XML=true;    shift ;;
+        --with-lmf-xml)   WITH_LMF_XML=true;    shift ;;
         --with-clmf)      WITH_CLMF=true;       shift ;;
         --download-only)  DO_BUILD=false;       shift ;;
         --build-only)     DO_DOWNLOAD=false;    shift ;;
@@ -487,13 +493,6 @@ fi
 # ============================================================
 if $DO_BUILD; then
 
-    echo "=== CILI ==="
-    # The merge reads the CILI release file (downloaded above) directly.
-    mkdir -p "$DATA_DIR/bin/cygnets_presynth"
-    ln -sfn "../cili.tsv" "$DATA_DIR/bin/cygnets_presynth/cili.tsv"
-    echo "  $DATA_DIR/bin/cili.tsv linked into bin/cygnets_presynth/"
-    echo
-
     echo "=== Step 0: Check relation directions ==="
     # Compares every candidate wordnet's relations against OEWN to find
     # any relation type with source/target systematically reversed (e.g.
@@ -513,9 +512,11 @@ if $DO_BUILD; then
         --cache bin/cygnets_presynth/.direction_check_cache.json
     echo
 
-    echo "=== Step 1: Clean wordnets into .cyg (bin/cyg) and WN-LMF ==="
+    echo "=== Step 1: Clean wordnets into .cyg (bin/cyg), and CILI into bin/cyg/cili.cyg ==="
     CLEAN_ARGS=()
     if $ALL_LANGUAGES; then CLEAN_ARGS+=(--all-languages); fi
+    # The cleaned WN-LMF files are written only to be packaged (Step 6).
+    if $WITH_CLMF; then CLEAN_ARGS+=(--with-clmf); fi
     run_pipeline 01_clean.py ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"}
     echo
 
@@ -524,7 +525,7 @@ if $DO_BUILD; then
         run_pipeline 02_extract_glosstag.py
         echo
 
-        echo "=== Step 3: GlossTag annotations for the CILI definitions ==="
+        echo "=== Step 3: GlossTag annotations for the CILI glosses (bin/cyg/cili.cyg) ==="
         run_pipeline 03_glosstag_cili.py
         echo
     fi
@@ -537,7 +538,7 @@ if $DO_BUILD; then
 
     if $TRANSLATE_ONLY; then
         echo "=== Translate-only mode: stopping after Step 4 ==="
-        echo "Output: $DATA_DIR/bin/cygnets_presynth/mtg.tsv"
+        echo "Output: $DATA_DIR/bin/cyg/mtg.cyg"
         exit 0
     fi
 
@@ -562,9 +563,12 @@ if $DO_BUILD; then
     run_pipeline 08_arasaac.py
     echo
 
-    if $WITH_XML; then
-        echo "=== Step 9: Generate and validate XML ==="
-        run_pipeline 09_export.py
+    if $WITH_CYG_XML || $WITH_LMF_XML; then
+        echo "=== Step 9: Export and validate ==="
+        EXPORT_ARGS=()
+        if $WITH_CYG_XML; then EXPORT_ARGS+=(--cyg); fi
+        if $WITH_LMF_XML; then EXPORT_ARGS+=(--lmf); fi
+        run_pipeline 09_export.py "${EXPORT_ARGS[@]}"
         echo
     fi
 
@@ -588,8 +592,11 @@ if $DO_BUILD; then
     if $WITH_CLMF; then
         echo "  $DATA_DIR/web/lmf/              - cleaned WN-LMF file of each wordnet, packaged for download"
     fi
-    if $WITH_XML; then
-        echo "  $DATA_DIR/cygnet.xml            - full merged resource (with provenance)"
+    if $WITH_CYG_XML; then
+        echo "  $DATA_DIR/cygnet.cyg            - merged resource as one .cyg file"
+    fi
+    if $WITH_LMF_XML; then
+        echo "  $DATA_DIR/cygnet.xml            - merged WN-LMF (with provenance)"
         echo "  $DATA_DIR/cygnet_small.xml      - without provenance metadata"
     fi
     echo

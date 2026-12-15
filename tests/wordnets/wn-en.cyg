@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  wn-en.xml cleaned by Step 1 (tests/cygnet_fixtures.lmf_to_cyg), then
+  edited by hand:
+  - gleaming (i7) is similar to bright (i6): wn-en.xml has eq_synonym,
+    which Cygnet drops, and the UI tests need a second concept that
+    borrows bright's pictogram;
+  - mouse's (i9) gloss is a machine translation from French
+    (translated_from="fr", from the 'mtg' resource), as in mtg.cyg.
+-->
+<CygnetResource id="wn-en" label="Test English WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="Bond, F. 2025. `Test WordNet &lt;https://github.com/rowanhm/cygnet&gt;`_. In *Proceedings of a Test Conference*." email="test@example.org">
+  <ConceptLayer>
+    <Concept id="cili.i1" class="noun" ili="i1">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-entity-n"/>
+    </Concept>
+    <Concept id="cili.i2" class="noun" ili="i2">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-animal-n"/>
+    </Concept>
+    <Concept id="cili.i3" class="noun" ili="i3">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-dog-n"/>
+    </Concept>
+    <Concept id="cili.i4" class="noun" ili="i4">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-brightness-n"/>
+    </Concept>
+    <Concept id="cili.i5" class="noun" ili="i5">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-dogfish-n"/>
+    </Concept>
+    <Concept id="cili.i6" class="adj" ili="i6">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-bright-a"/>
+    </Concept>
+    <Concept id="cili.i7" class="adj" ili="i7">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-gleaming-a"/>
+    </Concept>
+    <Concept id="cili.i8" class="adj" ili="i8">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-glowing-a"/>
+    </Concept>
+    <Concept id="cili.i9" class="noun" ili="i9">
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-mouse-n"/>
+    </Concept>
+  </ConceptLayer>
+  <LexemeLayer>
+    <Lexeme id="oewn-entity-n" language="en">
+      <Wordform form="entity"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-entity-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-animal-n" language="en">
+      <Wordform form="animal"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-animal-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-dog-n" language="en">
+      <Wordform form="dog"/>
+      <Wordform form="doggo"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-dog-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-brightness-n" language="en">
+      <Wordform form="brightness"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-brightness-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-dogfish-n" language="en">
+      <Wordform form="dogfish"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-dogfish-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-mouse-n" language="en">
+      <Wordform form="mouse"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-mouse-n"/>
+    </Lexeme>
+    <Lexeme id="oewn-bright-a" language="en">
+      <Wordform form="bright"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-bright-a"/>
+    </Lexeme>
+    <Lexeme id="oewn-gleaming-a" language="en">
+      <Wordform form="gleaming"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-gleaming-a"/>
+    </Lexeme>
+    <Lexeme id="oewn-glowing-a" language="en">
+      <Wordform form="glowing"/>
+      <Provenance resource="wn-en" version="1.0" original_id="oewn-glowing-a"/>
+    </Lexeme>
+  </LexemeLayer>
+  <SenseLayer>
+    <Sense id="sense.entity" signifier="oewn-entity-n" signified="cili.i1">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.entity"/>
+    </Sense>
+    <Sense id="sense.animal" signifier="oewn-animal-n" signified="cili.i2">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.animal"/>
+    </Sense>
+    <Sense id="sense.dog" signifier="oewn-dog-n" signified="cili.i3">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.dog"/>
+    </Sense>
+    <Sense id="sense.brightness" signifier="oewn-brightness-n" signified="cili.i4">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.brightness"/>
+    </Sense>
+    <Sense id="sense.dogfish" signifier="oewn-dogfish-n" signified="cili.i5">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.dogfish"/>
+    </Sense>
+    <Sense id="sense.mouse" signifier="oewn-mouse-n" signified="cili.i9">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.mouse"/>
+    </Sense>
+    <Sense id="sense.bright" signifier="oewn-bright-a" signified="cili.i6">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.bright"/>
+    </Sense>
+    <Sense id="sense.gleaming" signifier="oewn-gleaming-a" signified="cili.i7">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.gleaming"/>
+    </Sense>
+    <Sense id="sense.glowing" signifier="oewn-glowing-a" signified="cili.i8">
+      <Provenance resource="wn-en" version="1.0" original_id="sense.glowing"/>
+    </Sense>
+  </SenseLayer>
+  <GlossLayer>
+    <Gloss definiendum="cili.i1" language="en">that which is perceived or known or inferred to have its own distinct existence (living or nonliving)</Gloss>
+    <Gloss definiendum="cili.i2" language="en">a living animal; any member of the kingdom Animalia</Gloss>
+    <Gloss definiendum="cili.i3" language="en">a domesticated carnivorous animal (Canis lupus familiaris), the most widely kept companion animal</Gloss>
+    <Gloss definiendum="cili.i4" language="en">the quality of being bright</Gloss>
+    <Gloss definiendum="cili.i5" language="en">any of several small sharks with a long pointed snout</Gloss>
+    <Gloss definiendum="cili.i6" language="en">emitting or reflecting light readily or in large amounts</Gloss>
+    <Gloss definiendum="cili.i7" language="en">bright with a steady but subdued sheen</Gloss>
+    <Gloss definiendum="cili.i8" language="en">emitting or reflecting light steadily and softly</Gloss>
+    <Gloss definiendum="cili.i9" language="en" translated_from="fr">a small rodent with a pointed snout and a long tail</Gloss>
+  </GlossLayer>
+  <ExampleLayer>
+    <Example sense="sense.dog"><AnnotatedSentence>The <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> barked loudly.</AnnotatedSentence></Example>
+    <Example sense="sense.dog"><AnnotatedSentence>&lt;script&gt;window.__example_xss_fired=true;&lt;/script&gt;&lt;img src=x onerror="window.__example_xss_fired=true;"&gt;A <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> is dangerous.</AnnotatedSentence></Example>
+  </ExampleLayer>
+  <SenseRelationLayer>
+    <SenseRelation relation_type="antonym" source="sense.gleaming" target="sense.glowing"/>
+  </SenseRelationLayer>
+  <ConceptRelationLayer>
+    <ConceptRelation relation_type="class_hyponym_of" source="cili.i2" target="cili.i1"/>
+    <ConceptRelation relation_type="class_hyponym_of" source="cili.i3" target="cili.i2"/>
+    <ConceptRelation relation_type="similar" source="cili.i6" target="cili.i7"/>
+    <ConceptRelation relation_type="similar" source="cili.i6" target="cili.i8"/>
+  </ConceptRelationLayer>
+</CygnetResource>

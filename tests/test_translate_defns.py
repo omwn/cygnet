@@ -22,7 +22,7 @@ sys.modules['translate_defns'] = _mod
 _spec.loader.exec_module(_mod)
 
 main = _mod.main
-create_tsv_from_translations = _mod.create_tsv_from_translations
+create_cyg_from_translations = _mod.create_cyg_from_translations
 
 
 def _stub_pipeline(monkeypatch, glosses, by_language):
@@ -31,7 +31,7 @@ def _stub_pipeline(monkeypatch, glosses, by_language):
     monkeypatch.setattr(_mod, 'get_already_translated', lambda: set())
     monkeypatch.setattr(_mod, 'filter_pending_glosses', lambda g, t: g)
     monkeypatch.setattr(_mod, 'group_by_language', lambda g: by_language)
-    monkeypatch.setattr(_mod, 'create_tsv_from_translations', lambda: None)
+    monkeypatch.setattr(_mod, 'create_cyg_from_translations', lambda: None)
 
 
 class TestMainLanguageIsolation:
@@ -95,23 +95,24 @@ class TestMainLanguageIsolation:
         assert called == []
 
 
-class TestCreateXmlFromTranslations:
-    """The output row must record which language it was translated from,
-    so cygnet_build.merge can carry that through to the definitions table — see
-    tests/test_lmf_merge.py::TestSidecars for the merge side.
+class TestCreateCygFromTranslations:
+    """Each gloss of mtg.cyg must record which language it was translated
+    from, so cygnet_build.merge can carry that through to the glosses table;
+    see tests/test_cyg_merge.py::TestCiliAndMtg for the merge side.
     """
 
     def _write_jsonl(self, tmp_path, monkeypatch, records):
         monkeypatch.chdir(tmp_path)
-        (tmp_path / 'bin' / 'cygnets_presynth').mkdir(parents=True)
-        monkeypatch.setattr(_mod, 'PRESYNTH_DIR', tmp_path / 'bin' / 'cygnets_presynth')
+        (tmp_path / 'bin' / 'cyg').mkdir(parents=True)
+        monkeypatch.setattr(_mod, 'CYG_DIR', tmp_path / 'bin' / 'cyg')
         jsonl = tmp_path / 'bin' / 'translated_glosses.jsonl'
         jsonl.write_text('\n'.join(json.dumps(r) for r in records) + '\n')
 
     def _rows(self, tmp_path):
-        import csv
-        with open(tmp_path / 'bin' / 'cygnets_presynth' / 'mtg.tsv', encoding='utf-8', newline='') as f:
-            return list(csv.DictReader(f, delimiter='\t'))
+        from cygnet_build.format import cyg
+        return [{'concept': g.definiendum, 'language': g.language,
+                 'translated_from': g.translated_from, 'definition': g.text}
+                for g in cyg.read_cyg(tmp_path / 'bin' / 'cyg' / 'mtg.cyg')[1]]
 
     def test_row_has_translated_from(self, tmp_path, monkeypatch):
         self._write_jsonl(tmp_path, monkeypatch, [{
@@ -120,7 +121,7 @@ class TestCreateXmlFromTranslations:
             'source_language': 'hu',
             'source_text': 'kutya',
         }])
-        create_tsv_from_translations()
+        create_cyg_from_translations()
         assert self._rows(tmp_path) == [{'concept': 'cili.i1', 'language': 'en',
                                          'translated_from': 'hu', 'definition': 'a dog'}]
 
@@ -131,6 +132,6 @@ class TestCreateXmlFromTranslations:
             {'translated_definition': 'a cat', 'definiendum_id': 'cili.i2',
              'source_language': 'ru', 'source_text': 'kot'},
         ])
-        create_tsv_from_translations()
+        create_cyg_from_translations()
         assert {r['concept']: r['translated_from'] for r in self._rows(tmp_path)} == {
             'cili.i1': 'hu', 'cili.i2': 'ru'}

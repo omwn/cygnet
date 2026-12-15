@@ -110,7 +110,7 @@ def load_mapping(path: Path) -> dict[str, int]:
 
 
 def populate(db_path: Path, mapping: dict[str, int]) -> int:
-    """Insert arasaac rows for synsets whose ILI appears in the mapping.
+    """Insert arasaac rows for concepts whose ILI appears in the mapping.
 
     Args:
         db_path: Path to cygnet.db.
@@ -123,25 +123,25 @@ def populate(db_path: Path, mapping: dict[str, int]) -> int:
     try:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS arasaac (
-                synset_rowid INTEGER NOT NULL REFERENCES synsets(rowid),
-                arasaac_id   INTEGER NOT NULL
+                concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
+                arasaac_id    INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_arasaac_synset ON arasaac(synset_rowid);
+            CREATE INDEX IF NOT EXISTS idx_arasaac_concept ON arasaac(concept_rowid);
         """)
 
-        synsets = conn.execute(
-            'SELECT rowid, ili FROM synsets WHERE ili IS NOT NULL'
+        concepts = conn.execute(
+            'SELECT rowid, ili FROM concepts WHERE ili IS NOT NULL'
         ).fetchall()
 
         rows = [
             (rowid, mapping[ili])
-            for rowid, ili in synsets
+            for rowid, ili in concepts
             if ili in mapping
         ]
 
         conn.execute('DELETE FROM arasaac')
         conn.executemany(
-            'INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', rows
+            'INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', rows
         )
         conn.commit()
         return len(rows)

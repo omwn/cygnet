@@ -6,8 +6,12 @@ The schema is [`docs/cygnet.xsd`](cygnet.xsd), and the reader, writer and
 validator are in `cygnet_build/format/cyg.py`.
 
 Step 1 of the build writes one `.cyg` file per source lexicon to
-`bin/cyg/<lexicon id>-<version>.cyg`, beside the cleaned WN-LMF file in
-`bin/cygnets_presynth/`, which the merge still reads for now.  A wordnet
+`bin/cyg/<lexicon id>-<version>.cyg`, and CILI as `bin/cyg/cili.cyg`;
+Step 4 writes the machine-translated glosses as `bin/cyg/mtg.cyg`.  The
+merge reads these files and nothing else (`docs/SCHEMA.md`); the cleaned
+WN-LMF files are written only with `build.sh --with-clmf`.  Step 9 can
+write the merged database back out as one `.cyg` file
+(`--with-cyg-xml`).  A wordnet
 can also be given to the build as a `.cyg` file (a `url` in
 `wordnets.toml` ending `.cyg`, `.cyg.gz` or `.cyg.xz`): it is validated
 against the schema and copied to `bin/cyg/` unchanged.  A file may be

@@ -52,7 +52,7 @@ def resolve_resource_code(stem: str, codes_by_length: list[str]) -> str:
 
 def load_resources(cur: sqlite3.Cursor) -> list[tuple[str, int | None, int | None]]:
     return cur.execute(
-        'SELECT code, language_rowid, synset_count FROM resources'
+        'SELECT code, language_rowid, concept_count FROM resources'
     ).fetchall()
 
 
@@ -94,7 +94,7 @@ def print_rate_table(conflicts: dict, resources: list) -> None:
 
     rows.sort(reverse=True)
     print(f"{'rate':>8} {'total':>6} {'cycles':>8} "
-          f"{'reversed':>8} {'synsets':>8}  resource")
+          f"{'reversed':>8} {'concepts':>8}  resource")
     for rate, total, cyc, rev, size, code, rank in rows:
         tag = f'  <- LOW_TRUST_RESOURCES #{rank}' if rank else ''
         print(f'{rate:8.4f} {total:6d} {cyc:8d} '
@@ -133,15 +133,15 @@ def edge_resources(cur: sqlite3.Cursor, tbl_rowid: int,
                     src_ili: str, tgt_ili: str) -> list[str]:
     """Resource code(s) attributed to the edge src->tgt, via the attached prov DB."""
     src_row = cur.execute(
-        'SELECT rowid FROM synsets WHERE ili = ?', (src_ili.replace('cili.', ''),)
+        'SELECT rowid FROM concepts WHERE ili = ?', (src_ili.replace('cili.', ''),)
     ).fetchone()
     tgt_row = cur.execute(
-        'SELECT rowid FROM synsets WHERE ili = ?', (tgt_ili.replace('cili.', ''),)
+        'SELECT rowid FROM concepts WHERE ili = ?', (tgt_ili.replace('cili.', ''),)
     ).fetchone()
     if not src_row or not tgt_row:
         return []
     edge_rowids = cur.execute(
-        'SELECT rowid FROM synset_relations WHERE source_rowid = ? AND target_rowid = ?',
+        'SELECT rowid FROM concept_relations WHERE source_rowid = ? AND target_rowid = ?',
         (src_row[0], tgt_row[0]),
     ).fetchall()
     codes = []
@@ -165,7 +165,7 @@ def print_scc_detail(conflicts: dict) -> None:
     con.execute(f"ATTACH DATABASE '{PROV_DB_PATH}' AS prov")
     cur = con.cursor()
     tbl_rowid = cur.execute(
-        "SELECT rowid FROM prov.prov_tables WHERE name = 'synset_relations'"
+        "SELECT rowid FROM prov.prov_tables WHERE name = 'concept_relations'"
     ).fetchone()[0]
 
     print(f'{len(groups)} hypernym cycle group(s) broken in the last build:\n')
@@ -198,7 +198,7 @@ def main() -> None:
     con.close()
 
     print('=== Table 1: aggregate problem rate per non-English resource ===')
-    print('(problems / synset_count contributed — a starting point, not a verdict;')
+    print('(problems / concept_count contributed — a starting point, not a verdict;')
     print(' see Table 2 and this script\'s module docstring before acting on it)\n')
     print_rate_table(conflicts, resources)
 

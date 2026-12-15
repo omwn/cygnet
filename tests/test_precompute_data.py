@@ -20,8 +20,8 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
-from cygnet_build.graph import REVERSED, read_relation_graph, shortest_path
-from cygnet_build.merge import SYNSET_IDS, _pictograms_via
+from cygnet_build.graph import read_relation_graph, shortest_path
+from cygnet_build.merge import CONCEPT_IDS, _pictograms_via
 from cygnet_build.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
@@ -67,7 +67,7 @@ _BODY = """\
 <ConceptRelation relation_type="hypernym" source="cili.dog" target="cili.animal">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
-<SenseRelation relation_type="similar" source="sense.dog" target="sense.animal">
+<SenseRelation relation_type="antonym" source="sense.dog" target="sense.animal">
   <Provenance resource="wn-a" version="1.0"/>
 </SenseRelation>
 <Example>
@@ -87,17 +87,17 @@ def builder_precompute(builder, tmp_path):
     builder.remove_orphans()
     builder.compute_sense_indices()
     builder.insert_resources()
-    builder.load_core_synsets()
+    builder.load_core_concepts()
 
     animal_rowid = builder.cur.execute(
-        "SELECT rowid FROM synsets WHERE ili = 'animal'"
+        "SELECT rowid FROM concepts WHERE ili = 'animal'"
     ).fetchone()[0]
     builder.cur.execute(
-        'INSERT INTO core_synsets (synset_rowid) VALUES (?)', (animal_rowid,)
+        'INSERT INTO core_concepts (concept_rowid) VALUES (?)', (animal_rowid,)
     )
     builder.animal_rowid = animal_rowid
     builder.dog_rowid = builder.cur.execute(
-        "SELECT rowid FROM synsets WHERE ili = 'dog'"
+        "SELECT rowid FROM concepts WHERE ili = 'dog'"
     ).fetchone()[0]
     return builder
 
@@ -111,9 +111,9 @@ def _concept_files(data_dir: Path) -> dict[str, dict]:
     return {str(key): concept for key, concept in read_pack(data_dir, index)}
 
 
-def _concept(data_dir: Path, synset_rowid: int) -> dict:
+def _concept(data_dir: Path, concept_rowid: int) -> dict:
     """One concept, looked up through the pack's index as the page does."""
-    return pack_get(data_dir, load_index(data_dir, 'concepts', VERSION), synset_rowid)
+    return pack_get(data_dir, load_index(data_dir, 'concepts', VERSION), concept_rowid)
 
 
 def _pack(data_dir: Path, name: str) -> dict:
@@ -152,8 +152,8 @@ class TestWriteSearchIndex:
     def test_all_the_matches_of_a_form_are_one_record(self, builder_precompute, tmp_path):
         """Forms that differ only in accents or case share a key."""
         cur = builder_precompute.cur
-        cur.execute("UPDATE forms SET form = 'Dög' WHERE form = 'chien'")
-        cur.execute("UPDATE forms SET normalized_form = 'dog' WHERE form = 'Dög'")
+        cur.execute("UPDATE wordforms SET form = 'Dög' WHERE form = 'chien'")
+        cur.execute("UPDATE wordforms SET normalized_form = 'dog' WHERE form = 'Dög'")
 
         pack = builder_precompute.write_search_index(tmp_path, VERSION, PackLayout(max_records=1))
 
@@ -229,7 +229,7 @@ class TestWriteConceptDetails:
         dog_sense = next(s for s in dog['senses'].values() if s['l'] == 'dog')
         assert len(dog_sense['sr']) == 1
         rel = dog_sense['sr'][0]
-        assert rel['type'] == 'similar'
+        assert rel['type'] == 'antonym'
         assert rel['toForm'] == 'animal'
         assert rel['toConcept'] == builder_precompute.animal_rowid
         assert isinstance(rel['rid'], int)
@@ -277,9 +277,9 @@ class TestBorrowedPictograms:
     """A concept with no pictogram is given that of a related concept
     (``arv``), so the page need not read its hypernyms to find one."""
 
-    def _add_pictogram(self, builder, synset_rowid: int, arasaac_id: int) -> None:
+    def _add_pictogram(self, builder, concept_rowid: int, arasaac_id: int) -> None:
         builder.cur.execute(
-            'INSERT INTO arasaac (synset_rowid, arasaac_id) VALUES (?, ?)', (synset_rowid, arasaac_id))
+            'INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', (concept_rowid, arasaac_id))
 
     def test_a_concept_borrows_its_hypernyms_pictogram(self, builder_precompute, tmp_path):
         self._add_pictogram(builder_precompute, builder_precompute.animal_rowid, 2351)
@@ -325,13 +325,13 @@ class TestWriteLabelsIndex:
         """A third concept, with a French lemma only."""
         cur = builder.cur
         french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
-        cur.execute("INSERT INTO synsets (ili, pos) VALUES ('chat', 'NOUN')")
+        cur.execute("INSERT INTO concepts (ili, class) VALUES ('chat', 'noun')")
         synset = cur.lastrowid
-        cur.execute("INSERT INTO entries (language_rowid, pos) VALUES (?, 'NOUN')", (french,))
+        cur.execute("INSERT INTO lexemes (language_rowid) VALUES (?)", (french,))
         entry = cur.lastrowid
-        cur.execute("INSERT INTO forms (entry_rowid, form, normalized_form, rank) "
+        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'chat', 'chat', 0)", (entry,))
-        cur.execute("INSERT INTO senses (entry_rowid, synset_rowid, sense_index) "
+        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_index) "
                     "VALUES (?, ?, 1)", (entry, synset))
         return synset
 
@@ -359,11 +359,11 @@ class TestWriteLabelsIndex:
         """A second English lemma for "dog", with a higher sense index."""
         cur = builder_precompute.cur
         english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
-        cur.execute("INSERT INTO entries (language_rowid, pos) VALUES (?, 'NOUN')", (english,))
+        cur.execute("INSERT INTO lexemes (language_rowid) VALUES (?)", (english,))
         entry = cur.lastrowid
-        cur.execute("INSERT INTO forms (entry_rowid, form, normalized_form, rank) "
+        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'hound', 'hound', 0)", (entry,))
-        cur.execute("INSERT INTO senses (entry_rowid, synset_rowid, sense_index) "
+        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_index) "
                     "VALUES (?, ?, 7)", (entry, builder_precompute.dog_rowid))
 
         builder_precompute.write_labels_index(tmp_path / 'labels')
@@ -395,8 +395,8 @@ class TestWriteSenseIndex:
         assert pack['records'] == 3  # animal, dog, chien senses
         assert pack['index'] == f'senses-{VERSION}.idx.json'
         dog_sense_id = builder_precompute.cur.execute(
-            "SELECT s.rowid FROM senses s JOIN entries e ON s.entry_rowid = e.rowid "
-            "JOIN forms f ON f.entry_rowid = e.rowid WHERE f.form = 'dog'"
+            "SELECT s.rowid FROM senses s JOIN lexemes e ON s.lexeme_rowid = e.rowid "
+            "JOIN wordforms f ON f.lexeme_rowid = e.rowid WHERE f.form = 'dog'"
         ).fetchone()[0]
         index = load_index(tmp_path, 'senses', VERSION)
         assert pack_get(tmp_path, index, dog_sense_id) == builder_precompute.dog_rowid
@@ -418,9 +418,8 @@ class TestWriteRelationGraph:
 
     def _relate(self, builder, source: int, target: int, name: str) -> None:
         cur = builder.cur
-        cur.execute('INSERT OR IGNORE INTO relation_types (type) VALUES (?)', (name,))
         type_rowid = cur.execute('SELECT rowid FROM relation_types WHERE type = ?', (name,)).fetchone()[0]
-        cur.execute('INSERT INTO synset_relations (source_rowid, target_rowid, type_rowid) '
+        cur.execute('INSERT INTO concept_relations (source_rowid, target_rowid, type_rowid) '
                     'VALUES (?, ?, ?)', (source, target, type_rowid))
 
     def _graph(self, builder, tmp_path):
@@ -428,8 +427,8 @@ class TestWriteRelationGraph:
         return entry, read_relation_graph(tmp_path / entry['file'])
 
     def _only_dog_to_animal(self, builder) -> None:
-        builder.cur.execute('DELETE FROM synset_relations')
-        self._relate(builder, builder.dog_rowid, builder.animal_rowid, 'hypernym')
+        builder.cur.execute('DELETE FROM concept_relations')
+        self._relate(builder, builder.dog_rowid, builder.animal_rowid, 'class_hyponym_of')
 
     def test_every_concept_is_a_node(self, builder_precompute, tmp_path):
         entry, graph = self._graph(builder_precompute, tmp_path)
@@ -439,23 +438,10 @@ class TestWriteRelationGraph:
         assert list(graph.ids) == sorted([builder_precompute.animal_rowid, builder_precompute.dog_rowid])
         assert entry['nodes'] == 2 and entry['links'] == len(graph.targets)
 
-    def test_a_relation_links_both_concepts(self, builder_precompute, tmp_path):
-        """The one it is stored from has its type; the other has it marked
-        as reversed."""
+    def test_a_relation_links_both_concepts_by_its_two_names(self, builder_precompute, tmp_path):
+        """A relation is stored once; the graph has it from each end under
+        the page's name for that direction."""
         self._only_dog_to_animal(builder_precompute)
-
-        entry, graph = self._graph(builder_precompute, tmp_path)
-
-        dog = list(graph.ids).index(builder_precompute.dog_rowid)
-        animal = list(graph.ids).index(builder_precompute.animal_rowid)
-        hypernym = entry['types'].index('hypernym')
-        assert graph.links(dog) == [(animal, hypernym)]
-        assert graph.links(animal) == [(dog, hypernym | REVERSED)]
-
-    def test_a_relation_stored_both_ways_is_reversed_on_neither(self, builder_precompute, tmp_path):
-        self._only_dog_to_animal(builder_precompute)
-        self._relate(builder_precompute, builder_precompute.animal_rowid,
-                     builder_precompute.dog_rowid, 'hyponym')
 
         entry, graph = self._graph(builder_precompute, tmp_path)
 
@@ -464,20 +450,33 @@ class TestWriteRelationGraph:
         assert graph.links(dog) == [(animal, entry['types'].index('hypernym'))]
         assert graph.links(animal) == [(dog, entry['types'].index('hyponym'))]
 
+    def test_a_symmetric_relation_has_one_name_both_ways(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute('DELETE FROM concept_relations')
+        self._relate(builder_precompute, builder_precompute.animal_rowid,
+                     builder_precompute.dog_rowid, 'similar')
+
+        entry, graph = self._graph(builder_precompute, tmp_path)
+
+        dog = list(graph.ids).index(builder_precompute.dog_rowid)
+        animal = list(graph.ids).index(builder_precompute.animal_rowid)
+        similar = entry['types'].index('similar')
+        assert graph.links(dog) == [(animal, similar)]
+        assert graph.links(animal) == [(dog, similar)]
+
     def test_a_shortest_path_follows_relations_either_way(self, builder_precompute, tmp_path):
         self._only_dog_to_animal(builder_precompute)
         dog, animal = builder_precompute.dog_rowid, builder_precompute.animal_rowid
 
         entry, graph = self._graph(builder_precompute, tmp_path)
 
-        hypernym = entry['types'].index('hypernym')
+        hypernym, hyponym = entry['types'].index('hypernym'), entry['types'].index('hyponym')
         assert shortest_path(graph, dog, animal) == [(dog, None), (animal, hypernym)]
-        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hypernym | REVERSED)]
+        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hyponym)]
         assert shortest_path(graph, dog, dog) == [(dog, None)]
         assert shortest_path(graph, dog, 987654) is None
 
     def test_unrelated_concepts_have_no_path(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute('DELETE FROM synset_relations')
+        builder_precompute.cur.execute('DELETE FROM concept_relations')
 
         _, graph = self._graph(builder_precompute, tmp_path)
 
@@ -509,7 +508,7 @@ class TestWriteFormsList:
         assert self._lines(tmp_path, entry) == ['animal\ten', 'chien\tfr', 'dog\ten']
 
     def test_a_form_of_two_languages_lists_both(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'dog' WHERE form = 'chien'")
+        builder_precompute.cur.execute("UPDATE wordforms SET normalized_form = 'dog' WHERE form = 'chien'")
 
         entry = builder_precompute.write_forms_list(tmp_path, VERSION)
 
@@ -523,7 +522,7 @@ class TestWriteFormsList:
         assert [line.split('\t')[0] for line in self._lines(tmp_path, entry)] == list(_pack(tmp_path, 'search'))
 
     def test_a_form_with_a_tab_is_left_out(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute("UPDATE forms SET normalized_form = 'chi\ten' WHERE form = 'chien'")
+        builder_precompute.cur.execute("UPDATE wordforms SET normalized_form = 'chi\ten' WHERE form = 'chien'")
 
         entry = builder_precompute.write_forms_list(tmp_path, VERSION)
 
@@ -555,7 +554,7 @@ class TestWriteDefinitions:
         english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
         french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
         cur.executemany(
-            'INSERT INTO definitions (synset_rowid, language_rowid, definition) VALUES (?, ?, ?)',
+            'INSERT INTO glosses (concept_rowid, language_rowid, gloss) VALUES (?, ?, ?)',
             [(builder_precompute.dog_rowid, english, 'a pet that barks'),
              (builder_precompute.dog_rowid, french, 'un animal domestique')])
 
@@ -591,13 +590,13 @@ class TestWriteSources:
 
     def test_a_record_has_the_sources_of_the_concept_and_its_parts(self, builder_precompute, tmp_path):
         b = builder_precompute
-        dog_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+        dog_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN wordforms f ON f.lexeme_rowid = s.lexeme_rowid "
                                    "WHERE f.form = 'dog'")
-        chien_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+        chien_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN wordforms f ON f.lexeme_rowid = s.lexeme_rowid "
                                      "WHERE f.form = 'chien'")
-        animal_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN forms f ON f.entry_rowid = s.entry_rowid "
+        animal_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN wordforms f ON f.lexeme_rowid = s.lexeme_rowid "
                                       "WHERE f.form = 'animal'")
-        dog_definition = self._rowid(b, f'SELECT rowid FROM definitions WHERE synset_rowid = {b.dog_rowid}')
+        dog_definition = self._rowid(b, f'SELECT rowid FROM glosses WHERE concept_rowid = {b.dog_rowid}')
 
         entry = b.write_sources(tmp_path, VERSION)
 
@@ -614,7 +613,7 @@ class TestWriteSources:
         }
 
     def test_a_part_with_nothing_in_it_is_left_out(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute('DELETE FROM synset_relations')
+        builder_precompute.cur.execute('DELETE FROM concept_relations')
         builder_precompute.cur.execute('DELETE FROM sense_relations')
 
         builder_precompute.write_sources(tmp_path, VERSION)
@@ -623,7 +622,7 @@ class TestWriteSources:
 
     def test_an_item_of_two_wordnets_lists_both_once(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'b-dog'), ('wn-b', '2.0', 'b-hound'),
+        b._insert_prov('concepts', b.dog_rowid, [('wn-b', '2.0', 'b-dog'), ('wn-b', '2.0', 'b-hound'),
                                                ('wn-c', None, None)])
 
         entry = b.write_sources(tmp_path, VERSION)
@@ -656,22 +655,22 @@ class TestWriteOriginalIds:
 
     def test_every_recorded_id_gives_its_concept(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-dog'), ('wn-c', '1.0', 'chien')])
+        b._insert_prov(CONCEPT_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-dog'), ('wn-c', '1.0', 'chien')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
         recorded = {(code, original): rowid for code, original, rowid in b.prov_cur.execute(
             "SELECT r.code, p.original_id, p.item_rowid FROM provenance p "
             "JOIN prov_tables t ON t.rowid = p.table_rowid JOIN prov_resources r ON r.rowid = p.resource_rowid "
-            "WHERE t.name IN ('synsets', 'synset_ids')")}
+            "WHERE t.name IN ('concepts', 'concept_ids')")}
         assert len(recorded) == 4 and _original_ids(tmp_path, entry) == recorded
         assert sorted(entry['names']) == ['wn-a', 'wn-b', 'wn-c']
         assert load_index(tmp_path, 'ids', VERSION)['keyType'] == 'str'
 
     def test_wordnets_share_the_key_their_ids_end_in(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('synsets', b.animal_rowid, [('pwn', '3.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
-        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-0042-n'), ('wn-c', '1.0', 'wn-c-0042-n')])
+        b._insert_prov('concepts', b.animal_rowid, [('pwn', '3.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
+        b._insert_prov(CONCEPT_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-0042-n'), ('wn-c', '1.0', 'wn-c-0042-n')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
@@ -681,7 +680,7 @@ class TestWriteOriginalIds:
 
     def test_an_id_that_does_not_begin_with_its_wordnet_is_keyed_whole(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov(SYNSET_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-c-dog'), ('wn-b', '2.0', 'wn-b-')])
+        b._insert_prov(CONCEPT_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-c-dog'), ('wn-b', '2.0', 'wn-b-')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
@@ -692,17 +691,17 @@ class TestWriteOriginalIds:
 
     def test_a_concept_that_was_left_out_is_0(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('synsets', 987654, [('wn-b', '2.0', 'wn-b-gone')])
-        b._insert_prov(SYNSET_IDS, 987654, [('wn-c', '1.0', 'wn-c-gone')])
+        b._insert_prov('concepts', 987654, [('wn-b', '2.0', 'wn-b-gone')])
+        b._insert_prov(CONCEPT_IDS, 987654, [('wn-c', '1.0', 'wn-c-gone')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
         assert _pack(tmp_path, 'ids')['gone'] == [
             [0, sorted(entry['names'].index(code) for code in ('wn-b', 'wn-c'))]]
 
-    def test_only_synset_ids_are_written(self, builder_precompute, tmp_path):
+    def test_only_concept_ids_are_written(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', ''), ('wn-b', '2.0', None)])
+        b._insert_prov('concepts', b.dog_rowid, [('wn-b', '2.0', ''), ('wn-b', '2.0', None)])
         b._insert_prov('senses', b.dog_rowid, [('wn-b', '2.0', 'a-sense')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
@@ -712,8 +711,8 @@ class TestWriteOriginalIds:
 
     def test_an_id_a_wordnet_gave_two_concepts_keeps_the_first(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('synsets', b.dog_rowid, [('wn-b', '2.0', 'wn-b-twice')])
-        b._insert_prov(SYNSET_IDS, b.animal_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+        b._insert_prov('concepts', b.dog_rowid, [('wn-b', '2.0', 'wn-b-twice')])
+        b._insert_prov(CONCEPT_IDS, b.animal_rowid, [('wn-b', '2.0', 'wn-b-twice')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
@@ -722,7 +721,7 @@ class TestWriteOriginalIds:
     def test_keys_are_in_code_point_order(self, builder_precompute, tmp_path):
         ids = ['b', 'B', 'é', 'a-1', 'a 1', '\U0001f415', '\uffee', 'tab\there']
         builder_precompute._insert_prov(
-            'synsets', builder_precompute.dog_rowid, [('wn-b', '2.0', original) for original in ids])
+            'concepts', builder_precompute.dog_rowid, [('wn-b', '2.0', original) for original in ids])
 
         entry = builder_precompute.write_original_ids(tmp_path, VERSION, PackLayout(max_records=2))
 
@@ -841,7 +840,7 @@ class TestConceptDetailsSubtype:
 <Sense id="sense.doggie" signifier="lex.en.doggie" signified="cili.doggie">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<ConceptRelation relation_type="diminutive" source="cili.dog" target="cili.doggie"
+<ConceptRelation relation_type="similar" source="cili.dog" target="cili.doggie"
     subtype="plwn:56" subtype_label="deminutywność">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
@@ -858,14 +857,14 @@ class TestConceptDetailsSubtype:
         builder.create_indexes()
         builder.insert_resources()
         builder.dog_rowid = builder.cur.execute(
-            "SELECT rowid FROM synsets WHERE ili = 'dog'"
+            "SELECT rowid FROM concepts WHERE ili = 'dog'"
         ).fetchone()[0]
         return builder
 
     def test_concept_relation_subtype(self, builder_subtype, tmp_path):
         builder_subtype.write_concept_details(tmp_path, VERSION)
         dog = _concept(tmp_path, builder_subtype.dog_rowid)
-        rel = next(r for r in dog['cr'] if r['type'] == 'diminutive')
+        rel = next(r for r in dog['cr'] if r['type'] == 'similar')
         assert rel['subtype'] == 'plwn:56'
         assert rel['subtypeLabel'] == 'deminutywność'
 
