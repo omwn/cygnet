@@ -1,11 +1,11 @@
-"""Tests for cyg/mtg.py, the machine-translated glosses sidecar."""
+"""Tests for cygnet_build/mtg.py, the machine-translated glosses sidecar."""
 
 import csv
 from pathlib import Path
 
 from cygnet_fixtures import cygnet_to_lmf
 
-from cyg.mtg import MTG_TSV_COLUMNS, glosses_to_translate, write_mtg_tsv
+from cygnet_build.mtg import MTG_TSV_COLUMNS, glosses_to_translate, write_mtg_tsv
 
 _WORDNETS = Path(__file__).parent / 'wordnets'
 

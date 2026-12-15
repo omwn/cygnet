@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import build_test_db, wn_xml
 
-from cyg.merge import fold_lemma, reading_clusters
+from cygnet_build.merge import fold_lemma, reading_clusters
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -724,15 +724,15 @@ class TestDoubledPairCycle:
 # Merge order: LOW_TRUST_RESOURCES merged last, so they lose conflicts
 # ---------------------------------------------------------------------------
 
-_SYNTH_PATH = Path(__file__).parent.parent / 'conversion_scripts' / '6_synthesise.py'
+_SYNTH_PATH = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '05_merge.py'
 
 
 def _load_synth():
     import importlib.util
     import sys
-    spec = importlib.util.spec_from_file_location('6_synthesise', _SYNTH_PATH)
+    spec = importlib.util.spec_from_file_location('05_merge', _SYNTH_PATH)
     mod = importlib.util.module_from_spec(spec)
-    sys.modules['6_synthesise'] = mod
+    sys.modules['05_merge'] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -858,7 +858,7 @@ class TestTranslatedFromGloss:
 class TestLangRowid:
     """langcodes doesn't raise for a code it can't resolve — it returns a
     descriptive placeholder string ("Unknown language [xx]") instead, which
-    must not be stored as if it were a real name (see cyg.merge._lang_rowid).
+    must not be stored as if it were a real name (see cygnet_build.merge._lang_rowid).
     """
 
     def test_valid_code_gets_real_name(self, builder):

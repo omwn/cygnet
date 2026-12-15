@@ -1,4 +1,4 @@
-"""Tests for scripts/paper_facts.py — figures the paper cites, as LaTeX macros."""
+"""Tests for paper/paper_facts.py — figures the paper cites, as LaTeX macros."""
 
 import importlib.util
 import json
@@ -6,9 +6,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from cyg.merge import PROV_SCHEMA, SCHEMA
+from cygnet_build.merge import PROV_SCHEMA, SCHEMA
 
-_PATH = Path(__file__).parent.parent / "scripts" / "paper_facts.py"
+_PATH = Path(__file__).parent.parent / "paper" / "paper_facts.py"
 _spec = importlib.util.spec_from_file_location("paper_facts", _PATH)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules["paper_facts"] = _mod

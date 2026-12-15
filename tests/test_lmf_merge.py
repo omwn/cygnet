@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import build_test_db
 
-from cyg.merge import lmf_concept_index, root_tag, shared_concept_ids
+from cygnet_build.merge import lmf_concept_index, root_tag, shared_concept_ids
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 

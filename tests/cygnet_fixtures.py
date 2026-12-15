@@ -29,7 +29,7 @@ from collections import defaultdict
 
 from lxml import etree
 
-from cyg.lmf import (
+from cygnet_build.lmf import (
     DC_NS,
     DOCTYPE,
     DTD_SENSE_RELATION_TYPES,

@@ -1,8 +1,9 @@
-"""Tests for scripts/data_files.py: the list of files a release ships."""
+"""Tests for tools/data_files.py: the list of files a release ships."""
 
 import importlib.util
 import json
 import shutil
+import os
 import subprocess
 import sys
 import tarfile
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parent.parent / 'scripts' / 'data_files.py'
+SCRIPT = Path(__file__).parent.parent / 'tools' / 'data_files.py'
 _spec = importlib.util.spec_from_file_location('data_files', SCRIPT)
 _module = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_module)
@@ -72,8 +73,11 @@ def test_the_list_makes_an_archive_that_unpacks_as_data(test_db_dir, tmp_path):
     listed = subprocess.run([sys.executable, str(SCRIPT), str(test_db_dir / 'data')],
                             capture_output=True, text=True, check=True).stdout
     archive = tmp_path / 'data.tar'
+    # macOS tar adds AppleDouble (._*) members unless told not to; the
+    # release runs on Linux, where the variable is ignored.
     subprocess.run(['tar', '-cf', str(archive), '-C', str(test_db_dir), '-T', '-'],
-                   input=listed, text=True, check=True)
+                   input=listed, text=True, check=True,
+                   env={**os.environ, 'COPYFILE_DISABLE': '1'})
 
     with tarfile.open(archive) as tar:
         names = tar.getnames()

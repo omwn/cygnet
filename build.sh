@@ -22,11 +22,16 @@
 #                      (requires argostranslate; very slow)
 #   --with-xml         Also export and validate cygnet.xml and cygnet_small.xml (WN-LMF)
 #                      (requires xmlstarlet; slow — 678 MB output)
+#   --with-clmf        Also package each source's cleaned WN-LMF file, with its
+#                      cleaning log, citation and licence, as
+#                      web/lmf/<id>-<version>.tar.gz (Step 6), and link each
+#                      wordnet's summary page to its archive.  Off by default:
+#                      the archives are not part of a Cygnet release.
 #   --download-only    Download data without running the build
 #   --build-only       Run the build without downloading (assumes data exists)
-#   --translate-only   Run only through Step 5 (translate definitions) and
+#   --translate-only   Run only through Step 4 (translate definitions) and
 #                      stop — implies --with-translate. Used by
-#                      scripts/upload_translations.sh to produce
+#                      tools/upload_translations.sh to produce
 #                      bin/cygnets_presynth/mtg.tsv for local, manual
 #                      publishing (translation takes hours, so it isn't run
 #                      in CI — see .github/workflows/check-wordnets.yml).
@@ -46,6 +51,7 @@ CILI_PWN_MAP_URL="https://raw.githubusercontent.com/globalwordnet/cili/master/il
 WITH_GLOSSTAG=false
 WITH_TRANSLATE=false
 WITH_XML=false
+WITH_CLMF=false
 DO_DOWNLOAD=true
 DO_BUILD=true
 DO_TESTS=true
@@ -67,13 +73,14 @@ while [[ $# -gt 0 ]]; do
         --with-glosstag)  WITH_GLOSSTAG=true;  shift ;;
         --with-translate) WITH_TRANSLATE=true; shift ;;
         --with-xml)       WITH_XML=true;        shift ;;
+        --with-clmf)      WITH_CLMF=true;       shift ;;
         --download-only)  DO_BUILD=false;       shift ;;
         --build-only)     DO_DOWNLOAD=false;    shift ;;
         --translate-only) TRANSLATE_ONLY=true; WITH_TRANSLATE=true; shift ;;
         --skip-tests)     DO_TESTS=false;       shift ;;
         --all-languages)  ALL_LANGUAGES=true;   shift ;;
         --help|-h)
-            sed -n '3,/^$/{ s/^# \?//; p }' "$0"
+            sed -n '3,/^$/{ /^#/!d; s/^# \{0,1\}//; p; }' "$0"
             exit 0
             ;;
         *)
@@ -102,7 +109,7 @@ if [[ -n "$WORK_DIR" ]]; then
     if [[ ! -f "$DATA_DIR/wordnets.toml" ]]; then
         cp "$PROJECT_DIR/wordnets.toml" "$DATA_DIR/wordnets.toml"
     fi
-    # 11_add_arasaac.py uses the pre-built ILI mapping from the cygnet repo
+    # 08_arasaac.py uses the pre-built ILI mapping from the cygnet repo
     # rather than re-downloading and re-building it from scratch.
     if [[ -f "$PROJECT_DIR/data/araasac-ili.json" ]]; then
         mkdir -p "$DATA_DIR/data"
@@ -114,19 +121,14 @@ fi
 
 mkdir -p "$DATA_DIR/bin/raw_wns" "$DATA_DIR/bin/cygnets_presynth" "$DATA_DIR/web"
 
-# Run a conversion script from DATA_DIR using cygnet's Python environment.
+# Run a build step (cygnet_build/steps/<script>) from DATA_DIR using
+# cygnet's Python environment.
 run_pipeline() {
     (cd "$DATA_DIR" && uv run --project "$PROJECT_DIR" \
-        python "$PROJECT_DIR/conversion_scripts/$1" "${@:2}")
+        python "$PROJECT_DIR/cygnet_build/steps/$1" "${@:2}")
 }
 
-# Same, but for a one-off script under scripts/ rather than conversion_scripts/.
-run_script() {
-    (cd "$DATA_DIR" && uv run --project "$PROJECT_DIR" \
-        python "$PROJECT_DIR/scripts/$1" "${@:2}")
-}
-
-# The name an archive member is saved as in bin/raw_wns/, so that Step 2
+# The name an archive member is saved as in bin/raw_wns/, so that Step 1
 # finds it by the URL's stem.  (build.sh must run in bash 3.2, the version
 # macOS ships, which has no associative arrays.)
 raw_rename() {
@@ -164,7 +166,7 @@ fetch_url() {
 # Download a wordnet archive and extract its XML files into bin/raw_wns/ (flat),
 # writing the names of the extracted files, one per line, to $3.  Its
 # supporting files (citation.bib, README, LICENSE) go to bin/raw_wns/extras/$1/
-# for Step 8 to package with the cleaned file.
+# for Step 6 (--with-clmf) to package with the cleaned file.
 download_standalone() {
     local name="$1" url="$2" list="$3"
     (
@@ -270,7 +272,7 @@ all_present() {
 # bin/raw_wns/sources.tsv records the files each URL produced
 # ("url<TAB>file file ..."). A URL whose files are all present is skipped;
 # a new or changed URL (e.g. a version bump) is fetched, and the files of a
-# URL no longer listed are deleted, so that Step 2, which finds files by
+# URL no longer listed are deleted, so that Step 1, which finds files by
 # their unversioned stem, never picks up an old release.
 #
 # Files from before this record existed are not listed in it: a direct-XML
@@ -473,79 +475,84 @@ fi
 # ============================================================
 if $DO_BUILD; then
 
-    echo "=== Step 1: CILI ==="
+    echo "=== CILI ==="
     # The merge reads the CILI release file (downloaded above) directly.
     mkdir -p "$DATA_DIR/bin/cygnets_presynth"
     ln -sfn "../cili.tsv" "$DATA_DIR/bin/cygnets_presynth/cili.tsv"
     echo "  $DATA_DIR/bin/cili.tsv linked into bin/cygnets_presynth/"
     echo
 
-    echo "=== Step 1.5: Check relation directions ==="
+    echo "=== Step 0: Check relation directions ==="
     # Compares every candidate wordnet's relations against OEWN to find
     # any relation type with source/target systematically reversed (e.g.
     # plWordnet's mero_part/mero_member, own-pt's hypernym), and writes
-    # bin/cygnets_presynth/relation_direction_swaps.json, which Step 2
+    # bin/cygnets_presynth/relation_direction_swaps.json, which Step 1
     # reads to auto-correct the direction during cleaning (see
-    # cyg.lmf.load_direction_swap_config). The per-file cache
+    # cygnet_build.lmf.load_direction_swap_config). The per-file cache
     # (.direction_check_cache.json) means only new/changed raw_wns files
     # get re-run through this on subsequent builds. Only the files
     # wordnets.toml selects are checked: the swap config is keyed by
     # lexicon id, so a stray file in bin/raw_wns (an old release, a local
     # test export) would otherwise get its swaps applied to the release
-    # Step 2 really converts.
-    run_script check_all_relation_directions.py \
+    # Step 1 really converts.
+    run_pipeline 00_check_relation_directions.py \
         --wordnets-toml wordnets.toml \
         --write-swap-config bin/cygnets_presynth/relation_direction_swaps.json \
         --cache bin/cygnets_presynth/.direction_check_cache.json
     echo
 
-    echo "=== Step 2: Clean wordnets into WN-LMF ==="
-    STEP2_ARGS=()
-    if $ALL_LANGUAGES; then STEP2_ARGS+=(--all-languages); fi
-    run_pipeline 2_batch_convert_lmfs.py ${STEP2_ARGS[@]+"${STEP2_ARGS[@]}"}
+    echo "=== Step 1: Clean wordnets into WN-LMF ==="
+    CLEAN_ARGS=()
+    if $ALL_LANGUAGES; then CLEAN_ARGS+=(--all-languages); fi
+    run_pipeline 01_clean.py ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"}
     echo
 
     if $WITH_GLOSSTAG; then
-        echo "=== Step 3: Extract GlossTag ==="
-        run_pipeline 3_extract_glosstag.py
+        echo "=== Step 2: Extract GlossTag ==="
+        run_pipeline 02_extract_glosstag.py
         echo
 
-        echo "=== Step 4: GlossTag annotations for the CILI definitions ==="
-        run_pipeline 4_add_glosstag_to_cili.py
+        echo "=== Step 3: GlossTag annotations for the CILI definitions ==="
+        run_pipeline 03_glosstag_cili.py
         echo
     fi
 
     if $WITH_TRANSLATE; then
-        echo "=== Step 5: Translate definitions ==="
-        run_pipeline 5_translate_defns.py
+        echo "=== Step 4: Translate definitions ==="
+        run_pipeline 04_translate.py
         echo
     fi
 
     if $TRANSLATE_ONLY; then
-        echo "=== Translate-only mode: stopping after Step 5 ==="
+        echo "=== Translate-only mode: stopping after Step 4 ==="
         echo "Output: $DATA_DIR/bin/cygnets_presynth/mtg.tsv"
         exit 0
     fi
 
-    echo "=== Step 6: Synthesise ==="
-    run_pipeline 6_synthesise.py
+    echo "=== Step 5: Merge ==="
+    MERGE_ARGS=()
+    # The summaries name each cleaned file's archive only when Step 6 makes it.
+    if $WITH_CLMF; then MERGE_ARGS+=(--with-clmf); fi
+    run_pipeline 05_merge.py ${MERGE_ARGS[@]+"${MERGE_ARGS[@]}"}
     echo
 
-    echo "=== Step 8: Package the cleaned WN-LMF files ==="
-    run_pipeline 8_package_lmf.py
+    if $WITH_CLMF; then
+        echo "=== Step 6: Package the cleaned WN-LMF files ==="
+        run_pipeline 06_package_lmf.py
+        echo
+    fi
+
+    echo "=== Step 7: Populate language names ==="
+    run_pipeline 07_lang_codes.py
     echo
 
-    echo "=== Step 9: Populate language names ==="
-    run_pipeline 9_lang_codes.py
-    echo
-
-    echo "=== Step 11: Add ARASAAC pictogram IDs ==="
-    run_pipeline 11_add_arasaac.py
+    echo "=== Step 8: Add ARASAAC pictogram IDs ==="
+    run_pipeline 08_arasaac.py
     echo
 
     if $WITH_XML; then
-        echo "=== Step 7: Generate and validate XML ==="
-        run_pipeline 7_validate_and_export.py
+        echo "=== Step 9: Generate and validate XML ==="
+        run_pipeline 09_export.py
         echo
     fi
 
@@ -555,7 +562,7 @@ if $DO_BUILD; then
         echo
     fi
 
-    echo "=== Step 12: Compress databases ==="
+    echo "=== Compress databases ==="
     gzip -k -9 -f "$DATA_DIR/web/cygnet.db"
     gzip -k -9 -f "$DATA_DIR/web/provenance.db"
     echo
@@ -563,10 +570,12 @@ if $DO_BUILD; then
     echo "=== Build complete! ==="
     echo "Output:"
     echo "  $DATA_DIR/web/cygnet.db         - SQLite database for web interface"
-    echo "  $DATA_DIR/web/lmf/              - cleaned WN-LMF file of each wordnet, packaged for download"
     echo "  $DATA_DIR/web/cygnet.db.gz      - compressed"
     echo "  $DATA_DIR/web/provenance.db     - provenance database"
     echo "  $DATA_DIR/web/provenance.db.gz  - compressed"
+    if $WITH_CLMF; then
+        echo "  $DATA_DIR/web/lmf/              - cleaned WN-LMF file of each wordnet, packaged for download"
+    fi
     if $WITH_XML; then
         echo "  $DATA_DIR/cygnet.xml            - full merged resource (with provenance)"
         echo "  $DATA_DIR/cygnet_small.xml      - without provenance metadata"

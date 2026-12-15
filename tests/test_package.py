@@ -1,11 +1,11 @@
-"""Tests for cyg/package.py (Step 8): the download archive of a cleaned file."""
+"""Tests for cygnet_build/package.py (Step 6): the download archive of a cleaned file."""
 
 import json
 import tarfile
 from pathlib import Path
 
-from cyg.package import citation_bib, lexicon_attributes, package_all, package_name
-from cyg.presynth import write_sources
+from cygnet_build.package import citation_bib, lexicon_attributes, package_all, package_name
+from cygnet_build.presynth import write_sources
 
 _XML = ('<?xml version="1.0" encoding="UTF-8"?>\n'
         '<LexicalResource xmlns:dc="https://globalwordnet.github.io/schemas/dc/">\n'
@@ -108,7 +108,7 @@ def test_file_listed_but_missing_is_skipped(tmp_path, capsys):
 def test_archives_of_dropped_or_reversioned_wordnets_are_removed(tmp_path, capsys):
     presynth, extras, out = _presynth(tmp_path)
     package_all(presynth, extras, out)
-    # wnb-xx leaves the configuration; Step 2 writes kin at a new version.
+    # wnb-xx leaves the configuration; Step 1 writes kin at a new version.
     sources = json.loads((presynth / 'sources.json').read_text())
     del sources['wnb-xx']
     (presynth / 'kin-0.2.xml').unlink()

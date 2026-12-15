@@ -1,4 +1,4 @@
-"""Tests for scripts/check_relation_directions.py.
+"""Tests for cygnet_build/directions.py.
 
 compute_direction_stats()/DirectionStats are the pure comparison logic;
 lmf_ili_relation_pairs() is the XML reader that feeds it. The report in
@@ -6,15 +6,7 @@ run()/main() is exercised manually against real candidate files (see the
 plWordnet meronym-direction investigation this script grew out of).
 """
 
-import importlib.util
-import sys
-from pathlib import Path
-
-_SCRIPT_PATH = Path(__file__).parent.parent / "scripts" / "check_relation_directions.py"
-_spec = importlib.util.spec_from_file_location("check_relation_directions", _SCRIPT_PATH)
-_mod = importlib.util.module_from_spec(_spec)
-sys.modules["check_relation_directions"] = _mod
-_spec.loader.exec_module(_mod)
+from cygnet_build import directions as _mod
 
 compute_direction_stats = _mod.compute_direction_stats
 DirectionStats = _mod.DirectionStats

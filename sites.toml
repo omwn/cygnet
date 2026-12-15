@@ -1,7 +1,7 @@
 # Sites that deploy the Cygnet web UI.
 #
-# SITES.md is generated from this file:  uv run python scripts/sites.py render
-# Check local clones against web/:       uv run python scripts/sites.py status
+# docs/SITES.md is generated from this file:  uv run python tools/sites.py render
+# Check local clones against web/:            uv run python tools/sites.py status
 #
 # Fields per [[site]]:
 #   name       short name (also the local.json "name")
@@ -30,10 +30,10 @@ text = """
   checks the site locally (`run.sh`), and opens a pull request naming the
   Cygnet commit it came from, e.g. `Update index.html from cygnet (148b4ffd)`.
   The site's maintainer reviews and merges it.
-* If a change needs a new `local.json` key, document it in `CUSTOMIZE.md`
+* If a change needs a new `local.json` key, document it in `docs/CUSTOMIZE.md`
   and give it a default in `index.html`, so sites that have not updated
   their config keep working.
-* Run `scripts/sites.py status` to see which sites are out of date.
+* Run `tools/sites.py status` to see which sites are out of date.
 """
 
 [[site]]

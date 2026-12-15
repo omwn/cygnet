@@ -107,9 +107,9 @@
 
         // ========== STATIC DATA (search index, concept details) ==========
         // Precomputed at build time (MergeBuilder.write_search_index() /
-        // write_concept_details() / write_sense_index() in cyg/merge.py) so
+        // write_concept_details() / write_sense_index() in cygnet_build/merge.py) so
         // the dominant search-and-browse path never needs the full database
-        // loaded.  WEB_UI.md describes the files.
+        // loaded.  docs/WEB_UI.md describes the files.
         //
         // local.json's data.url says where they are (default: data/, beside
         // this page); another host must allow cross-origin reads and answer
@@ -174,7 +174,7 @@
         }
 
         // ---------- Packs ----------
-        // A pack holds many small records in a few files (cyg/pack.py): each
+        // A pack holds many small records in a few files (cygnet_build/pack.py): each
         // group of records is one gzip member, and an index gives the first
         // key and the byte offset of every group.  Reading a record is one
         // HTTP Range request for its group.  The build version is part of
@@ -424,7 +424,7 @@
 
         // ---------- Searches a sorted index cannot answer ----------
         // "*ness", "a*b" and "h?t" scan the list of every normalized form
-        // (write_forms_list() in cyg/merge.py: one line per form, with the
+        // (write_forms_list() in cygnet_build/merge.py: one line per form, with the
         // languages it is a form in), then read the matches of the forms
         // found from the search pack.  The list is fetched whole, once.
         // How much a search reads before it stops and says how much more
@@ -482,7 +482,7 @@
         }
 
         // "def:" search reads the definitions of the languages searched
-        // (write_definitions() in cyg/merge.py: one file per language, a
+        // (write_definitions() in cygnet_build/merge.py: one file per language, a
         // map from synset rowid to the definition), then the concepts found.
         const _definitionFiles = {};
         function fetchDefinitions(lang) {
@@ -522,7 +522,7 @@
         }
 
         // ---------- Relation graph (path finder) ----------
-        // Every concept and its relations as flat arrays (cyg/graph.py),
+        // Every concept and its relations as flat arrays (cygnet_build/graph.py),
         // fetched whole the first time a path is asked for.
         const GRAPH_MAGIC = 0x52475943, GRAPH_FORMAT = 1, GRAPH_REVERSED = 0x8000;
         const PATH_MAX_DEPTH = 12;
@@ -645,7 +645,7 @@
         // Labels are one file per language, a map from synset rowid to that
         // language's label, plus fallback.json: [language, label] for each
         // concept with no English label (write_labels_index() in
-        // cyg/merge.py).  manifest.labels lists the languages with a file.
+        // cygnet_build/merge.py).  manifest.labels lists the languages with a file.
         const _labelFiles = {};
         function fetchLabels(name) {
             if (!_labelFiles[name]) {
@@ -1375,7 +1375,7 @@
         }
 
         // ---------- Sources and original ids, from static data ----------
-        // The sources pack (write_sources() in cyg/merge.py) has one record
+        // The sources pack (write_sources() in cygnet_build/merge.py) has one record
         // per concept: the sources of everything shown while that concept
         // is open.  A source is a number, its place in the pack's `names`.
         const hasSourcesPack = () => !!_manifest?.packs?.sources;
@@ -4576,7 +4576,7 @@
                                                 })}
                                             </ul>
                                             <p className="text-sm text-slate-600">
-                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see the <button onClick={() => setActiveTab('wordnets')} className="text-indigo-600 hover:underline">Wordnets</button> tab for the full list with links. Each wordnet's summary page also offers its original release and the cleaned WN-LMF file{siteName ? ` ${siteName}` : ''} merges, for download.
+                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see the <button onClick={() => setActiveTab('wordnets')} className="text-indigo-600 hover:underline">Wordnets</button> tab for the full list with links. Each wordnet's summary page also links to its original release, for download.
                                             </p>
                                         </>);
                                     })()}
@@ -4761,9 +4761,11 @@
                                     </div>
 
                                     {(summary?.sourceUrl || summary?.lmfFile) && (() => {
-                                        // Step 2 records the wordnets.toml URL and Step 8 packages the
-                                        // cleaned file; local.json's lmf.url says where the archives are
-                                        // served from (a release), else they sit next to index.html in lmf/.
+                                        // Step 1 records the wordnets.toml URL.  Only a build.sh --with-clmf
+                                        // build packages the cleaned file (Step 6) and names it as lmfFile, so
+                                        // no link is shown to an archive that was not made.  local.json's
+                                        // lmf.url says where the archives are served from, else they sit next
+                                        // to index.html in lmf/.
                                         const base = siteConfig.lmf?.url || 'lmf/';
                                         const cleanedHref = summary.lmfFile ? (base.endsWith('/') ? base : base + '/') + summary.lmfFile : null;
                                         let host = null;

@@ -19,14 +19,14 @@ from pathlib import Path
 import pytest
 from cygnet_fixtures import cygnet_to_lmf
 
-from cyg.merge import MergeBuilder
-from cyg.pack import PackLayout
+from cygnet_build.merge import MergeBuilder
+from cygnet_build.pack import PackLayout
 
 
 def _load_script(name: str):
-    """Import scripts/<name>.py, which is not a package."""
+    """Import tools/<name>.py, which is not a package."""
     spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).parent.parent / 'scripts' / f'{name}.py')
+        name, Path(__file__).parent.parent / 'tools' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -190,12 +190,14 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.load_arasaac(mapping)
     b.conn.commit()
 
-    # Where wn-en "came from", so the UI's download links can be tested.
+    # Where wn-en "came from", so the UI's download links can be tested; as
+    # in a build.sh --with-clmf build, its summary names its cleaned archive.
     sources = db_path.parent / 'sources.json'
     sources.write_text(json.dumps({'wn-en': {
         'file': 'wn-en-1.0.xml', 'url': 'https://example.org/releases/wn-en-1.0.tar.xz',
         'extras': 'wn-en', 'requires': None}}))
-    b.write_wordnet_summaries(db_path.parent / 'summaries', sources_path=sources)
+    b.write_wordnet_summaries(db_path.parent / 'summaries', sources_path=sources,
+                              with_clmf=True)
 
     build_version = '20260101000000'
     data_dir = db_path.parent / 'data'
@@ -223,7 +225,7 @@ def build_test_db(db_path: Path, prov_path: Path,
 
 
 def _published_page(path: Path) -> str:
-    """The page as the site publishes it: its JSX compiled (scripts/compile_page.py).
+    """The page as the site publishes it: its JSX compiled (tools/compile_page.py).
 
     Without Node.js the tests get the page as it is, and Babel compiles it
     in the browser on every page load, which is several times slower.
@@ -564,7 +566,7 @@ def http_server_with_config(test_db_dir, tmp_path_factory):
 def http_server_with_direction_swaps(test_db_dir, tmp_path_factory):
     """HTTP server like http_server but wn-en's precomputed summary also
     has a directionSwaps entry, as if the pre-merge check
-    (scripts/check_all_relation_directions.py) had found and corrected a
+    (cygnet_build/steps/00_check_relation_directions.py) had found and corrected a
     reversed relation type for it -- lets UI tests verify the "Direction
     corrections" card without needing a resource that's actually
     reversed in the tiny test corpus.

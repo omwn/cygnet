@@ -1,7 +1,7 @@
-"""Unit tests for utility functions in cyg.merge."""
+"""Unit tests for utility functions in cygnet_build.merge."""
 
 
-from cyg.merge import normalize_form, remove_accents
+from cygnet_build.merge import normalize_form, remove_accents
 
 
 class TestRemoveAccents:

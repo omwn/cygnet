@@ -1,4 +1,4 @@
-"""Tests for scripts/report.py — wordnet data-quality checker."""
+"""Tests for tools/report.py — wordnet data-quality checker."""
 
 # Import the module under test via its file path so we don't need to install it.
 import importlib.util
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
-_REPORT_PATH = Path(__file__).parent.parent / "scripts" / "report.py"
+_REPORT_PATH = Path(__file__).parent.parent / "tools" / "report.py"
 _spec = importlib.util.spec_from_file_location("report", _REPORT_PATH)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules["report"] = _mod

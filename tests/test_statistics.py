@@ -1,13 +1,13 @@
-"""Tests for scripts/db_statistics.py — database size/coverage statistics."""
+"""Tests for paper/db_statistics.py — database size/coverage statistics."""
 
 import importlib.util
 import sqlite3
 import sys
 from pathlib import Path
 
-from cyg.merge import SCHEMA
+from cygnet_build.merge import SCHEMA
 
-_STATISTICS_PATH = Path(__file__).parent.parent / "scripts" / "db_statistics.py"
+_STATISTICS_PATH = Path(__file__).parent.parent / "paper" / "db_statistics.py"
 _spec = importlib.util.spec_from_file_location("db_statistics", _STATISTICS_PATH)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules["statistics_report"] = _mod

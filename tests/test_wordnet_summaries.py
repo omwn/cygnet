@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
-from cyg.merge import cleaning_losses
+from cygnet_build.merge import cleaning_losses
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource.
 # A SenseRelation and an annotated Example exercise the remaining fields.
@@ -151,7 +151,7 @@ class TestLeftOut:
         assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
 
 
-# A lexicon's entry in a cleaning log's left_out (see cyg.clean.LmfCleaner).
+# A lexicon's entry in a cleaning log's left_out (see cygnet_build.clean.LmfCleaner).
 _CLEANED_OUT = {'synsets': 90, 'senses': 150, 'examples': 40,
                 'low_confidence': {'synsets': 60, 'senses_of_synsets': 95, 'senses': 2,
                                    'definitions': 3, 'relations': 4},
@@ -226,13 +226,27 @@ class TestWriteWordnetSummaries:
         sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz',
                                                 'extras': 'wn-a', 'requires': None}}))
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources)
+        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources, with_clmf=True)
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['sourceUrl'] == 'https://x/wn-a-1.0.tar.xz'
         assert summary['lmfFile'] == 'wn-a-1.0.tar.gz'
 
         plain = _write_and_load(builder_summaries, tmp_path / 'plain')
         assert 'sourceUrl' not in plain and 'lmfFile' not in plain
+
+    def test_no_archive_name_unless_the_build_packages_the_cleaned_files(
+            self, builder_summaries, tmp_path):
+        """Without build.sh --with-clmf no archive is made (Step 6 does not
+        run), so the summary must not name one for the page to link to; the
+        original release is still named."""
+        sources = tmp_path / 'sources.json'
+        sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz',
+                                                'extras': 'wn-a', 'requires': None}}))
+        out_dir = tmp_path / 'summaries'
+        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources)
+        summary = json.loads((out_dir / 'wn-a.json').read_text())
+        assert summary['sourceUrl'] == 'https://x/wn-a-1.0.tar.xz'
+        assert 'lmfFile' not in summary
 
     def test_writes_one_file_per_resource(self, builder_summaries, tmp_path):
         out_dir = tmp_path / 'summaries'

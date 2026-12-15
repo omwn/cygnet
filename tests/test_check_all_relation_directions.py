@@ -1,9 +1,9 @@
-"""Tests for scripts/check_all_relation_directions.py.
+"""Tests for cygnet_build/steps/00_check_relation_directions.py.
 
 build_swap_config(), the cache helpers and compute_candidate_stats() are
 tested here on fixtures; main()'s report is exercised manually against the
 actual corpus instead (see the full-run findings in
-scripts/check_all_relation_directions.py's docstring and the
+cygnet_build/steps/00_check_relation_directions.py's docstring and the
 relation-direction-checker memory note).
 """
 
@@ -12,19 +12,20 @@ import json
 import sys
 from pathlib import Path
 
-_SCRIPTS_DIR = Path(__file__).parent.parent / 'scripts'
+from cygnet_build import directions as crd
+
+_STEP = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '00_check_relation_directions.py'
 
 
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, _SCRIPTS_DIR / f'{name}.py')
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
 
-crd = _load('check_relation_directions')
-carb = _load('check_all_relation_directions')
+carb = _load('check_relation_directions_step', _STEP)
 
 DirectionStats = crd.DirectionStats
 build_swap_config = carb.build_swap_config

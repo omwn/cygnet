@@ -1,11 +1,11 @@
-"""Tests for cyg.pack: the packed, range-readable data files."""
+"""Tests for cygnet_build.pack: the packed, range-readable data files."""
 
 import gzip
 import json
 
 import pytest
 
-from cyg.pack import (
+from cygnet_build.pack import (
     PackLayout,
     PackWriter,
     gzip_member,

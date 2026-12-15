@@ -1,4 +1,4 @@
-"""Tests for example-sentence matching in cyg.linker.ExampleLinker.
+"""Tests for example-sentence matching in cygnet_build.linker.ExampleLinker.
 
 Covers _get_all_forms and _find_best_match across English and the
 morphologically rich languages where tok2vec was previously disabled.
@@ -8,7 +8,7 @@ morphologically rich languages where tok2vec was previously disabled.
 import pytest
 import spacy
 
-from cyg.linker import ExampleLinker, _spacy_candidates
+from cygnet_build.linker import ExampleLinker, _spacy_candidates
 
 _INSTALLED = set(spacy.util.get_installed_models())
 

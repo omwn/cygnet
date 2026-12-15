@@ -1,4 +1,4 @@
-"""Tests for scripts/serve.py: the static server with byte ranges."""
+"""Tests for tools/serve.py: the static server with byte ranges."""
 
 import http.client
 import threading

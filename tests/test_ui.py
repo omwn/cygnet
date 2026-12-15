@@ -35,8 +35,8 @@ import pytest
 from cygnet_fixtures import cygnet_to_lmf
 from playwright.sync_api import Page, expect
 
-from cyg.graph import REVERSED, read_relation_graph, shortest_path
-from cyg.pack import load_index, read_pack
+from cygnet_build.graph import REVERSED, read_relation_graph, shortest_path
+from cygnet_build.pack import load_index, read_pack
 
 _DB_LOAD_TIMEOUT = 60_000   # ms — allow extra time on slower/loaded machines
 _SEARCH_TIMEOUT = 15_000    # ms
@@ -1590,7 +1590,7 @@ class TestViewTypeLabels:
 
     def test_download_links_for_original_and_cleaned_lmf(self, page_ready: Page):
         """The summary offers the release the project published (its
-        wordnets.toml URL) and the cleaned archive Step 8 packages, served
+        wordnets.toml URL) and the cleaned archive Step 6 packages (build.sh --with-clmf), served
         from lmf/ next to index.html unless local.json says otherwise."""
         _open_wordnet_summary(page_ready)
         downloads = page_ready.locator('[data-testid="wordnet-downloads"]')
@@ -1600,6 +1600,22 @@ class TestViewTypeLabels:
         expect(downloads.locator('[data-testid="download-cleaned"]')).to_have_attribute(
             'href', 'lmf/wn-en-1.0.tar.gz')
         expect(downloads).to_contain_text('example.org')
+
+    def test_no_cleaned_link_when_the_build_made_no_archive(self, page: Page, http_server_mutable):
+        """A build without --with-clmf names no archive in the summary, so
+        only the original release is offered: never a link to an archive
+        that was not made."""
+        url, directory = http_server_mutable
+        path = directory / 'summaries' / 'wn-en.json'
+        summary = json.loads(path.read_text())
+        del summary['lmfFile']
+        path.write_text(json.dumps(summary))
+        page.goto(url)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _open_wordnet_summary(page)
+        downloads = page.locator('[data-testid="wordnet-downloads"]')
+        expect(downloads.locator('[data-testid="download-original"]')).to_be_visible(timeout=10_000)
+        expect(downloads.locator('[data-testid="download-cleaned"]')).to_have_count(0)
 
     def test_no_download_block_without_a_source_record(self, page_ready: Page):
         _open_wordnet_summary(page_ready, 'Test French WordNet')
@@ -2121,7 +2137,7 @@ class TestTextContrast:
 # ---------------------------------------------------------------------------
 # Static search/concept path (no DB loaded) — the dominant search-and-browse
 # path precomputed at build time by MergeBuilder.write_search_index() /
-# write_concept_details() (cyg/merge.py) must work end-to-end without the
+# write_concept_details() (cygnet_build/merge.py) must work end-to-end without the
 # full database ever loading. See the architecture plan this was built from
 # (~/.claude/plans/optimized-wondering-lighthouse.md) for the rationale.
 # ---------------------------------------------------------------------------
@@ -2331,7 +2347,7 @@ _DOG_DEFINITION = 'text=a domesticated carnivorous animal'
 
 
 class TestPackedConcepts:
-    """Concepts are read from the concepts pack (cyg/pack.py): a group of
+    """Concepts are read from the concepts pack (cygnet_build/pack.py): a group of
     records at a time, by HTTP Range request, with no file per concept."""
 
     def test_a_concept_is_read_by_range_request(self, page_ready: Page):
@@ -2774,7 +2790,7 @@ class TestDefinitionSearchWithoutTheDatabase:
 
 
 class TestPathFinderWithoutTheDatabase:
-    """The path finder searches the relation graph (cyg/graph.py)."""
+    """The path finder searches the relation graph (cygnet_build/graph.py)."""
 
     def test_paths_are_the_reference_searchs(self, page_ready: Page, test_db_dir):
         """Every pair of concepts: as long as the reference search's path,
@@ -2851,7 +2867,7 @@ class TestPathFinderWithoutTheDatabase:
 
 class TestSourcesWithoutTheDatabase:
     """*Show sources* reads the open concept's record from the sources
-    pack (write_sources() in cyg/merge.py)."""
+    pack (write_sources() in cygnet_build/merge.py)."""
 
     def _open_dog_with_sources(self, page: Page, url: str) -> list:
         requests = []

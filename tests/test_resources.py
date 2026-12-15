@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from cyg.merge import SCHEMA
+from cygnet_build.merge import SCHEMA
 
 SAMPLE_DATA = [
     # (lang_code, code, version, label, url, citation, licence, extra)

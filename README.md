@@ -70,6 +70,7 @@ re-running is fast if the sources haven't changed.
 | `--with-glosstag` | Add Princeton GlossTag sense annotations (requires WordNet 3.0 GlossTag corpus in `bin/WordNet-3.0/`) |
 | `--with-translate` | Machine-translate non-English glosses to English (requires argostranslate; very slow) |
 | `--with-xml` | Also export the database as WN-LMF 1.4 and validate it: `cygnet.xml` with provenance in `dc:source` (~680 MB) and `cygnet_small.xml` without |
+| `--with-clmf` | Also package each source's cleaned WN-LMF file for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default; the archives are not part of a Cygnet release |
 
 ### Pipeline
 
@@ -77,32 +78,51 @@ re-running is fast if the sources haven't changed.
 `bin/raw_wns/`, then:
 
 1. links the CILI release (`bin/cili.tsv`) into `bin/cygnets_presynth/`
-   and checks every wordnet's relation directions against OEWN (Step 1.5);
+   and checks every wordnet's relation directions against OEWN (Step 0,
+   `cygnet_build/steps/00_check_relation_directions.py`);
 2. cleans each source into the best WN-LMF 1.4 file it can make of it,
    `bin/cygnets_presynth/<id>-<version>.xml`, with a `_log.json` beside it
-   listing every change (Step 2, `cyg/clean.py`).  A cleaned file loads
+   listing every change (Step 1, `cygnet_build/clean.py`).  A cleaned file loads
    in the `wn` library, validates, and can be sent upstream as the
    wordnet with the fixes applied;
-3. optionally adds GlossTag sense annotations (Steps 3–4) and machine
-   translations of definitions (Step 5) as sidecar files;
+3. optionally adds GlossTag sense annotations (Steps 2–3) and machine
+   translations of definitions (Step 4) as sidecar files;
 4. merges the cleaned files and sidecars into `web/cygnet.db` and
-   `web/provenance.db` (Step 6, `cyg/merge.py`), packages each cleaned
-   file for download (Step 8), then adds language names and ARASAAC
-   pictogram ids;
-5. optionally exports the database back out as WN-LMF (Step 7,
+   `web/provenance.db` (Step 5, `cygnet_build/merge.py`), optionally
+   packages each cleaned file for download (Step 6, `--with-clmf`), then
+   adds language names and ARASAAC pictogram ids (Steps 7–8);
+5. optionally exports the database back out as WN-LMF (Step 9,
    `--with-xml`).
 
+Each step is a script in `cygnet_build/steps/`, numbered in the order
+`build.sh` runs it (`01_clean.py` … `09_export.py`); the code they share is
+the `cygnet_build` package.
+
 The intermediate files and their conventions are described in
-[`conversion_scripts/SCHEMA.md`](conversion_scripts/SCHEMA.md); the issues
-the cleaner finds can be reported per wordnet with `scripts/report.py`
-([`REPORT.md`](REPORT.md)).
+[`docs/SCHEMA.md`](docs/SCHEMA.md); the issues
+the cleaner finds can be reported per wordnet with `tools/report.py`
+([`docs/REPORT.md`](docs/REPORT.md)).
+
+### Repository layout
+
+| Path | What it is |
+|---|---|
+| `build.sh`, `run.sh`, `wordnets.toml`, `sites.toml` | The build, the local server, the wordnets built, the sites that deploy the page |
+| `cygnet_build/` | The build package: cleaning, merging, the static data packs, the export |
+| `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
+| `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |
+| `tools/` | Release and maintenance tools: the dev server, page compiler, release file list, Zenodo upload, reports, the pre-push hook |
+| `paper/` | Figures and tables for the papers |
+| `docs/` | Schema, customisation, report, sites and web UI documentation; `docs/history/` for finished plans |
+| `notes/` | Working notes and plans |
+| `tests/` | The test suite |
 
 ### Outputs
 
 | File | Size | Description |
 |---|---|---|
 | `bin/cygnets_presynth/` | ~1 GB | One cleaned WN-LMF file per source wordnet, with its log |
-| `web/lmf/` | ~200 MB | Each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence), attached to releases |
+| `web/lmf/` | ~200 MB | Only with `--with-clmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
 | `web/cygnet.db` | ~219 MB | Main SQLite database |
 | `web/cygnet.db.gz` | ~89 MB | Compressed (released asset) |
 | `web/provenance.db` | ~201 MB | Per-row source attribution |
@@ -146,7 +166,7 @@ for form, idx, defn in rows:
 ```
 
 For detailed schema documentation and more query examples see
-[`conversion_scripts/SCHEMA.md`](conversion_scripts/SCHEMA.md) and
+[`docs/SCHEMA.md`](docs/SCHEMA.md) and
 [`notes/api-demo.md`](notes/api-demo.md).
 
 ---
@@ -159,7 +179,7 @@ WebAssembly).  No server-side component is needed after the initial file loads.
 
 The app is written in JSX, which Babel compiles in the browser, so editing
 `web/index.html` needs no build step.  The published site compiles it ahead
-(`python3 scripts/compile_page.py web/index.html OUT.html`, which needs
+(`python3 tools/compile_page.py web/index.html OUT.html`, which needs
 Node.js), so visitors skip about 4 seconds of compiling on every page load.
 
 **Search modes** (detected automatically):
@@ -171,13 +191,13 @@ Node.js), so visitors skip about 4 seconds of compiling on every page load.
 | `i46360`, `cili.i46360` | ILI lookup |
 | `def:domesticated animal` | Definition search |
 
-See [`WEB_UI.md`](WEB_UI.md) for developer documentation.
+See [`docs/WEB_UI.md`](docs/WEB_UI.md) for developer documentation.
 
 ### Customising the web UI
 
 For a full guide to deploying Cygnet for your own project — including
 `wordnets.toml`, `local.json`, `build.sh`, releases, and GitHub Pages — see
-**[`CUSTOMIZE.md`](CUSTOMIZE.md)**.  The
+**[`docs/CUSTOMIZE.md`](docs/CUSTOMIZE.md)**.  The
 [Old Javanese Wordnet](https://github.com/davidmoeljadi/OJW) is a working
 example.
 
@@ -233,7 +253,7 @@ file alongside it.  All fields are optional — omit any you don't need:
 
 Fields marked as "HTML" (`header`, `footer`, `about.*`, `publications`) are injected as raw HTML — treat them as trusted configuration, equivalent to editing the HTML file directly. Do not populate them from untrusted user input.
 
-This table lists the most commonly used fields. For the full reference (including `name`, `databases`, `about.languageData`, `searchLanguage`, `displayLanguage`, and more) see [`CUSTOMIZE.md`](CUSTOMIZE.md) or the annotated template at [`notes/local.json.example`](notes/local.json.example).
+This table lists the most commonly used fields. For the full reference (including `name`, `databases`, `about.languageData`, `searchLanguage`, `displayLanguage`, and more) see [`docs/CUSTOMIZE.md`](docs/CUSTOMIZE.md) or the annotated template at [`notes/local.json.example`](notes/local.json.example).
 
 ---
 
@@ -252,7 +272,7 @@ add `-n 0` to run serially, e.g. when debugging a single test.
 
 The core tests take about 20 seconds; the UI tests under a minute.  The UI
 tests load the page as it is published, with its JSX compiled
-(`scripts/compile_page.py`, which needs Node.js), and serve the CDN
+(`tools/compile_page.py`, which needs Node.js), and serve the CDN
 libraries from `.pytest_cache/d/cdn`.
 To run only the core tests:
 
@@ -263,14 +283,17 @@ uv run pytest tests/ -q --ignore=tests/test_ui.py
 GitHub Actions (`.github/workflows/tests.yml`) runs the full suite on every
 push to `main` and every pull request, and before each release build.
 
-A pre-push hook in `scripts/hooks/` runs the core tests before each push,
-and the UI tests as well when the push changes `web/`, `cyg/` or `tests/`
+A pre-push hook in `tools/hooks/` runs the core tests before each push,
+and the UI tests as well when the push changes `web/`, `cygnet_build/` or `tests/`
 (`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
 once per clone:
 
 ```bash
-git config core.hooksPath scripts/hooks
+git config core.hooksPath tools/hooks
 ```
+
+(The hook used to live in `scripts/hooks/`; a clone set up before the move
+must run the command again.)
 
 ---
 

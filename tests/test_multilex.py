@@ -1,7 +1,7 @@
 """Tests for multi-lexicon releases linked by a 'mul' concepts lexicon.
 
-Covers cyg/multilex.py (language matching, concept map) and the planning
-and manifest steps in 2_batch_convert_lmfs.py (which member lexicons to
+Covers cygnet_build/multilex.py (language matching, concept map) and the planning
+and manifest steps in 01_clean.py (which member lexicons to
 keep, under which language code, and which outputs to reuse).  The
 cleaner's handling of a release is tested in test_clean.py, the merge's in
 test_lmf_merge.py.
@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from cyg.clean import CHANGED_SUFFIX, CleanOptions, CleanResult
-from cyg.lmf import DIRECTION_SWAP_CONFIG_FILENAME
-from cyg.multilex import (
+from cygnet_build.clean import CHANGED_SUFFIX, CleanOptions, CleanResult
+from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
+from cygnet_build.multilex import (
     base_language,
     build_concept_map,
     fix_language,
@@ -24,7 +24,7 @@ from cyg.multilex import (
     match_language,
     read_lexicon_header,
 )
-from cyg.presynth import (
+from cygnet_build.presynth import (
     SOURCES_NAME,
     read_manifest,
     read_manifest_converter,
@@ -32,7 +32,7 @@ from cyg.presynth import (
     write_manifest,
 )
 
-_SCRIPTS = Path(__file__).parent.parent / "conversion_scripts"
+_SCRIPTS = Path(__file__).parent.parent / "cygnet_build" / "steps"
 
 
 def _load_script(name: str):
@@ -43,8 +43,8 @@ def _load_script(name: str):
     return mod
 
 
-batch = _load_script("2_batch_convert_lmfs")
-synth = _load_script("6_synthesise")
+batch = _load_script("01_clean")
+synth = _load_script("05_merge")
 
 _LMF_HEAD = """\
 <?xml version='1.0' encoding='UTF-8'?>
@@ -256,7 +256,7 @@ class _FakeCleaner:
 
 
 def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str]) -> Path:
-    """Run Step 2 on the test release with presynth_files already in place."""
+    """Run Step 1 on the test release with presynth_files already in place."""
     raw, toml = _raw_release(tmp_path)
     out = tmp_path / "presynth"
     out.mkdir(exist_ok=True)
@@ -275,7 +275,7 @@ def _current_converter() -> str:
 
 
 def test_batch_applies_direction_swaps_from_output_dir(tmp_path, monkeypatch):
-    """The swap config Step 1.5 writes into the output directory reaches the
+    """The swap config Step 0 writes into the output directory reaches the
     cleaner of the lexicon it names, and no other."""
     seen: dict[str, CleanOptions] = {}
 
@@ -352,7 +352,7 @@ def test_batch_records_where_each_file_came_from(tmp_path, monkeypatch):
 
 
 def test_batch_writes_manifest(tmp_path, monkeypatch):
-    """Step 2 lists both cleaned and reused outputs in the manifest."""
+    """Step 1 lists both cleaned and reused outputs in the manifest."""
     manifest = f"# converter {_current_converter()}\nkin-ar-0.1.xml\n"
     out = _run_batch(tmp_path, monkeypatch, {
         "manifest.txt": manifest,

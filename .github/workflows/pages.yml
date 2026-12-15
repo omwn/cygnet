@@ -92,11 +92,11 @@ jobs:
 
       - name: Compile the page's JSX
         # Visitors then skip Babel's ~4 s compile in the browser
-        run: python3 scripts/compile_page.py web/index.html
+        run: python3 tools/compile_page.py web/index.html
 
       - name: Check the size of the site
         # GitHub Pages allows 1 GB.  Stop well short of it, so the next step
-        # (see "When the total nears 1 GB" in WEB_UI.md) is taken in time.
+        # (see "When the total nears 1 GB" in docs/WEB_UI.md) is taken in time.
         run: |
           size=$(du -sm web | cut -f1)
           echo "The site is ${size} MB in $(find web -type f | wc -l) files"

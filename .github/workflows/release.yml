@@ -60,7 +60,7 @@ jobs:
         # and what it names (packs, labels, the ILI index).  Not compressed
         # again: the packs already are.
         run: |
-          python3 scripts/data_files.py web/data | tar -cf web/data.tar -C web -T -
+          python3 tools/data_files.py web/data | tar -cf web/data.tar -C web -T -
           ls -l web/data.tar
 
       - name: Set release tag
@@ -79,7 +79,7 @@ jobs:
           TAG="${{ steps.tag.outputs.value }}"
           if gh release view "$TAG" &>/dev/null; then
             echo "Release $TAG already exists, uploading assets only"
-            gh release upload "$TAG" web/cygnet.db.gz web/provenance.db.gz web/summaries.tar.gz web/data.tar web/lmf/*.tar.gz --clobber
+            gh release upload "$TAG" web/cygnet.db.gz web/provenance.db.gz web/summaries.tar.gz web/data.tar --clobber
           else
             gh release create "$TAG" \
               --title "Cygnet $TAG" \
@@ -88,8 +88,7 @@ jobs:
               web/cygnet.db.gz \
               web/provenance.db.gz \
               web/summaries.tar.gz \
-              web/data.tar \
-              web/lmf/*.tar.gz
+              web/data.tar
           fi
 
       - name: Deploy the site with this release

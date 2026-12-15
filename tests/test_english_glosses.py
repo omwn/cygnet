@@ -7,7 +7,7 @@ identical to an English definition of the same concept.
 
 from conftest import BASE_CONCEPTS, wn_xml
 
-from cyg.merge import fold_gloss, is_english
+from cygnet_build.merge import fold_gloss, is_english
 
 # BASE_CONCEPTS gives cili.i1 the English gloss 'dog' and cili.i2 'animal';
 # these add longer English glosses to compare against.

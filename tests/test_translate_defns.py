@@ -1,4 +1,4 @@
-"""Unit tests for conversion_scripts/5_translate_defns.py."""
+"""Unit tests for cygnet_build/steps/04_translate.py."""
 
 import importlib.util
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-# 5_translate_defns.py imports argostranslate at module level, which is an
+# 04_translate.py imports argostranslate at module level, which is an
 # optional dependency (the "translate" extra — see pyproject.toml) only
 # installed when a build explicitly requests it. Skip this whole module
 # rather than erroring out the entire test session's collection when it's
@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip('argostranslate')
 
 # Load module from numerically-prefixed filename
-_script = Path(__file__).parent.parent / 'conversion_scripts' / '5_translate_defns.py'
+_script = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '04_translate.py'
 _spec = importlib.util.spec_from_file_location('translate_defns', _script)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules['translate_defns'] = _mod
@@ -97,7 +97,7 @@ class TestMainLanguageIsolation:
 
 class TestCreateXmlFromTranslations:
     """The output row must record which language it was translated from,
-    so cyg.merge can carry that through to the definitions table — see
+    so cygnet_build.merge can carry that through to the definitions table — see
     tests/test_lmf_merge.py::TestSidecars for the merge side.
     """
 

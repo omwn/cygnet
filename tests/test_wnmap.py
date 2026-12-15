@@ -1,4 +1,4 @@
-"""Tests for scripts/wnmap.py.
+"""Tests for paper/wnmap.py.
 
 The classes and country styles are tested here; draw() needs the 'maps'
 extra and the Natural Earth shapes, and is checked by looking at the maps.
@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip('babel')
 
-_SCRIPT_PATH = Path(__file__).parent.parent / 'scripts' / 'wnmap.py'
+_SCRIPT_PATH = Path(__file__).parent.parent / 'paper' / 'wnmap.py'
 _spec = importlib.util.spec_from_file_location('wnmap', _SCRIPT_PATH)
 wnmap = importlib.util.module_from_spec(_spec)
 sys.modules['wnmap'] = wnmap

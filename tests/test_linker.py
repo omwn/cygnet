@@ -1,12 +1,12 @@
-"""Tests for cyg/linker.py beyond the matching ones in test_example_matching."""
+"""Tests for cygnet_build/linker.py beyond the matching ones in test_example_matching."""
 
 import importlib
 
 import pytest
 import spacy
 
-from cyg import linker as linker_module
-from cyg.linker import (
+from cygnet_build import linker as linker_module
+from cygnet_build.linker import (
     _SPACY_FALLBACK,
     ExampleLinker,
     _spacy_candidates,

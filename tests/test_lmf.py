@@ -1,4 +1,4 @@
-"""Tests for cyg/lmf.py: the relation tables and helpers shared by the
+"""Tests for cygnet_build/lmf.py: the relation tables and helpers shared by the
 cleaning, merge and export sides."""
 
 import json
@@ -6,8 +6,8 @@ import json
 import pytest
 from lxml import etree
 
-from cyg import lmf, merge
-from cyg.lmf import (
+from cygnet_build import lmf, merge
+from cygnet_build.lmf import (
     CONCEPT_INVERSE_ONLY_TYPES,
     CONCEPT_REVERSE_RELATIONS,
     CONCEPT_SYMMETRIC_TYPES,

@@ -1,4 +1,4 @@
-"""Tests for cyg/export.py and conversion_scripts/7_validate_and_export.py:
+"""Tests for cygnet_build/export.py and cygnet_build/steps/09_export.py:
 the WN-LMF export of the merged database."""
 
 import importlib.util
@@ -9,8 +9,8 @@ import pytest
 from conftest import build_test_db
 from lxml import etree
 
-from cyg.export import DTD_PATH, LmfExporter, source_tokens, validate_dtd
-from cyg.lmf import DC_NS
+from cygnet_build.export import DTD_PATH, LmfExporter, source_tokens, validate_dtd
+from cygnet_build.lmf import DC_NS
 
 _ROOT = Path(__file__).parent.parent
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
@@ -20,7 +20,7 @@ DC = f'{{{DC_NS}}}'
 
 def _load_script():
     spec = importlib.util.spec_from_file_location(
-        'validate_and_export', _ROOT / 'conversion_scripts' / '7_validate_and_export.py')
+        'validate_and_export', _ROOT / 'cygnet_build' / 'steps' / '09_export.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

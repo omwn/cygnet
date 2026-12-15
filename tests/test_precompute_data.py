@@ -9,7 +9,7 @@ Field names and behavioral quirks (raw relation types, no inverse
 suppression, definition-overwrite-on-collision, etc.) are asserted exactly
 against what those live functions do -- see the architecture plan at
 ~/.claude/plans/optimized-wondering-lighthouse.md for the full rationale.
-Search rows, concepts and the sense index are written to packs (cyg.pack);
+Search rows, concepts and the sense index are written to packs (cygnet_build.pack);
 the packs' own tests are in test_pack.py.
 """
 
@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
-from cyg.graph import REVERSED, read_relation_graph, shortest_path
-from cyg.merge import SYNSET_IDS, _pictograms_via
-from cyg.pack import PackLayout, load_index, pack_get, read_pack
+from cygnet_build.graph import REVERSED, read_relation_graph, shortest_path
+from cygnet_build.merge import SYNSET_IDS, _pictograms_via
+from cygnet_build.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
 # two languages (en + fr) on "dog" so the per-language label files
@@ -414,7 +414,7 @@ class TestWriteSenseIndex:
 
 
 class TestWriteRelationGraph:
-    """The relation graph the path finder reads (see cyg.graph)."""
+    """The relation graph the path finder reads (see cygnet_build.graph)."""
 
     def _relate(self, builder, source: int, target: int, name: str) -> None:
         cur = builder.cur
@@ -920,7 +920,7 @@ class TestLoadArasaac:
 
 
 def test_synthesise_loads_pictograms_before_writing_concept_files():
-    """The order in Step 6: the pictogram ids must be in the database when
+    """The order in Step 5: the pictogram ids must be in the database when
     write_concept_details() copies them into the concept files."""
-    script = (Path(__file__).parent.parent / 'conversion_scripts' / '6_synthesise.py').read_text()
+    script = (Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '05_merge.py').read_text()
     assert 0 < script.index('builder.load_arasaac(') < script.index('builder.write_concept_details(')

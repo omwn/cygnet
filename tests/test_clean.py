@@ -1,4 +1,4 @@
-"""Tests for cyg/clean.py, the per-source WN-LMF cleaner."""
+"""Tests for cygnet_build/clean.py, the per-source WN-LMF cleaner."""
 
 import json
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from lxml import etree
 
-from cyg.cili import CiliIndex
-from cyg.clean import (
+from cygnet_build.cili import CiliIndex
+from cygnet_build.clean import (
     CHANGED_SUFFIX,
     DOCTYPE,
     XML_DECL,
@@ -16,7 +16,7 @@ from cyg.clean import (
     normalise_text,
     validate_lmf,
 )
-from cyg.multilex import SharedConcepts
+from cygnet_build.multilex import SharedConcepts
 
 _WORDNETS = Path(__file__).parent / 'wordnets'
 _DC = 'https://globalwordnet.github.io/schemas/dc/'

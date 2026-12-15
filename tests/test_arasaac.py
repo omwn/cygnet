@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-# Load 11_add_arasaac module (numerically prefixed filename)
-_script = Path(__file__).parent.parent / 'conversion_scripts' / '11_add_arasaac.py'
+# Load the 08_arasaac module (numerically prefixed filename)
+_script = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '08_arasaac.py'
 _spec = importlib.util.spec_from_file_location('add_arasaac', _script)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules['add_arasaac'] = _mod

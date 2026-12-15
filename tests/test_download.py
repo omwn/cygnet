@@ -96,7 +96,7 @@ def test_archive_fetched_and_recorded(work):
 
 def test_supporting_files_kept_beside_the_xml(work):
     """citation.bib, README and LICENSE from the archive land in
-    bin/raw_wns/extras/<stem>/, where Step 8 packages them; the raw XML
+    bin/raw_wns/extras/<stem>/, where Step 6 packages them; the raw XML
     directory itself stays XML only."""
     url = _make_archive(work, "wnb-xx", "1.4",
                         {"citation.bib": "@misc{x}", "README.md": "# x", "LICENSE": "CC",

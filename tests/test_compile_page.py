@@ -1,4 +1,4 @@
-"""Tests for scripts/compile_page.py: the page's JSX compiled for publishing.
+"""Tests for tools/compile_page.py: the page's JSX compiled for publishing.
 
 The UI tests load the compiled web/index.html (see conftest._published_page),
 so they check the compiled app itself.
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-_SCRIPT_PATH = Path(__file__).parent.parent / 'scripts' / 'compile_page.py'
+_SCRIPT_PATH = Path(__file__).parent.parent / 'tools' / 'compile_page.py'
 _spec = importlib.util.spec_from_file_location('compile_page_script', _SCRIPT_PATH)
 compile_page = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(compile_page)

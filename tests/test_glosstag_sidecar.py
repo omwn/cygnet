@@ -1,9 +1,9 @@
-"""Tests for conversion_scripts/4_add_glosstag_to_cili.py, the GlossTag sidecar."""
+"""Tests for cygnet_build/steps/03_glosstag_cili.py, the GlossTag sidecar."""
 
 import importlib.util
 from pathlib import Path
 
-_SCRIPT = Path(__file__).parent.parent / 'conversion_scripts' / '4_add_glosstag_to_cili.py'
+_SCRIPT = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '03_glosstag_cili.py'
 _spec = importlib.util.spec_from_file_location('glosstag_sidecar', _SCRIPT)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)

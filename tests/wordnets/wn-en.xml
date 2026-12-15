@@ -21,7 +21,7 @@
 
   Machine-translated gloss:
     mouse (i9) — English gloss is tagged translated_from="fr" with a
-    Provenance resource="mtg", mirroring what 5_translate_defns.py
+    Provenance resource="mtg", mirroring what 04_translate.py
     produces; tests the UI's "(from French)" badge.
 
   Note: ILI IDs (i1–i8) are test fixtures; i3 is referenced by wn-fr.xml
