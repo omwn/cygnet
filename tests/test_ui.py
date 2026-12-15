@@ -923,55 +923,55 @@ class TestArasaac:
         page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
         assert page_ready.locator('img[src*="arasaac.org"]').count() == 0
 
-    def test_direct_image_has_solid_border(self, page_ready: Page):
-        """Dog has a direct pictogram — its image must not have a dashed border."""
+    @staticmethod
+    def _concept_picto(page: Page, word: str):
+        _search(page, word)
+        page.locator('.concept-inner').first.click()
+        page.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        img = page.locator('img[src*="arasaac.org"]').first
+        expect(img).to_be_visible()
+        return img
+
+    @staticmethod
+    def _style(img) -> dict:
+        return img.evaluate("""el => { const s = getComputedStyle(el);
+            return {filter: s.filter, bg: s.backgroundColor,
+                    border: s.borderTopWidth, borderStyle: s.borderTopStyle}; }""")
+
+    def test_direct_image_is_in_colour_with_no_box(self, page_ready: Page):
+        """Dog has its own pictogram: in colour, with no border or background."""
+        style = self._style(self._concept_picto(page_ready, 'dog'))
+        assert 'grayscale' not in style['filter']
+        assert style['bg'] in ('rgba(0, 0, 0, 0)', 'transparent')
+        assert style['border'] == '0px' or style['borderStyle'] == 'none'
+
+    def test_search_result_image_has_no_box(self, page_ready: Page):
+        """The pictogram in a search result has no border or background."""
         _search(page_ready, 'dog')
-        page_ready.locator('.concept-inner').first.click()
-        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
+        img = page_ready.locator('img.sr-picto').first
         expect(img).to_be_visible()
-        # dashed border class is only present on hypernym fallback images
-        classes = img.get_attribute('class') or ''
-        assert 'border-dashed' not in classes
+        style = self._style(img)
+        assert style['bg'] in ('rgba(0, 0, 0, 0)', 'transparent')
+        assert style['border'] == '0px' or style['borderStyle'] == 'none'
 
-    def test_hypernym_fallback_image_has_dashed_border(self, page_ready: Page):
-        """Animal has no direct pictogram but entity (its hypernym) does.
+    @pytest.mark.parametrize('word, via', [
+        ('animal', 'hypernym entity'),
+        ('gleaming', 'eq_synonym dog'),
+        ('glowing', 'similar dog'),
+    ])
+    def test_borrowed_image_is_greyscale(self, page_ready: Page, word, via):
+        """A concept with no pictogram of its own borrows one, shown in greyscale."""
+        style = self._style(self._concept_picto(page_ready, word))
+        assert 'grayscale' in style['filter'], via
+        assert style['border'] == '0px' or style['borderStyle'] == 'none'
 
-        The fallback image should be visible and have a dashed border.
-        """
-        _search(page_ready, 'animal')
-        page_ready.locator('.concept-inner').first.click()
-        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes
-
-    def test_eq_synonym_fallback_image_has_dashed_border(self, page_ready: Page):
-        """Gleaming has no direct pictogram but eq_synonymous dog does.
-
-        The fallback image should be visible in the concept view with a dashed border.
-        """
-        _search(page_ready, 'gleaming')
-        page_ready.locator('.concept-inner').first.click()
-        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes
-
-    def test_similar_fallback_image_has_dashed_border(self, page_ready: Page):
-        """Glowing has no direct pictogram but similar dog does.
-
-        The fallback image should be visible in the concept view with a dashed border.
-        """
-        _search(page_ready, 'glowing')
-        page_ready.locator('.concept-inner').first.click()
-        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes
+    def test_help_says_greyscale_means_borrowed(self, page_ready: Page):
+        """The About tab explains greyscale pictograms, not dashed borders."""
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.locator('text=greyscale is borrowed')).to_be_visible(timeout=5_000)
+        html = page_ready.content()
+        assert 'dashed border' not in html
+        assert 'greyscale is borrowed' in html
 
     def test_about_tab_mentions_arasaac(self, page_ready: Page):
         """The About tab contains an ARASAAC attribution link."""
@@ -990,13 +990,6 @@ class TestArasaac:
         expect(link).to_have_text('github.com/example/test-wordnet')
         expect(page_ready.locator(
             'a[href="https://github.com/example/test-wordnet/issues"]')).to_be_visible()
-
-    def test_about_tab_explains_dashed_border(self, page_ready: Page):
-        """The About tab explains that dashed borders indicate hypernym images."""
-        page_ready.locator('button', has_text='About').click()
-        expect(
-            page_ready.locator('text=dashed border')
-        ).to_be_visible(timeout=5_000)
 
 
 class TestPublications:
@@ -1480,35 +1473,35 @@ class TestArasaacInSearch:
 
     def test_hypernym_fallback_image_shown_in_search_results(self, page_ready: Page):
         """Search results for 'animal' (no direct image, but hypernym entity has one)
-        show a dashed-border ARASAAC pictogram without requiring a click-through."""
+        show a greyscale ARASAAC pictogram without requiring a click-through."""
         _search(page_ready, 'animal')
         page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
         img = page_ready.locator('img[src*="arasaac.org"]').first
         expect(img).to_be_visible()
         classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes, (
-            "Hypernym-fallback image in search results should have a dashed border"
+        assert 'picto-borrowed' in classes, (
+            "Hypernym-fallback image in search results should be greyscale"
         )
 
     def test_eq_synonym_fallback_image_shown_in_search_results(self, page_ready: Page):
         """Search results for 'gleaming' (no direct image, eq_synonym dog has one)
-        show a dashed-border ARASAAC pictogram without requiring a click-through."""
+        show a greyscale ARASAAC pictogram without requiring a click-through."""
         _search(page_ready, 'gleaming')
         page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
         img = page_ready.locator('img[src*="arasaac.org"]').first
         expect(img).to_be_visible()
         classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes
+        assert 'picto-borrowed' in classes
 
     def test_similar_fallback_image_shown_in_search_results(self, page_ready: Page):
         """Search results for 'glowing' (no direct image, similar dog has one)
-        show a dashed-border ARASAAC pictogram without requiring a click-through."""
+        show a greyscale ARASAAC pictogram without requiring a click-through."""
         _search(page_ready, 'glowing')
         page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
         img = page_ready.locator('img[src*="arasaac.org"]').first
         expect(img).to_be_visible()
         classes = img.get_attribute('class') or ''
-        assert 'border-dashed' in classes
+        assert 'picto-borrowed' in classes
 
 
 # ---------------------------------------------------------------------------

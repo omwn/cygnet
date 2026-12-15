@@ -39,6 +39,9 @@
            that has one grows slightly and nothing else changes. */
         .compact-view .sr-picto-link { align-self: center; flex: 0 0 auto; }
         .compact-view .sr-picto { height: 1.75rem !important; width: 1.75rem !important; }
+        /* Pictograms sit straight on the page (transparent PNGs, no box);
+           one borrowed from a related concept is shown in greyscale. */
+        .picto-borrowed { filter: grayscale(1); }
         @keyframes tooltip-in {
             from { opacity: 0; transform: scale(0.96); }
             to   { opacity: 1; transform: scale(1); }
@@ -3802,7 +3805,7 @@
                                                                                                                         const { ids, isIndirect } = getArasaacFallback(concept);
                                                                                                                         const araId = ids?.[0];
                                                                                                                         if (!araId) return null;
-                                                                                                                        const imgClass = `sr-picto h-12 w-12 object-contain rounded bg-white flex-shrink-0 ${isIndirect ? 'border-2 border-dashed border-slate-400' : 'border border-slate-200'}`;
+                                                                                                                        const imgClass = `sr-picto h-12 w-12 object-contain flex-shrink-0${isIndirect ? ' picto-borrowed' : ''}`;
                                                                                                                         return (
                                                                                                                             <a href={`https://arasaac.org/pictograms/en/${araId}`}
                                                                                                                                 target="_blank" rel="noopener noreferrer"
@@ -3975,7 +3978,7 @@
                                                 {(() => {
                                                     const { ids, isIndirect } = getArasaacFallback(concept);
                                                     if (!ids) return null;
-                                                    const imgClass = `h-24 w-24 object-contain rounded bg-white ${isIndirect ? 'border-2 border-dashed border-slate-400' : 'border border-slate-200'}`;
+                                                    const imgClass = `h-24 w-24 object-contain${isIndirect ? ' picto-borrowed' : ''}`;
                                                     return (
                                                         <div className="flex flex-wrap gap-2 shrink-0">
                                                             {ids.map(id => (
@@ -4607,7 +4610,7 @@
                                         Concept images are pictograms from <a href="https://arasaac.org/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">ARASAAC</a> (Aragonese Portal of Augmentative and Alternative Communication), by Sergio Palao. License: <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">CC BY-NC-SA 4.0</a>. Owner: Government of Aragon (Spain).
                                     </p>
                                     <p className="text-sm text-slate-500 mt-1">
-                                        A dashed border on a pictogram indicates the image comes from a hypernym (a more general concept) rather than the concept itself.
+                                        A pictogram in greyscale is borrowed: the concept has none of its own, so it shows the pictogram of a related concept, usually a more general one (its hypernym).
                                     </p>
                                 </div>
                                 {/* Only where there is a cached database, or will be:
