@@ -393,6 +393,20 @@ def http_server_with_parts(parts_db_dir):
 
 
 @pytest.fixture(scope='session')
+def http_server_with_site_config(parts_db_dir, tmp_path_factory):
+    """The wn-parts build served with Cygnet's own local.json (web/local.json:
+    its logo, footer, about texts) and web/img, as the site has them."""
+    own_dir = tmp_path_factory.mktemp('serve_site_config')
+    _copy_serve_dir(parts_db_dir, own_dir, skip={'local.json'})
+    web_dir = Path(__file__).parent.parent / 'web'
+    shutil.copy(web_dir / 'local.json', own_dir / 'local.json')
+    shutil.copytree(web_dir / 'img', own_dir / 'img')
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
 def http_server_with_parts_database(parts_db_dir, tmp_path_factory):
     """The wn-parts build with no static data: the page reads the database."""
     own_dir = tmp_path_factory.mktemp('serve_parts_database')

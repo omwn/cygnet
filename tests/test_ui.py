@@ -1132,6 +1132,17 @@ class TestAboutDatabases:
         expect(page_ready.get_by_role('heading', name='Cache')).to_have_count(0)
         expect(page_ready.locator('text=Clear cached database')).to_have_count(0)
 
+    _STORE_A_DATABASE = """() => new Promise((resolve, reject) => {
+            const open = indexedDB.open('cygnet-cache', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('blobs');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const tx = open.result.transaction('blobs', 'readwrite');
+                tx.objectStore('blobs').put('cygnet.db.gz', 'db-filename');
+                tx.oncomplete = () => resolve();
+            };
+        })"""
+
     def test_a_database_left_by_an_earlier_visit_can_be_cleared(self, page_ready: Page):
         page_ready.evaluate("""() => new Promise((resolve, reject) => {
             const open = indexedDB.open('cygnet-cache', 1);
@@ -1149,6 +1160,33 @@ class TestAboutDatabases:
         cache = page_ready.locator('[data-testid="about-cache"]')
         expect(cache).to_contain_text('from an earlier visit', timeout=5_000)
         expect(cache.locator('button', has_text='Clear cached database')).to_be_visible()
+
+    def test_the_clear_cache_control_clears_it(self, page_ready: Page):
+        """As on main: the Cache section's button asks first, then empties
+        the browser's database cache and reloads the page."""
+        page_ready.evaluate(self._STORE_A_DATABASE)
+        page_ready.locator('button', has_text='About').click()
+        button = page_ready.locator('[data-testid="about-cache"] button', has_text='Clear cached database')
+        expect(button).to_have_class(re.compile(r'text-red-600'), timeout=5_000)
+        questions = []
+        page_ready.once('dialog', lambda d: (questions.append(d.message), d.accept()))
+
+        with page_ready.expect_navigation():
+            button.click()
+
+        assert questions == ['Clear cached database?']
+        page_ready.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        stored = page_ready.evaluate("""() => new Promise(resolve => {
+            const open = indexedDB.open('cygnet-cache', 1);
+            open.onsuccess = () => {
+                const req = open.result.transaction('blobs').objectStore('blobs').count();
+                req.onsuccess = () => resolve(req.result);
+            };
+        })""")
+        assert stored == 0
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.get_by_role('heading', name='Download')).to_be_visible(timeout=5_000)
+        expect(page_ready.locator('[data-testid="about-cache"]')).to_have_count(0)
 
     def test_a_site_that_loads_its_database_says_it_is_cached(
             self, page: Page, http_server_unpacked_manifest):
@@ -1252,61 +1290,110 @@ class TestUrlParams:
 
 
 # ---------------------------------------------------------------------------
-# Header display-language badge: always-visible indicator of the current
-# display language, next to the Settings button.
+# Header: one row (title, tabs, search box with Help inside, Settings, logo);
+# the display language is set in Settings only.
 # ---------------------------------------------------------------------------
 
-class TestDisplayLanguageHeaderBadge:
-    _BADGE = '[data-testid="display-language"]'
+def _box(page: Page, selector: str) -> dict:
+    return page.locator(selector).first.bounding_box()
 
-    def test_badge_shows_english_by_default(self, page_ready: Page):
-        """The header badge shows 'English' before any language is chosen."""
-        expect(page_ready.locator(self._BADGE)).to_contain_text('English')
 
-    def test_badge_updates_after_changing_display_language(self, page_ready: Page):
-        """Changing 'Display results in' to French updates the header badge."""
+class TestHeaderLayout:
+    def test_no_display_language_menu_in_the_header(self, page_ready: Page):
+        header = page_ready.locator('header')
+        expect(header.locator('[data-testid="display-language"]')).to_have_count(0)
+        expect(header.locator('select')).to_have_count(0)
+        expect(header.locator('text=English')).to_have_count(0)
+
+    def test_the_display_language_is_set_in_settings(self, page_ready: Page):
         page_ready.locator('button[title="Settings"]').click()
-        page_ready.wait_for_selector('text=Display results in', timeout=5_000)
-        page_ready.locator('label:has-text("Display results in") + select, '
-                            'label:has-text("Display results in") ~ select').first.select_option('fr')
-        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
-
-    def test_badge_is_a_menu_of_display_languages(self, page_ready: Page):
-        """The badge changes the display language itself: choosing French
-        there shows French, records it in the address, and does not open
-        the Settings panel."""
-        menu = page_ready.locator(f'{self._BADGE} select')
-        offered = menu.locator('option').all_inner_texts()
+        menu = page_ready.locator('label:has-text("Display results in") ~ select').first
+        expect(menu).to_have_value('en')
+        assert 'French' in menu.locator('option').all_inner_texts()
 
         menu.select_option('fr')
 
-        assert offered[0] == 'English' and 'French' in offered
-        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
-        expect(page_ready.locator('text=Display results in')).to_have_count(0)
         page_ready.wait_for_function("location.hash.includes('display_lang=fr')", timeout=5_000)
+        assert page_ready.evaluate("localStorage.getItem('definitionLanguage')") == 'fr'
+        # The Settings button's dot says a setting is not the default.
+        expect(page_ready.locator('button[title="Settings"] span.rounded-full')).to_have_count(1)
 
-    def test_a_click_on_the_badge_lands_on_its_menu(self, page_ready: Page):
-        """The menu covers the whole badge, so a click anywhere on it opens
-        the menu and nothing else."""
-        hit = page_ready.evaluate("""() => {
-            const box = document.querySelector('[data-testid="display-language"]').getBoundingClientRect();
-            return [0.1, 0.5, 0.9].map(f =>
-                document.elementFromPoint(box.left + box.width * f, box.top + box.height / 2).tagName);
-        }""")
+    def test_help_is_inside_the_search_box_on_the_right(self, page_ready: Page):
+        search = _box(page_ready, 'input[placeholder*="word"]')
+        help_ = _box(page_ready, 'button[title="Help"]')
+        assert search['x'] + search['width'] / 2 < help_['x']           # the right half
+        assert help_['x'] + help_['width'] <= search['x'] + search['width'] + 0.5
+        assert help_['y'] >= search['y'] - 0.5
+        assert help_['y'] + help_['height'] <= search['y'] + search['height'] + 0.5
+        # The text stops short of it.
+        padding = page_ready.locator('input[placeholder*="word"]').evaluate(
+            'el => parseFloat(getComputedStyle(el).paddingRight)')
+        assert padding >= help_['width']
 
-        assert hit == ['SELECT', 'SELECT', 'SELECT']
-        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+    def test_typing_runs_under_the_help_button_and_it_still_works(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('button[title="Help"]').click()
+        expect(page_ready.locator('text=Filtering & display')).to_be_visible()
 
-    def test_the_settings_panel_has_the_same_menu(self, page_ready: Page):
-        page_ready.locator(f'{self._BADGE} select').select_option('fr')
-        page_ready.locator('button[title="Settings"]').click()
-        page_ready.wait_for_selector('text=Display results in', timeout=5_000)
+    @pytest.mark.parametrize('width', [1024, 1280])
+    def test_one_row_with_the_logo_on_the_right(self, page: Page, http_server_with_site_config, width):
+        page.set_viewport_size({'width': width, 'height': 800})
+        _open(page, http_server_with_site_config)
+        parts = {name: _box(page, selector) for name, selector in {
+            'title': 'header h1', 'tabs': '[data-testid="tabs"]',
+            'search': 'input[placeholder*="word"]', 'settings': 'button[title="Settings"]',
+            'logo': '[data-testid="header-logo"] img'}.items()}
+        middles = [b['y'] + b['height'] / 2 for b in parts.values()]
+        assert max(middles) - min(middles) < 6, parts                     # one row
+        order = ['title', 'tabs', 'search', 'settings', 'logo']
+        lefts = [parts[name]['x'] for name in order]
+        assert lefts == sorted(lefts), parts                              # in this order
+        row = _box(page, '[data-testid="header-row"]')
+        assert parts['logo']['x'] + parts['logo']['width'] >= row['x'] + row['width'] - 17
+        assert parts['search']['width'] >= 250
 
-        in_settings = page_ready.locator('label:has-text("Display results in") + select, '
-                                         'label:has-text("Display results in") ~ select').first
-        expect(in_settings).to_have_value('fr')
-        assert (in_settings.locator('option').all_inner_texts()
-                == page_ready.locator(f'{self._BADGE} select option').all_inner_texts())
+    def test_a_phone_wraps_the_header(self, phone_page: Page, http_server_with_site_config):
+        """Title and logo on the first line, the tabs on the next, the
+        search box and Settings under them; nothing wider than the screen."""
+        _open(phone_page, http_server_with_site_config)
+        title, logo = _box(phone_page, 'header h1'), _box(phone_page, '[data-testid="header-logo"] img')
+        tabs, search = _box(phone_page, '[data-testid="tabs"]'), _box(phone_page, 'input[placeholder*="word"]')
+        assert abs((title['y'] + title['height'] / 2) - (logo['y'] + logo['height'] / 2)) < 8
+        assert logo['x'] > title['x'] + title['width']
+        assert tabs['y'] >= max(title['y'] + title['height'], logo['y'] + logo['height']) - 1
+        assert search['y'] >= tabs['y'] + tabs['height'] - 1
+        _fits_the_phone(phone_page)
+
+
+class TestFooter:
+    """Cygnet's own footer (web/local.json): in italics, "An Open
+    Multilingual Wordnet project", linked to the OMW site; no logos."""
+
+    def test_the_footer_links_to_omw(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        footer = page.locator('footer')
+        link = footer.locator('a', has_text='An Open Multilingual Wordnet project')
+        expect(link).to_be_visible()
+        expect(link).to_have_attribute('href', 'https://omwn.org/')
+        expect(link).to_have_attribute('target', '_blank')
+        assert link.evaluate('el => getComputedStyle(el).fontStyle') == 'italic'
+        expect(footer.locator('img')).to_have_count(0)
+        expect(footer).to_have_text('An Open Multilingual Wordnet project')
+
+    def test_the_footer_is_unobtrusive(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        footer = page.locator('footer')
+        expect(footer).to_be_visible()
+        size = footer.locator('a').evaluate('el => parseFloat(getComputedStyle(el).fontSize)')
+        assert size <= 14
+        assert footer.bounding_box()['height'] < 80
+
+    def test_the_footer_on_a_phone(self, phone_page: Page, http_server_with_site_config):
+        _open(phone_page, http_server_with_site_config)
+        link = phone_page.locator('footer a', has_text='An Open Multilingual Wordnet project')
+        link.scroll_into_view_if_needed()
+        expect(link).to_be_visible()
+        _fits_the_phone(phone_page)
 
 
 class TestHeaderTabs:
@@ -1449,44 +1536,17 @@ class TestWordnetsTable:
 
 
 # ---------------------------------------------------------------------------
-# About tab — small-build per-wordnet table
+# About tab: no per-wordnet table (the Wordnets tab lists them)
 # ---------------------------------------------------------------------------
 
-class TestAboutSmallBuildTable:
-    """The test DB has 2 real wordnets (wn-en, wn-fr) plus CILI -- well under
-    the 6-wordnet threshold, so the About tab should break totals down
-    per-wordnet rather than only showing the aggregate stats cards."""
-
-    def _open_about(self, page: Page) -> None:
-        page.locator('button', has_text='About').click(force=True)
-        page.wait_for_selector('text=Wordnets in this build', timeout=_SEARCH_TIMEOUT)
-
-    def test_small_build_table_shown(self, page_ready: Page):
-        self._open_about(page_ready)
-        heading = page_ready.locator('h3', has_text='Wordnets in this build')
-        expect(heading).to_have_count(1)
-
-    def test_small_build_table_excludes_cili(self, page_ready: Page):
-        """CILI is a bookkeeping resource, not a contributed wordnet -- it
-        must not appear in this breakdown (nor in the Wordnets tab's table)."""
-        self._open_about(page_ready)
-        table = page_ready.locator('h3', has_text='Wordnets in this build').locator(
-            'xpath=following-sibling::div[1]//table')
-        rows = table.locator('tbody tr')
-        expect(rows).to_have_count(2)
-        names = [rows.nth(i).locator('td').nth(1).text_content().strip() for i in range(2)]
-        assert not any('CILI' in n or 'Collaborative Interlingual' in n for n in names)
-
-    def test_small_build_table_shows_language_and_counts(self, page_ready: Page):
-        self._open_about(page_ready)
-        table = page_ready.locator('h3', has_text='Wordnets in this build').locator(
-            'xpath=following-sibling::div[1]//table')
-        rows = table.locator('tbody tr')
-        row_texts = [rows.nth(i).text_content() for i in range(rows.count())]
-        assert any('English' in t for t in row_texts)
-        assert any('French' in t for t in row_texts)
-        # Concepts/senses columns are populated with digits, not blank.
-        assert all(any(c.isdigit() for c in t) for t in row_texts)
+class TestAboutHasNoWordnetsSection:
+    def test_no_wordnets_in_this_build_section(self, page_ready: Page):
+        """The test build has 2 wordnets, few enough that the page once
+        broke the totals down per wordnet; it does not."""
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.locator('h3', has_text='Database statistics')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('text=Wordnets in this build')).to_have_count(0)
+        expect(page_ready.locator('[data-testid="about"] table, main table')).to_have_count(0)
 
 
 # ---------------------------------------------------------------------------
@@ -1741,7 +1801,7 @@ class TestLocalJsonConfig:
     def test_display_language_applies_on_a_first_visit(self, page_with_config: Page):
         """displayLanguage:'fr' is the display language of a reader who has
         not chosen one, and is not saved as if they had."""
-        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('French')
+        expect(self._display_language(page_with_config)).to_have_value('fr')
         assert page_with_config.evaluate("localStorage.getItem('definitionLanguage')") is None
 
     def test_a_chosen_display_language_outlives_the_configured_one(self, page_with_config: Page):
@@ -1749,7 +1809,13 @@ class TestLocalJsonConfig:
         page_with_config.reload()
         page_with_config.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
 
-        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('English')
+        expect(self._display_language(page_with_config)).to_have_value('en')
+
+    @staticmethod
+    def _display_language(page: Page):
+        """Settings' "Display results in" menu (the header has none)."""
+        page.locator('button[title="Settings"]').click()
+        return page.locator('label:has-text("Display results in") ~ select').first
 
     def test_url_param_overrides_search_language(
         self, page: Page, http_server_with_config
@@ -3133,23 +3199,52 @@ class TestCoreConcepts:
 
 
 class TestResultCard:
-    """A search result: the lemma and sense index, a thin divider, the
-    concept box; the drop-down under the concept box, lined up with it,
-    has the pronunciations and the pictogram."""
+    """A search result: an outlined card with the lemma and sense index,
+    then the concept box, outlined too; the drop-down under the concept
+    box, lined up with it, has the pronunciations and the pictogram."""
 
-    def test_two_parts_with_a_divider(self, parts_page: Page):
+    _BORDER = """el => { const s = getComputedStyle(el);
+        return ['Top', 'Right', 'Bottom', 'Left'].map(side =>
+            [s['border' + side + 'Width'], s['border' + side + 'Style'], s['border' + side + 'Color']]); }"""
+
+    def test_lemma_then_concept_box(self, parts_page: Page):
         _search(parts_page, 'tail')
         card = parts_page.locator('.sense-box').first
         expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
         lemma = card.locator('.sr-lemma').bounding_box()
-        concept = card.locator('.sr-concept')
-        box = concept.bounding_box()
+        box = card.locator('.concept-inner').bounding_box()
         assert lemma['x'] + lemma['width'] <= box['x'] + 1
         assert abs(lemma['y'] - box['y']) < 8                  # side by side
-        style = concept.evaluate("""el => { const s = getComputedStyle(el);
-            return [s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor]; }""")
-        assert style[:2] == ['1px', 'solid']
         expect(card.locator('.sr-lemma')).to_have_text('tail1')
+
+    def test_card_and_concept_box_have_thin_grey_outlines(self, parts_page: Page):
+        """Both the card and the concept box inside it are outlined all
+        round with a 1px slate-200 line."""
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        grey = 'rgb(226, 232, 240)'                            # Tailwind slate-200
+        for element in (card, card.locator('.concept-inner')):
+            assert element.evaluate(self._BORDER) == [['1px', 'solid', grey]] * 4
+
+    def test_no_divider_between_lemma_and_concept_box(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        for selector in ('.sr-concept', '.sr-lemma'):
+            widths = card.locator(selector).evaluate(self._BORDER)
+            assert all(w == '0px' for w, _, _ in widths), (selector, widths)
+
+    def test_the_concept_box_goes_grey_on_hover(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        inner = parts_page.locator('.sense-box .concept-inner').first
+        expect(inner).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        before = inner.evaluate('el => getComputedStyle(el).backgroundColor')
+        inner.hover()
+        parts_page.wait_for_function(
+            "el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'", arg=inner.element_handle(),
+            timeout=2_000)
+        assert before == 'rgba(0, 0, 0, 0)'
 
     def test_pronunciations_are_in_the_drop_down(self, parts_page: Page):
         _search(parts_page, 'tail')
@@ -3169,7 +3264,7 @@ class TestResultCard:
         concept = card.locator('.concept-inner').bounding_box()
         lemma = card.locator('.sr-lemma').bounding_box()
         assert abs(details['x'] - concept['x']) <= 2
-        assert details['x'] > lemma['x'] + lemma['width']
+        assert details['x'] >= lemma['x'] + lemma['width'] - 1
         expect(card.locator('.sr-details')).to_contain_text('Variants')
         expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
 
@@ -3615,7 +3710,8 @@ class TestPhone:
     def test_about(self, phone: Page):
         phone.locator('[data-testid="tabs"] button', has_text='About').tap()
         expect(phone.locator('h2', has_text='About')).to_be_visible()
-        expect(phone.locator('text=Wordnets in this build')).to_be_visible(timeout=10_000)
+        expect(phone.locator('h3', has_text='Database statistics')).to_be_visible(timeout=10_000)
+        expect(phone.locator('text=Wordnets in this build')).to_have_count(0)
         _fits_the_phone(phone)
 
     def test_publications(self, phone: Page):

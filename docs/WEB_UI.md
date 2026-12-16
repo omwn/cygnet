@@ -263,18 +263,24 @@ The `core_concepts` table is populated from `cygnet_build/data/wn-core-ili.tab` 
 
 A gloss the source gives only the start of (`glosses.truncated`) is followed by "(truncated)", with the tooltip "The source gives only the start of this gloss", on the concept view and in a search result's concept box.  A machine translation of such a gloss is marked too ("… the start of the gloss this translates").
 
+### Header and footer
+
+On a wide screen (Tailwind's `lg`, 1024 px, and up) the header is one row: the site's icon and title, the tabs, the search box with the Help button (ⓘ: a summary of the search syntax on hover, the full help on a click) inside it on the right, Settings, and the logo on the right.  Narrower, it wraps: the title and the logo, then the tabs, then the search box and Settings.  The display language is chosen in Settings ("Display results in"); the Settings button's dot shows that it, or another setting, is not the default.
+
+The footer is `local.json`'s `footer`.  Cygnet's own is "An Open Multilingual Wordnet project", in italics, linked to the OMW site.
+
 ### Search results
 
-Results are grouped by language, then by class.  A result card has two parts: the lemma with its sense index, then, after a thin grey divider (`.sr-concept`'s left border), the concept box (`.concept-inner`: label, class, gloss), which opens the concept view.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box, with no divider.  *Compact results* (Settings) keeps the layout and tightens the spacing.
+Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss), outlined too, which is its own link to the concept view and goes grey on hover.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box.  *Compact results* (Settings) keeps the layout and tightens the spacing.
 
 ### Phones and touch screens
 
 Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the rules are in the `<style>` block at the top of `index.html`.
 
-- **Header**: not sticky; the tabs on one line (scrolled sideways if they do not fit), the search box nearly the full width beside Help and Settings.  The display-language badge is hidden: Settings has the same menu, and its dot shows that a language other than English is chosen.
+- **Header**: not sticky; it wraps (below): the title and the logo, then the tabs on one line (scrolled sideways if they do not fit), then the search box, nearly the full width, beside Settings.
 - **Sizes**: fields have 16 px text (iOS zooms into anything smaller).  Primary controls carry the class `tap`, which makes them at least 44 × 44 px on a phone (tabs, Help, Settings, the panels' Close, Back, the class headings of the results, Graph/Text/None, Find path, Show as a graph); filter checkboxes get taller rows.
 - **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller (48 px in a result, 64 px on the concept view).
-- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table, About's small-build table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
+- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
 - **No hover** (`@media (hover: none)`): the hyponyms' expand handles are always shown, and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
 - **Notes** (`Tip`): "(truncated)", "(from …)", "Core concept", a relation's subtype and the "+N" of the sources explain themselves on hover (`title`) and with a click, a tap or Enter, which opens the explanation: a popover beside the note on a desktop, a sheet at the bottom of the screen on a phone or touch screen (`[data-testid="tip"]`).  Escape, a tap outside, scrolling or Close shuts it.  A note inside a link does not follow the link.
 - **Motion**: under `prefers-reduced-motion: reduce` animations and transitions are cut to nothing.
