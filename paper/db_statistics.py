@@ -66,8 +66,9 @@ def fetch_senses_by_class(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
 
 
 def fetch_lexemes_by_class(cur: sqlite3.Cursor) -> list[tuple[str, int]]:
-    """Lexemes grouped by the class of their concepts (a lexeme's senses
-    all have concepts of one class)."""
+    """Lexemes grouped by the class of their senses' concepts.  A lexeme
+    whose senses have concepts of several classes counts in each, so the
+    counts may add up to more than the number of lexemes."""
     return cur.execute("""
         SELECT c.class, COUNT(DISTINCT se.lexeme_rowid)
         FROM senses se

@@ -784,8 +784,8 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             explanation=(
                 "These word entries are tagged with a part-of-speech that differs "
                 "from the concept they sense. For example, a verb entry linked to a "
-                "noun concept. Cygnet keeps one class, on the concept: such a sense "
-                "joins the lexeme of the concept's class.  The mismatch may indicate "
+                "noun concept. Cygnet keeps one class, on the concept; a lexeme has "
+                "none, so the sense stays with its lexeme.  The mismatch may indicate "
                 "an incorrect sense link."
             ),
             recommendation=(
