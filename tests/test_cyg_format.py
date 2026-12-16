@@ -2,6 +2,7 @@
 writer and validator (cygnet_build/format/cyg.py)."""
 
 import gzip
+import re
 from pathlib import Path
 
 import pytest
@@ -167,6 +168,31 @@ def test_fixture_is_valid():
     """tests/wordnets/cyg-zz.cyg, the .cyg source fixture, is valid."""
     assert validate(FIXTURE) == []
     assert read_header(FIXTURE).id == 'cyg-zz'
+
+
+def _doc_examples() -> list[str]:
+    """The complete files among the XML blocks of docs/CYG_FORMAT.md."""
+    doc = (SCHEMA_FILE.parent / 'CYG_FORMAT.md').read_text(encoding='utf-8')
+    blocks = re.findall(r'```xml\n(.*?)```', doc, flags=re.S)
+    return [b for b in blocks if b.startswith('<?xml')]
+
+
+def test_doc_examples_are_valid(tmp_path):
+    """The example files of docs/CYG_FORMAT.md validate, and read back as
+    the document says."""
+    examples = _doc_examples()
+    assert len(examples) == 2
+    for i, text in enumerate(examples):
+        path = tmp_path / f'example{i}.cyg'
+        path.write_text(text, encoding='utf-8')
+        assert validate(path) == [], text[:200]
+    _header, records = read_cyg(tmp_path / 'example0.cyg')
+    gloss = next(r for r in records if isinstance(r, Gloss) and r.annotations)
+    assert gloss.annotations == [(24, 30, 'ex-en-hound-90000001-n')]
+    assert gloss.text[24:30] == 'person'
+    header, records = read_cyg(tmp_path / 'example1.cyg')
+    assert (header.id, header.translates) == ('mtg', 'dn')
+    assert all(isinstance(r, Gloss) and r.translated_from and r.source_text for r in records)
 
 
 @pytest.mark.parametrize('name, expected', [

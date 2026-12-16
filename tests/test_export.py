@@ -221,6 +221,26 @@ class TestMergedCyg:
         glosses = [r for r in records if isinstance(r, cyg.Gloss) and r.definiendum == 'cili.i3']
         assert 'kotieläin, joka haukkuu' in [g.text for g in glosses]
 
+    def test_symmetric_relations_from_the_lower_id(self, tmp_path):
+        """A symmetric relation is written from the lower of its two ids
+        (docs/CYG_FORMAT.md), not from the lower rowid as the database
+        stores it: cili.i7 similar cili.i6 is written cili.i6 -> cili.i7."""
+        db_path, prov_path = tmp_path / 'cygnet.db', tmp_path / 'provenance.db'
+        build_test_db(db_path, prov_path, [_WORDNETS_DIR / 'wn-en.cyg'])
+        conn = sqlite3.connect(str(db_path))
+        rowid = dict(conn.execute('SELECT ili, rowid FROM concepts'))
+        changed = conn.execute(
+            'UPDATE concept_relations SET source_rowid = ?, target_rowid = ? '
+            'WHERE source_rowid = ? AND target_rowid = ?',
+            (rowid['i7'], rowid['i6'], rowid['i6'], rowid['i7'])).rowcount
+        assert changed == 1
+        CygExporter(conn, prov_path).write(tmp_path / 'c.cyg')
+        _header, records = cyg.read_cyg(tmp_path / 'c.cyg')
+        similar = [(r.source, r.target) for r in records
+                   if isinstance(r, cyg.Relation) and r.relation_type == 'similar']
+        assert ('cili.i6', 'cili.i7') in similar
+        assert all(source < target for source, target in similar)
+
     def test_script_writes_and_validates_both(self, tmp_path):
         db_path, prov_path = tmp_path / 'cygnet.db', tmp_path / 'provenance.db'
         build_test_db(db_path, prov_path, [_WORDNETS_DIR / 'wn-en.cyg'])
