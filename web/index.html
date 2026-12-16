@@ -1035,44 +1035,62 @@
         }
 
         // ========== RELATION GRAPH ==========
-        // One component draws the relations of a concept (the concept view)
-        // and of a sense (a sense's drop-down and the sense view) as a graph
-        // laid out by a continuous force simulation (GraphSim): the item in
-        // the middle, pinned; hypernyms drift above it and hyponyms below,
-        // wholes to the right and parts to the left.  Each node says what it
-        // is to the node it was reached from ("Hypernym (class)", "Meronym
-        // (part)": relRole()).  At most RG.maxNodes nodes are on screen
-        // (RG.maxNodesNarrow on a phone); + on a node adds its neighbours,
-        // as many as there is room for, and − removes it.  The simulation
-        // cools and stops (alpha decay), and is restarted gently by +, −
-        // and dragging; it does not run while the graph is out of view or
-        // the browser tab is hidden.
+        // One component (RelationGraph) draws the relations of a concept
+        // (the concept view) and of a sense (a sense's drop-down and the
+        // sense view) as a graph laid out by a continuous force simulation
+        // (GraphSim).  A node looks like a search result's concept box: the
+        // word, its class and its gloss, wrapped.  All nodes are alike; the
+        // one the graph started from only has a darker border, and can be
+        // removed like any other.
+        //
+        // An edge is coloured and labelled by its relation, and each
+        // relation is drawn one way only (edgeEnds()):
+        //   - hypernymy: an arrow from the hyponym up to its hypernym,
+        //     labelled "hypernym" ("hypernym (class)", "hypernym
+        //     (instance)"): the label names what the arrow points at;
+        //   - meronymy: an arrow from the whole to its part, labelled
+        //     "meronym (part)", "meronym (member)", or "meronym" untyped;
+        //   - every other relation: from its source to its target as stored
+        //     (relations.toml's names read source → target: "causes",
+        //     "metaphor of", "value of");
+        //   - a symmetric relation ("similar to", "opposite (gradable)",
+        //     "antonym"): a line without an arrow.
+        // At most RG.maxNodes nodes are on screen (RG.maxNodesNarrow on a
+        // phone).  + on a node adds as many of its neighbours as there is
+        // room for; − removes a node, unless that would cut another node
+        // off from the rest of the graph.  The simulation cools and stops
+        // (alpha decay), and is restarted gently by +, − and dragging; it
+        // does not run while the graph is out of view or the tab is hidden.
         const RG = {
             fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-            nodeH: 36, centreH: 36, padX: 9, accent: 4,
-            maxLabel: 150, maxLabelNarrow: 104,
-            // Nodes on screen.  A node is a labelled box of about 110 x 36 px
-            // that needs room around it for its edges: 36 of them fill about
-            // half of an 860 x 500 graph, which is about as many as a reader
-            // can follow; a 343 x 520 phone graph takes 16.  The cost is not
-            // the limit: a tick for 36 nodes is about 0.05 ms.
-            maxNodes: 36, maxNodesNarrow: 16,
+            fontSize: 12, lineH: 15, padX: 8, padY: 6,
+            // Where a node's text wraps, and its most lines (the gloss is
+            // cut with an ellipsis after them; the whole is its tooltip).
+            textW: 172, textWNarrow: 140, maxLines: 4, maxLinesNarrow: 3,
+            // Nodes on screen.  A node is a card of up to 188 x 72 px (156 x
+            // 57 on a phone), and its edges carry labels: 24 of them fill
+            // about half of an 860 x 640 graph, about as many as a reader
+            // can follow; a 343 x 600 phone graph takes 10.  The cost is
+            // not the limit: a tick for 24 nodes is well under 0.1 ms.
+            maxNodes: 24, maxNodesNarrow: 10,
             // The graph's height: enough for its nodes, from minHeight up to
             // height (heightNarrow on a phone).
-            height: 500, heightNarrow: 520, minHeight: 240, margin: 12,
+            height: 640, heightNarrow: 600, minHeight: 240, margin: 12,
             // The simulation (as d3-force's): alpha decays from 1 to alphaMin
             // in about 200 ticks; the first warmTicks run before the first
             // paint, so the graph opens nearly settled and then eases in.
             alphaMin: 0.002, alphaDecay: 1 - Math.pow(0.002, 1 / 200), warmTicks: 60,
             velocityDecay: 0.4, restartAlpha: 0.3, removeAlpha: 0.15, dragAlpha: 0.3,
-            charge: -600, chargeRange: 500, linkDistance: 46, linkStrength: 0.3, gap: 12,
-            levelGap: 64, sideGap: 70, upStrength: 0.3, upPos: 0.1, sideStrength: 0.05, centring: 0.012, passes: 4,
+            charge: -900, chargeRange: 600, linkDistance: 80, linkStrength: 0.3, gap: 14,
+            levelGap: 56, sideGap: 100, upStrength: 0.3, upPos: 0.1, sideStrength: 0.2, centring: 0.012, passes: 4,
             noteMs: 3500,
         };
-        RG.font = `13px ${RG.fontFamily}`;
+        RG.wordFont = `600 ${RG.fontSize}px ${RG.fontFamily}`;
+        RG.classFont = `italic ${RG.fontSize}px ${RG.fontFamily}`;
+        RG.glossFont = `${RG.fontSize}px ${RG.fontFamily}`;
         RG.smallFont = `11px ${RG.fontFamily}`;
-        RG.centreFont = `600 15px ${RG.fontFamily}`;
-        RG.subFont = `italic 13px ${RG.fontFamily}`;
+        RG.edgeFont = `10px ${RG.fontFamily}`;
+        const RUN_FONTS = { word: RG.wordFont, badge: RG.smallFont, cls: RG.classFont, sep: RG.glossFont, gloss: RG.glossFont };
 
         // Text widths, measured once each with a canvas (any script, any font
         // fallback the browser picks) and kept.
@@ -1100,6 +1118,54 @@
                 if (textWidth(chars.slice(0, mid).join('') + '…', font) <= max) lo = mid; else hi = mid - 1;
             }
             return chars.slice(0, lo).join('') + '…';
+        }
+
+        // Runs of text ({ text, style }, style a key of RUN_FONTS) wrapped
+        // at width into at most maxLines lines, each a list of runs; the
+        // last line ends with an ellipsis when text is left over.  Returns
+        // { lines, width } (the widest line).
+        function wrapRuns(runs, width, maxLines) {
+            const lines = [[]];
+            const widthOf = (line) => line.reduce((sum, r, i) =>
+                sum + textWidth(i === line.length - 1 ? r.text.trimEnd() : r.text, RUN_FONTS[r.style]), 0);
+            let x = 0, cut = false;
+            outer: for (const run of runs) {
+                const font = RUN_FONTS[run.style];
+                for (let piece of run.text.match(/\S+\s*|\s+/g) || []) {
+                    let w = textWidth(piece.trimEnd(), font);
+                    if (x > 0 && x + w > width) {
+                        if (lines.length >= maxLines) { cut = true; break outer; }
+                        lines.push([]);
+                        x = 0;
+                        piece = piece.trimStart();
+                        if (!piece) continue;
+                    }
+                    if (textWidth(piece.trimEnd(), font) > width) piece = fitText(piece.trim(), font, width) + ' ';
+                    const line = lines[lines.length - 1], last = line[line.length - 1];
+                    if (last && last.style === run.style) last.text += piece; else line.push({ text: piece, style: run.style });
+                    x += textWidth(piece, font);
+                }
+            }
+            if (cut) {
+                const line = lines[lines.length - 1], last = line[line.length - 1];
+                if (last) {
+                    const font = RUN_FONTS[last.style];
+                    const before = widthOf(line.slice(0, -1)), room = width - before;
+                    const text = last.text.trimEnd();
+                    last.text = textWidth(text + '…', font) <= room ? text + '…' : fitText(text, font, room);
+                }
+            }
+            for (const line of lines) if (line.length) line[line.length - 1].text = line[line.length - 1].text.trimEnd();
+            return { lines: lines.filter(l => l.length), width: Math.max(0, ...lines.map(widthOf)) };
+        }
+
+        // A gloss in the display language, else English, else any: [gloss, language].
+        function pickGloss(g, lang) {
+            if (!g) return ['', null];
+            if (g[lang]) return [g[lang], lang];
+            if (g.en) return [g.en, 'en'];
+            const first = Object.entries(g)[0];
+            return first ? [first[1], first[0]] : ['', null];
         }
 
         // An item's links ({ t, to, ... }) grouped: one group per top-level
@@ -1149,47 +1215,49 @@
             return order.filter(item => !seen.has(item.id) && seen.add(item.id));
         }
 
-        // The link read the other way: 'x' <-> '-x'; a symmetric one is the same.
-        function inverseLink(link, kind) {
-            if (relInfo(link, kind)?.symmetric) return relName(link);
-            return isInverseRel(link) ? relName(link) : '-' + link;
+        // Which way an edge is drawn: tail → head.  Every relation from its
+        // source to its target as stored, but meronymy from the whole to
+        // the part; a symmetric relation has no direction (its ends in id
+        // order, no arrow).  fromId has link to toId.
+        const REVERSED_TOPS = new Set(['meronym_of']);
+        function edgeEnds(fromId, link, toId, kind) {
+            const name = relName(link), info = relInfo(name, kind);
+            const symmetric = !!info?.symmetric;
+            let source = fromId, target = toId;
+            if (symmetric) [source, target] = [fromId, toId].sort();
+            else if (isInverseRel(link)) [source, target] = [toId, fromId];
+            const reversed = !symmetric && REVERSED_TOPS.has(info?.top || name);
+            return { name, symmetric, tail: reversed ? target : source, head: reversed ? source : target };
         }
 
-        // What the item a link reaches is to the item the link is read from,
-        // as a node's second line: the noun of the relation's family with
-        // the subtype in brackets ("Hypernym (class)", "Holonym (part)",
-        // "Opposite (gradable)"), or the noun alone for an untyped relation
-        // ("Meronym").  Other relations, and display languages the registry
-        // has labels in, take the registry's label read from that item
-        // ("Caused by", "上位語").
-        const ROLE_NOUNS = {
-            hyponym_of: ['Hypernym', 'Hyponym'],
-            meronym_of: ['Holonym', 'Meronym'],
-            opposite: ['Opposite', 'Opposite'],
-            antonym: ['Antonym', 'Antonym'],
-        };
-        const capitalise = (text) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-        function relRole(link, kind = 'concept', lang = _relLang) {
-            const name = relName(link), inverse = isInverseRel(link);
-            const info = relInfo(link, kind);
-            const top = info?.top || name;
-            const own = (inverse ? info?.labels : info?.inverse_labels)?.[lang];
-            const nouns = ROLE_NOUNS[top];
-            if (nouns && !own) {
-                const noun = nouns[inverse ? 1 : 0];
+        // An edge's label.  For the families with a noun, what the head is
+        // to the tail: "hypernym", "hypernym (instance)", "meronym (part)",
+        // "meronym" (untyped), "opposite (gradable)", "antonym"; for the
+        // rest the registry's label read tail → head ("causes", "similar
+        // to", "metaphor of").  A display language the registry has labels
+        // in takes its own ("上位語").
+        const FAMILY_NOUNS = { hyponym_of: 'hypernym', meronym_of: 'meronym', opposite: 'opposite', antonym: 'antonym' };
+        function edgeLabel(name, kind = 'concept', lang = _relLang) {
+            const info = relInfo(name, kind), top = info?.top || name;
+            const reversed = !info?.symmetric && REVERSED_TOPS.has(top);
+            const noun = FAMILY_NOUNS[top];
+            // A family's noun names the head: the inverse label of a relation drawn as stored.
+            const own = ((noun ? !reversed : reversed) ? info?.inverse_labels : info?.labels)?.[lang];
+            if (own) return own;
+            if (noun) {
                 if (name === top) return noun;
                 const subtype = name.endsWith('_' + top) ? name.slice(0, -top.length - 1) : name.replace(/_of$/, '');
                 return `${noun} (${subtype.replace(/_/g, ' ')})`;
             }
-            if (own) return capitalise(own);
-            if (!info) return capitalise(name.replace(/_/g, ' '));
-            return capitalise(inverse ? info.label : info.inverse_label);
+            if (!info) return name.replace(/_/g, ' ');
+            return reversed ? info.inverse_label : info.label;
         }
-        window._relTestHook.role = (link, kind, lang) => relRole(link, kind, lang);
+        window._relTestHook.edgeLabel = (name, kind, lang) => edgeLabel(name, kind, lang);
+        window._relTestHook.edgeEnds = (from, link, to, kind) => edgeEnds(from, link, to, kind);
 
-        // Where a link's item drifts from the item it is reached from: up
-        // (a hypernym), down (a hyponym), right (a whole), left (a part), or
-        // one of the four diagonals for every other relation.
+        // Where a link's item is first placed from the item it is reached
+        // from: up (a hypernym), down (a hyponym), right (a whole), left (a
+        // part), or one of the four diagonals for every other relation.
         function linkSide(link, kind) {
             const top = relTop(link, kind), inverse = isInverseRel(link);
             if (top === 'hyponym_of') return inverse ? 'down' : 'up';
@@ -1199,33 +1267,40 @@
         const SIDE_ANGLE = { up: -Math.PI / 2, down: Math.PI / 2, right: 0, left: Math.PI,
                              d0: -Math.PI / 4, d1: Math.PI / 4, d2: 3 * Math.PI / 4, d3: -3 * Math.PI / 4 };
 
-        // The point where the line from a's centre to b's centre meets b's box.
-        function boxPoint(a, b) {
+        // The point where the line from a's centre to b's centre meets b's
+        // box, pad px outside it.
+        function boxPoint(a, b, pad = 0) {
             const dx = a.x - b.x, dy = a.y - b.y;
-            const s = Math.min(dx ? (b.w / 2) / Math.abs(dx) : Infinity,
-                               dy ? (b.h / 2) / Math.abs(dy) : Infinity, 1);
+            const s = Math.min(dx ? (b.w / 2 + pad) / Math.abs(dx) : Infinity,
+                               dy ? (b.h / 2 + pad) / Math.abs(dy) : Infinity, 1);
             return [b.x + dx * s, b.y + dy * s];
         }
-        function edgePath(e) {
-            const [x1, y1] = boxPoint(e.target, e.source), [x2, y2] = boxPoint(e.source, e.target);
-            return `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`;
+        // An edge's line, from box to box (stopping short of the head for
+        // its arrow), and where its label goes: a third of the way from the
+        // end with fewer edges, where labels crowd less, or in the middle
+        // of a short line.
+        function edgeGeometry(e) {
+            const [x1, y1] = boxPoint(e.target, e.source, 1), [x2, y2] = boxPoint(e.source, e.target, e.symmetric ? 1 : 3);
+            const short = Math.hypot(x2 - x1, y2 - y1) < 1.6 * (e.labelW || 60);
+            const fromTail = short ? 0.5 : e.source.degree <= e.target.degree ? 0.35 : 0.65;
+            return { d: `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`,
+                     lx: x1 + (x2 - x1) * fromTail, ly: y1 + (y2 - y1) * fromTail };
         }
 
         // The graph and its simulation: plain data, no DOM.  A node is
-        // { id, item, x, y, vx, vy, fx, fy, w, h, via }; via is { parent,
-        // link }, the node it hangs from on the shortest path from the
-        // centre and the link read from that node.  known holds the links
-        // of the items read so far (the centre's, and those of nodes +
-        // was pressed on); every relation between two nodes on screen that
+        // { id, item, x, y, vx, vy, fx, fy, w, h, info }; info is what its
+        // record gives (word, class, glosses), read by the component.  known
+        // holds the links of the items read so far (every node's, once its
+        // record is read); every relation between two nodes on screen that
         // they give is an edge.  Positions start from fixed places (no
         // randomness), so a graph opens the same way every time.
         class GraphSim {
-            constructor({ kind, centreId, links, limit }) {
+            constructor({ kind, startId, startItem, links, limit }) {
                 this.kind = kind;
                 this.limit = limit;
                 this.nodes = new Map();
                 this.known = new Map();
-                this.dismissed = new Set();   // removed with −: added again only when nothing else is left
+                this.dismissed = new Set();   // removed with −: added again after the others
                 this.edges = [];
                 this.alpha = 1;
                 this.alphaTarget = 0;
@@ -1233,12 +1308,11 @@
                 this.serial = 0;
                 this.dragging = false;
                 this.width = 600; this.height = RG.height;
-                this.centre = this.place({ id: String(centreId) }, null, 0, 1);
-                this.centre.centre = true;
-                this.centre.fx = 0; this.centre.fy = 0;
-                this.known.set(this.centre.id, links || []);
-                this.total = neighbourOrder(links, kind, 0, this.centre.id).length;
-                this.addNeighbours(this.centre.id);
+                this.startId = String(startId);
+                const start = this.place({ ...startItem, id: this.startId }, null, 0, 1);
+                start.start = true;
+                this.known.set(start.id, links || []);
+                this.addNeighbours(start.id);
             }
 
             get settled() { return this.alpha < RG.alphaMin && !this.dragging; }
@@ -1246,12 +1320,12 @@
 
             place(item, from, i, n) {
                 const node = { id: item.id, item, x: 0, y: 0, vx: 0, vy: 0, fx: null, fy: null,
-                               w: 60, h: RG.nodeH, order: this.serial++, via: null };
+                               w: 120, h: 40, order: this.serial++, degree: 1 };
                 if (from) {
                     const side = linkSide(item.t, this.kind);
                     const spread = Math.min(Math.PI * 0.8, 0.3 * (n - 1));
                     const angle = SIDE_ANGLE[side] + (n > 1 ? (i / (n - 1) - 0.5) * spread : 0);
-                    const r = (from.centre ? 120 : 80) + (i % 3) * 36;
+                    const r = 150 + (i % 3) * 50;
                     node.x = from.x + r * Math.cos(angle);
                     node.y = from.y + r * Math.sin(angle);
                 }
@@ -1267,8 +1341,8 @@
                 const room = Math.max(0, this.limit - this.nodes.size);
                 const missing = neighbourOrder(this.known.get(id), this.kind, room, id)
                     .filter(item => !this.nodes.has(item.id));
-                const fresh = missing.filter(item => !this.dismissed.has(item.id));
-                const take = (fresh.length ? fresh : missing).slice(0, room);
+                const take = [...missing.filter(item => !this.dismissed.has(item.id)),
+                              ...missing.filter(item => this.dismissed.has(item.id))].slice(0, room);
                 const bySide = new Map();
                 for (const item of take) {
                     const side = linkSide(item.t, this.kind);
@@ -1290,64 +1364,79 @@
                 this.rebuild();
             }
 
-            // Removes a node, and whatever is then cut off from the centre.
-            // Returns the ids removed.
-            remove(id) {
-                const node = this.nodes.get(id);
-                if (!node || node.centre) return [];
-                this.nodes.delete(id);
-                this.dismissed.add(id);
-                this.rebuild();
-                const gone = [id];
-                for (const [other, n] of [...this.nodes]) {
-                    if (!n.centre && !n.via) { this.nodes.delete(other); gone.push(other); }
+            // Why a node may not be removed: null if it may, else the node
+            // that would be cut off from the rest of the graph without it
+            // (or the node itself, the only one).
+            blocker(id) {
+                if (this.nodes.size <= 1) return this.nodes.get(id) || null;
+                const around = new Map([...this.nodes.keys()].map(k => [k, []]));
+                for (const e of this.edges) {
+                    around.get(e.source.id).push(e.target.id);
+                    around.get(e.target.id).push(e.source.id);
                 }
-                if (gone.length > 1) this.rebuild();
-                return gone;
+                const rest = [...this.nodes.keys()].filter(k => k !== id);
+                const seen = new Set([rest[0]]), queue = [rest[0]];
+                while (queue.length) {
+                    for (const next of around.get(queue.shift())) {
+                        if (next !== id && !seen.has(next)) { seen.add(next); queue.push(next); }
+                    }
+                }
+                if (seen.size === rest.length) return null;
+                // One cut off: a neighbour of id on the smaller side.
+                const cutOff = rest.filter(k => !seen.has(k));
+                const side = cutOff.length <= rest.length - cutOff.length ? new Set(cutOff) : seen;
+                const pick = around.get(id).find(k => side.has(k)) || [...side][0];
+                return this.nodes.get(pick);
             }
 
-            // The edges, and each node's place on a shortest path from the centre.
+            // Removes a node, unless that would cut another one off; true if removed.
+            remove(id) {
+                if (!this.nodes.has(id) || this.blocker(id)) return false;
+                this.nodes.delete(id);
+                this.known.delete(id);
+                this.dismissed.add(id);
+                this.rebuild();
+                return true;
+            }
+
+            // The items related to the nodes on screen that are not on it.
+            more() {
+                const out = new Set();
+                for (const [id, links] of this.known) {
+                    if (!this.nodes.has(id)) continue;
+                    for (const link of links) if (!this.nodes.has(String(link.to))) out.add(String(link.to));
+                }
+                return out.size;
+            }
+
+            // The edges, drawn one way each (edgeEnds()), and each node's degree.
             rebuild() {
                 const kind = this.kind;
                 const edges = new Map();
                 for (const [id, links] of this.known) {
-                    const from = this.nodes.get(id);
-                    if (!from) continue;
+                    if (!this.nodes.has(id)) continue;
                     for (const link of links) {
-                        const to = this.nodes.get(String(link.to));
-                        if (!to || to === from) continue;
-                        const symmetric = !!relInfo(link.t, kind)?.symmetric;
-                        const t = symmetric ? relName(link.t) : link.t;
-                        const name = relName(t);
-                        const key = symmetric ? `${name}|${[from.id, to.id].sort().join('|')}`
-                            : isInverseRel(t) ? `${name}|${to.id}|${from.id}` : `${name}|${from.id}|${to.id}`;
+                        const to = String(link.to);
+                        if (to === id || !this.nodes.has(to)) continue;
+                        const ends = edgeEnds(id, link.t, to, kind);
+                        const key = `${ends.name}|${ends.tail}|${ends.head}`;
                         if (edges.has(key)) continue;
-                        const edge = { key, source: from, target: to, t };
-                        const top = relTop(t, kind), inverse = isInverseRel(t);
-                        if (top === 'hyponym_of') edge.up = inverse ? [from, to] : [to, from];          // [hypernym, hyponym]
-                        if (top === 'meronym_of') edge.right = inverse ? [to, from] : [from, to];       // [part, whole]
+                        const edge = { key, name: ends.name, symmetric: ends.symmetric,
+                                       source: this.nodes.get(ends.tail), target: this.nodes.get(ends.head) };
+                        const top = relTop(ends.name, kind);
+                        if (top === 'hyponym_of') edge.up = [edge.target, edge.source];       // [hypernym, hyponym]
+                        if (top === 'meronym_of') edge.right = [edge.target, edge.source];    // [part, whole]
                         edges.set(key, edge);
                     }
                 }
                 this.edges = [...edges.values()];
                 this.list = [...this.nodes.values()];
-                const around = new Map(this.list.map(n => [n, []]));
+                for (const n of this.list) { n.degree = 0; n.asHi = 0; n.asLo = 0; }
                 for (const e of this.edges) {
-                    around.get(e.source).push([e.target, e.t]);
-                    around.get(e.target).push([e.source, inverseLink(e.t, kind)]);
+                    e.source.degree++; e.target.degree++;
+                    if (e.up) { e.up[0].asHi++; e.up[1].asLo++; }
                 }
-                for (const n of this.list) { n.via = null; n.degree = around.get(n).length || 1; }
-                const queue = [this.centre];
-                const seen = new Set(queue);
-                while (queue.length) {
-                    const parent = queue.shift();
-                    for (const [n, link] of around.get(parent)) {
-                        if (seen.has(n)) continue;
-                        seen.add(n);
-                        n.via = { parent, link };
-                        queue.push(n);
-                    }
-                }
+                for (const n of this.list) n.degree = Math.max(1, n.degree);
                 for (const e of this.edges) {
                     e.strength = RG.linkStrength / Math.sqrt(Math.max(e.source.degree, e.target.degree));
                     e.bias = e.source.degree / (e.source.degree + e.target.degree);
@@ -1373,13 +1462,15 @@
                     const s = e.source, t = e.target;
                     let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy;
                     const l = Math.hypot(dx, dy) || 1e-6;
-                    const k = (l - (RG.linkDistance + (s.w + t.w) / 4)) / l * alpha * e.strength;
+                    const k = (l - (RG.linkDistance + (s.w + t.w) / 4 + (s.h + t.h) / 4)) / l * alpha * e.strength;
                     dx *= k; dy *= k;
                     t.vx -= dx * e.bias; t.vy -= dy * e.bias;
                     s.vx += dx * (1 - e.bias); s.vy += dy * (1 - e.bias);
+                    // (A node's pushes are shared among its hyponyms, or its
+                    // hypernyms, so that many of them do not outweigh one.)
                     if (e.up) {
-                        const [hi, lo] = e.up, short = RG.levelGap - (lo.y - hi.y);
-                        if (short > 0) { const f = short * RG.upStrength * alpha; hi.vy -= f; lo.vy += f; }
+                        const [hi, lo] = e.up, short = RG.levelGap + (hi.h + lo.h) / 2 - (lo.y - hi.y);
+                        if (short > 0) { const f = short * RG.upStrength * alpha; hi.vy -= f / hi.asHi; lo.vy += f / lo.asLo; }
                     }
                     if (e.right) {
                         const [left, right] = e.right, short = RG.sideGap + (left.w + right.w) / 2 - (right.x - left.x);
@@ -1411,11 +1502,11 @@
                 // moved part of the way at once, whatever alpha is.
                 if (RG.upPos) for (const e of this.edges) {
                     if (!e.up) continue;
-                    const [hi, lo] = e.up, short = RG.levelGap - (lo.y - hi.y);
+                    const [hi, lo] = e.up, short = RG.levelGap + (hi.h + lo.h) / 2 - (lo.y - hi.y);
                     if (short <= 0) continue;
                     const share = hi.fy != null ? 0 : lo.fy != null ? 1 : 0.5;
-                    hi.y -= short * RG.upPos * share;
-                    lo.y += short * RG.upPos * (1 - share - (hi.fy != null && lo.fy != null ? 1 : 0));
+                    hi.y -= short * RG.upPos * share / hi.asHi;
+                    lo.y += short * RG.upPos * (1 - share - (hi.fy != null && lo.fy != null ? 1 : 0)) / lo.asLo;
                 }
                 this.separate(RG.passes);
                 this.alpha += (this.alphaTarget - this.alpha) * RG.alphaDecay;
@@ -1464,40 +1555,56 @@
         }
 
         // A height that leaves the nodes room (about 2.4 times the area of
-        // their boxes with a margin round each), from minHeight to max.
+        // their boxes with a margin round each, but no more than all of
+        // them one above another; and the levels of the longest chain of
+        // hypernyms), from minHeight to max.
         function graphHeight(sim, width, max) {
-            let area = 0;
-            for (const n of sim.nodes.values()) area += (n.w + RG.gap + 30) * (n.h + RG.gap + 30);
-            return Math.round(Math.min(max, Math.max(RG.minHeight, area * 2.4 / Math.max(width, 1))));
+            let area = 0, tallest = 0, stacked = 2 * RG.margin;
+            for (const n of sim.nodes.values()) {
+                area += (n.w + RG.gap + 30) * (n.h + RG.gap + 30);
+                tallest = Math.max(tallest, n.h);
+                stacked += n.h + RG.levelGap;
+            }
+            const level = new Map();
+            for (let pass = 0; pass < sim.nodes.size; pass++) {
+                let changed = false;
+                for (const e of sim.edges) {
+                    if (!e.up) continue;
+                    const [hi, lo] = e.up, l = (level.get(lo) ?? 0) + 1;
+                    if (l > (level.get(hi) ?? 0) && l < sim.nodes.size) { level.set(hi, l); changed = true; }
+                }
+                if (!changed) break;
+            }
+            const depth = Math.max(0, ...level.values());
+            const chain = (depth + 1) * tallest + depth * RG.levelGap + 2 * RG.margin + 24;
+            return Math.round(Math.min(max, Math.max(RG.minHeight, chain, Math.min(stacked, area * 2.4 / Math.max(width, 1)))));
         }
 
-        // Each node's text (vis) and width, from its label and its relation;
-        // true if a width changed.
-        function measureGraph(sim, { narrow, lang, labelOf, centreLabel, centreSub }) {
-            const kind = sim.kind, maxLabel = narrow ? RG.maxLabelNarrow : RG.maxLabel;
+        // Each node's text (vis: its lines, as a search result's concept
+        // box has it: word [language] · class · gloss) and size; true if a
+        // size changed.  wordOf(node, lang) gives { text, lang, placeholder }.
+        function measureGraph(sim, { narrow, lang, wordOf, width = 860 }) {
+            const textW = Math.min(narrow ? RG.textWNarrow : RG.textW, width - 2 * (RG.margin + RG.padX + 10));
+            const maxLines = narrow ? RG.maxLinesNarrow : RG.maxLines;
             let resized = false;
             for (const node of sim.nodes.values()) {
-                let vis, w;
-                if (node.centre) {
-                    const text = fitText(centreLabel || '…', RG.centreFont, narrow ? 180 : 280);
-                    const sub = centreSub || '';
-                    w = textWidth(text, RG.centreFont) + (sub ? 6 + textWidth(sub, RG.subFont) : 0) + 2 * RG.padX + 4;
-                    vis = { text, sub, full: centreLabel || '' };
-                } else {
-                    const label = labelOf(node.item, lang);
-                    const text = fitText(label.text, RG.font, maxLabel);
-                    const badge = label.lang ? `[${label.lang}]` : '';
-                    const role = node.via ? relRole(node.via.link, kind, lang) : '';
-                    const roleText = fitText(role, RG.smallFont, maxLabel);
-                    w = Math.max(40, textWidth(text, RG.font) + (badge ? 4 + textWidth(badge, RG.smallFont) : 0),
-                                 textWidth(roleText, RG.smallFont)) + 2 * RG.padX + RG.accent;
-                    vis = { text, badge, full: label.text, placeholder: !!label.placeholder, role, roleText,
-                            colour: node.via ? relColour(node.via.link, kind) : '#94a3b8',
-                            parent: node.via?.parent };
-                }
-                w = Math.ceil(w);
-                if (Math.abs(w - node.w) > 1) { node.w = w; resized = true; }
-                node.vis = vis;
+                const word = wordOf(node, lang);
+                const info = node.info;
+                const [gloss, glossLang] = pickGloss(info?.g, lang);
+                const cls = info ? className(info.cls) : '';
+                const key = [word.text, word.lang, cls, gloss, glossLang, textW].join('\u0000');
+                if (node.vis?.key === key) continue;
+                const runs = [{ text: word.text + ' ', style: 'word' }];
+                if (word.lang && word.lang !== lang) runs.push({ text: `[${word.lang}] `, style: 'badge' });
+                if (cls) runs.push({ text: '· ', style: 'sep' }, { text: cls + ' ', style: 'cls' });
+                if (gloss) runs.push({ text: '· ', style: 'sep' }, { text: gloss + (glossLang && glossLang !== lang ? ` [${glossLang}]` : ''), style: 'gloss' });
+                if (!info) runs.push({ text: '· …', style: 'sep' });
+                const { lines, width } = wrapRuns(runs, textW, maxLines);
+                const w = Math.ceil(Math.max(48, width) + 2 * RG.padX);
+                const h = Math.ceil(lines.length * RG.lineH + 2 * RG.padY);
+                if (Math.abs(w - node.w) > 1 || Math.abs(h - node.h) > 1) { node.w = w; node.h = h; resized = true; }
+                node.vis = { key, lines, word: word.text, placeholder: !!word.placeholder || !info,
+                             title: [word.text, cls, gloss].filter(Boolean).join(' · ') };
             }
             return resized;
         }
@@ -1509,24 +1616,29 @@
             renders: [],
             current: null,
             simulate(n, width = 860, height = RG.height) {
-                const links = Array.from({ length: n }, (_, i) => ({
-                    t: ['-class_hyponym_of', 'class_hyponym_of', 'similar', '-part_meronym_of'][i % 4], to: 1000000 + i,
-                }));
+                const types = ['-class_hyponym_of', 'class_hyponym_of', 'similar', '-part_meronym_of'];
+                const links = Array.from({ length: n }, (_, i) => ({ t: types[i % 4], to: 1000000 + i }));
                 const start = performance.now();
-                const sim = new GraphSim({ kind: 'concept', centreId: 1, links, limit: width < 600 ? RG.maxNodesNarrow : RG.maxNodes });
-                measureGraph(sim, { narrow: width < 600, lang: 'en', centreLabel: 'hub', centreSub: 'noun',
-                                    labelOf: item => ({ text: `concept ${item.id % 1000}` }) });
+                const narrow = width < 600;
+                const sim = new GraphSim({ kind: 'concept', startId: 1, links, limit: narrow ? RG.maxNodesNarrow : RG.maxNodes });
+                // Each neighbour's own record has the same relation, read from its end.
+                const back = (t) => t === 'similar' ? t : t.startsWith('-') ? t.slice(1) : '-' + t;
+                for (const node of sim.nodes.values()) {
+                    node.info = { cls: 'noun', g: { en: 'a synthetic concept with a gloss of about the usual length, to see how the nodes fit' } };
+                    if (!node.start) sim.known.set(node.id, [{ t: back(node.item.t), to: 1 }]);
+                }
+                sim.rebuild();
+                measureGraph(sim, { narrow, lang: 'en', width, wordOf: node => ({ text: `concept ${node.id % 1000}` }) });
                 sim.width = width;
                 sim.height = graphHeight(sim, width, height);
                 sim.run();
                 return { ms: performance.now() - start, nodes: sim.nodes.size, ticks: sim.ticks, settled: sim.settled,
-                         ...graphMetrics(sim) };
+                         height: sim.height, ...graphMetrics(sim) };
             },
             metrics: () => graphMetrics(window._graphTestHook.current),
         };
         // How a laid-out graph looks: the pairs of boxes that overlap, and
-        // the nodes on the wrong side of the node they hang from (a hypernym
-        // not above, a hyponym not below).
+        // the hypernyms not above their hyponyms.
         function graphMetrics(sim) {
             const nodes = [...sim.nodes.values()];
             let overlaps = 0, wrongSide = 0;
@@ -1536,55 +1648,52 @@
                     if (Math.abs(a.x - b.x) < (a.w + b.w) / 2 - 0.5 && Math.abs(a.y - b.y) < (a.h + b.h) / 2 - 0.5) overlaps++;
                 }
             }
-            for (const n of nodes) {
-                if (!n.via) continue;
-                const side = linkSide(n.via.link, sim.kind), p = n.via.parent;
-                if ((side === 'up' && n.y >= p.y) || (side === 'down' && n.y <= p.y)) wrongSide++;
-            }
+            for (const e of sim.edges) if (e.up && e.up[0].y >= e.up[1].y) wrongSide++;
             return { overlaps, wrongSide };
         }
 
-        // The labels of the graph's items.  A concept's comes from the
-        // label files (or the database); until they are read it shows "…".
-        function conceptItemLabel(item, lang) {
-            const label = conceptLabelNow(item.id, lang);
+        // A node's word.  A concept's is its label, from the label files
+        // (or the database); until they are read it shows "…".  A sense's
+        // is its lemma, from the relation (toForm) or its record.
+        function conceptWord(node, lang) {
+            const label = conceptLabelNow(node.id, lang);
             if (label === undefined) return { text: '…', placeholder: true };
-            if (label === null) return { text: `#${item.id}` };
-            return { text: label.form, lang: label.lang !== lang ? label.lang : null };
+            if (label === null) return { text: `#${node.id}` };
+            return { text: label.form, lang: label.lang };
         }
-        // A sense relation carries the other sense's lemma (toForm); the
-        // database is asked when it does not.
-        function senseItemLabel(item) {
-            if (item.form) return { text: item.form };
-            if (_db) {
-                const rows = cachedExec(`SELECT f.form FROM senses s JOIN wordforms f
-                    ON f.lexeme_rowid = s.lexeme_rowid AND f.rank = 0 WHERE s.rowid = ?`, [Number(item.id)]);
-                if (rows.length) return { text: rows[0].form };
-            }
-            return { text: `#${item.id}` };
+        function senseWord(node) {
+            const text = node.info?.word || node.item.form;
+            return text ? { text } : { text: '…', placeholder: true };
         }
-        // An item's links, read in full first: undefined if they could not
-        // be read just now, so that nothing empty is kept for it.
-        function loadConceptLinks(id) {
-            if (_db) return Promise.resolve(queryConcept(Number(id))?.cr || []);
-            return getConceptStatic(id).then(c => c === undefined ? undefined : (c?.cr || []));
+        // What a node shows and links on from: { cls, g (glosses by
+        // language), links, word (a sense's lemma) }; undefined if it could
+        // not be read just now (a later render tries again), null if there
+        // is no such item.
+        function loadConceptItem(id) {
+            const shape = c => c && { cls: c.class, g: c.g, links: c.cr || [] };
+            if (_db) return Promise.resolve(shape(queryConcept(Number(id))));
+            return getConceptStatic(id).then(c => c === undefined ? undefined : shape(c));
         }
-        function loadSenseLinks(id) {
-            if (_db) return Promise.resolve(querySense(Number(id))?.sr || []);
-            return getSenseStatic(id).then(s => s === undefined ? undefined : (s?.sr || []));
+        async function loadSenseItem(id, item) {
+            const sense = _db ? querySense(Number(id)) : await getSenseStatic(id, item?.concept ?? undefined);
+            if (!sense) return sense;
+            const concept = _db ? queryConcept(Number(sense.c)) : await getConceptStatic(sense.c ?? item?.concept);
+            if (concept === undefined) return undefined;
+            return { word: sense.l, cls: sense.class || concept?.class, g: concept?.g, links: sense.sr || [] };
         }
         const conceptPath = (id) => `#/search?concept=${id}`;
         const sensePath = (id) => `#/search?sense=${id}`;
         const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        let _graphSerial = 0;
 
-        // Props: kind ('concept' | 'sense'), centreId, centreLabel,
-        // centreSub, links (the centre's), lang, relVersion (relations.json
-        // reloads and language changes), labelOf, ensureLabels (optional:
-        // resolves when labelOf can name the ids), loadLinks (an item's
-        // links, for +), hrefOf, onNavigate(id, label), height (optional).
-        // Functions are not compared: give the component a key per centre.
+        // Props: kind ('concept' | 'sense'), startId, startItem (a sense's
+        // { concept }), links (the start's), title (for its aria-label),
+        // lang, relVersion (relations.json reloads and language changes),
+        // ensureLabels (optional: resolves when conceptLabelNow() can name
+        // the ids), hrefOf, onNavigate(id, word), height (optional).
+        // Functions are not compared: give the component a key per start.
         const RelationGraph = React.memo(function RelationGraph(props) {
-            const { kind, centreId, centreLabel, centreSub, links, lang, relVersion } = props;
+            const { kind, startId, links, lang, relVersion } = props;
             const renderStart = performance.now();
             const latest = useRef(props);
             latest.current = props;
@@ -1595,18 +1704,24 @@
             const simRef = useRef(null);
             const loopRef = useRef({ frame: 0, inView: true });
             const dragRef = useRef(null);
+            const loadingRef = useRef(new Set());
+            const addsWaiting = useRef(new Set());     // + pressed before the node's record was read
+            const addRef = useRef(null);
             const clickBlockedUntil = useRef(0);
+            const uid = useRef(null);
+            if (uid.current === null) uid.current = `rg${++_graphSerial}`;
             const [width, setWidth] = useState(0);
             const [, setVersion] = useState(0);
-            const [pending, setPending] = useState(() => new Set());
             const [notes, setNotes] = useState(() => new Map());   // node id -> a note, for a few seconds
             const [said, setSaid] = useState('');                  // the latest note, for screen readers
             const [labelsRead, setLabelsRead] = useState(0);
             const redraw = () => setVersion(v => v + 1);
+            const wordOf = kind === 'sense' ? senseWord : conceptWord;
+            const loadItem = kind === 'sense' ? loadSenseItem : loadConceptItem;
 
             useLayoutEffect(() => {
                 const el = outerRef.current;
-                const measure = () => setWidth(Math.max(240, Math.floor(el.clientWidth) - 2));
+                const measure = () => setWidth(Math.max(160, Math.floor(el.clientWidth) - 2));
                 measure();
                 if (typeof ResizeObserver === 'undefined') return undefined;
                 const observer = new ResizeObserver(measure);
@@ -1616,20 +1731,19 @@
 
             const narrow = width > 0 && width < 600;
             if (width && !simRef.current) {
-                simRef.current = new GraphSim({ kind, centreId, links,
+                simRef.current = new GraphSim({ kind, startId, startItem: props.startItem, links,
                                                 limit: narrow ? RG.maxNodesNarrow : RG.maxNodes });
                 window._graphTestHook.current = simRef.current;
             }
             const sim = simRef.current;
 
-            // Each node's text and size, from its label and its relation;
-            // the graph's height from them.
+            // Each node's text and size; the graph's height from them.
             let resized = false, height = RG.minHeight;
             if (sim) {
-                resized = measureGraph(sim, { narrow, lang, labelOf: latest.current.labelOf, centreLabel, centreSub });
+                resized = measureGraph(sim, { narrow, lang, wordOf, width });
                 height = graphHeight(sim, width, props.height ?? (narrow ? RG.heightNarrow : RG.height));
                 if (sim.relVersion !== relVersion) {
-                    // relations.json read (again): the edges' directions and the roles.
+                    // relations.json read (again): the edges' directions and labels.
                     const first = sim.relVersion === undefined;
                     sim.relVersion = relVersion;
                     if (!first) { sim.rebuild(); sim.restart(RG.restartAlpha); }
@@ -1641,7 +1755,7 @@
                 }
                 if (sim.ticks === 0) {
                     if (reducedMotion()) sim.run(); else for (let k = 0; k < RG.warmTicks; k++) sim.tick();
-                } else if (resized) sim.restart(0.1);
+                } else if (resized) sim.restart(0.15);
             }
 
             // Positions straight into the DOM, once a frame while it moves:
@@ -1652,7 +1766,13 @@
                 for (const node of s.nodes.values()) {
                     nodeEls.current.get(node.id)?.setAttribute('transform', `translate(${node.x.toFixed(1)},${node.y.toFixed(1)})`);
                 }
-                for (const e of s.edges) edgeEls.current.get(e.key)?.setAttribute('d', edgePath(e));
+                for (const e of s.edges) {
+                    const el = edgeEls.current.get(e.key);
+                    if (!el) continue;
+                    const { d, lx, ly } = edgeGeometry(e);
+                    el.firstChild.setAttribute('d', d);
+                    el.lastChild.setAttribute('transform', `translate(${lx.toFixed(1)},${ly.toFixed(1)})`);
+                }
                 const svg = svgRef.current;
                 if (svg) { svg.dataset.settled = String(s.settled); svg.dataset.ticks = String(s.ticks); }
             };
@@ -1732,7 +1852,7 @@
                     clickBlockedUntil.current = performance.now() + 500;
                     s.dragging = false;
                     s.alphaTarget = 0;
-                    if (!drag.node.centre) { drag.node.fx = null; drag.node.fy = null; }
+                    drag.node.fx = null; drag.node.fy = null;
                     kick(RG.removeAlpha);
                 };
                 // A finger on a node drags it, never the page: touch-action
@@ -1752,8 +1872,26 @@
                 };
             }, []);
 
-            // Placeholders: read the labels, then draw once more.
-            const waiting = sim ? sim.list.filter(n => n.vis?.placeholder).map(n => n.id) : [];
+            // Each node's record (its class, gloss and links), read once;
+            // and the concept labels, read before the words are shown.
+            const unread = sim ? sim.list.filter(n => n.info === undefined && !loadingRef.current.has(n.id)).map(n => n.id) : [];
+            const unreadKey = unread.join(',');
+            useEffect(() => {
+                const s = simRef.current;
+                for (const id of unread) {
+                    const node = s.nodes.get(id);
+                    loadingRef.current.add(id);
+                    Promise.resolve(loadItem(id, node.item)).then(info => {
+                        loadingRef.current.delete(id);
+                        if (info === undefined || !s.nodes.has(id)) { if (info === undefined) setTimeout(redraw, 5000); return; }
+                        node.info = info || { cls: '', g: null, links: [] };
+                        s.learn(id, node.info.links);
+                        redraw();
+                        if (addsWaiting.current.delete(id)) addRef.current(id);
+                    });
+                }
+            }, [unreadKey]);
+            const waiting = kind === 'concept' && sim ? sim.list.filter(n => conceptLabelNow(n.id, lang) === undefined).map(n => n.id) : [];
             const waitingKey = waiting.join(',');
             useEffect(() => {
                 const ensure = latest.current.ensureLabels;
@@ -1766,7 +1904,7 @@
             useLayoutEffect(() => {
                 if (!sim) return;
                 const renders = window._graphTestHook.renders;
-                renders.push({ kind, centre: String(centreId), renderMs: performance.now() - renderStart,
+                renders.push({ kind, start: String(startId), renderMs: performance.now() - renderStart,
                                nodes: sim.nodes.size, edges: sim.edges.length });
                 if (renders.length > 50) renders.shift();
             });
@@ -1784,35 +1922,29 @@
             };
             const add = (id) => {
                 const s = simRef.current;
-                if (!s || pending.has(id) || !s.nodes.has(id)) return;
-                const fill = () => {
-                    if (!s.nodes.has(id)) return;
-                    const { added, left } = s.addNeighbours(id);
-                    redraw();
-                    if (added) kick(RG.restartAlpha);
-                    const full = s.nodes.size >= s.limit;
-                    if (!added && !left) say(id, `All its related ${noun} are shown`);
-                    else if (!added) say(id, `The graph is full (${s.limit}): remove some (−) first`);
-                    else if (left && full) say(id, `Added ${added}; ${left} more: remove some (−) first`);
-                    else say(id, `Added ${added}`);
-                };
-                if (s.known.has(id)) { fill(); return; }
-                if (s.nodes.size >= s.limit) { say(id, `The graph is full (${s.limit}): remove some (−) first`); return; }
-                const load = latest.current.loadLinks;
-                if (!load) { say(id, `No more related ${noun} to add`); return; }
-                setPending(p => new Set(p).add(id));
-                Promise.resolve(load(id)).then(own => {
-                    setPending(p => { const next = new Set(p); next.delete(id); return next; });
-                    if (own === undefined) return;      // not read: a later + tries again
-                    s.learn(id, own);
-                    fill();
-                });
+                if (!s || !s.nodes.has(id)) return;
+                if (!s.known.has(id)) { addsWaiting.current.add(id); return; }
+                const { added, left } = s.addNeighbours(id);
+                redraw();
+                if (added) kick(RG.restartAlpha);
+                const full = s.nodes.size >= s.limit;
+                if (!added && !left) say(id, `All its related ${noun} are shown`);
+                else if (!added) say(id, `The graph is full (${s.limit}): remove some (−) first`);
+                else if (left && full) say(id, `Added ${added}; ${left} more: remove some (−) first`);
+                else say(id, `Added ${added}`);
             };
+            addRef.current = add;
+            const cutOffText = (blocker) => blocker
+                ? (simRef.current.nodes.size <= 1 ? 'The only node: it stays'
+                    : `Removing it would cut ${blocker.vis?.word ?? 'a node'} off from the rest of the graph`)
+                : null;
             const remove = (id) => {
                 const s = simRef.current;
-                const gone = s ? s.remove(id) : [];
-                if (!gone.length) return;
-                setSaid(gone.length > 1 ? `Removed ${gone.length} nodes` : 'Removed');
+                if (!s) return;
+                const blocker = s.blocker(id);
+                if (blocker) { say(id, cutOffText(blocker)); return; }
+                if (!s.remove(id)) return;
+                setSaid('Removed');
                 redraw();
                 kick(RG.removeAlpha);
             };
@@ -1824,31 +1956,31 @@
             };
 
             const nodes = sim ? [...sim.nodes.values()].sort((a, b) => notes.has(a.id) - notes.has(b.id)) : [];
-            const shown = sim ? neighbourOrder(sim.known.get(sim.centre.id), kind, 0, sim.centre.id)
-                .filter(item => sim.nodes.has(item.id)).length : 0;
-            const more = sim ? sim.total - shown : 0;
-            const legend = new Map();
-            for (const n of nodes) if (!n.centre && n.vis.role && !legend.has(n.vis.role)) legend.set(n.vis.role, n.vis.colour);
+            const more = sim ? sim.more() : 0;
+            const colours = sim ? [...new Set(sim.edges.filter(e => !e.symmetric).map(e => relColour(e.name, kind)))] : [];
+            const marker = (colour) => `${uid.current}-${colour.replace(/[^0-9a-z]/gi, '')}`;
 
-            // + and −: a small round button on a node's top corners.
+            // + and −: a small round button on a node's top corners; a −
+            // that would cut a node off is greyed, and says why.
             const control = (n, which) => {
                 const x = which === 'add' ? n.w / 2 : -n.w / 2, y = -n.h / 2;
-                const busy = which === 'add' && pending.has(n.id);
+                const blocked = which === 'remove' ? cutOffText(sim.blocker(n.id)) : null;
                 const label = which === 'add'
-                    ? `Add the related ${noun} of ${n.vis.full}`
-                    : `Remove ${n.vis.full} from the graph`;
+                    ? `Add the related ${noun} of ${n.vis.word}`
+                    : blocked ? `${n.vis.word} cannot be removed: ${blocked}` : `Remove ${n.vis.word} from the graph`;
                 return (
-                    <g className={`rg-ctl rg-${which}`} {...{ [`data-rg-${which}`]: n.id }} role="button" tabIndex={0}
-                        aria-label={label} aria-busy={busy || undefined}
+                    <g className={`rg-ctl rg-${which}${blocked ? ' rg-blocked' : ''}`} {...{ [`data-rg-${which}`]: n.id }}
+                        role="button" tabIndex={0} aria-label={label} aria-disabled={blocked ? 'true' : undefined}
                         onClick={e => activate(e, () => which === 'add' ? add(n.id) : remove(n.id))}
                         onKeyDown={e => activate(e, () => which === 'add' ? add(n.id) : remove(n.id))}
-                        style={{ cursor: 'pointer' }}>
-                        <title>{which === 'add' ? `Add its related ${noun}` : 'Remove from the graph'}</title>
+                        style={{ cursor: blocked ? 'not-allowed' : 'pointer' }}>
+                        <title>{which === 'add' ? `Add its related ${noun}` : blocked || 'Remove from the graph'}</title>
                         {/* A larger, invisible target for a finger (pointer: coarse). */}
                         <circle className="rg-hit" cx={x} cy={y} r="8" fill="transparent" />
-                        <circle cx={x} cy={y} r="7.5" fill="#fff" stroke="#64748b" />
-                        <text x={x} y={y} textAnchor="middle" dominantBaseline="central" fontSize="13" fontWeight="600" fill="#334155">
-                            {busy ? '…' : which === 'add' ? '+' : '−'}
+                        <circle cx={x} cy={y} r="7.5" fill={blocked ? '#f1f5f9' : '#fff'} stroke={blocked ? '#cbd5e1' : '#64748b'} />
+                        <text x={x} y={y} textAnchor="middle" dominantBaseline="central" fontSize="13" fontWeight="600"
+                            fill={blocked ? '#cbd5e1' : '#334155'}>
+                            {which === 'add' ? '+' : '−'}
                         </text>
                     </g>
                 );
@@ -1867,12 +1999,17 @@
                     </g>
                 );
             };
+            const RUN_CLASS = { word: 'rg-word', badge: 'rg-badge', cls: 'rg-class', sep: 'rg-sep', gloss: 'rg-gloss' };
+            const RUN_STYLE = {
+                word: { fontWeight: 600, fill: '#1e293b' }, badge: { fontSize: 11, fill: '#64748b' },
+                cls: { fontStyle: 'italic', fill: '#475569' }, sep: { fill: '#475569' }, gloss: { fill: '#334155' },
+            };
 
             return (
                 <div ref={outerRef} className="relation-graph" data-kind={kind} onClick={e => e.stopPropagation()}>
                     {more > 0 && (
                         <p className="rg-status text-xs text-slate-600 mb-1">
-                            {shown} of {sim.total} related {noun} shown, <span data-rg-more={more}>+{more} more</span>
+                            {sim.nodes.size} {noun} shown; <span data-rg-more={more}>+{more} more</span> related to them
                             {' '}(at most {sim.limit} on screen: − removes one, + on a node adds its own)
                         </p>
                     )}
@@ -1880,58 +2017,67 @@
                     <div className="rg-box rounded-lg border border-slate-200 bg-white overflow-hidden">
                         {sim && (
                             <svg ref={svgRef} width={width} height={height} viewBox={`${-width / 2} ${-height / 2} ${width} ${height}`}
-                                role="group" aria-label={`Relations of ${centreLabel || ''}`}
+                                role="group" aria-label={`Relations of ${props.title || ''}`}
                                 style={{ display: 'block', fontFamily: RG.fontFamily, userSelect: 'none', WebkitUserSelect: 'none' }}>
-                                <g className="rg-edges">
-                                    {sim.edges.map(e => (
-                                        <path key={e.key} ref={el => { if (el) edgeEls.current.set(e.key, el); else edgeEls.current.delete(e.key); }}
-                                            d={edgePath(e)} fill="none" stroke={relColour(e.t, kind)} strokeWidth="1.5"
-                                            data-rel={e.t} data-from={e.source.id} data-to={e.target.id}>
-                                            <title>{`${e.source.vis?.full ?? ''} — ${getRelLabel(e.t, kind)} — ${e.target.vis?.full ?? ''}`}</title>
-                                        </path>
+                                <defs>
+                                    {colours.map(colour => (
+                                        <marker key={colour} id={marker(colour)} viewBox="0 0 10 10" refX="9" refY="5"
+                                            markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+                                            <path d="M0,0L10,5L0,10z" fill={colour} />
+                                        </marker>
                                     ))}
+                                </defs>
+                                <g className="rg-edges">
+                                    {sim.edges.map(e => {
+                                        const colour = relColour(e.name, kind), label = edgeLabel(e.name, kind, lang);
+                                        e.labelW = textWidth(label, RG.edgeFont);
+                                        const { d, lx, ly } = edgeGeometry(e);
+                                        const sentence = `${e.source.vis?.word ?? ''} → ${label} → ${e.target.vis?.word ?? ''}`;
+                                        return (
+                                            <g key={e.key} className="rg-edge" data-rel={e.name} data-from={e.source.id} data-to={e.target.id}
+                                                data-label={label} data-arrow={e.symmetric ? 'none' : 'head'}
+                                                ref={el => { if (el) edgeEls.current.set(e.key, el); else edgeEls.current.delete(e.key); }}>
+                                                <path d={d} fill="none" stroke={colour} strokeWidth="1.5"
+                                                    markerEnd={e.symmetric ? undefined : `url(#${marker(colour)})`}>
+                                                    <title>{sentence}</title>
+                                                </path>
+                                                <text className="rg-edge-label" transform={`translate(${lx.toFixed(1)},${ly.toFixed(1)})`}
+                                                    textAnchor="middle" dominantBaseline="central" fontSize="10" fill={colour}
+                                                    stroke="#fff" strokeWidth="3" paintOrder="stroke" strokeLinejoin="round" pointerEvents="none">
+                                                    {label}
+                                                </text>
+                                            </g>
+                                        );
+                                    })}
                                 </g>
                                 <g className="rg-nodes">
                                     {nodes.map(n => {
                                         const v = n.vis, x = -n.w / 2, y = -n.h / 2;
                                         const ref = el => { if (el) nodeEls.current.set(n.id, el); else nodeEls.current.delete(n.id); };
-                                        if (n.centre) return (
-                                            <g key={n.id} ref={ref} className="rg-item rg-centre" transform={`translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`}
-                                                onPointerDown={e => startDrag(e, n)}>
-                                                <g data-rg-centre={n.id}>
-                                                    <rect x={x} y={y} width={n.w} height={n.h} rx="5" fill="#eef2ff" stroke="#4338ca" strokeWidth="1.5" />
-                                                    <text x={x + RG.padX + 2} y="0" dominantBaseline="central" fontSize="15" fontWeight="600" fill="#1e293b">
-                                                        {v.text}
-                                                        {v.sub && <tspan dx="6" fontSize="13" fontWeight="400" fontStyle="italic" fill="#64748b">{v.sub}</tspan>}
-                                                    </text>
-                                                </g>
-                                                {control(n, 'add')}
-                                                {note(n)}
-                                            </g>
-                                        );
-                                        const title = `${v.full}: ${v.role}${v.parent && !v.parent.centre ? ` of ${v.parent.vis?.full ?? ''}` : ''}`;
                                         return (
                                             <g key={n.id} ref={ref} className="rg-item" transform={`translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`}
                                                 onPointerDown={e => startDrag(e, n)}>
-                                                <a href={latest.current.hrefOf(n.id)} className="rg-node" data-rg-node={n.id} data-role={v.role}
-                                                    aria-label={title} draggable="false"
+                                                <a href={latest.current.hrefOf(n.id)} className="rg-node" data-rg-node={n.id}
+                                                    data-rg-start={n.start ? 'true' : undefined}
+                                                    aria-label={v.title} draggable="false"
                                                     onClick={e => {
                                                         if (performance.now() < clickBlockedUntil.current) { e.preventDefault(); e.stopPropagation(); return; }
                                                         if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
                                                         e.preventDefault();
                                                         e.stopPropagation();
-                                                        latest.current.onNavigate(n.id, v.full);
+                                                        latest.current.onNavigate(n.id, v.word);
                                                     }}>
-                                                    <title>{title}</title>
-                                                    <rect x={x} y={y} width={n.w} height={n.h} rx="5" fill="#fff" stroke={v.colour} strokeWidth="1.25" />
-                                                    <rect x={x} y={y} width={RG.accent} height={n.h} rx="2" fill={v.colour} />
-                                                    <text className="rg-label" x={x + RG.padX + RG.accent} y="-7" dominantBaseline="central" fontSize="13"
-                                                        fill={v.placeholder ? '#94a3b8' : '#1e293b'}>
-                                                        {v.text}
-                                                        {v.badge && <tspan dx="4" fontSize="11" fill="#64748b">{v.badge}</tspan>}
-                                                    </text>
-                                                    <text className="rg-type" x={x + RG.padX + RG.accent} y="9" dominantBaseline="central" fontSize="11" fill="#475569">
-                                                        {v.roleText}
+                                                    <title>{v.title}</title>
+                                                    <rect className="rg-card" x={x} y={y} width={n.w} height={n.h} rx="6" fill="#fff"
+                                                        stroke={n.start ? '#64748b' : '#cbd5e1'} strokeWidth={n.start ? 1.75 : 1} />
+                                                    <text className="rg-text" fontSize={RG.fontSize} fill={v.placeholder ? '#94a3b8' : undefined}>
+                                                        {v.lines.map((line, li) => (
+                                                            <tspan key={li} x={x + RG.padX} y={y + RG.padY + RG.lineH * (li + 0.5)} dominantBaseline="central">
+                                                                {line.map((run, ri) => (
+                                                                    <tspan key={ri} className={RUN_CLASS[run.style]} style={RUN_STYLE[run.style]}>{run.text}</tspan>
+                                                                ))}
+                                                            </tspan>
+                                                        ))}
                                                     </text>
                                                 </a>
                                                 {control(n, 'remove')}
@@ -1944,19 +2090,9 @@
                             </svg>
                         )}
                     </div>
-                    {legend.size > 0 && (
-                        <div className="rg-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-1.5">
-                            {[...legend].map(([role, colour]) => (
-                                <span key={role} className="flex items-center gap-1 whitespace-nowrap">
-                                    <svg width="14" height="6" className="flex-shrink-0"><line x1="0" y1="3" x2="14" y2="3" stroke={colour} strokeWidth="2" /></svg>
-                                    <span className="text-slate-600">{role}</span>
-                                </span>
-                            ))}
-                        </div>
-                    )}
                 </div>
             );
-        }, (a, b) => Object.keys(b).every(k => typeof b[k] === 'function' || a[k] === b[k]));
+        }, (a, b) => Object.keys(b).every(k => typeof b[k] === 'function' || (k === 'startItem' ? a[k]?.concept === b[k]?.concept : a[k] === b[k])));
 
         // The Publications tab lists one entry per distinct citation, with
         // every wordnet that gives it: the OMW kinship and pronoun lexicons
@@ -2881,7 +3017,6 @@
             glossLanguageRef.current = glossLanguage;
             const [expandedRelGroups, setExpandedRelGroups] = useState(() => new Set());
             // Senses whose relations are shown as a graph (their drop-down, the sense view).
-            const [senseGraphs, setSenseGraphs] = useState(() => new Set());
             const [pathTargetIli, setPathTargetIli] = useState('');
             const [pathTargetRowid, setPathTargetRowid] = useState(null);
             const [pathResult, setPathResult] = useState(null);
@@ -3912,30 +4047,16 @@
                 setSynonymsCollapsed({});
             };
 
-            // A sense's relations as a graph, under its list of them: a
-            // button, and the graph once it is pressed (nothing before).
-            const toggleSenseGraph = (sid) => setSenseGraphs(prev => {
-                const next = new Set(prev);
-                if (next.has(sid)) next.delete(sid); else next.add(sid);
-                return next;
-            });
-            const renderSenseGraph = (sense, onNavigate) => {
+            // A sense's relations as a graph, under its list of them: shown
+            // whenever the sense has any (its drop-down, the sense view).
+            const renderSenseGraph = (sense, onNavigate, conceptId) => {
                 const sid = String(sense.id);
-                const open = senseGraphs.has(sid);
                 return (
-                    <div className="sense-graph">
-                        <button type="button" data-sense-graph-toggle={sid} aria-expanded={open}
-                            onClick={e => { e.stopPropagation(); toggleSenseGraph(sid); }}
-                            className="tap text-xs text-indigo-600 hover:underline">
-                            {open ? 'Hide graph' : 'Show as a graph'}
-                        </button>
-                        {open && (
-                            <div className="mt-1.5">
-                                <RelationGraph key={`sense-${sid}`} kind="sense" centreId={sid} centreLabel={sense.l}
-                                    centreSub="" links={sense.sr} lang={glossLanguage} relVersion={relConfigLoaded}
-                                    labelOf={senseItemLabel} loadLinks={loadSenseLinks} hrefOf={sensePath} onNavigate={onNavigate} height={320} />
-                            </div>
-                        )}
+                    <div className="sense-graph mt-1.5" data-sense-graph={sid}>
+                        <RelationGraph key={`sense-${sid}`} kind="sense" startId={sid}
+                            startItem={{ concept: sense.c ?? conceptId, form: sense.l }} title={sense.l}
+                            links={sense.sr} lang={glossLanguage} relVersion={relConfigLoaded}
+                            hrefOf={sensePath} onNavigate={onNavigate} height={420} />
                     </div>
                 );
             };
@@ -4626,7 +4747,7 @@
                                                                                                                                             {hidden > 0 && <span className="text-slate-500 text-xs italic">…{hidden} more</span>}
                                                                                                                                         </div>
                                                                                                                                     );
-                                                                                                                                })}{renderSenseGraph(sense, (id, label) => handleWordformClickWithSense(label, id))}</div>;
+                                                                                                                                })}{renderSenseGraph(sense, (id, label) => handleWordformClickWithSense(label, id), group.conceptId)}</div>;
                                                                                                                             })()}
                                                                                                                         </div>
                                                                                                                         {araId && (
@@ -4803,14 +4924,13 @@
                                                     {relationsView === 'graph' && (concept.cr?.length > 0 ? (
                                                         <div className="concept-graph">
                                                             <RelationGraph key={`concept-${selectedConcept}`} kind="concept"
-                                                                centreId={String(selectedConcept)} centreLabel={conceptLabel || concept.ili || '…'}
-                                                                centreSub={className(concept.class)} links={concept.cr}
+                                                                startId={String(selectedConcept)} title={conceptLabel || concept.ili || ''}
+                                                                links={concept.cr}
                                                                 lang={glossLanguage} relVersion={relConfigLoaded}
-                                                                labelOf={conceptItemLabel} ensureLabels={ensureConceptLabels}
-                                                                loadLinks={loadConceptLinks} hrefOf={conceptPath}
+                                                                ensureLabels={ensureConceptLabels} hrefOf={conceptPath}
                                                                 onNavigate={id => handleConceptClick(id)} />
                                                             <p className="text-xs text-slate-500 italic mt-1">
-                                                                Select a concept to go to it, or drag it; + adds a concept's own related concepts, − takes it off the graph.
+                                                                Select a concept to go to it, or drag it; + adds a concept's own related concepts, − takes it off the graph (unless that would leave another cut off). An arrow points to the hypernym, the part or member, or the relation's target.
                                                                 {hasSenseRels && ' The relations through senses are in the Text view.'}
                                                             </p>
                                                         </div>
@@ -5206,7 +5326,7 @@
                                                                 </div>
                                                             );
                                                         })}
-                                                        {renderSenseGraph(sense, id => handleSenseClick(id))}
+                                                        {renderSenseGraph(sense, id => handleSenseClick(id), sense.c)}
                                                     </div>
                                                 </div>
                                             )}
