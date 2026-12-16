@@ -1,0 +1,50 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+A breaking release: cyg now reads Cygnet databases of **schema version 2**
+only (releases from December 2026 on), and uses the Cygnet paper's
+vocabulary throughout.
+
+- **Schema 2.**  Opening a database checks `build_info.schema_version` and
+  raises `DatabaseError` for any other version.  Tables: `concepts`,
+  `lexemes`, `wordforms`, `senses`, `glosses`, `concept_relations`, ...
+- **Classes.**  `POS` is replaced by the `Class` enum (str-valued: `noun`,
+  `verb`, `adj`, `adv`, `adp`, `cconj`, `sconj`, `nref`, `num`, `det`,
+  `propn`, `aux`, `pron`, `part`, `punct`, `sym`, `phrase`); `unk` and
+  `conj` are gone.  `Concept.pos()` is now the `concept.class_` attribute,
+  the `pos=` filter is `class_=`, and lexemes and senses have `class_` too
+  and can be filtered by it.
+- **Relations** are stored once, in the direction of the relation
+  registry's names (`class_hyponym_of`, `part_meronym_of`, ...); cyg reads
+  inverses and both ends of symmetric relations.  New:
+  `related(type, inverse=False)` and `relations(type=None)` on concepts
+  and senses, and `Cygnet.relation_types()`.  A query for a type covers
+  its subtypes (`meronyms()` includes every `*_meronym_of` and untyped
+  `meronym_of`; `part_meronyms()` only `part_meronym_of`).  New
+  convenience methods: `class_`/`instance_` hypernyms and hyponyms,
+  `part_`/`member_`/`substance_`/`location_`/`portion_` meronyms and
+  holonyms, `opposites()`, `similar()`, `see_also()`, `causes()`,
+  `caused_by()`, `entails()`, `entailed_by()`, and `Sense.antonyms()`.
+  `get_related()` is removed.
+- **Glosses.**  `Concept.definition()` is now `gloss(lang)` (returns
+  `None` when there is none) and `glosses()`; a `Gloss` has `truncated`
+  and `translated_from`, and `sense_offsets()` gives its sense-tagged
+  words.
+- **Examples** include those without annotations, and all of an example's
+  annotations; a sense without examples gives `[]`.
+- New: `Wordform` (`Lexeme.wordforms()`, with pronunciations),
+  `Concept.ili`, `id`, `is_core()`, `pictograms()`, `Sense.sense_index`,
+  `Sense.lemma()`, `Cygnet.resources()`, `build_version`, `release()`,
+  `upgrade()`.
+- **Downloads** use `urllib` only (the undeclared `requests` import is
+  gone).  `releases()` lists only releases that carry `cygnet.db.gz`.
+  A database given by path is no longer replaced on opening; in the cache
+  directory a newer release is installed beside the old one, and a failed
+  or unreadable upgrade leaves the old one in use.  A download is checked
+  before it replaces anything.
+- The library now lives in the Cygnet repository (`lib/`).
+
+## 0.0.1b1
+
+First beta, for the schema-1 databases.

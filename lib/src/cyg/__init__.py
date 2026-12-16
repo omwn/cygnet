@@ -1,21 +1,21 @@
 """cyg: query the Cygnet multilingual wordnet database.
 
-Cyg is a small, dependency-free Python library that queries `Cygnet`_ -- a
-merged multilingual wordnet covering 40+ languages and ~180 000 concepts.
-
-It automatically downloads the latest version of the database on first use
-and exposes a small object model for exploring concepts, lexemes and senses.
+Cyg is a small, dependency-free Python library that queries `Cygnet`_, a
+merged multilingual wordnet.  It downloads the database on first use and
+exposes the Cygnet paper's model: concepts (with a class), lexemes and
+their wordforms, senses, glosses and examples, and the concept and sense
+relations between them.
 
 Basic usage::
 
     from cyg import Cygnet
 
     db = Cygnet()
-    concepts = db.concepts(form="cheek", langs="en")
-    for concept in concepts:
-        print(concept.index(), concept.pos())
+    for concept in db.concepts(form="cheek", langs="en"):
+        print(concept.ili, concept.class_, concept.gloss("en"))
+        print(concept.hypernyms(), concept.holonyms())
         for sense in concept.senses("en"):
-            print(sense.index())
+            print(sense.lemma(), sense.sense_index)
 
 .. _Cygnet: https://github.com/omwn/cygnet
 """
@@ -23,62 +23,48 @@ Basic usage::
 from __future__ import annotations
 
 from .core import (
-    POS,
     AnnotatedString,
+    Class,
     Concept,
     Cygnet,
+    Gloss,
     Lexeme,
+    Pronunciation,
+    Relation,
+    RelationType,
+    Resource,
     Sense,
+    Wordform,
 )
-from .storage import DatabaseError, DatabaseNotFoundError, DownloadError
+from .storage import (
+    SCHEMA_VERSION,
+    DatabaseError,
+    DatabaseNotFoundError,
+    DownloadError,
+    latest_release,
+    releases,
+)
 
-import requests
-
-
-
-__version__ = "0.0.1b1.post6"
+__version__ = "0.1.0"
 
 __all__ = [
+    "SCHEMA_VERSION",
     "AnnotatedString",
+    "Class",
     "Concept",
     "Cygnet",
     "DatabaseError",
     "DatabaseNotFoundError",
     "DownloadError",
+    "Gloss",
     "Lexeme",
-    "POS",
+    "Pronunciation",
+    "Relation",
+    "RelationType",
+    "Resource",
     "Sense",
+    "Wordform",
     "__version__",
+    "latest_release",
+    "releases",
 ]
-
-
-
-def releases() -> list[str]:
-    """Return the tags of the releases available upstream, newest first.       
-
-    Returns:
-        The release tags, e.g. ``["2026.05.12", "2026.03.01", ...]``.
-
-    Raises:
-        DownloadError: If the releases cannot be listed.
-    """
-    url = "https://api.github.com/repos/omwn/cygnet/tags"
-    tags = []
-    page = 1
-
-    while True:
-        response = requests.get(
-            url,
-            params={"per_page": 100, "page": page},
-            timeout=300,
-        )
-        response.raise_for_status()
-
-        data = response.json()
-        if not data:
-            break
-
-        tags.extend(tag["name"] for tag in data)
-        page += 1
-
-    return tags

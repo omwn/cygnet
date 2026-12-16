@@ -1,39 +1,43 @@
 """Persistent storage for the Cygnet database.
 
-This module is responsible for locating, downloading (on first use),
-validating and opening the read-only SQLite database that backs the rest of
-the package.
+This module locates, downloads (on first use), validates and opens the
+read-only SQLite database behind the rest of the package.
 
-The database is resolved in the following order of precedence:
+The database is resolved in this order:
 
-1. The explicit ``db_path`` argument passed to :class:`Cygnet` /
-   :class:`Storage`; this never happens for the writer unless called explicitly.
-2. The ``CYG_DB`` environment variable.
-3. A per-user, per-version cache directory: ``<cache>/cyg/<version>/cygnet.db``
+1. the explicit ``db_path`` argument of :class:`Cygnet` / :class:`Storage`;
+2. the ``CYG_DB`` environment variable;
+3. a per-user, per-release cache directory, ``<cache>/cyg/<tag>/cygnet.db``
    (``~/.cache/cyg/..`` on Linux, ``~/Library/Caches/cyg/..`` on macOS,
-   ``%LOCALAPPDATA%\\cyg\\..`` on Windows). The newest release already present
-   is used, otherwise the selected (or latest) release is downloaded.
+   ``%LOCALAPPDATA%\\cyg\\..`` on Windows).
 
-Version management
-------------------
+Releases
+--------
 
-The upstream ``omwn/cygnet`` repository ships the database as a release asset
-(``cygnet.db.gz``) tagged by date (``YYYY.MM.DD``). When a release is
-installed the tag is recorded next to the database file in a ``<database>.tag``
-sidecar file. This lets :class:`Storage` report the version currently
-installed (:meth:`Storage.current_release`), list and inspect the versions
-available upstream (:meth:`Storage.releases` /
-:meth:`Storage.latest_release`), and upgrade the local database atomically
-(:meth:`Storage.upgrade`). Because every download is stored under its own
-version directory (or keeps its sidecar after an upgrade), several releases
-can coexist on the same machine.
+The upstream ``omwn/cygnet`` repository publishes the database as the
+release asset ``cygnet.db.gz``, tagged by date (``YYYY.MM.DD``).  The tag of
+an installed release is recorded beside the database in a ``<database>.tag``
+file, so :meth:`Storage.current_release` can report it.  :func:`releases`
+lists the releases upstream, :meth:`Storage.upgrade` installs another one.
+In the cache directory every release has its own directory, so several can
+coexist.
 
-No filesystem access happens at import time; the database is only touched
-when a :class:`Storage` instance is constructed.
+When the cache directory is used and no release is named, opening checks for
+a newer release and installs it; if that fails (no network, or a release
+this version of ``cyg`` cannot read), the newest release present locally is
+used.  A database given by path is never replaced except by an explicit
+:meth:`Storage.upgrade`.
+
+Every database must have schema version :data:`SCHEMA_VERSION`
+(``build_info.schema_version``); any other is refused with a
+:class:`DatabaseError`.
+
+Nothing touches the file system or the network at import time.
 """
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import logging
@@ -44,16 +48,20 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
 
 LOGGER = logging.getLogger("cyg.storage")
 
+#: The database schema this version of ``cyg`` reads (``build_info.schema_version``).
+SCHEMA_VERSION = 2
 #: Name of the directory (under the platform cache directory) that holds the database.
 DATABASE_DIRECTORY_NAME = "cyg"
 #: File name of the local SQLite database.
 DATABASE_FILE_NAME = "cygnet.db"
+#: Name of the release asset: the database, gzipped.
+RELEASE_ASSET_NAME = DATABASE_FILE_NAME + ".gz"
 #: Environment variable that can point at an alternative database file.
 ENV_DATABASE_PATH = "CYG_DB"
 #: Base URL of the GitHub releases API for the upstream Cygnet repository.
@@ -62,14 +70,40 @@ RELEASES_API = "https://api.github.com/repos/omwn/cygnet/releases"
 RELEASE_DOWNLOAD_URL = "https://github.com/omwn/cygnet/releases/download/{version}/{name}"
 #: Suffix appended to the database path for the release-tag sidecar file.
 RELEASE_TAG_SUFFIX = ".tag"
-#: User-Agent header sent to the GitHub API.
+#: User-Agent header sent to GitHub.
 USER_AGENT = "cyg"
 #: Seconds to wait for downloads and GitHub API requests.
 DOWNLOAD_TIMEOUT = 300
-#: SQLite file header magic bytes used to validate downloaded databases.
+#: Releases asked for per GitHub API page.
+RELEASES_PER_PAGE = 100
+#: SQLite file header magic bytes, used to validate downloaded databases.
 SQLITE_HEADER = b"SQLite format 3\x00"
 
-_Params = Iterable[Any]
+#: The tables a schema-2 database has.
+EXPECTED_TABLES = frozenset(
+    {
+        "arasaac",
+        "build_info",
+        "concept_relations",
+        "concepts",
+        "core_concepts",
+        "example_annotations",
+        "examples",
+        "gloss_annotations",
+        "glosses",
+        "languages",
+        "lexemes",
+        "pronunciations",
+        "relation_types",
+        "resources",
+        "sense_examples",
+        "sense_relations",
+        "senses",
+        "wordforms",
+    }
+)
+
+_Params = Union[Iterable[Any], Mapping[str, Any]]
 
 
 class DatabaseError(RuntimeError):
@@ -84,85 +118,208 @@ class DownloadError(DatabaseError):
     """The database could not be downloaded or decompressed."""
 
 
+# ---------------------------------------------------------------------------
+# GitHub releases
+# ---------------------------------------------------------------------------
+
+
+def _fetch_json(url: str, *, timeout: int = DOWNLOAD_TIMEOUT) -> Any:
+    """Fetch and decode a JSON payload from ``url``.
+
+    Raises:
+        DownloadError: If the request fails or does not return JSON.
+    """
+    request = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise DownloadError(f"Could not fetch releases from {url}: {exc}") from exc
+
+
+def _iter_releases(*, timeout: int = DOWNLOAD_TIMEOUT) -> Iterator[str]:
+    """Yield the tags of the published releases with a database, newest first.
+
+    Drafts, pre-releases and releases without a ``cygnet.db.gz`` asset (such
+    as the translated-glosses release) are skipped.
+    """
+    page = 1
+    while True:
+        data = _fetch_json(
+            f"{RELEASES_API}?per_page={RELEASES_PER_PAGE}&page={page}", timeout=timeout
+        )
+        if not isinstance(data, list):
+            raise DownloadError(f"Unexpected answer from {RELEASES_API}")
+        for release in data:
+            if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+                continue
+            assets = {a.get("name") for a in release.get("assets") or [] if isinstance(a, dict)}
+            if release.get("tag_name") and RELEASE_ASSET_NAME in assets:
+                yield str(release["tag_name"])
+        if len(data) < RELEASES_PER_PAGE:
+            return
+        page += 1
+
+
+def releases(*, timeout: int = DOWNLOAD_TIMEOUT) -> list[str]:
+    """Return the tags of the Cygnet releases available upstream, newest first.
+
+    Only releases that carry the database (``cygnet.db.gz``) are listed.
+    Releases made before schema version 2 are listed too, but cannot be
+    opened by this version of ``cyg``.
+
+    Args:
+        timeout: Seconds to wait for each GitHub API request.
+
+    Returns:
+        The release tags, e.g. ``["2026.12.20", "2026.05.12", ...]``.
+
+    Raises:
+        DownloadError: If the releases cannot be listed.
+    """
+    return list(_iter_releases(timeout=timeout))
+
+
+def latest_release(*, timeout: int = DOWNLOAD_TIMEOUT) -> str:
+    """Return the tag of the newest upstream release with a database.
+
+    Raises:
+        DownloadError: If there is none, or the releases cannot be listed.
+    """
+    for tag in _iter_releases(timeout=timeout):
+        return tag
+    raise DownloadError(f"No release with {RELEASE_ASSET_NAME} found at {RELEASES_API}")
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+
+def check_database(path: Path) -> None:
+    """Check that ``path`` is a Cygnet database of schema version 2.
+
+    Raises:
+        DatabaseNotFoundError: If the file does not exist.
+        DatabaseError: If it is not an SQLite database, not a Cygnet
+            database, or has another schema version.
+    """
+    if not path.exists():
+        raise DatabaseNotFoundError(f"The Cygnet database was not found at {path}")
+    try:
+        with path.open("rb") as fh:
+            header = fh.read(len(SQLITE_HEADER))
+    except OSError as exc:
+        raise DatabaseError(f"Could not read {path}: {exc}") from exc
+    if header != SQLITE_HEADER:
+        raise DatabaseError(f"{path} is not a valid SQLite database")
+
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            version: object = None
+            if "build_info" in tables:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(build_info)")}
+                if "schema_version" in columns:
+                    row = conn.execute("SELECT schema_version FROM build_info LIMIT 1").fetchone()
+                    version = row[0] if row else None
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        raise DatabaseError(f"Could not open {path}: {exc}") from exc
+
+    if version != SCHEMA_VERSION:
+        found = "no schema version (an older Cygnet)" if version is None else f"schema {version}"
+        raise DatabaseError(
+            f"{path} has {found}, but this version of cyg reads Cygnet schema "
+            f"{SCHEMA_VERSION} only.  Use a Cygnet release with schema "
+            f"{SCHEMA_VERSION}, or a version of cyg that reads this one."
+        )
+    missing = sorted(EXPECTED_TABLES - tables)
+    if missing:
+        raise DatabaseError(
+            f"{path} is not a Cygnet database; missing tables: {', '.join(missing)}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+
+
 class Storage:
     """Owns a local Cygnet database file and its read-only connection.
 
-    When no ``db_path`` (and no ``CYG_DB`` environment variable) is given the
-    database is stored in a versioned per-user cache directory so that several
-    releases can coexist on the same machine:
-
-    * Linux: ``~/.cache/cyg/<version>/cygnet.db``
-    * macOS: ``~/Library/Caches/cyg/<version>/cygnet.db``
-    * Windows: ``%LOCALAPPDATA%\\cyg\\<version>\\cygnet.db``
-
-    The newest release already present locally is used, otherwise the latest
-    upstream release (or the release selected with ``version``) is downloaded.
-
     Args:
-        db_path: Explicit path to a ``cygnet.db`` file. When ``None`` the path
-            is resolved from the ``CYG_DB`` environment variable or the
-            versioned platform cache directory.
-        download: When ``True`` (the default) and the resolved path does not
-            exist, attempt to download the database. When ``False`` a
-            :class:`DatabaseNotFoundError` is raised instead.
-        version: The upstream release tag (e.g. ``"2026.05.12"``) to select.
-            When ``None`` the newest release already present locally (or the
-            latest upstream release) is used.
+        db_path: Explicit path to a ``cygnet.db`` file.  When ``None`` the path
+            comes from the ``CYG_DB`` environment variable or the versioned
+            cache directory.
+        download: When ``True`` (the default) a missing database is
+            downloaded, and in the cache directory a newer release is looked
+            for.  When ``False`` nothing is downloaded and a missing database
+            raises :class:`DatabaseNotFoundError`.
+        version: The release tag (e.g. ``"2026.12.20"``) to use or download.
+            When ``None``, the newest release (in the cache directory), or
+            whatever release is at ``db_path``.
 
     Raises:
-        DatabaseError: If the resolved database is missing or invalid.
-        DownloadError: If the automatic download fails.
+        DatabaseError: If the database is missing, invalid, or of another
+            schema version.
+        DownloadError: If a needed download fails.
     """
 
     _conn: sqlite3.Connection | None = None
-   
+
     def __init__(
         self,
         db_path: str | None = None,
         *,
         download: bool = True,
         version: str | None = None,
-    ) -> None:                
-        explicit = db_path is not None or ENV_DATABASE_PATH in os.environ
+    ) -> None:
+        explicit = db_path is not None or bool(os.environ.get(ENV_DATABASE_PATH))
         self._versioned = not explicit
-        path: Path | None
-        if explicit:
-            path = self._resolve_path(db_path)
-            self._version = version
-            
+        self._version = version
+        if not explicit and version is None:
+            local = self._newest_local()
+            if local is not None:
+                self._path, self._version = local
+                if download:
+                    self._try_auto_upgrade()
+                self._pass_validation()
+                return
+            self._path = self._cache_dir()
+        elif explicit:
+            self._path = self._resolve_path(db_path)
         else:
-            path, self._version = self._resolve_cached(version, download=download)
-   
+            self._path = self._versioned_path(str(version))
 
-        if path is not None and path.exists():
-            self._path = path            
-            if self._version != self.latest_release():  
-                print ("A new version of the Cygnet database with tag "+ self.latest_release() +" has been released and needs to be downloaded.")              
-                self.upgrade()
-                print ("Cygnet database successfully upgraded.")
-            self._validate()
-            self._connect()           
+        if self._path.is_file():
+            if self._version is None:
+                self._version = self._read_tag(self._path)
+            self._pass_validation()
             return
-
         if not download:
-            where = str(path) if path is not None else str(self._cache_dir())
             raise DatabaseNotFoundError(
-                f"The Cygnet database was not found at {where}. "
+                f"The Cygnet database was not found at {self._path}. "
                 f"Set the {ENV_DATABASE_PATH} environment variable or pass db_path."
             )
-
-        if path is None:
-            tag = self.latest_release()
-            path, self._version = self._versioned_path(tag), tag
-
-        self._path = path
-        tag = self._version if self._version is not None else self.latest_release()
-        print ("Downloading the Cygnet database...")
+        tag = self._version if self._version is not None else latest_release()
+        if not explicit:
+            self._path = self._versioned_path(tag)
         self._install_release(self._path, tag, timeout=DOWNLOAD_TIMEOUT)
-        print ("Cygnet database successfully downloaded.")
-        self._validate()
-        self._connect()
-        
+        self._version = tag
+        self._pass_validation()
+
+    # ------------------------------------------------------------------
+    # paths
+    # ------------------------------------------------------------------
 
     @classmethod
     def _resolve_path(cls, db_path: str | None) -> Path:
@@ -181,40 +338,6 @@ class Storage:
     def _versioned_path(cls, version: str) -> Path:
         return cls._cache_dir() / version / DATABASE_FILE_NAME
 
-    @classmethod
-    def _resolve_cached(
-        cls, version: str | None, *, download: bool
-    ) -> tuple[Path | None, str | None]:
-        """Pick the local database path for the default cache layout.
-
-        Args:
-            version: A specific release tag, or ``None`` to use the newest
-                release already present locally.
-            download: Whether a missing/ambiguous database may be downloaded.
-                When ``False`` a legacy (unversioned) database is used as-is.
-
-        Returns:
-            ``(path, tag)`` where ``path`` is ``None`` when no usable database
-            is present locally.
-        """
-        
-        if version is not None:
-            return cls._versioned_path(version), version
-        candidates = sorted(
-            (p for p in cls._cache_dir().glob(f"*/{DATABASE_FILE_NAME}")),
-            key=lambda p: p.parent.name,
-        )
-        if candidates:
-            latest = candidates[-1]
-            return latest, latest.parent.name
-        legacy = cls._cache_dir() / DATABASE_FILE_NAME
-        tag_path = cls._tag_path_for(legacy)
-        if legacy.exists() and (not download or tag_path.exists()):
-            tag = tag_path.read_text(encoding="utf-8").strip() if tag_path.exists() else ""
-            return legacy, tag or None
-        return None, None
-        
-        
     @staticmethod
     def _cache_root() -> Path:
         if sys.platform == "win32":
@@ -224,27 +347,72 @@ class Storage:
             return Path.home() / "Library" / "Caches"
         return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
 
+    @classmethod
+    def _newest_local(cls) -> tuple[Path, str | None] | None:
+        """The newest readable release in the cache directory, if any.
+
+        A release this version of ``cyg`` cannot read (another schema) is
+        passed over.  A database directly in the cache directory (the layout
+        of cyg before 0.0.1b1) is used last.
+        """
+        candidates = sorted(
+            cls._cache_dir().glob(f"*/{DATABASE_FILE_NAME}"),
+            key=lambda p: p.parent.name,
+            reverse=True,
+        )
+        legacy = cls._cache_dir() / DATABASE_FILE_NAME
+        for path in [*candidates, legacy]:
+            try:
+                check_database(path)
+            except DatabaseError:
+                continue
+            return path, (path.parent.name if path != legacy else cls._read_tag(path))
+        return None
+
+    @staticmethod
+    def _tag_path_for(db: Path) -> Path:
+        """Return the path of the release-tag sidecar beside ``db``."""
+        return Path(str(db) + RELEASE_TAG_SUFFIX)
+
+    @classmethod
+    def _read_tag(cls, db: Path) -> str | None:
+        tag_path = cls._tag_path_for(db)
+        if not tag_path.exists():
+            return None
+        return tag_path.read_text(encoding="utf-8").strip() or None
+
+    @classmethod
+    def _write_tag(cls, db: Path, version: str) -> None:
+        """Record the release tag that produced the database at ``db``."""
+        cls._tag_path_for(db).write_text(version + "\n", encoding="utf-8")
+
+    # ------------------------------------------------------------------
+    # connection
+    # ------------------------------------------------------------------
+
     def _connect(self) -> None:
         uri = self._path.resolve().as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
+        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only = ON")
         self._conn = conn
 
+    def _pass_validation(self) -> None:
+        """Validate the current database and (re)open its read-only connection."""
+        check_database(self._path)
+        self._connect()
+
     def execute(self, sql: str, params: _Params = ()) -> sqlite3.Cursor:
-        """Execute ``sql`` with ``params`` against the read-only connection.
+        """Execute ``sql`` with ``params`` (a sequence, or a mapping for named
+        parameters) against the read-only connection.
 
-        Args:
-            sql: The SQL statement to execute.
-            params: Bound parameters.
-
-        Returns:
-            The cursor returned by the ``sqlite3`` module.
+        Raises:
+            DatabaseError: If the connection is closed.
         """
         conn = self._conn
         if conn is None:
-            raise RuntimeError("connection closed")
-        return conn.cursor().execute(sql, tuple(params))
+            raise DatabaseError("The Cygnet database connection is closed")
+        return conn.execute(sql, params if isinstance(params, Mapping) else tuple(params))
 
     def close(self) -> None:
         """Close the underlying SQLite connection, if open."""
@@ -255,7 +423,7 @@ class Storage:
     def __enter__(self) -> Storage:
         return self
 
-    def __exit__(self, *exc_info: Any) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self.close()
 
     def __repr__(self) -> str:
@@ -267,144 +435,101 @@ class Storage:
         return self._path
 
     # ------------------------------------------------------------------
-    # release / version management
+    # releases
     # ------------------------------------------------------------------
-    
-    @classmethod
-    def _fetch_json(cls, url: str, *, timeout: int = DOWNLOAD_TIMEOUT) -> Any:
-        """Fetch and decode a JSON payload from ``url``.
 
-        Raises:
-            DownloadError: If the request fails or returns no JSON.
-        """
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    def current_release(self) -> str | None:
+        """The release tag of the open database, or ``None`` if unknown
+        (a database built locally, say)."""
+        return self._version
+
+    def _try_auto_upgrade(self) -> None:
+        """Move to the newest upstream release, keeping the local one on failure."""
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.load(response)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise DownloadError(f"Could not fetch releases from {url}: {exc}") from exc
-
-    
-    def latest_release(self, *, timeout: int = DOWNLOAD_TIMEOUT) -> str:
-        """Return the tag of the newest upstream release.
-
-        Args:
-            timeout: Seconds to wait for the GitHub API request.
-
-        Returns:
-            The newest release tag, e.g. ``"2026.05.12"``.
-
-        Raises:
-            DownloadError: If the latest release cannot be determined.
-        """
-        data = self._fetch_json(RELEASES_API + "/latest", timeout=timeout)
-        tag = data.get("tag_name") if isinstance(data, dict) else None
-        if not tag:
-            raise DownloadError(f"No latest release found at {RELEASES_API}")
-        return str(tag)
- 
-    
-    @staticmethod
-    def _tag_path_for(db: Path) -> Path:
-        """Return the path of the release-tag sidecar beside ``db``."""
-        return Path(str(db) + RELEASE_TAG_SUFFIX)
-
- 
-    @staticmethod
-    def _write_tag(db: Path, version: str) -> None:    
-        """Record the release tag that produced the database at ``db``."""    
-        Storage._tag_path_for(db).write_text(version + "\n", encoding="utf-8")
+            tag = latest_release()
+            if tag != self._version:
+                LOGGER.warning("Installing Cygnet release %s (was %s)", tag, self._version)
+                self.upgrade(tag)
+        except DatabaseError as exc:
+            LOGGER.warning("Could not move to the newest Cygnet release: %s", exc)
 
     def upgrade(self, version: str | None = None, *, timeout: int = DOWNLOAD_TIMEOUT) -> str:
         """Install the newest upstream release (or ``version``) and reopen.
 
-        In the default versioned cache layout the new database is stored next
-        to the previous one (``<cache>/cyg/<version>/cygnet.db``), so the old
-        release remains available on disk and can still be selected later. The
-        currently-open read-only connection is re-pointed at the new database.
-
-        When an explicit ``db_path`` (or ``CYG_DB``) is used, the resolved
-        file holds exactly one release: the new database is installed over it
-        in place and the previous release is not retained.
+        In the cache directory the release gets a directory of its own,
+        beside the others.  A database given by path is replaced in place,
+        once the new one has been downloaded and checked.
 
         Args:
-            version: Release tag to install, e.g. ``"2026.05.12"``. When
-                ``None`` the latest release is used.
+            version: Release tag to install.  When ``None`` the latest release.
             timeout: Seconds to wait for the download.
 
         Returns:
             The installed release tag.
 
         Raises:
-            DownloadError: If the release cannot be downloaded or installed.
+            DownloadError: If the release cannot be downloaded.
+            DatabaseError: If it is not a database this version of cyg reads;
+                the database open before stays open.
         """
-        tag = self.latest_release(timeout=timeout) if version is None else version
-
+        tag = latest_release(timeout=timeout) if version is None else version
+        if tag == self._version:
+            LOGGER.info("Already at release %s", tag)
+            return tag
         if self._versioned:
             target = self._versioned_path(tag)
-            if target == self._path:
-                LOGGER.info("Already at the latest release %s", tag)
-                return tag
+            if not target.exists():
+                self._install_release(target, tag, timeout=timeout)
+            check_database(target)  # an existing release directory may hold another schema
             self.close()
-            old_path, old_version = self._path, self._version
             self._path, self._version = target, tag
-            try:
-                if not target.exists():
-                    self._install_release(target, tag, timeout=timeout)
-            except Exception:
-                self.close()
-                self._path, self._version = old_path, old_version
-                self._pass_validation()
-                raise
-            self._pass_validation()
+            self._connect()
             return tag
-
-        if tag == self.current_release():
-            LOGGER.info("Already at the latest release %s", tag)
-            return tag
-        self.close()
+        self.close()  # Windows cannot replace an open file
         try:
             self._install_release(self._path, tag, timeout=timeout)
+            self._version = tag
         finally:
-            self._pass_validation()
+            self._connect()
         return tag
-
-    def _pass_validation(self) -> None:
-        """Validate the current database and (re)open its read-only connection."""
-        self._validate()
-        self._connect()
 
     # ------------------------------------------------------------------
     # download / install
     # ------------------------------------------------------------------
 
-    def _install_release(self, target: Path, version: str, *, timeout: int) -> None:       
+    def _install_release(self, target: Path, version: str, *, timeout: int) -> None:
+        """Download release ``version`` to ``target``, checking it before it
+        replaces anything."""
+        created = not target.parent.exists()
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
+            temp_dir = Path(tempfile.mkdtemp(prefix="cyg-", dir=str(target.parent)))
         except OSError as exc:
-            raise DownloadError(f"Could not create directory {target.parent}: {exc}") from exc
-
-        temp_dir = Path(tempfile.mkdtemp(prefix="cyg-", dir=str(target.parent)))
-        temp_gz = temp_dir / (target.name + ".gz")
-        temp_db = temp_dir / target.name
+            raise DownloadError(f"Could not create a directory in {target.parent}: {exc}") from exc
+        temp_gz = temp_dir / RELEASE_ASSET_NAME
+        temp_db = temp_dir / DATABASE_FILE_NAME
         try:
             self._stream_download(temp_gz, version, timeout=timeout)
             self._decompress(temp_gz, temp_db)
+            check_database(temp_db)
             os.replace(temp_db, target)
             self._write_tag(target, version)
             LOGGER.info("Cygnet database %s stored at %s", version, target)
-        except DownloadError:
-            raise
         except (OSError, EOFError) as exc:
             raise DownloadError(f"Could not install the Cygnet database: {exc}") from exc
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
+            if created and not target.exists():
+                with contextlib.suppress(OSError):
+                    target.parent.rmdir()  # an empty release directory
 
-    def _stream_download(self, target: Path, version: str, *, timeout: int) -> None:
-        url = RELEASE_DOWNLOAD_URL.format(version=version, name=DATABASE_FILE_NAME + ".gz")      
+    @staticmethod
+    def _stream_download(target: Path, version: str, *, timeout: int) -> None:
+        url = RELEASE_DOWNLOAD_URL.format(version=version, name=RELEASE_ASSET_NAME)
         LOGGER.info("Downloading Cygnet database %s from %s", version, url)
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(url, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 total = int(response.headers.get("Content-Length", 0) or 0)
                 show_progress = total > 0 and sys.stderr.isatty()
                 done = 0
@@ -427,59 +552,9 @@ class Storage:
 
     @staticmethod
     def _decompress(source: Path, target: Path) -> None:
-        # Validate the gzip member is actually an SQLite database before
-        # replacing anything on disk.
         with gzip.open(source, "rb") as gz:
             header = gz.read(len(SQLITE_HEADER))
         if header != SQLITE_HEADER:
             raise DownloadError("The downloaded archive is not a valid Cygnet database")
         with gzip.open(source, "rb") as gz, target.open("wb") as out:
             shutil.copyfileobj(gz, out)
-
-    def _validate(self) -> None:
-        if not self._path.exists():
-            raise DatabaseNotFoundError(f"The Cygnet database was not found at {self._path}")
-        try:
-            with self._path.open("rb") as fh:
-                header = fh.read(len(SQLITE_HEADER))
-        except OSError as exc:
-            raise DatabaseError(f"Could not read {self._path}: {exc}") from exc
-        if header != SQLITE_HEADER:
-            raise DatabaseError(f"{self._path} is not a valid SQLite database")
-
-        try:
-            conn = sqlite3.connect(str(self._path))
-            try:
-                tables = {
-                    row[0]
-                    for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-                }
-            finally:
-                conn.close()
-        except sqlite3.DatabaseError as exc:
-            raise DatabaseError(f"Could not open {self._path}: {exc}") from exc
-
-        expected_tables = {
-            "arasaac",           
-            "definitions",
-            "definition_annotations",            
-            "entries",
-            "example_annotations",
-            "examples",
-            "forms",
-            "languages",
-            "pronunciations",
-            "relation_types", 
-            "resources",  
-            "sense_examples", 
-            "sense_relations",            
-            "senses",           
-            "synset_relations",           
-            "synsets",     
-                      
-        }
-        missing = sorted(expected_tables - tables)
-        if missing:
-            raise DatabaseError(
-                f"The given file is not a Cygnet database; missing tables: {', '.join(missing)}"
-            )

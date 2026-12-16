@@ -27,6 +27,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Database",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Text Processing",
@@ -46,7 +47,8 @@ dev = [
 ]
 
 [project.urls]
-Repository = "https://github.com/omwn/cyg"
+Repository = "https://github.com/omwn/cygnet/tree/main/lib"
+Changelog = "https://github.com/omwn/cygnet/blob/main/lib/CHANGELOG.md"
 Cygnet-database = "https://github.com/omwn/cygnet"
 Online-interface = "https://cygnet.maudslay.eu/"
 
@@ -60,6 +62,7 @@ packages = ["src/cyg"]
 include = [
     "src/cyg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
 ]
 
@@ -74,7 +77,7 @@ ignore = [
     "E501",
     "B011",
 ]
-per-file-ignores = { "tests/*" = ["F401"], "src/cyg/storage.py" = ["UP035"] }
+per-file-ignores = { "tests/*" = ["F401"] }
 
 [tool.mypy]
 strict = true

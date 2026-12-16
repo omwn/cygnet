@@ -1,772 +1,506 @@
-"""Tests for cyg.core against the real Cygnet database.
-
-All tests use the real downloaded database via the ``cyg`` fixture.
-"""
+"""Tests for cyg.core against the schema-2 fixture database (conftest.py)."""
 
 from __future__ import annotations
 
-from unittest import mock
-
 import pytest
 
-from conftest import make_schema_db
-from cyg import Cygnet
-from cyg.core import (
+from cyg import (
     AnnotatedString,
+    Class,
     Concept,
+    Cygnet,
+    Gloss,
     Lexeme,
+    Pronunciation,
+    Relation,
+    RelationType,
+    Resource,
     Sense,
-    _assemble_where,
-    _normalize_form,
+    Wordform,
 )
-from cyg.storage import DatabaseError, DatabaseNotFoundError, Storage
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
-def _ili_set(rows) -> set[str]:
-    return {row["ili"] for row in rows}
+def ilis(concepts: list[Concept]) -> list[str | None]:
+    return [c.ili for c in concepts]
 
 
-def _first_ili(rows) -> str:
-    return rows[0]["ili"]
+def lemmas(senses: list[Sense]) -> list[str]:
+    return [s.lemma() for s in senses]
 
 
-def _first_rowid(rows) -> int:
-    return rows[0]["rowid"]
-
-
-# ---------------------------------------------------------------------------
-# Storage tests
-# ---------------------------------------------------------------------------
-
-
-def test_storage_path_resolution(tmp_path) -> None:
-    target = tmp_path / "cygnet.db"
-    assert Storage._resolve_path(str(target)) == target.expanduser()
-
-
-def test_storage_env_path(tmp_path, monkeypatch) -> None:
-    target = tmp_path / "cygnet.db"
-    monkeypatch.setenv("CYG_DB", str(target))
-    assert Storage._resolve_path(None) == target.expanduser()
-
-
-def test_storage_default_path_linux(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv("CYG_DB", raising=False)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    assert Storage._cache_dir() == tmp_path / "cyg"
-
-
-def test_storage_missing_without_download(tmp_path) -> None:
-    with pytest.raises(DatabaseNotFoundError):
-        Storage(db_path=str(tmp_path / "nope.db"), download=False)
-
-
-def test_storage_invalid_sqlite(tmp_path) -> None:
-    bogus = tmp_path / "bogus.db"
-    bogus.write_bytes(b"not sqlite")
-    with pytest.raises(DatabaseError, match="not a valid SQLite"):
-        Storage(db_path=str(bogus), download=False)
-
-
-def test_storage_repr(tmp_path) -> None:
-    target = tmp_path / "cygnet.db"
-    make_schema_db(target)
-    store = Storage(db_path=str(target), download=False)
-    try:
-        assert target.name in repr(store)
-    finally:
-        store.close()
-
-
-# ---------------------------------------------------------------------------
-# Core helper function tests
-# ---------------------------------------------------------------------------
-
-
-def test_normalize_form() -> None:
-    assert _normalize_form("CAFÉ") == "cafe"
-    assert _normalize_form("Joué") == "joue"
-    assert _normalize_form("already-lower") == "already-lower"
-
-
-def test_assemble_where_basic() -> None:
-    sql, params = _assemble_where("SELECT * FROM t", form="dog")
-    assert "forms.normalized_form = ?" in sql
-    assert params == ("dog",)
-
-
-def test_assemble_where_startswith() -> None:
-    sql, params = _assemble_where("SELECT * FROM t", startswith="do")
-    assert "forms.normalized_form LIKE ?" in sql
-    assert params == ("do%",)
-
-
-def test_assemble_where_contains() -> None:
-    sql, params = _assemble_where("SELECT * FROM t", contains="og")
-    assert "forms.normalized_form LIKE ?" in sql
-    assert params == ("%og%",)
-
-
-def test_assemble_where_langs() -> None:
-    sql, params = _assemble_where("SELECT * FROM t", langs=["en", "fr"])
-    assert "languages.code IN (?,?)" in sql
-    assert params == ("en", "fr")
-
-
-def test_assemble_where_pos() -> None:
-    sql, params = _assemble_where("SELECT * FROM t", pos="noun")
-    assert "LOWER(synsets.pos) = LOWER(?)" in sql
-    assert params == ("noun",)
-
-
-# ---------------------------------------------------------------------------
-# Concept tests
-# ---------------------------------------------------------------------------
-
-
-def test_concepts_unfiltered(cyg: Cygnet) -> None:
-    nouns = cyg.concepts(pos="noun")
-    assert len(nouns) > 100
-    assert all(isinstance(c, Concept) for c in nouns)
-
-
-def test_concepts_filtered_by_form(cyg: Cygnet) -> None:
-    matching = cyg.concepts(form="dog")
-    assert len(matching) > 0
-    # "dog" exists as both noun and verb in Cygnet
-    poses = {c.pos() for c in matching}
-    assert "noun" in poses
-    assert "verb" in poses or len(poses) == 1
-
-
-def test_concepts_form_case_accent_insensitive(cyg: Cygnet) -> None:
-    assert cyg.concepts(form="DOG") == cyg.concepts(form="dog")
-
-
-def test_concepts_filtered_by_language(cyg: Cygnet) -> None:
-    en = cyg.concepts(langs="en")
-    fr = cyg.concepts(langs="fr")
-    assert len(en) > 0
-    assert len(fr) > 0
-    assert set(en) != set(fr)
-
-
-def test_concepts_filtered_by_languages_list(cyg: Cygnet) -> None:
-    en_or_fr = cyg.concepts(langs=["en", "fr"])
-    assert len(en_or_fr) >= len(cyg.concepts(langs="en"))
-
-
-def test_concepts_filtered_by_pos(cyg: Cygnet) -> None:
-    nouns = cyg.concepts(pos="noun")
-    verbs = cyg.concepts(pos="verb")
-    assert len(nouns) > 0
-    assert len(verbs) > 0
-
-
-def test_concepts_combined_filters(cyg: Cygnet) -> None:
-    dog_en = cyg.concepts(form="dog", langs="en", pos="noun")
-    assert len(dog_en) > 0
-    assert all(c.pos() == "noun" for c in dog_en)
-
-
-def test_concepts_startswith(cyg: Cygnet) -> None:
-    hits = cyg.concepts(startswith="do")
-    assert any(c.index() == "i46360" for c in hits)
-
-
-def test_concepts_contains(cyg: Cygnet) -> None:
-    hits = cyg.concepts(contains="og")
-    assert any(c.index() == "i46360" for c in hits)
-
-
-def test_concept_by_ili_found(cyg: Cygnet) -> None:
-    concept = cyg.concept("i46360")
+def c(db: Cygnet, ili: str) -> Concept:
+    concept = db.concept(ili)
     assert concept is not None
-    assert concept.index() == "i46360"
-    assert concept.pos() == "noun"
+    return concept
 
 
-def test_concept_by_ili_missing(cyg: Cygnet) -> None:
-    assert cyg.concept("i99999999999") is None
+def only_sense(db: Cygnet, form: str, lang: str) -> Sense:
+    (sense,) = db.senses(form=form, langs=lang)
+    return sense
 
 
-def test_concept_core_properties(cyg: Cygnet) -> None:
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    assert concept.index() == "i46360"
-    assert concept.pos() == "noun"
-    assert "Concept" in repr(concept)
-
-
-def test_concept_definition_default_and_language(cyg: Cygnet) -> None:
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    en = concept.definition()
-    assert en is not None
-    assert len(en.text()) > 5
-    assert en.lang() == "en"
-    it = concept.definition("it")
-    assert it is not None
-    assert it.lang() == "it"
-    assert concept.definition("xx") is None
-
-
-def test_concept_senses(cyg: Cygnet) -> None:
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    senses = concept.senses()
-    assert len(senses) > 0
-    assert all(isinstance(s, Sense) for s in senses)
-
-
-def test_concept_lexemes(cyg: Cygnet) -> None:
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    lexemes = concept.lexemes()
-    assert len(lexemes) > 0
-    assert all(lx.lemma() for lx in lexemes)
-
-
-def test_concept_relations(cyg: Cygnet) -> None:
-    dog = cyg.concept("i46360")
-    assert dog is not None
-    assert len(dog.hypernyms()) > 0
-    assert len(dog.hyponyms()) >= 0
-    assert len(dog.meronyms()) >= 0
-    assert len(dog.holonyms()) >= 0
-
-
-def test_concept_equality(cyg: Cygnet) -> None:
-    assert cyg.concept("i46360") == cyg.concept("i46360")
-    assert cyg.concept("i46360") != cyg.concept("i999999999")
-    assert len({cyg.concept("i46360"), cyg.concept("i46360")}) == 1
-    assert cyg.concept("i46360") != "i46360"
+# The fixture's concepts by name.
+ENTITY, ANIMAL, DOG, PUPPY = "i1", "i2", "i3", "i4"
+CAR, WHEEL, FLEET, STEEL, DOOR = "i5", "i6", "i7", "i8", "i9"
+HOT, COLD, WARM = "i10", "i11", "i12"
+KILL, DIE, SNORE, SLEEP = "i13", "i14", "i15", "i16"
 
 
 # ---------------------------------------------------------------------------
-# Sense tests
+# Classes
 # ---------------------------------------------------------------------------
 
 
-def test_senses(cyg: Cygnet) -> None:
-    senses = cyg.senses()
-    assert len(senses) > 1000
-    assert all(isinstance(s, Sense) for s in senses)
+def test_class_enum_values() -> None:
+    assert [m.value for m in Class] == [
+        "noun",
+        "verb",
+        "adj",
+        "adv",
+        "adp",
+        "cconj",
+        "sconj",
+        "nref",
+        "num",
+        "det",
+        "propn",
+        "aux",
+        "pron",
+        "part",
+        "punct",
+        "sym",
+        "phrase",
+    ]
+    assert Class.NOUN == "noun"
+    assert str(Class.CCONJ) == "cconj"
+    assert f"{Class.VERB}" == "verb"
 
 
-def test_sense_properties(cyg: Cygnet) -> None:
-    senses = cyg.senses()
-    sense = senses[0]
-    assert sense.index()
-    assert sense.lang()
-    assert "Sense" in repr(sense)
+def test_concept_class(db: Cygnet) -> None:
+    assert c(db, DOG).class_ is Class.NOUN
+    assert c(db, HOT).class_ == "adj"
+    assert c(db, "i19").class_ is Class.CCONJ
 
 
-def test_sense_concept_and_lexeme(cyg: Cygnet) -> None:
-    dog = cyg.concept("i46360")
-    assert dog is not None
-    sense = dog.senses()[0]
-    assert sense.concept().index() == "i46360"
-    assert sense.lexeme().lemma()
-    assert sense.lexeme().lang()
+def test_concepts_filtered_by_class(db: Cygnet) -> None:
+    assert ilis(db.concepts(class_="adj")) == [HOT, COLD, WARM]
+    assert ilis(db.concepts(class_=Class.CCONJ)) == ["i19"]
+    assert db.concepts(class_="phrase") == []
 
 
-def test_sense_examples(cyg: Cygnet) -> None:
-    dog = cyg.concept("i46360")
-    assert dog is not None
-    found = False
-    for sense in dog.senses():
-        examples = sense.examples()
-        for annotated in examples:
-            offsets = annotated.sense_offsets()
-            assert len(offsets) > 0
-            linked, start, end = offsets[0]
-            assert isinstance(linked, Sense)
-            assert start < end
-            found = True
-            break
-        if found:
-            break
-    assert found, "expected at least one example with offsets for dog"
+def test_invalid_class_raises(db: Cygnet) -> None:
+    with pytest.raises(ValueError, match="Invalid class 'n'"):
+        db.concepts(class_="n")
+    with pytest.raises(ValueError, match="Invalid class"):
+        db.senses(class_="NOUN")
+    with pytest.raises(ValueError, match="Invalid class"):
+        db.lexemes(class_="conj")
+
+
+def test_lexemes_split_by_class(db: Cygnet) -> None:
+    runs = db.lexemes(form="run")
+    assert [lx.class_ for lx in runs] == [Class.NOUN, Class.VERB]
+    assert db.lexemes(form="run", class_="verb")[0].all_forms() == ["run", "ran", "runs"]
+    assert db.lexemes(form="Hund")[0].class_ is None  # no senses
+
+
+def test_senses_filtered_by_class(db: Cygnet) -> None:
+    (sense,) = db.senses(form="run", class_="noun")
+    assert sense.class_ is Class.NOUN
+    assert sense.concept().ili == "i17"
 
 
 # ---------------------------------------------------------------------------
-# Lexeme tests
+# Concepts
 # ---------------------------------------------------------------------------
 
 
-def test_lexemes(cyg: Cygnet) -> None:
-    lexemes = cyg.lexemes()
-    assert len(lexemes) > 1000
-    assert all(isinstance(lx, Lexeme) for lx in lexemes)
+def test_concept_attributes(db: Cygnet) -> None:
+    dog = c(db, DOG)
+    assert dog.ili == DOG
+    assert dog.index() == DOG
+    assert dog.id == 3
+    assert repr(dog) == "Concept(id=3, ili='i3', class_='noun')"
 
 
-def test_lexemes_filtered(cyg: Cygnet) -> None:
-    dog_lexemes = cyg.lexemes(form="dog")
-    assert len(dog_lexemes) > 0
-    assert all(lx.lemma() == "dog" for lx in dog_lexemes)
+def test_local_concept_has_no_ili(db: Cygnet) -> None:
+    (rex,) = db.concepts(form="Rex")
+    assert rex.ili is None
+    assert rex.index() is None
 
 
-def test_lexeme_properties(cyg: Cygnet) -> None:
-    dog_lexemes = cyg.lexemes(form="dog")
-    lexeme = dog_lexemes[0]
-    assert lexeme.lang() == "en"
-    assert lexeme.lemma() == "dog"
-    assert "dog" in lexeme.all_forms()
-    assert "Lexeme" in repr(lexeme)
+def test_concept_lookup_by_unknown_ili(db: Cygnet) -> None:
+    assert db.concept("i999") is None
+
+
+def test_concepts_all(db: Cygnet) -> None:
+    assert len(db.concepts()) == 20
+
+
+def test_concepts_by_form_and_lang(db: Cygnet) -> None:
+    assert ilis(db.concepts(form="dog")) == [DOG]
+    assert ilis(db.concepts(form="dogs")) == [DOG]  # any wordform
+    assert ilis(db.concepts(form="chien", langs="fr")) == [DOG]
+    assert db.concepts(form="chien", langs="en") == []
+    assert ilis(db.concepts(langs="de")) == [CAR]
+    assert ilis(db.concepts(langs=["fr", "de"])) == [DOG, CAR, HOT, COLD]
+    assert db.concepts(form="Dog") == []  # case-sensitive
+
+
+def test_concepts_by_prefix_and_substring(db: Cygnet) -> None:
+    assert ilis(db.concepts(startswith="do")) == [DOG, DOOR]
+    assert ilis(db.concepts(contains="ee")) == [WHEEL, FLEET, STEEL, SLEEP]
+    assert ilis(db.concepts(contains="%")) == []  # no LIKE wildcards
+    assert ilis(db.concepts(startswith="r", class_="verb")) == ["i18"]
+
+
+def test_concepts_invalid_lang(db: Cygnet) -> None:
+    with pytest.raises(ValueError, match="Invalid language code: 'xx'"):
+        db.concepts(langs="xx")
+    with pytest.raises(ValueError, match="'zz'"):
+        c(db, DOG).senses(["en", "zz"])
+
+
+def test_concept_senses_and_lexemes(db: Cygnet) -> None:
+    dog = c(db, DOG)
+    assert lemmas(dog.senses()) == ["dog", "chien"]
+    assert lemmas(dog.senses("fr")) == ["chien"]
+    assert [lx.lemma() for lx in dog.lexemes()] == ["dog", "chien"]
+    assert [lx.lang() for lx in c(db, CAR).lexemes(["de", "fr"])] == ["fr", "de"]
+
+
+def test_core_and_pictograms(db: Cygnet) -> None:
+    assert c(db, DOG).is_core()
+    assert not c(db, CAR).is_core()
+    assert c(db, DOG).pictograms() == [2253, 2254]
+    assert c(db, CAR).pictograms() == []
+
+
+def test_concept_equality_and_hash(db: Cygnet) -> None:
+    a, b = c(db, DOG), c(db, DOG)
+    assert a == b and hash(a) == hash(b)
+    assert a != c(db, CAR)
+    assert a != "i3"
+    assert len({a, b, c(db, CAR)}) == 2
+    assert a.__eq__(only_sense(db, "dog", "en")) is NotImplemented
+
+
+# ---------------------------------------------------------------------------
+# Glosses
+# ---------------------------------------------------------------------------
+
+
+def test_gloss(db: Cygnet) -> None:
+    gloss = c(db, DOG).gloss()
+    assert isinstance(gloss, Gloss) and isinstance(gloss, AnnotatedString)
+    assert gloss.text() == "a domesticated canid kept as a pet"
+    assert str(gloss) == gloss.text()
+    assert repr(gloss) == "Gloss('a domesticated canid kept as a pet')"
+    assert gloss.lang() == "en"
+    assert gloss.truncated is False
+    assert gloss.translated_from is None
+
+
+def test_gloss_missing(db: Cygnet) -> None:
+    assert c(db, DOG).gloss("de") is None
+    assert c(db, PUPPY).glosses() == []
+
+
+def test_glosses_all_languages(db: Cygnet) -> None:
+    assert [g.lang() for g in c(db, CAR).glosses()] == ["de", "en"]
+    assert [g.lang() for g in c(db, DOG).glosses(["fr"])] == ["fr"]
+
+
+def test_truncated_gloss(db: Cygnet) -> None:
+    gloss = c(db, CAR).gloss("de")
+    assert gloss is not None
+    assert gloss.truncated is True
+    assert c(db, CAR).gloss("en").truncated is False  # type: ignore[union-attr]
+
+
+def test_translated_gloss(db: Cygnet) -> None:
+    (rex,) = db.concepts(form="Rex")
+    gloss = rex.gloss("en")
+    assert gloss is not None
+    assert gloss.translated_from == "fr"
+
+
+def test_sense_tagged_gloss(db: Cygnet) -> None:
+    gloss = c(db, DOG).gloss("en")
+    assert gloss is not None
+    spans = gloss.sense_offsets()
+    assert [(gloss.text()[s:e], sense.lemma()) for sense, s, e in spans] == [
+        ("canid", "animal"),
+        ("pet", "dog"),
+    ]
+    assert gloss.sense_offsets() == spans  # loaded once
+    assert c(db, CAR).gloss().sense_offsets() == []  # type: ignore[union-attr]
+
+
+# ---------------------------------------------------------------------------
+# Senses, lexemes, wordforms, examples
+# ---------------------------------------------------------------------------
+
+
+def test_sense_attributes(db: Cygnet) -> None:
+    sense = only_sense(db, "dog", "en")
+    assert sense.index() == str(sense.id)
+    assert repr(sense) == f"Sense(id={sense.id})"
+    assert sense.lang() == "en"
+    assert sense.sense_index == 1
+    assert sense.concept().ili == DOG
+    assert sense.lexeme().lemma() == "dog"
+    assert sense.class_ is Class.NOUN
+
+
+def test_senses_search(db: Cygnet) -> None:
+    assert len(db.senses()) == 25
+    assert lemmas(db.senses(form="run")) == ["run", "run"]
+    assert lemmas(db.senses(startswith="ch", langs="fr")) == ["chien", "chaud"]
+    assert lemmas(db.senses(contains="oi", langs=["fr"])) == ["froid", "voiture"]
+
+
+def test_sense_examples(db: Cygnet) -> None:
+    examples = only_sense(db, "dog", "en").examples()
+    assert [e.text() for e in examples] == ["the dog barked at the dogs", "an untagged example"]
+    assert examples[0].lang() == "en"
+    spans = examples[0].sense_offsets()
+    assert [(examples[0].text()[s:e], sense.lemma()) for sense, s, e in spans] == [
+        ("dog", "dog"),
+        ("dogs", "dog"),
+    ]
+    assert examples[1].sense_offsets() == []
+    assert repr(examples[1]) == "AnnotatedString('an untagged example')"
+    assert only_sense(db, "car", "en").examples() == []
+
+
+def test_lexeme(db: Cygnet) -> None:
+    (lexeme,) = db.lexemes(form="dogs")
     assert isinstance(lexeme, Lexeme)
-
-
-def test_lexeme_navigation(cyg: Cygnet) -> None:
-    dog_lexemes = cyg.lexemes(form="dog")
-    lexeme = dog_lexemes[0]
-    assert len(lexeme.senses()) > 0
-    assert len(lexeme.concepts()) > 0
-    assert "i46360" in {c.index() for c in lexeme.concepts()}
-    assert lexeme.senses() == lexeme.senses()
-
-
-def test_lexeme_equality(cyg: Cygnet) -> None:
-    lexemes = cyg.lexemes()
-    assert lexemes[0] == lexemes[0]
-    assert hash(lexemes[0]) == hash(lexemes[0])
-    assert isinstance(lexemes[0], Lexeme)
-
-
-def test_lexeme_lazy_lookup(cyg: Cygnet) -> None:
-    storage = cyg._storage
-    dog_rowid = storage.execute(
-        "SELECT rowid FROM entries WHERE rowid = ?",
-        (cyg.lexemes(form="dog")[0].index(),),
-    ).fetchone()
-    row = storage.execute("SELECT rowid FROM entries WHERE rowid = ?", (dog_rowid[0],)).fetchone()
-    lexeme = Lexeme(row, storage)
-    assert lexeme._lang == "" and lexeme._lemma == ""
-    assert lexeme.lang() == "en"
     assert lexeme.lemma() == "dog"
+    assert lexeme.lang() == "en"
+    assert lexeme.index() == str(lexeme.id)
+    assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
+    assert lexeme.class_ is Class.NOUN
+    assert lexeme.all_forms() == ["dog", "dogs"]
+    assert [s.concept().ili for s in lexeme.senses()] == [DOG]
+    assert ilis(lexeme.concepts()) == [DOG]
+
+
+def test_lexemes_search(db: Cygnet) -> None:
+    assert len(db.lexemes()) == 26
+    assert [lx.lemma() for lx in db.lexemes(langs="de")] == ["Auto", "Hund"]
+    assert [lx.lemma() for lx in db.lexemes(startswith="ca", langs=["en"])] == ["car"]
+    assert [lx.lemma() for lx in db.lexemes(contains="ol")] == ["cold"]
+    assert [lx.lemma() for lx in db.lexemes(class_="adj", langs="fr")] == ["chaud", "froid"]
+
+
+def test_wordforms_and_pronunciations(db: Cygnet) -> None:
+    lemma, plural = db.lexemes(form="dog")[0].wordforms()
+    assert isinstance(lemma, Wordform)
+    assert (lemma.form, lemma.rank, lemma.is_lemma, lemma.normalized_form) == (
+        "dog",
+        0,
+        True,
+        "dog",
+    )
+    assert (plural.form, plural.is_lemma) == ("dogs", False)
+    assert repr(lemma) == "Wordform('dog')"
+    assert lemma.pronunciations() == [
+        Pronunciation("dɒɡ", "GB", "dog.mp3"),
+        Pronunciation("dɔɡ", None, None),
+    ]
+    assert plural.pronunciations() == []
 
 
 # ---------------------------------------------------------------------------
-# Language tests
+# Relations: hierarchy, inverses, symmetry
 # ---------------------------------------------------------------------------
 
 
-def test_langs(cyg: Cygnet) -> None:
-    langs = cyg.langs()
-    assert len(langs) > 0
-    assert langs == sorted(langs)
-    assert "en" in langs
-    assert "fr" in langs
+def test_relation_types(db: Cygnet) -> None:
+    types = db.relation_types()
+    assert all(isinstance(t, RelationType) for t in types)
+    by_name = {t.name: t for t in types}
+    assert by_name["hyponym_of"] == RelationType("hyponym_of", None, False)
+    assert by_name["part_meronym_of"].parent == "meronym_of"
+    assert by_name["synecdoche_of"].parent == "metonym_of"
+    assert by_name["gradable_opposite"].symmetric is True
+    assert by_name["causes"].symmetric is False
+    names = [t.name for t in types]
+    for t in types:  # parents first
+        if t.parent:
+            assert names.index(t.parent) < names.index(t.name)
 
 
-def test_langs_sorted(cyg: Cygnet) -> None:
-    langs = cyg.langs()
-    assert langs == sorted(langs)
+def test_unknown_relation_type(db: Cygnet) -> None:
+    with pytest.raises(ValueError, match="Unknown relation type 'hypernym'"):
+        c(db, DOG).related("hypernym")
+    with pytest.raises(ValueError, match="Unknown relation type"):
+        only_sense(db, "hot", "en").relations("holo_part")
 
 
-# ---------------------------------------------------------------------------
-# Cygnet client tests
-# ---------------------------------------------------------------------------
+def test_hypernyms_parent_type_covers_subtypes_and_untyped(db: Cygnet) -> None:
+    # dog class_hyponym_of animal; car hyponym_of (untyped) entity; Rex instance_hyponym_of dog
+    assert ilis(c(db, DOG).hypernyms()) == [ANIMAL]
+    assert ilis(c(db, CAR).hypernyms()) == [ENTITY]
+    (rex,) = db.concepts(form="Rex")
+    assert ilis(rex.hypernyms()) == [DOG]
+    assert ilis(c(db, ENTITY).hyponyms()) == [ANIMAL, CAR]
+    assert ilis(c(db, DOG).hyponyms()) == [PUPPY, None]
 
 
-def test_db_path_property_and_repr(cyg: Cygnet) -> None:
-    assert cyg.db_path
-    assert "Cygnet" in repr(cyg)
+def test_hyponymy_subtypes_are_only_themselves(db: Cygnet) -> None:
+    (rex,) = db.concepts(form="Rex")
+    assert ilis(c(db, DOG).class_hyponyms()) == [PUPPY]
+    assert ilis(c(db, DOG).instance_hyponyms()) == [None]
+    assert ilis(c(db, DOG).class_hypernyms()) == [ANIMAL]
+    assert rex.class_hypernyms() == []
+    assert ilis(rex.instance_hypernyms()) == [DOG]
+    assert c(db, CAR).class_hypernyms() == []  # untyped hyponym_of is not class_hyponym_of
+    assert c(db, ENTITY).class_hyponyms() == [c(db, ANIMAL)]
 
 
-def test_context_manager(cyg: Cygnet) -> None:
-    with Cygnet(db_path=cyg.db_path, download=False) as c:
-        assert c.langs() == cyg.langs()
+def test_meronymy_direction(db: Cygnet) -> None:
+    # "wheel part_meronym_of car": the wheel is a part of the car.
+    car, wheel = c(db, CAR), c(db, WHEEL)
+    assert car in wheel.holonyms()
+    assert wheel in car.meronyms()
+    assert ilis(wheel.part_holonyms()) == [CAR]
+    assert ilis(car.part_meronyms()) == [WHEEL]
+    assert car.part_holonyms() == []
 
 
-def test_close(cyg: Cygnet) -> None:
-    cyg2 = Cygnet(db_path=cyg.db_path, download=False)
-    cyg2.close()
-    # Re-opening should work
-    cyg3 = Cygnet(db_path=cyg.db_path, download=False)
-    assert cyg3.langs()
-    cyg3.close()
+def test_meronyms_cover_every_subtype_and_untyped(db: Cygnet) -> None:
+    car = c(db, CAR)
+    # wheel (part), steel (substance), door (untyped meronym_of)
+    assert ilis(car.meronyms()) == [WHEEL, STEEL, DOOR]
+    assert ilis(car.holonyms()) == [FLEET]  # car member_meronym_of fleet
+    assert ilis(car.related("meronym_of", inverse=True)) == [WHEEL, STEEL, DOOR]
 
 
-def test_missing_database_without_download(tmp_path) -> None:
-    with pytest.raises(DatabaseNotFoundError):
-        Cygnet(db_path=str(tmp_path / "nope.db"), download=False)
+def test_meronymy_subtypes(db: Cygnet) -> None:
+    car = c(db, CAR)
+    assert ilis(car.member_holonyms()) == [FLEET]
+    assert ilis(c(db, FLEET).member_meronyms()) == [CAR]
+    assert ilis(car.substance_meronyms()) == [STEEL]
+    assert ilis(c(db, STEEL).substance_holonyms()) == [CAR]
+    assert car.location_meronyms() == [] and car.location_holonyms() == []
+    assert car.portion_meronyms() == [] and car.portion_holonyms() == []
+    assert car.member_meronyms() == []
+    # the untyped one is only in the parent type
+    assert c(db, DOOR).part_holonyms() == []
+    assert ilis(c(db, DOOR).holonyms()) == [CAR]
 
 
-# ---------------------------------------------------------------------------
-# Version management delegation
-# ---------------------------------------------------------------------------
+def test_symmetric_relations_from_both_ends(db: Cygnet) -> None:
+    hot, cold, warm = c(db, HOT), c(db, COLD), c(db, WARM)
+    # stored once: hot gradable_opposite cold
+    assert ilis(hot.opposites()) == [COLD]
+    assert ilis(cold.opposites()) == [HOT]
+    assert ilis(cold.related("gradable_opposite")) == [HOT]
+    assert ilis(cold.related("gradable_opposite", inverse=True)) == [HOT]
+    assert cold.related("complementary_opposite") == []
+    assert ilis(hot.similar()) == [WARM]
+    assert ilis(warm.similar()) == [HOT]
+    assert ilis(c(db, WHEEL).see_also()) == [CAR]
+    assert ilis(c(db, CAR).see_also()) == [WHEEL]
 
 
-def test_version_param_selected(cyg: Cygnet) -> None:
-    """Cygnet(version=...) routes the version to Storage.__init__."""
-    with mock.patch("cyg.core.Storage", return_value=mock.Mock(spec=Storage)) as m:
-        Cygnet(db_path="/some/path.db", download=True, version="2026.05.12")
-        m.assert_called_once_with(db_path="/some/path.db", download=True, version="2026.05.12")
+def test_causes_and_entails(db: Cygnet) -> None:
+    assert ilis(c(db, KILL).causes()) == [DIE]
+    assert ilis(c(db, DIE).caused_by()) == [KILL]
+    assert c(db, DIE).causes() == []
+    assert ilis(c(db, SNORE).entails()) == [SLEEP]
+    assert ilis(c(db, SLEEP).entailed_by()) == [SNORE]
 
 
-def test_releases_delegation(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "releases", return_value=["2026.05.12"]) as m:
-        assert cyg.releases() == ["2026.05.12"]
-        m.assert_called_once_with(timeout=mock.ANY)
+def test_concept_relations_both_directions(db: Cygnet) -> None:
+    rels = c(db, CAR).relations()
+    assert all(isinstance(r, Relation) for r in rels)
+    assert [(r.type, r.target.ili, r.inverse) for r in rels] == [
+        ("hyponym_of", ENTITY, False),
+        ("part_meronym_of", WHEEL, True),
+        ("see_also", WHEEL, False),
+        ("member_meronym_of", FLEET, False),
+        ("substance_meronym_of", STEEL, True),
+        ("meronym_of", DOOR, True),
+    ]
+    assert [(r.type, r.target.ili) for r in c(db, CAR).relations("meronym_of")] == [
+        ("part_meronym_of", WHEEL),
+        ("member_meronym_of", FLEET),
+        ("substance_meronym_of", STEEL),
+        ("meronym_of", DOOR),
+    ]
+    assert [(r.type, r.inverse) for r in c(db, COLD).relations()] == [("gradable_opposite", False)]
 
 
-def test_latest_version_delegation(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "latest_release", return_value="2026.05.12") as m:
-        assert cyg.latest_version() == "2026.05.12"
-        m.assert_called_once_with(timeout=mock.ANY)
+def test_sense_relations(db: Cygnet) -> None:
+    hot, cold = only_sense(db, "hot", "en"), only_sense(db, "cold", "en")
+    assert lemmas(hot.antonyms()) == ["cold"]
+    assert lemmas(cold.antonyms()) == ["hot"]
+    chaud, froid = only_sense(db, "chaud", "fr"), only_sense(db, "froid", "fr")
+    assert lemmas(froid.antonyms()) == ["chaud"]  # gradable_antonym is an antonym
+    assert lemmas(froid.related("gradable_antonym")) == ["chaud"]
+    assert hot.related("gradable_antonym") == []
+    assert chaud.see_also() == []
+    assert [(r.type, r.target.lemma(), r.inverse) for r in cold.relations()] == [
+        ("antonym", "hot", False)
+    ]
 
 
-def test_current_version_delegation(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "current_release", return_value="2026.05.12") as m:
-        assert cyg.current_version() == "2026.05.12"
-        m.assert_called_once_with()
-
-
-def test_current_version_none(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "current_release", return_value=None) as m:
-        assert cyg.current_version() is None
-        m.assert_called_once_with()
-
-
-def test_upgrade_delegation(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "upgrade", return_value="2026.05.12") as m:
-        assert cyg.upgrade() == "2026.05.12"
-        m.assert_called_once_with(version=None, timeout=mock.ANY)
-
-
-def test_upgrade_delegation_version(cyg: Cygnet) -> None:
-    with mock.patch.object(cyg._storage, "upgrade", return_value="2026.03.01") as m:
-        assert cyg.upgrade(version="2026.03.01") == "2026.03.01"
-        m.assert_called_once_with(version="2026.03.01", timeout=mock.ANY)
-
-
-# ---------------------------------------------------------------------------
-# Real database sanity checks (from test_integration.py)
-# ---------------------------------------------------------------------------
-
-
-def test_real_counts(cyg: Cygnet) -> None:
-    """Sanity-check row counts against the published dataset scale."""
-    store = cyg._storage
-    assert store.execute("SELECT COUNT(*) FROM synsets").fetchone()[0] >= 100_000
-    assert store.execute("SELECT COUNT(*) FROM senses").fetchone()[0] >= 2_000_000
-    assert store.execute("SELECT COUNT(*) FROM entries").fetchone()[0] >= 1_000_000
-    assert len(cyg.langs()) >= 40
-
-
-def test_real_search_and_navigation(cyg: Cygnet) -> None:
-    """Query the real database through the public API."""
-    concepts = cyg.concepts(form="dog", langs="en", pos="noun")
-    assert concepts, "expected at least one English noun 'dog'"
-
-    head = concepts[0]
-    assert head.index().startswith("i")
-
-    definition = head.definition("en")
-    assert definition is not None and definition.text()
-
-    senses = head.senses("en")
-    assert senses, "expected English senses for the concept"
-
-    lexemes = head.lexemes("en")
-    assert lexemes
-
-    hypernyms = head.hypernyms()
-    assert isinstance(hypernyms, list)
-
-    by_ili = cyg.concept(head.index())
-    assert by_ili == head
-
-
-def test_real_examples_annotations(cyg: Cygnet) -> None:
-    """Examples must carry working sense annotations."""
-    store = cyg._storage
-    row = store.execute("SELECT sense_rowid FROM sense_examples LIMIT 1").fetchone()
-    if row is None:
-        pytest.skip("no examples in database")
-    sense_rowid = int(row[0])
-
-    example = store.execute(
-        "SELECT example_rowid FROM sense_examples WHERE sense_rowid = ? LIMIT 1",
-        (sense_rowid,),
-    ).fetchone()
-    assert example is not None
-    offsets = store.execute(
-        "SELECT start_offset, end_offset FROM example_annotations WHERE example_rowid = ?",
-        (int(example[0]),),
-    ).fetchall()
-    assert len(offsets) >= 1
-    assert all(0 <= int(s) < int(e) for s, e in offsets)
-
-
-def test_no_network_required_after_download(cyg: Cygnet) -> None:
-    """Once present, the local file is fully functional without a network."""
-    offline = Cygnet(db_path=cyg.db_path, download=False)
-    try:
-        assert offline.concepts(form="dog", langs="en", pos="noun")
-    finally:
-        offline.close()
-
-
-def test_annotated_string(cyg: Cygnet) -> None:
-    """Test AnnotatedString directly."""
-    dog = cyg.concept("i46360")
-    assert dog is not None
-    for sense in dog.senses():
-        examples = sense.examples()
-        for annotated in examples:
-            assert isinstance(annotated, AnnotatedString)
-            assert annotated.text()
-            assert annotated.lang()
-            offsets = annotated.sense_offsets()
-            if offsets:
-                linked, start, end = offsets[0]
-                assert isinstance(linked, Sense)
-                assert start < end
-            break
-        if examples:
-            break
+def test_sense_relation_hierarchy_three_levels(db: Cygnet) -> None:
+    # dog/en synecdoche_of animal/en; synecdoche_of < metonym_of < extension_of
+    dog, animal = only_sense(db, "dog", "en"), only_sense(db, "animal", "en")
+    assert lemmas(dog.related("extension_of")) == ["animal"]
+    assert lemmas(dog.related("metonym_of")) == ["animal"]
+    assert lemmas(dog.related("synecdoche_of")) == ["animal"]
+    assert dog.related("metaphor_of") == []
+    assert lemmas(animal.related("extension_of", inverse=True)) == ["dog"]
+    assert animal.related("extension_of") == []
+    assert [(r.type, r.inverse) for r in animal.relations()] == [("synecdoche_of", True)]
 
 
 # ---------------------------------------------------------------------------
-# Edge case tests for 100% coverage
+# Database-level queries
 # ---------------------------------------------------------------------------
 
 
-def test_sense_eq_not_implemented(cyg: Cygnet) -> None:
-    """Test Sense.__eq__ returns NotImplemented for non-Sense objects."""
-    sense = cyg.senses()[0]
-    assert sense.__eq__("not a sense") is NotImplemented
+def test_langs(db: Cygnet) -> None:
+    assert db.langs() == {"de": None, "en": "English", "fr": "French"}
 
 
-def test_sense_hash(cyg: Cygnet) -> None:
-    """Test Sense.__hash__."""
-    sense = cyg.senses()[0]
-    assert hash(sense) == hash(sense._rowid)
+def test_resources(db: Cygnet) -> None:
+    cili, wn = db.resources()
+    assert isinstance(cili, Resource)
+    assert cili.code == "cili" and cili.lang is None
+    assert wn.lang == "en"
+    assert wn.licence == "CC BY 4.0"
+    assert wn.licence_url == "https://creativecommons.org/licenses/by/4.0/"
+    assert wn.version == "1.0"
 
 
-def test_lexeme_eq_not_implemented(cyg: Cygnet) -> None:
-    """Test Lexeme.__eq__ returns NotImplemented for non-Lexeme objects."""
-    lexeme = cyg.lexemes()[0]
-    assert lexeme.__eq__("not a lexeme") is NotImplemented
+def test_build_info(db: Cygnet, db_file: object) -> None:
+    assert db.build_version == "20261215000000"
+    assert db.schema_version == 2
+    assert db.release() is None
+    assert db.db_path == str(db_file)
+    assert repr(db).startswith("Cygnet(storage=Storage(")
 
 
-def test_lexeme_hash(cyg: Cygnet) -> None:
-    """Test Lexeme.__hash__."""
-    lexeme = cyg.lexemes()[0]
-    assert hash(lexeme) == hash(lexeme._rowid)
+def test_missing_rows_raise_lookup_error(db: Cygnet) -> None:
+    with pytest.raises(LookupError, match="No concept with id 999"):
+        db._concept_by_rowid(999)
+    with pytest.raises(LookupError, match="No sense with id 999"):
+        db._sense_by_rowid(999)
+    with pytest.raises(LookupError, match="No lexeme with id 999"):
+        db._lexeme_by_rowid(999)
 
 
-def test_concept_eq_not_implemented(cyg: Cygnet) -> None:
-    """Test Concept.__eq__ returns NotImplemented for non-Concept objects."""
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    assert concept.__eq__("not a concept") is NotImplemented
+def test_context_manager_closes(db_file: object) -> None:
+    with Cygnet(db_path=str(db_file), download=False) as client:
+        assert client.concept(DOG) is not None
+    from cyg import DatabaseError
 
-
-def test_concept_hash(cyg: Cygnet) -> None:
-    """Test Concept.__hash__."""
-    concept = cyg.concept("i46360")
-    assert concept is not None
-    assert hash(concept) == hash(concept._rowid)
-
-
-def test_annotated_string_repr(cyg: Cygnet) -> None:
-    """Test AnnotatedString.__repr__."""
-    dog = cyg.concept("i46360")
-    assert dog is not None
-    for sense in dog.senses():
-        examples = sense.examples()
-        for annotated in examples:
-            assert "AnnotatedString" in repr(annotated)
-            break
-        if examples:
-            break
-
-
-def test_annotated_string_sense_not_found(cyg: Cygnet) -> None:
-    """Test AnnotatedString.sense_offsets raises LookupError for missing sense."""
-    from cyg.core import AnnotatedString
-
-    storage = cyg._storage
-    # Create an AnnotatedString with a non-existent sense_rowid
-    annotated = AnnotatedString("test", "en", [(999999999, 0, 4)], storage)
-    try:
-        annotated.sense_offsets()
-        assert False, "Should have raised LookupError"
-    except LookupError as e:
-        assert "No sense for rowid" in str(e)
-
-
-def test_relation_type_unknown(cyg: Cygnet) -> None:
-    """Test _relation_type_cached raises KeyError for unknown relation."""
-    from cyg.core import _relation_type_cached
-
-    storage = cyg._storage
-    try:
-        _relation_type_cached(str(storage.path), storage, "not_a_real_relation")
-        assert False, "Should have raised KeyError"
-    except KeyError as e:
-        assert "Unknown relation type" in str(e)
-
-
-def test_sense_concept_not_found(cyg: Cygnet) -> None:
-    """Test Sense.concept raises LookupError for missing concept."""
-
-    from cyg.core import Sense
-
-    storage = cyg._storage
-
-    # Create a fake row with non-existent synset_rowid
-    class FakeRow:
-        def __init__(self):
-            self._data = {
-                "rowid": 999999999,
-                "synset_rowid": 999999999,
-                "entry_rowid": 1,
-                "lang": "en",
-            }
-
-        def __getitem__(self, key):
-            return self._data[key]
-
-        def keys(self):
-            return self._data.keys()
-
-    fake_row = FakeRow()
-    sense = Sense(fake_row, storage)
-    try:
-        sense.concept()
-        assert False, "Should have raised LookupError"
-    except LookupError as e:
-        assert "No concept for synset rowid" in str(e)
-
-
-def test_sense_lexeme_not_found(cyg: Cygnet) -> None:
-    """Test Sense.lexeme raises LookupError for missing lexeme."""
-
-    from cyg.core import Sense
-
-    storage = cyg._storage
-
-    # Create a fake row with non-existent entry_rowid
-    class FakeRow:
-        def __init__(self):
-            self._data = {"rowid": 1, "synset_rowid": 1, "entry_rowid": 999999999, "lang": "en"}
-
-        def __getitem__(self, key):
-            return self._data[key]
-
-        def keys(self):
-            return self._data.keys()
-
-    fake_row = FakeRow()
-    sense = Sense(fake_row, storage)
-    try:
-        sense.lexeme()
-        assert False, "Should have raised LookupError"
-    except LookupError as e:
-        assert "No lexeme for entry rowid" in str(e)
-
-
-def test_lexeme_lang_not_found(cyg: Cygnet) -> None:
-    """Test Lexeme.lang raises KeyError for missing language."""
-
-    from cyg.core import Lexeme
-
-    storage = cyg._storage
-
-    # Create a fake row with non-existent rowid
-    class FakeRow:
-        def __init__(self):
-            self._data = {"rowid": 999999999, "lang": "", "lemma": ""}
-
-        def __getitem__(self, key):
-            return self._data[key]
-
-        def __contains__(self, key):
-            return key in self._data
-
-        def keys(self):
-            return self._data.keys()
-
-    fake_row = FakeRow()
-    lexeme = Lexeme(fake_row, storage)
-    try:
-        lexeme.lang()
-        assert False, "Should have raised KeyError"
-    except KeyError as e:
-        assert "No language for entry rowid" in str(e)
-
-
-def test_lexeme_lemma_not_found(cyg: Cygnet) -> None:
-    """Test Lexeme.lemma raises KeyError for missing lemma."""
-
-    from cyg.core import Lexeme
-
-    storage = cyg._storage
-
-    # Create a fake row with non-existent rowid
-    class FakeRow:
-        def __init__(self):
-            self._data = {"rowid": 999999999, "lang": "en", "lemma": ""}
-
-        def __getitem__(self, key):
-            return self._data[key]
-
-        def __contains__(self, key):
-            return key in self._data
-
-        def keys(self):
-            return self._data.keys()
-
-    fake_row = FakeRow()
-    lexeme = Lexeme(fake_row, storage)
-    try:
-        lexeme.lemma()
-        assert False, "Should have raised KeyError"
-    except KeyError as e:
-        assert "No lemma for entry rowid" in str(e)
-
-
-def test_language_cached_not_found(cyg: Cygnet) -> None:
-    """Test _language_cached returns None for non-existent rowid."""
-    from cyg.core import _language_cached
-
-    storage = cyg._storage
-    # Use a rowid that definitely doesn't exist
-    row = _language_cached(storage, 999999999)
-    assert row is None
-
-
-def test_lemma_cached_not_found(cyg: Cygnet) -> None:
-    """Test _lemma_cached returns None for non-existent rowid."""
-    from cyg.core import _lemma_cached
-
-    storage = cyg._storage
-    # Use a rowid that definitely doesn't exist
-    row = _lemma_cached(storage, 999999999)
-    assert row is None
-
-
-def test_lexeme_lang_cached(cyg: Cygnet) -> None:
-    """Test Lexeme.lang() caches result on second call."""
-    lexeme = cyg.lexemes(form="dog")[0]
-    lang1 = lexeme.lang()
-    lang2 = lexeme.lang()
-    assert lang1 == lang2
-    # This tests the else branch of `if not self._lang:`
-
-
-def test_lexeme_lemma_cached(cyg: Cygnet) -> None:
-    """Test Lexeme.lemma() caches result on second call."""
-    lexeme = cyg.lexemes(form="dog")[0]
-    lemma1 = lexeme.lemma()
-    lemma2 = lexeme.lemma()
-    assert lemma1 == lemma2
-    # This tests the else branch of `if not self._lemma:`
+    with pytest.raises(DatabaseError, match="closed"):
+        client.concept(DOG)

@@ -2,7 +2,19 @@
 
 A small, dependency-free Python library to query the [Cygnet](https://github.com/omwn/cygnet) multilingual wordnet database.
 
-Cygnet is a merged multilingual wordnet covering 40+ languages and ~180,000 concepts. It combines Open English WordNet, OMW Data, TUFS, OdeNet, DanNet, and several other wordnets into a single SQLite database, indexed by the Collaborative Interlingual Index (CILI). 
+Cygnet merges Open English WordNet, the Open Multilingual Wordnet, DanNet, OdeNet and some 200 other wordnets into one SQLite database, linked through the Collaborative Interlingual Index (CILI).
+
+The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026):
+
+| Term | Meaning |
+|---|---|
+| **concept** | a meaning, shared across languages, with one **class** (`noun`, `verb`, `adj`, ...) and usually an ILI |
+| **lexeme** | a word of one language; a word of two classes ("run" the noun and "run" the verb) is two lexemes |
+| **wordform** | a written form of a lexeme: its lemma, or a variant ("runs", "ran") |
+| **sense** | a lexeme in one of its meanings: a pairing of a lexeme and a concept |
+| **gloss** | the definition of a concept in one language |
+| **example** | a sentence illustrating a sense |
+| **concept relation**, **sense relation** | typed links between concepts, or between senses |
 
 ## Installation
 
@@ -10,455 +22,191 @@ Cygnet is a merged multilingual wordnet covering 40+ languages and ~180,000 conc
 pip install cyg
 ```
 
-Requires Python 3.9+.
+Requires Python 3.9+.  cyg 0.1 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
 
-## Quick Start
+## Quick start
 
 ```python
 from cyg import Cygnet
 
-db = Cygnet() 
-
+db = Cygnet()
+dog = db.concepts(form="dog", langs="en", class_="noun")[0]
+print(dog.ili, dog.class_, dog.gloss("en"))
+print(dog.hypernyms(), dog.hyponyms())
+for sense in dog.senses(["en", "fr"]):
+    print(sense.lang(), sense.lemma(), sense.sense_index)
 ```
-Note : Cygnet() automatically installs the the latest version of the database the first time you use it. Once it is done, it will always check for a new release of the database and downloads it automatically.
 
+`Cygnet()` downloads the newest release of the database the first time it is used (see [Configuration](#configuration)).
 
-## Use Cases
-
-### 1/ Working with concepts
-
-**Counting all concepts**
+## Concepts
 
 ```python
-c = db.concepts()
-print(len(c))
+db.concepts()                                  # every concept
+db.concepts(class_="noun")                     # by class ("noun" or Class.NOUN)
+db.concepts(langs="it")                        # with a lexeme in Italian
+db.concepts(form="bal", langs=["nl", "fr"])    # with a wordform "bal" in Dutch or French
+db.concepts(startswith="ball", class_="verb")  # prefix of a wordform
+db.concepts(contains="bal")                    # substring of a wordform
+db.concept("i46360")                           # by ILI, or None
 ```
 
-**Filtering concepts by POS**
+Form matches are exact and case-sensitive, against any wordform of a lexeme (lemma or variant).  An unknown language code or class raises `ValueError`.
 
 ```python
-c = db.concepts(pos="noun")
+c = db.concept("i46360")
+c.ili              # "i46360", or None for a concept of one wordnet only
+c.class_           # Class.NOUN (a str: c.class_ == "noun")
+c.id               # the rowid in this database
+c.gloss("en")      # a Gloss, or None
+c.glosses()        # every gloss, one per language
+c.senses("en")     # its senses, optionally by language(s)
+c.lexemes("en")    # its lexemes, optionally by language(s)
+c.is_core()        # one of the ~5,000 core concepts?
+c.pictograms()     # ARASAAC pictogram ids
 ```
 
-**Filtering concepts by language(s)**
+The classes are the members of `cyg.Class`: `noun`, `verb`, `adj`, `adv`, `adp`, `cconj`, `sconj`, `nref`, `num`, `det`, `propn`, `aux`, `pron`, `part`, `punct`, `sym`, `phrase`.
+
+## Glosses
 
 ```python
-c = db.concepts(langs="it")
+g = db.concept("i46360").gloss("en")
+g.text()               # the gloss
+g.lang()               # "en"
+g.truncated            # True if the source wordnet cut it short
+g.translated_from      # the language it was machine-translated from, or None
+g.sense_offsets()      # [(Sense, start, end), ...]: words of the gloss tagged with senses
 ```
 
-**Filtering concepts by form (exact match)**
+The English glosses of CILI concepts are sense-tagged (from the Princeton GlossTag corpus): `g.text()[start:end]` is the word that `Sense` tags.
+
+## Relations
+
+Each relation is stored once, in the direction its name reads: "dog `class_hyponym_of` animal", "wheel `part_meronym_of` car" (the wheel is a part of the car).  cyg reads both directions for you.
 
 ```python
-c = db.concepts(form="bal")
+dog.related("class_hyponym_of")                # [animal]: dog class_hyponym_of animal
+animal.related("class_hyponym_of", inverse=True)  # [dog, ...]: the other way round
 ```
 
-**Filtering concepts by form (partial match)**
+**Types form a hierarchy.**  A query for a type includes all its subtypes, and the relations that are typed only with the parent (a source that says "meronym" without saying which kind); a query for a subtype returns only that subtype:
+
+```
+hyponym_of      ⊃ class_hyponym_of, instance_hyponym_of
+meronym_of      ⊃ member_, part_, substance_, location_, portion_meronym_of
+opposite        ⊃ gradable_, complementary_, converse_opposite       (symmetric)
+antonym         ⊃ gradable_, complementary_, converse_antonym        (senses, symmetric)
+extension_of    ⊃ metaphor_of, metonym_of (⊃ synecdoche_of), generalization_of, specialization_of
+```
 
 ```python
-c = db.concepts(contains="bal")
-c = db.concepts(startswith="ball")
+car = db.concepts(form="car", langs="en", class_="noun")[0]
+car.meronyms()        # every part, member, substance ... of a car, including untyped meronym_of
+car.part_meronyms()   # only part_meronym_of: wheel, door, ...
+wheel.holonyms()      # [car, ...]: what a wheel is a part (member, ...) of
+wheel.part_holonyms() # only part_meronym_of
+dog.hypernyms()       # hyponym_of, class_hyponym_of and instance_hyponym_of
+dog.class_hypernyms() # class_hyponym_of only
+dog.instance_hyponyms()  # the dogs with names
 ```
 
+Symmetric relations (`opposite`, `similar`, `see_also`, sense `antonym`, ...) are the same from either end; `inverse` makes no difference to them.
 
-**Filtering concepts by POS and language(s)**
-```python
-c = db.concepts(pos="adv", langs="it")
-```
+| Concept method | Relation |
+|---|---|
+| `hypernyms()` / `hyponyms()` | `hyponym_of` and its subtypes / the inverse |
+| `class_hypernyms()` / `class_hyponyms()` | `class_hyponym_of` |
+| `instance_hypernyms()` / `instance_hyponyms()` | `instance_hyponym_of` |
+| `holonyms()` / `meronyms()` | `meronym_of` and its subtypes / the inverse |
+| `part_holonyms()` / `part_meronyms()` | `part_meronym_of` |
+| `member_holonyms()` / `member_meronyms()` | `member_meronym_of` |
+| `substance_holonyms()` / `substance_meronyms()` | `substance_meronym_of` |
+| `location_holonyms()` / `location_meronyms()` | `location_meronym_of` |
+| `portion_holonyms()` / `portion_meronyms()` | `portion_meronym_of` |
+| `opposites()` | `opposite` and its subtypes |
+| `similar()`, `see_also()` | `similar`, `see_also` |
+| `causes()` / `caused_by()` | `causes` |
+| `entails()` / `entailed_by()` | `entails` |
+| `related(type, inverse=False)` | any type |
+| `relations(type=None)` | every relation, both ways, as `Relation(type, target, inverse)` |
 
-**Filtering concepts by form and language(s)**
-```python
-c = db.concepts(form="bal", langs="nl")
-```
-
-**Filtering concepts by form, POS and language(s)**
-
-```python
-c = db.concepts(form="bal", pos="noun", langs="fr")
-```
-
-
-**Displaying the POS of a specific concept**
-
-```python
-c = db.concepts(form="bal")
-for a in c:
-    print(a.pos())
-```
-
-**Displaying the index of a specific concept**
-
-```python
-c = db.concepts(form="bal")
-for a in c:
-    print(a.index())
-```
-
-**Displaying available definitions of a concept**
+Senses have `related()`, `relations()`, `antonyms()` (`antonym` and its subtypes) and `see_also()`:
 
 ```python
-c = db.concepts(form="bal")
-for item in c:
-    f = item.definition("en")
-    print(f.text())
+hot = db.senses(form="hot", langs="en", class_="adj")[0]
+hot.antonyms()                    # [cold]
+hot.related("extension_of")       # metaphors, metonyms, ... of this sense
 ```
 
+`db.relation_types()` lists every type as `RelationType(name, parent, symmetric)`, parents first.
 
-**Finding specific related concepts**
+## Lexemes and wordforms
 
 ```python
-c = db.concepts(form="cheek", langs="en")
-for a in c:
-    rel = a.hypernyms()
-    print(rel)
+db.lexemes(form="run", langs="en")      # two lexemes: the noun and the verb
+lx = db.lexemes(form="ran")[0]
+lx.lemma()          # "run"
+lx.lang()           # "en"
+lx.class_           # Class.VERB: the class of its senses' concepts
+lx.all_forms()      # ["run", "ran", "runs"]: lemma first
+lx.wordforms()      # [Wordform("run"), ...] with .form, .rank, .is_lemma, .pronunciations()
+lx.senses()         # its senses
+lx.concepts()       # their concepts
 ```
 
-Available relationships:
-- hypernymy: `a.hypernyms()`
-- hyponymy: `a.hyponyms()`
-- meronymy: `a.meronyms()`
-- holonymy: `a.holonyms()`
-
-
-**Finding all related concepts**
-```python
-c = db.concepts(form="leave", langs="en")
-for a in c:
-    all_related = a.get_related()
-    print(all_related)
-```
-
-One or more relationships can also be specified to restrict the results.
-
+## Senses and examples
 
 ```python
-c = db.concepts(form="book", langs="en")
-for a in c:     
-     g = a.get_related(['mero_member','mero_part'])
-     print (g)
+db.senses(form="chaos", langs=["en", "fr"])
+s = db.senses(form="plain", langs="en")[0]
+s.lang(), s.lemma(), s.sense_index       # "en", "plain", 1 (plain₁)
+s.concept(), s.lexeme(), s.class_
+for example in s.examples():
+    print(example.text(), example.sense_offsets())
 ```
 
-
-**Retrieving senses from concepts**
+## The database
 
 ```python
-c = db.concepts(form="cheek", langs="en")
-for a in c:
-    senses = a.senses("en")
-    print(a, senses)
+db.langs()          # {"en": "English", ...}: code to name
+db.resources()      # the merged wordnets: Resource(code, version, label, lang, url,
+                    #   citation, licence, licence_url, email, concept_count, sense_count)
+db.build_version    # "20261215093000"
+db.release()        # the release tag, e.g. "2026.12.20", if downloaded
 ```
-
-**Retrieving lexemes from concepts**
-
-```python
-c = db.concepts(form="repair", langs="en")
-for a in c:
-    words = a.lexemes("en")
-    print(a, words)
-```
-
----
-
-### 2/ Working with lexemes
-
-**Counting all lexemes**
-
-```python
-c = db.lexemes()
-print(len(c))
-```
-
-**Filtering lexemes by form (exact match)**
-
-```python
-c = db.lexemes(form="but")
-print(len(c))
-```
-
-**Filtering lexemes by form (partial match)**
-
-```python
-c = db.lexemes(contains="but")
-d = db.lexemes(startswith="but")
-print(len(c), len(d))
-```
-
-**Filtering lexemes by language(s)**
-
-```python
-c = db.lexemes(langs=["en", "fr"])
-print(len(c))
-```
-
-**Filtering lexemes by form and language(s)**
-
-```python
-c = db.lexemes(form="but",langs=["en", "fr"])
-print(c)
-```
-
-**Finding the index of a lexeme**
-
-```python
-c = db.lexemes(form="cheek", langs="en")
-for w in c:
-    print (w.index())
-```
-
-**Finding the language of a lexeme**
-
-```python
-c = db.lexemes(form="sudden")
-for w in c:
-    print (w.lang())
-```
-
-**Displaying the lemma of a lexeme**
-
-```python
-c = db.lexemes(form="been")
-for w in c:
-    print(w.lemma())
-```
-
-**Finding all forms of a lexeme**
-
-```python
-c = db.lexemes(form="been")
-for w in c:
-    print(w.all_forms())
-```
-
-**Retrieving the concepts related to a lexeme**
-
-```python
-c = db.lexemes(form="pray")
-for w in c:
-    print(w.concepts())
-```
-
-**Retrieving the senses related to a lexeme**
-
-```python
-c = db.lexemes(form="pray")
-for w in c:
-    print(w.senses())
-```
-
----
-
-### 3/ Working with senses
-
-**Counting all senses**
-```python
-c = db.senses()
-print(len(c))
-```
-
-**Filtering senses by form (exact match)**
-
-```python
-c = db.senses(form="chaos")
-print(c)
-```
-
-**Filtering senses by form (partial match)**
-
-```python
-c = db.senses(contains="chaos")
-d = db.senses(startswith="chaos")
-print(c, d)
-```
-
-
-**Filter senses by language(s)**
-
-```python
-c = db.senses(langs=["en", "fr"])
-print(len(c))
-```
-
-**Filter senses by form and language(s)**
-
-```python
-c = db.senses(form="chaos", langs=["en", "fr"])
-print(c)
-```
-
-
-**Displaying the index of a sense**
-
-```python
-c = db.senses(form="chaos", langs=["en", "fr"])
-for b in c:
-    print(b, b.index())
-```
-
-**Displaying available examples and offsets of a sense**
-
-```python
-c = db.senses(form="plain")
-
-for sense in c:
-    for example in sense.examples():
-        print(example.text(), example.sense_offsets())
-```
-
-**Retrieving the concept related to a sense**
-
-```python
-c = db.senses(form="chaos", langs=["en"])
-for b in c:
-    print(b, b.concept())
-```
-
-**Retrieving the lexeme related to a sense**
-
-```python
-c = db.senses(form="chaos")
-for b in c:
-    print(b, b.lexeme())
-```
-
-### 4/ Exploring languages
-
-**Displaying all languages included in the database**
-
-```python
-c = db.langs()
-
-print (c)
-```
-
----
 
 ## Configuration
 
-The database is resolved in this order:
+The database is found in this order:
 
-1. Explicit `db_path` argument to `Cygnet(db_path="/path/to/cygnet.db")`
-2. `CYG_DB` environment variable
-3. Platform cache directory:
-   - Linux: `~/.cache/cyg/cygnet.db`
-   - macOS: `~/Library/Caches/cyg/cygnet.db`
-   - Windows: `%LOCALAPPDATA%\cyg\cygnet.db`
+1. `Cygnet(db_path="/path/to/cygnet.db")`;
+2. the `CYG_DB` environment variable;
+3. the cache directory, one directory per release:
+   - Linux: `~/.cache/cyg/<tag>/cygnet.db`
+   - macOS: `~/Library/Caches/cyg/<tag>/cygnet.db`
+   - Windows: `%LOCALAPPDATA%\cyg\<tag>\cygnet.db`
 
-The database (~160 MB compressed) is downloaded automatically on first use from the [latest GitHub release](https://github.com/omwn/cygnet/releases/latest/download/cygnet.db.gz).
-
-To disable auto-download and require an existing file:
-```python
-cyg = Cygnet(download=False)  # Raises DatabaseNotFoundError if missing
-```
-
-## Version Management
-
-Cygnet can install and manage multiple releases side by side. By default, all downloads are stored in a versioned directory layout (`<cache>/cyg/<tag>/cygnet.db`), so switching between releases never re-downloads the same data.
-
-**Installing a specific version:**
+With the cache directory, `Cygnet()` checks for a newer release each time it opens and installs it beside the old one; without a network, or if the newest release needs a newer cyg, it uses the newest release it already has.  A database given by path or `CYG_DB` is never replaced unless you call `db.upgrade()`.
 
 ```python
-from cyg import Cygnet
+Cygnet(download=False)          # never download: DatabaseNotFoundError if missing
+Cygnet(version="2026.12.20")    # a particular release
+db.upgrade()                    # move to the newest release (or db.upgrade("2026.12.20"))
 
-cyg = Cygnet(version="2026.05.12")
-
-```
-
-**Listing available releases:**
-
-```python
 import cyg
-
-for tag in cyg.releases():
-    print(tag)  # "2026.05.12", "2026.03.15", ...
+cyg.releases()                  # the release tags upstream, newest first
 ```
 
-
-### Cygnet
-
-Main entry point for querying the database.
-
-```python
-cyg = Cygnet(db_path: str | None = None, *, download: bool = True, version: str | None = None)
-```
-
-| Method | Description |
-|--------|-------------|
-| `concepts(form, langs, pos, startswith, contains)` | Find concepts by word form, language, POS, prefix, or substring |
-| `concept(ili)` | Get a single concept by its ILI identifier (e.g., "i46360") |
-| `senses(form, langs, startswith, contains)` | Find senses by word form, language, prefix, or substring |
-| `lexemes(form, langs, startswith, contains)` | Find lexemes by word form, language, prefix, or substring |
-| `langs()` | Return a dictionary mapping the languages featured in the database to their ISO language codes|
-
-
-**Filter parameters:**
-- `form`: exact match
-- `langs`: Single language code (e.g., "en") or list (e.g., ["en", "fr"])
-- `pos`: Part of speech ("noun", "verb", "adj", "adv", "adp", "unk", "conj", "nref")
-- `startswith`: Prefix match on normalized form
-- `contains`: Substring match on normalized form
-
-All query methods return lists of model objects (never `None` for collections).
-
-### Concept
-
-A language-independent concept (synset).
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `index()` | `str` | ILI identifier (e.g., "i46360") |
-| `pos()` | `POS` | Part of speech |
-| `definition(lang="en")` | `AnnotatedString \| None` | Definition in given language |
-| `senses(langs=None)` | `list[Sense]` | All senses, optionally filtered by language(s) |
-| `lexemes(langs=None)` | `list[Lexeme]` | All lexemes, optionally filtered by language(s) |
-| `get_related()` | `dict[str, list[Concept]]` | Dictionary of all concepts related by that concept by any relation or any specified relationMore general concepts |
-| `hypernyms()` | `list[Concept]` | More general concepts |
-| `hyponyms()` | `list[Concept]` | More specific concepts |
-| `meronyms()` | `list[Concept]` | Part-of relations |
-| `holonyms()` | `list[Concept]` | Whole-of relations |
-
-### Sense
-
-A pairing of a lexeme with a concept (one meaning of a word).
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `index()` | `str` | Internal sense ID |
-| `lang()` | `str` | Language code of the lexeme |
-| `examples()` | `list[AnnotatedString]` | Usage examples with annotations |
-| `concept()` | `Concept` | The concept (meaning) |
-| `lexeme()` | `Lexeme` | The lexeme (word form) |
-
-### Lexeme
-
-A word in a specific language with all its inflected forms.
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `index()` | `str` | Internal lexeme ID |
-| `lang()` | `str` | Language code |
-| `lemma()` | `str` | Canonical dictionary form |
-| `all_forms()` | `list[str]` | All inflected forms including lemma |
-| `senses()` | `list[Sense]` | All senses for this lexeme |
-| `concepts()` | `list[Concept]` | All concepts linked via senses |
-
-### AnnotatedString
-
-A text string (definition or example) with optional sense annotations.
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `text()` | `str` | Plain text content |
-| `lang()` | `str` | Language code |
-| `sense_offsets()` | `list[(Sense, int, int)]` | Annotated spans as (sense, start, end) |
-
----
+A database of another schema version raises `cyg.DatabaseError`.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
+MIT License: see [LICENSE](LICENSE).  The data has the licences of the wordnets it merges (`db.resources()`).
 
-## Upstream
+## Links
 
-- Online repository: https://github.com/omwn/cyg
+- Source: https://github.com/omwn/cygnet/tree/main/lib
 - Cygnet database: https://github.com/omwn/cygnet
 - Online interface: https://cygnet.maudslay.eu/
 
