@@ -230,9 +230,9 @@ def parse_lmf(path: Path) -> WordnetData:
 def parse_cyg(path: Path) -> WordnetData:
     """Read a .cyg file (cygnet_build.format.cyg) into a WordnetData.
 
-    Lexemes stand where a WN-LMF file has entries; an example with
-    annotations counts as annotated with their senses, an example of a
-    concept alone as unmatched.  Relations carry the registry's names.
+    Lexemes stand where a WN-LMF file has entries; an example counts as
+    annotated with the senses of its tokens (a valid file has no example
+    without one).  Relations carry the registry's names.
     """
     data = WordnetData()
     header = cyg.read_header(path)
@@ -564,7 +564,7 @@ def check_unmatched_examples(data: WordnetData) -> Issue | None:
             "moves a synset-level <Example> under the <Sense> whose word it contains "
             "(the word's position goes in note=\"offsets=start,end\"); these examples "
             "are still under a <Synset> because no sense's word was found in them, "
-            "and the merge does not store them."
+            "and the cleaner discards them: Cygnet has no examples of concepts."
         ),
         recommendation=(
             "Put each <Example> under the <Sense> it illustrates, as WN-LMF 1.4 "
@@ -1000,7 +1000,8 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
                 "after morphological analysis. For mode (2), some mismatches are due to "
                 "limitations in our morphological analyser rather than errors in your "
                 "data — we apologise for the false positives. "
-                "These examples stay under their <Synset> in the cleaned file and are not merged."
+                "These examples are discarded: in Cygnet an example belongs to the senses "
+                "it illustrates, and to nothing else."
             ),
             recommendation=(
                 "For items marked 'no senses/wordforms found': check whether the concept "

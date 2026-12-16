@@ -12,8 +12,11 @@ concept relations.  Both directions stream:
   element once it has made a record of it.
 
 :func:`validate` checks a file against the schema, also streaming.
-Annotated text (a sense-tagged gloss or example) is a plain string plus
-(start, end, sense) spans: code-point offsets, end exclusive.
+Annotated text (a gloss or an example) is a plain string plus (start, end,
+sense) spans: code-point offsets, end exclusive.  A gloss may have no span;
+an example has at least one, and its spans are the senses it illustrates
+(the paper's model: an example belongs to senses only, through its
+tokens).  :func:`examples_of` makes the Example records of one sentence.
 """
 
 from __future__ import annotations
@@ -147,10 +150,10 @@ class Gloss:
 
 @dataclass
 class Example:
+    """A sentence illustrating one or more senses: each span (an
+    AnnotatedToken) marks the words of a sense.  There is at least one."""
+
     text: str
-    sense: str | None = None
-    concept: str | None = None
-    language: str | None = None
     annotations: list[Span] = field(default_factory=list)
     provenance: list[Provenance] = field(default_factory=list)
 
@@ -186,9 +189,65 @@ def _add_provenance(elem: etree._Element, provenance: Sequence[Provenance]) -> N
              version=prov.version, original_id=prov.original_id)
 
 
+def span_error(text: str, start: int, end: int) -> str | None:
+    """What is wrong with a span of *text*, or None if it marks a part of it.
+
+    A span is (start, end): code-point offsets into the text, end exclusive,
+    not empty and within the text.
+    """
+    if not isinstance(start, int) or not isinstance(end, int):
+        return f'span ({start!r}, {end!r}) is not a pair of offsets'
+    if not 0 <= start < end <= len(text):
+        return f'bad span ({start}, {end}) in {text!r} ({len(text)} code points)'
+    return None
+
+
+def examples_of(text: str, spans: Sequence[Span],
+                provenance: Sequence[Provenance] = ()) -> list[Example]:
+    """The Example records of one sentence and the spans of the senses it
+    illustrates.
+
+    The sentence is one Example with all its spans, sorted.  A repeated span
+    is kept once, and a span that overlaps one of the same sense that starts
+    earlier (or as early, and is longer) is left out: that sense's words are
+    already marked.  Tokens cannot
+    overlap in an AnnotatedSentence, so a span overlapping another sense's
+    (one word that the source gives to two senses) goes into a further
+    Example of the same text; the merge stores the sentence once.
+
+    Args:
+        text: The sentence.
+        spans: (start, end, sense) spans; each must be valid (span_error()).
+        provenance: The provenance of every Example made.
+
+    Returns:
+        The Examples, the first holding every span that fits; none if there
+        is no span.
+
+    Raises:
+        ValueError: A span does not fit the text.
+    """
+    groups: list[list[Span]] = []
+    for span in sorted(set(spans), key=lambda span: (span[0], -span[1], span[2])):
+        start, end, sense = span
+        error = span_error(text, start, end)
+        if error:
+            raise ValueError(error)
+        if any(s == sense and a < end and start < b for group in groups for a, b, s in group):
+            continue
+        for group in groups:
+            if all(end <= a or b <= start for a, b, _s in group):
+                group.append(span)
+                break
+        else:
+            groups.append([span])
+    return [Example(text, sorted(group), list(provenance)) for group in groups]
+
+
 def _annotated(parent: etree._Element, text: str, spans: Sequence[Span]) -> None:
-    """Put *text* in *parent*: as its text, or as an AnnotatedSentence when
-    there are spans."""
+    """Put *text* in *parent*: as its own text when there are no spans (a
+    gloss with no tagged words), else as an AnnotatedSentence with a token
+    per span."""
     if not spans:
         parent.text = text
         return
@@ -196,8 +255,9 @@ def _annotated(parent: etree._Element, text: str, spans: Sequence[Span]) -> None
     pos = 0
     last: etree._Element | None = None
     for start, end, sense in sorted(spans):
-        if start < pos or not 0 <= start < end <= len(text):
-            raise ValueError(f'bad span ({start}, {end}) in {text!r}')
+        error = span_error(text, start, end)
+        if error or start < pos:
+            raise ValueError(error or f'overlapping span ({start}, {end}) in {text!r}')
         if last is None:
             sentence.text = text[pos:start]
         else:
@@ -232,8 +292,9 @@ def element(record: Record) -> etree._Element:
                     truncated='true' if record.truncated else None)
         _annotated(elem, record.text, record.annotations)
     elif isinstance(record, Example):
-        elem = _set(etree.Element('Example'), sense=record.sense, concept=record.concept,
-                    language=record.language)
+        if not record.annotations:
+            raise ValueError(f'an example illustrates no sense: {record.text!r}')
+        elem = etree.Element('Example')
         _annotated(elem, record.text, record.annotations)
     elif isinstance(record, Relation):
         tag = 'ConceptRelation' if record.kind == 'concept' else 'SenseRelation'
@@ -369,6 +430,7 @@ def _provenance(elem: etree._Element) -> list[Provenance]:
 
 
 def _text(elem: etree._Element) -> tuple[str, list[Span]]:
+    """The text and spans of a Gloss or Example (a gloss may be plain text)."""
     sentence = elem.find('AnnotatedSentence')
     if sentence is None:
         return elem.text or '', []
@@ -408,8 +470,7 @@ def record(elem: etree._Element) -> Record:
                      _provenance(elem), elem.get('source_text'))
     if tag == 'Example':
         text, spans = _text(elem)
-        return Example(text, elem.get('sense'), elem.get('concept'), elem.get('language'),
-                       spans, _provenance(elem))
+        return Example(text, spans, _provenance(elem))
     if tag in ('ConceptRelation', 'SenseRelation'):
         return Relation('concept' if tag == 'ConceptRelation' else 'sense',
                         elem.get('relation_type'), elem.get('source'), elem.get('target'),
@@ -444,8 +505,8 @@ def read_cyg(path: Path | str) -> tuple[Header, list[Record]]:
 
 
 def languages(path: Path | str) -> set[str]:
-    """Every language code a .cyg file carries (its own, its lexemes',
-    its glosses' and examples')."""
+    """Every language code a .cyg file carries (its own, its lexemes' and
+    its glosses')."""
     codes = {read_header(path).language}
     for rec in iter_records(path):
         if isinstance(rec, Lexeme):
@@ -454,8 +515,8 @@ def languages(path: Path | str) -> set[str]:
             codes.add(rec.language)
             if rec.translated_from:
                 codes.add(rec.translated_from)
-        elif isinstance(rec, Example) and rec.language:
-            codes.add(rec.language)
+        elif isinstance(rec, Example):
+            break   # nothing after the glosses carries a language
     return codes
 
 

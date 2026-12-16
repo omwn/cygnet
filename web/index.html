@@ -1766,7 +1766,7 @@
         }
 
         const _SENSE_COLS = `s.rowid as sense_id, x.language_rowid as lang_rowid, c.class as cls,
-                       f.form as lemma, f.rank as matched_rank, s.sense_index as ind, c.rowid as concept_id`;
+                       f.form as lemma, f.rank as matched_rank, s.sense_number as ind, c.rowid as concept_id`;
         const _SENSE_JOINS = `FROM wordforms f
                 JOIN lexemes x ON f.lexeme_rowid = x.rowid
                 JOIN senses s ON s.lexeme_rowid = x.rowid
@@ -1865,7 +1865,7 @@
         function querySense(senseRowid) {
             const rows = cachedExec(`
                 SELECT s.rowid as id, x.language_rowid as lang_rowid,
-                       c.class as cls, c.rowid as c, s.sense_index as ind
+                       c.class as cls, c.rowid as c, s.sense_number as ind
                 FROM senses s
                 JOIN lexemes x ON s.lexeme_rowid = x.rowid
                 JOIN concepts c ON s.concept_rowid = c.rowid
@@ -1888,12 +1888,13 @@
                 WHERE wordform_rowid = ? ORDER BY rowid
             `, [lemmaForm.rowid]) : [];
 
-            // Get examples with annotations
+            // The examples of the sense: those with an annotation of it
             const examples = cachedExec(`
-                SELECT e.rowid as example_rowid, e.example
+                SELECT DISTINCT e.rowid as example_rowid, e.example
                 FROM examples e
-                JOIN sense_examples se ON se.example_rowid = e.rowid
-                WHERE se.sense_rowid = ?
+                JOIN example_annotations a ON a.example_rowid = e.rowid
+                WHERE a.sense_rowid = ?
+                ORDER BY e.rowid
             `, [senseRowid]);
 
             // Structured {text, bold} segments, never an HTML string — example
@@ -1903,13 +1904,14 @@
             const ex = examples.map(ex => {
                 const anns = cachedExec(`
                     SELECT start_offset, end_offset, sense_rowid
-                    FROM example_annotations WHERE example_rowid = ?
-                `, [ex.example_rowid]);
+                    FROM example_annotations WHERE example_rowid = ? AND sense_rowid = ?
+                `, [ex.example_rowid, senseRowid]);
                 const text = ex.example;
                 const segments = [];
                 let lastIdx = 0;
                 const sorted = anns.sort((a, b) => a.start_offset - b.start_offset);
                 for (const ann of sorted) {
+                    if (ann.start_offset < lastIdx) continue;
                     if (ann.start_offset > lastIdx) {
                         segments.push({ text: text.substring(lastIdx, ann.start_offset), bold: false });
                     }
@@ -1941,7 +1943,7 @@
 
         function queryConcept(conceptRowid) {
             const rows = cachedExec(`
-                SELECT rowid, ili, class FROM concepts WHERE rowid = ?
+                SELECT rowid, ili, class, arasaac_id FROM concepts WHERE rowid = ?
             `, [conceptRowid]);
             if (rows.length === 0) return null;
             const r = rows[0];
@@ -1996,11 +1998,8 @@
 
             const cr = queryRelations('concept_relations', conceptRowid);
 
-            // Get ARASAAC pictogram IDs
-            const arasaacRows = cachedExec(`
-                SELECT arasaac_id FROM arasaac WHERE concept_rowid = ?
-            `, [conceptRowid]);
-            const ara = arasaacRows.length > 0 ? arasaacRows.map(a => a.arasaac_id) : undefined;
+            // The ARASAAC pictogram, as a list (the shape of the web data)
+            const ara = r.arasaac_id != null ? [r.arasaac_id] : undefined;
 
             return {
                 class: r.class,
@@ -2063,7 +2062,7 @@
 
         const _labelCache = {};
         const _summaryCache = {};
-        let _hasCoreTable = null;
+        let _hasCoreColumn = null;
 
         async function readChunksToUint8Array(reader, onProgress) {
             const chunks = [];
@@ -2090,14 +2089,14 @@
                 JOIN wordforms f ON f.lexeme_rowid = x.rowid
                 JOIN languages l ON x.language_rowid = l.rowid
                 WHERE s.concept_rowid = ? AND l.code = ? AND f.rank = 0
-                ORDER BY s.sense_index LIMIT 1`;
+                ORDER BY s.sense_number LIMIT 1`;
             const queryAny = `
                 SELECT f.form, l.code as lang_code FROM senses s
                 JOIN lexemes x ON s.lexeme_rowid = x.rowid
                 JOIN wordforms f ON f.lexeme_rowid = x.rowid
                 JOIN languages l ON x.language_rowid = l.rowid
                 WHERE s.concept_rowid = ? AND f.rank = 0
-                ORDER BY s.sense_index LIMIT 1`;
+                ORDER BY s.sense_number LIMIT 1`;
             let rows = cachedExec(queryLang, [conceptRowid, lang]);
             if (rows.length > 0) {
                 const result = { form: rows[0].form, lang };
@@ -2761,7 +2760,7 @@
                     for (const table of ['concepts', 'senses', 'lexemes', 'glosses', 'languages', 'resources']) {
                         _db.exec(`SELECT 1 FROM ${table} LIMIT 1`);
                     }
-                    _hasCoreTable = cachedExec(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_concepts'`).length > 0;
+                    _hasCoreColumn = cachedExec(`SELECT 1 FROM pragma_table_info('concepts') WHERE name = 'core'`).length > 0;
                     buildLangNames();
                     setAllLanguages(getAllLanguages());
                     setAllResources(queryResources());
@@ -4342,8 +4341,8 @@
                                             return pick?.l || '';
                                         })();
                                     const isCoreConcept = _db
-                                        ? (_hasCoreTable && cachedExec(
-                                            'SELECT 1 FROM core_concepts WHERE concept_rowid = ?',
+                                        ? (_hasCoreColumn && cachedExec(
+                                            'SELECT 1 FROM concepts WHERE rowid = ? AND core = 1',
                                             [parseInt(selectedConcept)]
                                         ).length > 0)
                                         : !!concept.core;

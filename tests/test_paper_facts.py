@@ -49,6 +49,8 @@ def _seed_build(tmp_path: Path) -> dict:
     (presynth / "manifest.txt").write_text("a-1.0.xml\nb-1.0.xml\nc-1.0.xml\n")
     for name, skipped in [("a-1.0", 5), ("b-1.0", 0), ("c-1.0", 7), ("stale-1.0", 100)]:
         log = {"statistics": {"examples": {"skipped": skipped}}}
+        if name == "c-1.0":  # a log with the cleaner's example counts
+            log = {"cyg": {"examples": {"discarded": skipped, "kept": 20}}}
         (presynth / f"{name}_log.json").write_text(json.dumps(log))
     conflicts = tmp_path / "conflicts.json"
     conflicts.write_text(json.dumps({
@@ -84,7 +86,7 @@ def test_coverage_counts_languages_and_wordnets(tmp_path):
 
 def test_examples_use_only_planned_files(tmp_path):
     facts = build_facts(**_seed_build(tmp_path))
-    assert facts["examples"] == {"excluded": 12, "wordnets": 2}
+    assert facts["examples"] == {"excluded": 12, "included": 20, "wordnets": 2}
 
 
 def test_relations_count_rows_and_resources(tmp_path):

@@ -241,25 +241,36 @@ def converted_facts(sources: list[WordnetSource]) -> dict:
 
 
 def example_facts(presynth: Path) -> dict:
-    """Examples dropped in conversion, over the files the build used.
+    """Examples kept and dropped in conversion, over the files the build used.
+
+    An example is kept when a sense's word is found in it (it then belongs
+    to that sense); the others are discarded in Step 1 and counted in the
+    log's cyg.examples.  Logs written before that count are read from
+    statistics.examples.skipped (and give no 'included').
 
     Args:
         presynth: The bin/cygnets_presynth directory.
 
     Returns:
-        {'excluded': n, 'wordnets': m}: skipped examples summed over the Step 1
-        logs of files in manifest.txt, and how many files had any.
+        {'excluded': n, 'included': k, 'wordnets': m}: examples discarded and
+        kept, summed over the Step 1 logs of files in manifest.txt, and how
+        many files discarded any.
     """
-    excluded = wordnets = 0
+    excluded = included = wordnets = 0
     for name in read_manifest(presynth) or []:
         log = log_path(presynth / name)
         if not log.exists():
             continue
-        stats = json.loads(log.read_text(encoding="utf-8")).get("statistics", {})
-        skipped = stats.get("examples", {}).get("skipped", 0)
-        excluded += skipped
-        wordnets += skipped > 0
-    return {"excluded": excluded, "wordnets": wordnets}
+        data = json.loads(log.read_text(encoding="utf-8"))
+        counts = data.get("cyg", {}).get("examples")
+        if counts is not None:
+            dropped = counts.get("discarded", 0)
+            included += counts.get("kept", 0)
+        else:
+            dropped = data.get("statistics", {}).get("examples", {}).get("skipped", 0)
+        excluded += dropped
+        wordnets += dropped > 0
+    return {"excluded": excluded, "included": included, "wordnets": wordnets}
 
 
 def relation_facts(conflicts: dict) -> dict:

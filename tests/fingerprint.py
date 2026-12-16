@@ -22,10 +22,10 @@ def connect(db_path: str) -> sqlite3.Connection:
 
 def table_counts(conn: sqlite3.Connection) -> dict:
     tables = [
-        "synsets", "entries", "forms", "senses",
-        "definitions", "examples", "sense_examples",
-        "synset_relations", "sense_relations",
-        "example_annotations", "definition_annotations",
+        "concepts", "lexemes", "wordforms", "senses",
+        "glosses", "examples",
+        "concept_relations", "sense_relations",
+        "example_annotations", "gloss_annotations",
         "languages", "relation_types", "resources",
     ]
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
@@ -33,16 +33,16 @@ def table_counts(conn: sqlite3.Connection) -> dict:
 
 def pos_distribution(conn: sqlite3.Connection) -> dict:
     rows = conn.execute(
-        "SELECT pos, COUNT(*) AS n FROM synsets GROUP BY pos ORDER BY pos"
+        "SELECT class, COUNT(*) AS n FROM concepts GROUP BY class ORDER BY class"
     ).fetchall()
-    return {r["pos"]: r["n"] for r in rows}
+    return {r["class"]: r["n"] for r in rows}
 
 
 def language_distribution(conn: sqlite3.Connection) -> dict:
-    """Definitions per language (top 20 by count)."""
+    """Glosses per language (top 20 by count)."""
     rows = conn.execute("""
         SELECT l.code, COUNT(*) AS n
-        FROM definitions d
+        FROM glosses d
         JOIN languages l ON d.language_rowid = l.rowid
         GROUP BY l.code
         ORDER BY n DESC
@@ -54,7 +54,7 @@ def language_distribution(conn: sqlite3.Connection) -> dict:
 def relation_type_distribution(conn: sqlite3.Connection) -> dict:
     rows = conn.execute("""
         SELECT rt.type, COUNT(*) AS n
-        FROM synset_relations sr
+        FROM concept_relations sr
         JOIN relation_types rt ON sr.type_rowid = rt.rowid
         GROUP BY rt.type
         ORDER BY rt.type
@@ -83,68 +83,68 @@ def provenance_per_resource(conn: sqlite3.Connection) -> dict | None:
 
 
 def spot_check_word(conn: sqlite3.Connection, form: str, lang: str) -> list:
-    """All senses of a word in a given language: synset ILI, POS, sense_index."""
+    """All senses of a word in a given language: concept ILI, class, sense_number."""
     rows = conn.execute("""
-        SELECT syn.ili, syn.pos, s.sense_index, s.rowid AS sense_rowid
-        FROM forms f
-        JOIN entries e ON f.entry_rowid = e.rowid
+        SELECT c.ili, c.class, s.sense_number, s.rowid AS sense_rowid
+        FROM wordforms f
+        JOIN lexemes e ON f.lexeme_rowid = e.rowid
         JOIN languages l ON e.language_rowid = l.rowid
-        JOIN senses s ON s.entry_rowid = e.rowid
-        JOIN synsets syn ON s.synset_rowid = syn.rowid
+        JOIN senses s ON s.lexeme_rowid = e.rowid
+        JOIN concepts c ON s.concept_rowid = c.rowid
         WHERE f.normalized_form = ? AND l.code = ?
-        ORDER BY syn.pos, s.sense_index
+        ORDER BY c.class, s.sense_number
     """, (form, lang)).fetchall()
-    return [{"ili": r["ili"], "pos": r["pos"], "sense_index": r["sense_index"]} for r in rows]
+    return [{"ili": r["ili"], "class": r["class"], "sense_number": r["sense_number"]} for r in rows]
 
 
-def spot_check_synset(conn: sqlite3.Connection, ili: str) -> dict:
-    """English definition and sense count for a known ILI."""
+def spot_check_concept(conn: sqlite3.Connection, ili: str) -> dict:
+    """English gloss and sense count for a known ILI."""
     row = conn.execute(
-        "SELECT rowid FROM synsets WHERE ili = ?", (ili,)
+        "SELECT rowid FROM concepts WHERE ili = ?", (ili,)
     ).fetchone()
     if row is None:
         return {"error": f"ILI {ili!r} not found"}
-    synset_rowid = row["rowid"]
+    concept_rowid = row["rowid"]
 
-    defn = conn.execute("""
-        SELECT d.definition
-        FROM definitions d
+    gloss = conn.execute("""
+        SELECT d.gloss
+        FROM glosses d
         JOIN languages l ON d.language_rowid = l.rowid
-        WHERE d.synset_rowid = ? AND l.code = 'en'
-    """, (synset_rowid,)).fetchone()
+        WHERE d.concept_rowid = ? AND l.code = 'en'
+    """, (concept_rowid,)).fetchone()
 
     sense_count = conn.execute(
-        "SELECT COUNT(*) FROM senses WHERE synset_rowid = ?", (synset_rowid,)
+        "SELECT COUNT(*) FROM senses WHERE concept_rowid = ?", (concept_rowid,)
     ).fetchone()[0]
 
     lang_count = conn.execute("""
         SELECT COUNT(DISTINCT d.language_rowid)
-        FROM definitions d WHERE d.synset_rowid = ?
-    """, (synset_rowid,)).fetchone()[0]
+        FROM glosses d WHERE d.concept_rowid = ?
+    """, (concept_rowid,)).fetchone()[0]
 
     return {
         "ili": ili,
-        "en_definition": defn["definition"] if defn else None,
+        "en_gloss": gloss["gloss"] if gloss else None,
         "sense_count": sense_count,
-        "definition_language_count": lang_count,
+        "gloss_language_count": lang_count,
     }
 
 
 def case_variant_check(conn: sqlite3.Connection) -> dict:
-    """Verify case-variant lexeme merging: lemmas sharing a synset after lowercasing."""
-    # Find entries where ≥2 distinct-case lemma forms map to the same synset
+    """Verify case-variant lexeme merging: lemmas sharing a concept after lowercasing."""
+    # Find lexemes whose lemma differs from its normalized form
     rows = conn.execute("""
         SELECT COUNT(DISTINCT e.rowid) AS merged_entries
-        FROM entries e
-        JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
+        FROM lexemes e
+        JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
         WHERE LENGTH(f.form) != LENGTH(REPLACE(f.form, '-', ''))
            OR f.form != f.normalized_form
     """).fetchone()
     # Count senses whose lemma form differs from its normalized form
     variant_senses = conn.execute("""
         SELECT COUNT(*) FROM senses s
-        JOIN entries e ON s.entry_rowid = e.rowid
-        JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
+        JOIN lexemes e ON s.lexeme_rowid = e.rowid
+        JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
         WHERE f.form != f.normalized_form
     """).fetchone()[0]
     return {
@@ -154,11 +154,15 @@ def case_variant_check(conn: sqlite3.Connection) -> dict:
 
 
 def annotation_coverage(conn: sqlite3.Connection) -> dict:
+    """Examples and their annotations (every example has at least one), and
+    the glosses with sense annotations."""
     total_ex = conn.execute("SELECT COUNT(*) FROM examples").fetchone()[0]
-    annotated_ex = conn.execute(
-        "SELECT COUNT(DISTINCT example_rowid) FROM example_annotations"
+    annotations = conn.execute("SELECT COUNT(*) FROM example_annotations").fetchone()[0]
+    annotated_glosses = conn.execute(
+        "SELECT COUNT(DISTINCT gloss_rowid) FROM gloss_annotations"
     ).fetchone()[0]
-    return {"total_examples": total_ex, "annotated_examples": annotated_ex}
+    return {"total_examples": total_ex, "example_annotations": annotations,
+            "annotated_glosses": annotated_glosses}
 
 
 def build_fingerprint(db_path: str) -> dict:
@@ -167,8 +171,8 @@ def build_fingerprint(db_path: str) -> dict:
         "db_path": db_path,
         "table_counts": table_counts(conn),
         "pos_distribution": pos_distribution(conn),
-        "top20_definition_languages": language_distribution(conn),
-        "synset_relation_types": relation_type_distribution(conn),
+        "top20_gloss_languages": language_distribution(conn),
+        "concept_relation_types": relation_type_distribution(conn),
         "annotation_coverage": annotation_coverage(conn),
         "case_variant_check": case_variant_check(conn),
         "provenance_per_resource": provenance_per_resource(conn),
@@ -176,8 +180,8 @@ def build_fingerprint(db_path: str) -> dict:
             "bank_en": spot_check_word(conn, "bank", "en"),
             "bank_de": spot_check_word(conn, "bank", "de"),
             "dog_en": spot_check_word(conn, "dog", "en"),
-            "synset_i85041": spot_check_synset(conn, "i85041"),
-            "synset_i35549": spot_check_synset(conn, "i35549"),
+            "concept_i85041": spot_check_concept(conn, "i85041"),
+            "concept_i35549": spot_check_concept(conn, "i35549"),
         },
     }
     conn.close()
@@ -201,8 +205,8 @@ def compare_fingerprints(baseline: dict, current: dict) -> list[str]:
         check(f"pos_distribution.{pos}", n, current["pos_distribution"].get(pos))
 
     # Relation types
-    for rtype, n in baseline["synset_relation_types"].items():
-        check(f"relation_type.{rtype}", n, current["synset_relation_types"].get(rtype))
+    for rtype, n in baseline["concept_relation_types"].items():
+        check(f"relation_type.{rtype}", n, current["concept_relation_types"].get(rtype))
 
     # Annotation coverage
     for k, v in baseline["annotation_coverage"].items():
@@ -251,10 +255,10 @@ def main():
         out_path = Path(args.out)
         out_path.write_text(json.dumps(fp, indent=2))
         print(f"Fingerprint written to {out_path}")
-        print(f"  synsets:  {fp['table_counts']['synsets']:,}")
-        print(f"  entries:  {fp['table_counts']['entries']:,}")
+        print(f"  concepts: {fp['table_counts']['concepts']:,}")
+        print(f"  lexemes:  {fp['table_counts']['lexemes']:,}")
         print(f"  senses:   {fp['table_counts']['senses']:,}")
-        print(f"  definitions: {fp['table_counts']['definitions']:,}")
+        print(f"  glosses:  {fp['table_counts']['glosses']:,}")
         print(f"  examples: {fp['table_counts']['examples']:,}")
 
 

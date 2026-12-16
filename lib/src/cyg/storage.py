@@ -82,11 +82,9 @@ SQLITE_HEADER = b"SQLite format 3\x00"
 #: The tables a schema-2 database has.
 EXPECTED_TABLES = frozenset(
     {
-        "arasaac",
         "build_info",
         "concept_relations",
         "concepts",
-        "core_concepts",
         "example_annotations",
         "examples",
         "gloss_annotations",
@@ -96,7 +94,6 @@ EXPECTED_TABLES = frozenset(
         "pronunciations",
         "relation_types",
         "resources",
-        "sense_examples",
         "sense_relations",
         "senses",
         "wordforms",

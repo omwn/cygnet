@@ -200,7 +200,7 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.merge_case_variants()
     b.cascade_delete()
     b.remove_orphans()
-    b.compute_sense_indices()
+    b.compute_sense_numbers()
     b.insert_resources()
     if core_ilis:
         core_tab = db_path.parent / 'core-ili.tab'

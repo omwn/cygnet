@@ -112,7 +112,7 @@ class Resource(NamedTuple):
 _CONCEPT_COLUMNS = "c.rowid AS rowid, c.ili AS ili, c.class AS class"
 _SENSE_COLUMNS = (
     "s.rowid AS rowid, s.lexeme_rowid AS lexeme_rowid, s.concept_rowid AS concept_rowid, "
-    "s.sense_index AS sense_index, l.code AS lang"
+    "s.sense_number AS sense_index, l.code AS lang"
 )
 _LEMMA = (
     "(SELECT f0.form FROM wordforms f0 WHERE f0.lexeme_rowid = x.rowid "
@@ -166,22 +166,24 @@ _SQL_GLOSS_ANNOTATIONS = """
     WHERE gloss_rowid = ? ORDER BY start_offset, end_offset, rowid
 """
 
+# An example belongs to the senses its annotations name; each example of the
+# sense comes with all its annotations (those of other senses too).
 _SQL_EXAMPLES = """
     SELECT e.rowid AS rowid, e.example AS example, l.code AS lang,
            a.sense_rowid AS sense_rowid, a.start_offset AS start_offset,
            a.end_offset AS end_offset
-    FROM sense_examples se
-    JOIN examples e ON e.rowid = se.example_rowid
-    JOIN senses s ON s.rowid = se.sense_rowid
+    FROM senses s
     JOIN lexemes x ON x.rowid = s.lexeme_rowid
     JOIN languages l ON l.rowid = x.language_rowid
-    LEFT JOIN example_annotations a ON a.example_rowid = e.rowid
-    WHERE se.sense_rowid = ?
-    ORDER BY se.rowid, a.start_offset, a.end_offset, a.rowid
+    JOIN examples e
+      ON e.rowid IN (SELECT example_rowid FROM example_annotations WHERE sense_rowid = s.rowid)
+    JOIN example_annotations a ON a.example_rowid = e.rowid
+    WHERE s.rowid = ?
+    ORDER BY e.rowid, a.start_offset, a.end_offset, a.rowid
 """
 
-_SQL_CORE = "SELECT 1 FROM core_concepts WHERE concept_rowid = ? LIMIT 1"
-_SQL_PICTOGRAMS = "SELECT arasaac_id FROM arasaac WHERE concept_rowid = ? ORDER BY rowid"
+_SQL_CORE = "SELECT 1 FROM concepts WHERE rowid = ? AND core = 1"
+_SQL_PICTOGRAMS = "SELECT arasaac_id FROM concepts WHERE rowid = ? AND arasaac_id IS NOT NULL"
 
 # Relations are stored once: a symmetric one with source < target, any other
 # in the direction its name reads.  Both columns are read; a relation found
@@ -437,7 +439,8 @@ class Concept(_Related):
         return self._db._storage.execute(_SQL_CORE, (self._rowid,)).fetchone() is not None
 
     def pictograms(self) -> list[int]:
-        """The ARASAAC pictogram ids of this concept (https://arasaac.org)."""
+        """The ARASAAC pictogram ids of this concept (https://arasaac.org):
+        none, or the one the build gave it."""
         rows = self._db._storage.execute(_SQL_PICTOGRAMS, (self._rowid,)).fetchall()
         return [int(row[0]) for row in rows]
 
@@ -606,10 +609,9 @@ class Sense(_Related):
             if example is None:
                 example = AnnotatedString(str(row["example"]), str(row["lang"]), [], self._db)
                 examples[int(row["rowid"])] = example
-            if row["sense_rowid"] is not None:
-                example._offsets.append(
-                    (int(row["sense_rowid"]), int(row["start_offset"]), int(row["end_offset"]))
-                )
+            example._offsets.append(
+                (int(row["sense_rowid"]), int(row["start_offset"]), int(row["end_offset"]))
+            )
         return list(examples.values())
 
     def antonyms(self) -> list[Sense]:
@@ -929,7 +931,7 @@ class Cygnet:
             f"SELECT DISTINCT {_SENSE_COLUMNS} FROM senses s"
             " JOIN lexemes x ON x.rowid = s.lexeme_rowid"
             " JOIN languages l ON l.rowid = x.language_rowid"
-            f"{joins}{flt.sql()} ORDER BY s.sense_index, s.rowid"
+            f"{joins}{flt.sql()} ORDER BY s.sense_number, s.rowid"
         )
         return [Sense(row, self) for row in self._storage.execute(sql, flt.params)]
 

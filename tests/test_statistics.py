@@ -41,7 +41,8 @@ def _seed_minimal(con: sqlite3.Connection) -> None:
     )
     con.execute("INSERT INTO glosses (rowid, concept_rowid, language_rowid, gloss) VALUES (1, 1, 1, 'a dog')")
     con.execute("INSERT INTO examples (rowid, example) VALUES (1, 'the dog barked')")
-    con.execute("INSERT INTO sense_examples (rowid, sense_rowid, example_rowid) VALUES (1, 1, 1)")
+    con.execute("INSERT INTO example_annotations (rowid, example_rowid, start_offset, end_offset, sense_rowid) "
+                "VALUES (1, 1, 4, 7, 1)")
     con.execute("INSERT INTO relation_types (rowid, type) VALUES (1, 'class_hyponym_of')")
     con.execute("INSERT INTO relation_types (rowid, type) VALUES (2, 'antonym')")
     con.execute(

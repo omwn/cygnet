@@ -181,7 +181,7 @@ con = sqlite3.connect('web/cygnet.db')
 
 # Find all English senses of "dog"
 rows = con.execute('''
-    SELECT w.form, s.sense_index, substr(g.gloss, 1, 60) AS gloss
+    SELECT w.form, s.sense_number, substr(g.gloss, 1, 60) AS gloss
     FROM wordforms w
     JOIN lexemes x   ON w.lexeme_rowid = x.rowid
     JOIN languages l ON x.language_rowid = l.rowid
@@ -189,7 +189,7 @@ rows = con.execute('''
     LEFT JOIN glosses g ON g.concept_rowid = s.concept_rowid
         AND g.language_rowid = l.rowid
     WHERE w.normalized_form = 'dog' AND l.code = 'en'
-    ORDER BY s.sense_index
+    ORDER BY s.sense_number
 ''').fetchall()
 for form, idx, gloss in rows:
     print(f'{form}#{idx}  {gloss}')

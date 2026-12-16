@@ -85,16 +85,14 @@ def builder_precompute(builder, tmp_path):
     builder.merge_case_variants()
     builder.cascade_delete()
     builder.remove_orphans()
-    builder.compute_sense_indices()
+    builder.compute_sense_numbers()
     builder.insert_resources()
     builder.load_core_concepts()
 
     animal_rowid = builder.cur.execute(
         "SELECT rowid FROM concepts WHERE ili = 'animal'"
     ).fetchone()[0]
-    builder.cur.execute(
-        'INSERT INTO core_concepts (concept_rowid) VALUES (?)', (animal_rowid,)
-    )
+    builder.cur.execute('UPDATE concepts SET core = 1 WHERE rowid = ?', (animal_rowid,))
     builder.animal_rowid = animal_rowid
     builder.dog_rowid = builder.cur.execute(
         "SELECT rowid FROM concepts WHERE ili = 'dog'"
@@ -303,7 +301,7 @@ class TestBorrowedPictograms:
 
     def _add_pictogram(self, builder, concept_rowid: int, arasaac_id: int) -> None:
         builder.cur.execute(
-            'INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', (concept_rowid, arasaac_id))
+            'UPDATE concepts SET arasaac_id = ? WHERE rowid = ?', (arasaac_id, concept_rowid))
 
     def test_a_concept_borrows_its_hypernyms_pictogram(self, builder_precompute, tmp_path):
         self._add_pictogram(builder_precompute, builder_precompute.animal_rowid, 2351)
@@ -354,7 +352,7 @@ class TestWriteLabelsIndex:
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'chat', 'chat', 0)", (entry,))
-        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_index) "
+        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) "
                     "VALUES (?, ?, 1)", (entry, synset))
         return synset
 
@@ -386,7 +384,7 @@ class TestWriteLabelsIndex:
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'hound', 'hound', 0)", (entry,))
-        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_index) "
+        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) "
                     "VALUES (?, ?, 7)", (entry, builder_precompute.dog_rowid))
 
         builder_precompute.write_labels_index(tmp_path / 'labels')
@@ -935,10 +933,11 @@ class TestLoadArasaac:
         assert dog['ara'] == [2253]
         assert animal['ara'] is None
 
-    def test_loading_again_replaces_the_rows(self, builder_precompute, tmp_path):
+    def test_loading_again_replaces_the_pictograms(self, builder_precompute, tmp_path):
         builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [1]}}))
         builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [2]}}))
-        rows = builder_precompute.cur.execute('SELECT arasaac_id FROM arasaac').fetchall()
+        rows = builder_precompute.cur.execute(
+            'SELECT arasaac_id FROM concepts WHERE arasaac_id IS NOT NULL').fetchall()
         assert rows == [(2,)]
 
     def test_missing_mapping_is_not_an_error(self, builder_precompute, tmp_path):

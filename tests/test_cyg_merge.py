@@ -170,13 +170,16 @@ class TestGlosses:
 
 class TestExamples:
     def test_sense_examples_with_and_without_offsets(self, dbs):
+        """An example belongs to a sense through its annotations; one in
+        which the sense's word is not found ('Se on eläin.') is not merged."""
         (_concept_rowid, sense_rowid), = _senses_of(dbs, 'koira')
         examples = dbs.execute('''
-            SELECT e.rowid, e.example FROM examples e
-            JOIN sense_examples se ON se.example_rowid = e.rowid
-            WHERE se.sense_rowid = ? ORDER BY e.rowid''', (sense_rowid,)).fetchall()
+            SELECT DISTINCT e.rowid, e.example FROM examples e
+            JOIN example_annotations a ON a.example_rowid = e.rowid
+            WHERE a.sense_rowid = ? ORDER BY e.rowid''', (sense_rowid,)).fetchall()
         texts = [text for _r, text in examples]
-        assert {'Koira haukkuu.', 'Se on eläin.', 'Iso koira juoksee.'} <= set(texts)
+        assert {'Koira haukkuu.', 'Iso koira juoksee.'} <= set(texts)
+        assert 'Se on eläin.' not in texts
         spans = {
             text: dbs.execute('''SELECT start_offset, end_offset, sense_rowid
                                  FROM example_annotations WHERE example_rowid = ?''',
@@ -185,6 +188,12 @@ class TestExamples:
         }
         assert spans['Koira haukkuu.'] == [(0, 5, sense_rowid)]
         assert spans['Iso koira juoksee.'] == [(4, 9, sense_rowid)]
+
+    def test_every_example_has_an_annotation(self, dbs):
+        assert dbs.execute('''SELECT COUNT(*) FROM examples WHERE rowid NOT IN
+                              (SELECT example_rowid FROM example_annotations)''').fetchone()[0] == 0
+        assert dbs.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'sense_examples'"
+                           ).fetchone()[0] == 0
 
     def test_concept_example_is_not_merged(self, dbs):
         assert dbs.execute("SELECT COUNT(*) FROM examples WHERE example LIKE '%synsetille%'"

@@ -44,9 +44,11 @@ CREATE TABLE languages (
     name  TEXT
 );
 CREATE TABLE concepts (
-    rowid INTEGER PRIMARY KEY,
-    ili   TEXT,
-    class TEXT NOT NULL
+    rowid      INTEGER PRIMARY KEY,
+    ili        TEXT,
+    class      TEXT NOT NULL,
+    core       INTEGER NOT NULL DEFAULT 0,
+    arasaac_id INTEGER
 );
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
@@ -70,7 +72,7 @@ CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    sense_index   INTEGER DEFAULT 1
+    sense_number  INTEGER DEFAULT 1
 );
 CREATE TABLE glosses (
     rowid                 INTEGER PRIMARY KEY,
@@ -90,11 +92,6 @@ CREATE TABLE gloss_annotations (
 CREATE TABLE examples (
     rowid   INTEGER PRIMARY KEY,
     example TEXT NOT NULL
-);
-CREATE TABLE sense_examples (
-    rowid         INTEGER PRIMARY KEY,
-    sense_rowid   INTEGER NOT NULL REFERENCES senses(rowid),
-    example_rowid INTEGER NOT NULL REFERENCES examples(rowid)
 );
 CREATE TABLE example_annotations (
     rowid         INTEGER PRIMARY KEY,
@@ -132,13 +129,6 @@ CREATE TABLE resources (
     email          TEXT,
     concept_count  INTEGER,
     sense_count    INTEGER
-);
-CREATE TABLE arasaac (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    arasaac_id    INTEGER NOT NULL
-);
-CREATE TABLE core_concepts (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid)
 );
 CREATE TABLE build_info (
     version        TEXT NOT NULL,
@@ -306,7 +296,7 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
             key = (code, forms[0], CONCEPTS[name][1])
             index[key] = index.get(key, 0) + 1
             cur.execute(
-                "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_index) VALUES (?, ?, ?)",
+                "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) VALUES (?, ?, ?)",
                 (lexeme, concept[name], index[key]),
             )
             sense[(code, forms[0])] = int(cur.lastrowid or 0)
@@ -354,16 +344,14 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
         (sense[("en", "dog")], sense[("en", "animal")]),
     )
 
+    # An example belongs to the senses its annotations name: the first is
+    # a dog/en example, the second a car/en one that also shows dog/en.
     cur.execute("INSERT INTO examples (example) VALUES ('the dog barked at the dogs')")
-    cur.execute("INSERT INTO examples (example) VALUES ('an untagged example')")
-    cur.execute(
-        "INSERT INTO sense_examples (sense_rowid, example_rowid) VALUES (?, 1), (?, 2)",
-        (sense[("en", "dog")], sense[("en", "dog")]),
-    )
+    cur.execute("INSERT INTO examples (example) VALUES ('a car hit the dog')")
     cur.execute(
         "INSERT INTO example_annotations (example_rowid, start_offset, end_offset, sense_rowid)"
-        " VALUES (1, 22, 26, ?), (1, 4, 7, ?)",
-        (sense[("en", "dog")], sense[("en", "dog")]),
+        " VALUES (1, 22, 26, ?), (1, 4, 7, ?), (2, 2, 5, ?), (2, 14, 17, ?)",
+        (sense[("en", "dog")], sense[("en", "dog")], sense[("en", "car")], sense[("en", "dog")]),
     )
 
     cur.executemany(
@@ -398,9 +386,8 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
             ),
         ],
     )
-    cur.execute("INSERT INTO core_concepts VALUES (?)", (concept["dog"],))
-    cur.executemany(
-        "INSERT INTO arasaac VALUES (?, ?)", [(concept["dog"], 2253), (concept["dog"], 2254)]
+    cur.execute(
+        "UPDATE concepts SET core = 1, arasaac_id = 2253 WHERE rowid = ?", (concept["dog"],)
     )
     conn.commit()
     conn.close()

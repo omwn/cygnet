@@ -1,7 +1,7 @@
 """Tests for MergeBuilder post-processing pipeline phases.
 
 Covers: cascade_delete, merge_case_variants, remove_orphans,
-        compute_sense_indices, insert_resources, and detect_cycles.
+        compute_sense_numbers, insert_resources, and detect_cycles.
 """
 
 import sqlite3
@@ -435,19 +435,19 @@ class TestRemoveOrphans:
 
 
 # ---------------------------------------------------------------------------
-# compute_sense_indices
+# compute_sense_numbers
 # ---------------------------------------------------------------------------
 
 class TestComputeSenseIndices:
-    """compute_sense_indices() assigns 1-based positions per (language, lemma, pos)."""
+    """compute_sense_numbers() assigns 1-based positions per (language, lemma, pos)."""
 
     def test_polysemous_lemma_gets_distinct_indices(self, builder_polysemy):
         builder_polysemy.merge_case_variants()
         builder_polysemy.cascade_delete()
         builder_polysemy.remove_orphans()
-        builder_polysemy.compute_sense_indices()
+        builder_polysemy.compute_sense_numbers()
         indices = {r[0] for r in builder_polysemy.cur.execute(
-            'SELECT sense_index FROM senses'
+            'SELECT sense_number FROM senses'
         ).fetchall()}
         assert indices == {1, 2}
 
@@ -455,9 +455,9 @@ class TestComputeSenseIndices:
         builder_case_variants.merge_case_variants()
         builder_case_variants.cascade_delete()
         builder_case_variants.remove_orphans()
-        builder_case_variants.compute_sense_indices()
+        builder_case_variants.compute_sense_numbers()
         indices = [r[0] for r in builder_case_variants.cur.execute(
-            'SELECT sense_index FROM senses'
+            'SELECT sense_number FROM senses'
         ).fetchall()]
         assert len(indices) == 1
         assert indices[0] >= 1
@@ -466,9 +466,9 @@ class TestComputeSenseIndices:
         builder_polysemy.merge_case_variants()
         builder_polysemy.cascade_delete()
         builder_polysemy.remove_orphans()
-        builder_polysemy.compute_sense_indices()
+        builder_polysemy.compute_sense_numbers()
         min_idx = builder_polysemy.cur.execute(
-            'SELECT MIN(sense_index) FROM senses'
+            'SELECT MIN(sense_number) FROM senses'
         ).fetchone()[0]
         assert min_idx >= 1
 

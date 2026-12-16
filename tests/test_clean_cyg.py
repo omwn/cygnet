@@ -223,12 +223,12 @@ def test_glosses_examples_and_truncation(tmp_path):
     _r, _h, by_type, _log = _cyg(tmp_path, _lexicon(body, language='en'), options)
     glosses = {(g.language, g.text, g.truncated) for g in by_type[Gloss]}
     assert glosses == {('en', 'a domestic animal...', True), ('de', 'ein Haustier', False)}
-    examples = {(e.text, e.sense, e.concept) for e in by_type[Example]}
-    assert examples == {('the dog barked', 's1', None),
-                        ('a dog moved to its sense', 's1', None),
-                        ('left on the concept', None, 'cili.i1')}
-    sense_example = next(e for e in by_type[Example] if e.sense == 's1')
-    assert sense_example.annotations == [(4, 7, 's1')]
+    examples = {e.text: e.annotations for e in by_type[Example]}
+    # A synset example goes to the sense whose word it contains; one in
+    # which no sense's word is found is discarded and logged.
+    assert examples == {'the dog barked': [(4, 7, 's1')],
+                        'a dog moved to its sense': [(2, 5, 's1')]}
+    assert _log['cyg']['examples']['discarded_by_reason']['wordform_not_found'] == 1
 
 
 def test_mul_release_concepts_file(tmp_path):
@@ -244,3 +244,39 @@ def test_mul_release_concepts_file(tmp_path):
     assert [c.id for c in by_type[Concept]] == ['k.KINx003Abrother']
     assert Lexeme not in by_type and Sense not in by_type
     assert log['cyg']['gaps_and_placeholders'] == 1
+
+
+def test_a_synset_example_goes_to_the_sense_it_contains(tmp_path):
+    """Every sense of the synset is tried; the example is attached to the
+    one whose word is in it."""
+    body = (_entry('e1', 'hound', _sense('s1', 'tt-1')) +
+            _entry('e2', 'dog', _sense('s2', 'tt-1')) +
+            _synset('tt-1', 'i1', '    <Example>a dog barked</Example>\n'))
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body))
+    (example,) = by_type[Example]
+    assert (example.text, example.annotations) == ('a dog barked', [(2, 5, 's2')])
+    assert log['cyg']['examples']['kept'] == 1
+
+
+def test_one_sentence_of_several_senses_is_stored_once(tmp_path):
+    body = (_entry('e1', 'dog', _sense('s1', 'tt-1', '      <Example>the dog and the cat</Example>\n')) +
+            _entry('e2', 'cat', _sense('s2', 'tt-2')) +
+            _synset('tt-1', 'i1') +
+            _synset('tt-2', 'i2', '    <Example>the dog and the cat</Example>\n'))
+    _r, _h, by_type, _log = _cyg(tmp_path, _lexicon(body))
+    (example,) = by_type[Example]
+    assert example.annotations == [(4, 7, 's1'), (16, 19, 's2')]
+
+
+def test_a_bad_span_is_discarded_and_logged(tmp_path, monkeypatch):
+    """A span that does not index the example's text (the Galnet crash:
+    (20, 37) in a 35-character text) drops the example; cleaning goes on."""
+    monkeypatch.setattr(_Linker, 'locate', lambda self, text, candidates: (candidates[0][0], 20, 37))
+    text = 'a brusquidade dos seus antagonistas'
+    body = (_entry('e1', 'antagonista', _sense('s1', 'tt-1', f'      <Example>{text}</Example>\n')) +
+            _synset('tt-1', 'i1'))
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body, language='gl'))
+    assert Example not in by_type
+    examples = log['cyg']['examples']
+    assert examples['discarded_by_reason']['bad_span'] == 1
+    assert examples['bad_spans'][0]['text'] == text

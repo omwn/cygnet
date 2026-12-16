@@ -172,7 +172,7 @@ def test_concept_senses_and_lexemes(db: Cygnet) -> None:
 def test_core_and_pictograms(db: Cygnet) -> None:
     assert c(db, DOG).is_core
     assert not c(db, CAR).is_core
-    assert c(db, DOG).pictograms() == [2253, 2254]
+    assert c(db, DOG).pictograms() == [2253]
     assert c(db, CAR).pictograms() == []
 
 
@@ -262,16 +262,23 @@ def test_senses_search(db: Cygnet) -> None:
 
 def test_sense_examples(db: Cygnet) -> None:
     examples = only_sense(db, "dog", "en").examples()
-    assert [e.text for e in examples] == ["the dog barked at the dogs", "an untagged example"]
+    assert [e.text for e in examples] == ["the dog barked at the dogs", "a car hit the dog"]
     assert examples[0].lang == "en"
     spans = examples[0].sense_offsets()
     assert [(examples[0].text[s:e], sense.lemma) for sense, s, e in spans] == [
         ("dog", "dog"),
         ("dogs", "dog"),
     ]
-    assert examples[1].sense_offsets() == []
-    assert repr(examples[1]) == "AnnotatedString('an untagged example')"
-    assert only_sense(db, "car", "en").examples() == []
+    # an example shared by two senses has the tokens of both
+    spans = examples[1].sense_offsets()
+    assert [(examples[1].text[s:e], sense.lemma) for sense, s, e in spans] == [
+        ("car", "car"),
+        ("dog", "dog"),
+    ]
+    assert repr(examples[1]) == "AnnotatedString('a car hit the dog')"
+    (car_example,) = only_sense(db, "car", "en").examples()
+    assert car_example.text == "a car hit the dog"
+    assert only_sense(db, "chien", "fr").examples() == []
 
 
 def test_lexeme(db: Cygnet) -> None:

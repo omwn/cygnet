@@ -40,6 +40,7 @@ of rows is needed.
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
@@ -325,10 +326,12 @@ class LmfExporter:
                 JOIN senses s ON s.rowid = r.source_rowid JOIN lexemes x ON x.rowid = s.lexeme_rowid
                 WHERE x.language_rowid = ? ORDER BY r.rowid""", (lang_rowid,))
             if row[2] in sense_ids)
+        # An example is written under each sense it illustrates (its
+        # annotations name them), with that sense's words in its note.
         examples = _grouped(self.conn.execute("""
-            SELECT se.sense_rowid, ex.rowid, ex.example FROM sense_examples se
-            JOIN examples ex ON ex.rowid = se.example_rowid
-            JOIN senses s ON s.rowid = se.sense_rowid JOIN lexemes x ON x.rowid = s.lexeme_rowid
+            SELECT DISTINCT a.sense_rowid, ex.rowid, ex.example FROM example_annotations a
+            JOIN examples ex ON ex.rowid = a.example_rowid
+            JOIN senses s ON s.rowid = a.sense_rowid JOIN lexemes x ON x.rowid = s.lexeme_rowid
             WHERE x.language_rowid = ? ORDER BY ex.rowid""", (lang_rowid,)))
         spans = _grouped(self.conn.execute("""
             SELECT a.sense_rowid, a.example_rowid, a.start_offset, a.end_offset
@@ -528,23 +531,16 @@ class CygExporter:
             yield cyg.Gloss(self.concept_ids[concept], self.languages[language], text, spans,
                             self.languages.get(source), bool(truncated), prov.get(rowid))
 
+        # An example once, with a token per sense it illustrates (a second
+        # Example of the same text where two senses' tokens overlap).
         prov = self._prov('examples')
-        links = conn.execute('SELECT example_rowid, sense_rowid FROM sense_examples '
-                             'ORDER BY example_rowid, rowid')
-        link = next(links, None)
-        for rowid, text in conn.execute('SELECT rowid, example FROM examples ORDER BY rowid'):
-            provenance = prov.get(rowid)
-            senses = []
-            while link is not None and link[0] <= rowid:
-                if link[0] == rowid:
-                    senses.append(link[1])
-                link = next(links, None)
-            spans = [(start, end, sense_cyg_id(sense)) for start, end, sense in conn.execute(
-                'SELECT start_offset, end_offset, sense_rowid FROM example_annotations '
-                'WHERE example_rowid = ? ORDER BY start_offset', (rowid,))]
-            for sense in senses:
-                yield cyg.Example(text, sense=sense_cyg_id(sense), annotations=spans,
-                                  provenance=provenance)
+        for rowid, rows in itertools.groupby(conn.execute("""
+                SELECT e.rowid, e.example, a.start_offset, a.end_offset, a.sense_rowid
+                FROM examples e JOIN example_annotations a ON a.example_rowid = e.rowid
+                ORDER BY e.rowid"""), key=lambda row: row[0]):
+            rows = list(rows)
+            spans = [(start, end, sense_cyg_id(sense)) for _r, _t, start, end, sense in rows]
+            yield from cyg.examples_of(rows[0][1], spans, prov.get(rowid))
 
         for kind, table, ids in (('sense', 'sense_relations', sense_cyg_id),
                                  ('concept', 'concept_relations', self.concept_ids.__getitem__)):

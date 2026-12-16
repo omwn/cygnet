@@ -26,7 +26,9 @@ The passes, in order of importance (later ones see clean input):
 5. relations (direction swaps, forward direction only, symmetric once,
    duplicates, self-loops and dangling targets removed);
 6. example linking (a synset-level Example moves under the Sense whose
-   word it contains, the word's span in ``note="offsets=start,end"``);
+   word it contains, the word's span in ``note="offsets=start,end"``; in
+   the .cyg file an example is a sentence whose tokens are the senses it
+   illustrates, and one in which no sense's word is found is discarded);
 7. version and write (``.clmf`` appended to the version of a changed file,
    a pass-through copied as-is).
 
@@ -104,7 +106,6 @@ from cygnet_build.format.cyg import (
     CLASS_OF_POS,
     Concept,
     CygWriter,
-    Example,
     Gloss,
     Header,
     Lexeme,
@@ -113,6 +114,8 @@ from cygnet_build.format.cyg import (
     Relation,
     Sense,
     Wordform,
+    examples_of,
+    span_error,
 )
 from cygnet_build.languages import LanguageCodeError, normalise_language
 from cygnet_build.licences import UnknownLicence, normalise_licence
@@ -360,8 +363,8 @@ class LmfCleaner:
         that a build does not show.  ``low_confidence`` counts the
         elements below CONFIDENCE_THRESHOLD (``senses_of_synsets`` are the
         senses that went with such a synset); ``examples_without_sense``
-        are the synset examples no sense could be found for, which stay on
-        the synset and are not merged."""
+        are the examples in which no sense's word could be found (or whose
+        span did not fit the text), which the .cyg file leaves out."""
         return {'synsets': 0, 'senses': 0, 'examples': 0,
                 'low_confidence': {'synsets': 0, 'senses_of_synsets': 0, 'senses': 0,
                                    'definitions': 0, 'relations': 0},
@@ -876,7 +879,12 @@ class LmfCleaner:
                             {'text': text, 'candidate_wordforms': [f for _s, f in candidates]})
                     if is_synset:
                         stats['left_on_synset'] += 1
-                        self.left_out[self.synsets[owner].lexicon]['examples_without_sense'] += 1
+                        lexicon = self.synsets[owner].lexicon
+                    else:
+                        lexicon = self.senses[owner].lexicon
+                    # discarded from the .cyg file: an example belongs to the
+                    # senses whose words it contains
+                    self.left_out[lexicon]['examples_without_sense'] += 1
                     continue
                 sense, a, b = located
                 stats['processed'] += 1
@@ -1341,7 +1349,7 @@ class LmfCleaner:
                     for code in self._cyg_synset(out, elem, lexicon, classes, concept_of,
                                                  written_concepts, written_glosses):
                         languages.add(code)
-            self._cyg_examples(out, senses, concept_of)
+            self._cyg_examples(out, senses)
             self._cyg_relations(out, senses, concept_of, class_of_concept)
             self._cyg_log['written'] = {k: v for k, v in out.counts.items() if v}
         self._cyg_log['languages'] = sorted(languages)
@@ -1431,31 +1439,73 @@ class LmfCleaner:
                             truncated=bool(suffixes) and text.endswith(tuple(suffixes))))
         return languages
 
-    def _cyg_examples(self, out: CygWriter, senses: set[str],
-                      concept_of: dict[str, str]) -> None:
-        """Write the examples: each sense's own (and those of senses
-        collapsed into it) with the span of its word where one was found,
-        those moved from a synset, and the synset examples left on their
-        concept."""
-        for owner, n, text in self.sense_examples:
-            sense = self._sense_target(owner)
+    def _cyg_examples(self, out: CygWriter, senses: set[str]) -> None:
+        """Write the examples, as the Cygnet paper has them (§5.1, Appendix A).
+
+        An example belongs to the senses whose words it contains, and to
+        nothing else: each is a token of the sentence.  A sense's own example
+        keeps the span pass 6 found for the sense's word (or the source's
+        offsets); a synset's example goes to whichever of the synset's
+        senses pass 6 found the word of.  An example whose word was not
+        found, whose span does not fit its text, or whose sense is not
+        written, is discarded and counted in the log (``cyg.examples``).  A
+        sentence that several senses share is written once, with a token
+        for each (see cyg.examples_of()).
+        """
+        log = self._cyg_log['examples'] = {
+            'in_source': len(self.sense_examples) + len(self.synset_examples),
+            'kept': 0,
+            'discarded': 0,
+            'discarded_by_reason': {'wordform_not_found': 0, 'bad_span': 0,
+                                    'sense_left_out': 0},
+            'bad_spans': [],
+            'written': 0,
+            'tokens': 0,
+        }
+        reasons = log['discarded_by_reason']
+        tokens: dict[str, set[tuple[int, int, str]]] = {}   # text -> spans, first seen first
+
+        def add(text: str, spans: list[tuple[int, int]], sense: str | None) -> None:
             if sense is None or sense not in senses:
-                continue
+                reasons['sense_left_out'] += 1
+                return
+            if not spans:
+                reasons['wordform_not_found'] += 1
+                return
+            errors = [e for e in (span_error(text, a, b) for a, b in spans) if e]
+            if errors:
+                reasons['bad_span'] += 1
+                self.left_out[self.senses[sense].lexicon]['examples_without_sense'] += 1
+                logger.warning('  %s: example discarded, %s', self.source.name, errors[0])
+                if len(log['bad_spans']) < 100:
+                    log['bad_spans'].append({'sense': sense, 'text': text,
+                                             'spans': [list(span) for span in spans]})
+                return
+            log['kept'] += 1
+            tokens.setdefault(text, set()).update((a, b, sense) for a, b in spans)
+
+        for owner, n, text in self.sense_examples:
             span = self.sense_offsets.get((owner, n))
             if span is not None:
                 spans = [span]
             else:
                 spans = note_offsets(f"offsets={self.given_offsets.get((owner, n), '')}", text)
-            out.write(Example(text, sense=sense, annotations=_spans(spans, sense)))
+            add(text, spans, self._sense_target(owner))
         for sense, moved in self.moved_examples.items():
-            if sense not in senses:
-                continue
             for text, a, b in moved:
-                out.write(Example(text, sense=sense, annotations=_spans([(a, b)], sense)))
-        for sid, n, text in self.synset_examples:
-            if (sid, n) in self.moved_from_synset or sid not in concept_of:
-                continue
-            out.write(Example(text, concept=concept_of[sid]))
+                add(text, [(a, b)], sense)
+        reasons['wordform_not_found'] += sum(
+            1 for sid, n, _text in self.synset_examples if (sid, n) not in self.moved_from_synset)
+        for text, spans in tokens.items():
+            for example in examples_of(text, sorted(spans)):
+                out.write(example)
+                log['written'] += 1
+                log['tokens'] += len(example.annotations)
+        log['discarded'] = sum(reasons.values())
+        if log['discarded']:
+            logger.info('  %s: examples: %d kept, %d discarded (%s)', self.source.name,
+                        log['kept'], log['discarded'],
+                        ', '.join(f'{n} {reason}' for reason, n in reasons.items() if n))
 
     def _cyg_relations(self, out: CygWriter, senses: set[str], concept_of: dict[str, str],
                        class_of_concept: dict[str, str]) -> None:
@@ -1496,17 +1546,6 @@ class LmfCleaner:
                     subtype, label = _subtype(attrs, resolved, rel_type)
                     out.write(Relation(kind, mapping.name, a, b, subtype, label))
             log['relations_dropped'][kind] = dict(sorted(dropped.items()))
-
-
-def _spans(spans, sense: str) -> list[tuple[int, int, str]]:
-    """Example spans as .cyg annotations of *sense*, overlapping ones dropped."""
-    out: list[tuple[int, int, str]] = []
-    end = 0
-    for a, b in sorted(spans):
-        if a >= end:
-            out.append((a, b, sense))
-            end = b
-    return out
 
 
 def _subtype(attrs: dict[str, str] | None, resolved: str, rel_type: str

@@ -23,6 +23,7 @@ from cygnet_build.format.cyg import (
     Relation,
     Sense,
     Wordform,
+    examples_of,
     is_cyg,
     iter_records,
     languages,
@@ -51,9 +52,9 @@ RECORDS = [
     Gloss('cili.i1', 'en', 'a dog & a cat <3', annotations=[(2, 5, 's1')]),
     Gloss('tt.x', 'en', 'to bark at…', truncated=True),
     Gloss('tt.x', 'fr', 'aboyer', translated_from='en'),
-    Example('the dog barks', sense='s1', annotations=[(4, 7, 's1')]),
-    Example('  spaced  ', sense='s2'),
-    Example('left on the concept', concept='tt.x', language='en'),
+    Example('the dog barks', annotations=[(4, 7, 's1')]),
+    Example('  spaced dog  ', annotations=[(2, 8, 's2'), (9, 12, 's1')],
+            provenance=[Provenance('tt', '2.0+')]),
     Relation('concept', 'class_hyponym_of', 'tt.x', 'cili.i1', 'xx:56', 'small'),
     Relation('sense', 'antonym', 's1', 's2'),
 ]
@@ -128,6 +129,61 @@ def test_overlapping_spans_are_refused(tmp_path):
                   [Gloss('c', 'en', 'abcdef', annotations=[(0, 3, 's'), (2, 4, 's')])])
 
 
+@pytest.mark.parametrize('text, span', [
+    # what three wordnets' examples were given before the linker fix
+    # (cygnet_build.linker): offsets of a lowercased or re-tokenized text
+    ('İş bulma acentesi', (10, 18)),
+    ('a brusquidade dos seus antagonistas', (20, 37)),
+    ('يا جدتي، احكي لي قصة جديدة.', (19, 28)),
+    ('abc', (2, 2)),
+    ('abc', (-1, 2)),
+])
+def test_spans_outside_the_text_are_refused(tmp_path, text, span):
+    with pytest.raises(ValueError, match='bad span'):
+        write_cyg(tmp_path / 'r.cyg', HEADER, [Example(text, annotations=[(*span, 's')])])
+    with pytest.raises(ValueError, match='bad span'):
+        examples_of(text, [(*span, 's')])
+
+
+def test_a_gloss_is_plain_text_or_an_annotated_sentence(tmp_path):
+    """A gloss with no tagged word stays plain text; one with tokens is an
+    AnnotatedSentence.  Both validate and read back."""
+    path = write_cyg(tmp_path / 'r.cyg', HEADER, [
+        Concept('c', 'noun'), Gloss('c', 'en', ' a plain gloss '),
+        Gloss('c', 'fr', 'un chien', annotations=[(3, 8, 'x')])])
+    assert validate(path) == []
+    plain, tagged = etree.parse(str(path)).getroot().findall('GlossLayer/Gloss')
+    assert plain.text == ' a plain gloss ' and plain.find('AnnotatedSentence') is None
+    assert tagged.find('AnnotatedSentence/AnnotatedToken').text == 'chien'
+    records = [r for r in read_cyg(path)[1] if isinstance(r, Gloss)]
+    assert [(r.text, r.annotations) for r in records] == [
+        (' a plain gloss ', []), ('un chien', [(3, 8, 'x')])]
+
+
+def test_an_example_illustrates_a_sense(tmp_path):
+    """An example has at least one token, and no attribute of its own."""
+    with pytest.raises(ValueError, match='illustrates no sense'):
+        write_cyg(tmp_path / 'r.cyg', HEADER, [Example('no sense in it')])
+    path = write_cyg(tmp_path / 'r.cyg', HEADER, RECORDS)
+    example = etree.parse(str(path)).getroot().find('ExampleLayer/Example')
+    assert dict(example.attrib) == {}
+
+
+def test_examples_of_one_sentence():
+    """A sentence is one Example with a token per sense; repeated spans go,
+    a span overlapping one of its own sense goes, and a span overlapping
+    another sense's goes into a further Example of the same text."""
+    text = 'the bank by the bank'
+    spans = [(16, 20, 's2'), (4, 8, 's1'), (4, 8, 's1'), (4, 6, 's1'), (16, 20, 's1')]
+    examples = examples_of(text, spans, [Provenance('tt')])
+    assert [(e.text, e.annotations) for e in examples] == [
+        (text, [(4, 8, 's1'), (16, 20, 's1')]),
+        (text, [(16, 20, 's2')]),
+    ]
+    assert all(e.provenance == [Provenance('tt')] for e in examples)
+    assert examples_of(text, []) == []
+
+
 @pytest.mark.parametrize('change, message', [
     (('class="noun"', 'class="unk"'), "'unk'"),
     (('relation_type="class_hyponym_of"', 'relation_type="hypernym"'), "'hypernym'"),
@@ -136,6 +192,10 @@ def test_overlapping_spans_are_refused(tmp_path):
     (('target="cili.i1"', 'target="nowhere"'), 'ConceptRelationTargetRef'),
     (('language="en"', 'language="English"'), 'English'),
     (('<Concept id="tt.x"', '<Concept id="cili.i1"'), 'ConceptKey'),
+    (('<AnnotatedToken sense="s1">dog</AnnotatedToken> barks', 'dog barks'), 'AnnotatedToken'),
+    (('<AnnotatedToken sense="s1">dog</AnnotatedToken> barks',
+      '<AnnotatedToken sense="nowhere">dog</AnnotatedToken> barks'), 'ExampleTokenSenseRef'),
+    (('<Example>', '<Example sense="s1">'), "'sense'"),
 ])
 def test_invalid_files_are_reported(tmp_path, change, message):
     path = write_cyg(tmp_path / 'r.cyg', HEADER, RECORDS)

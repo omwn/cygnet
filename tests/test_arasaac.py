@@ -40,7 +40,7 @@ def mapping_file(tmp_path):
 
 @pytest.fixture()
 def sample_db(tmp_path):
-    """SQLite DB with concepts and arasaac tables matching the sample mapping.
+    """SQLite DB with concepts matching the sample mapping.
 
     ILIs are stored without the 'cili.' prefix (e.g. 'i100', not 'cili.i100').
     """
@@ -48,15 +48,12 @@ def sample_db(tmp_path):
     conn = sqlite3.connect(str(db))
     conn.executescript("""
         CREATE TABLE concepts (
-            rowid INTEGER PRIMARY KEY,
-            ili   TEXT,
-            class TEXT NOT NULL
+            rowid      INTEGER PRIMARY KEY,
+            ili        TEXT,
+            class      TEXT NOT NULL,
+            core       INTEGER NOT NULL DEFAULT 0,
+            arasaac_id INTEGER
         );
-        CREATE TABLE arasaac (
-            concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-            arasaac_id    INTEGER NOT NULL
-        );
-        CREATE INDEX idx_arasaac_concept ON arasaac(concept_rowid);
         INSERT INTO concepts (rowid, ili, class) VALUES (1, 'i100', 'noun');
         INSERT INTO concepts (rowid, ili, class) VALUES (2, 'i200', 'noun');
         INSERT INTO concepts (rowid, ili, class) VALUES (3, NULL,   'verb');
@@ -103,17 +100,17 @@ class TestPopulate:
         mapping = {'i100': 101, 'i200': 201}
         populate(sample_db, mapping)
         conn = sqlite3.connect(str(sample_db))
-        rows = conn.execute('SELECT concept_rowid, arasaac_id FROM arasaac ORDER BY concept_rowid').fetchall()
+        rows = conn.execute('SELECT rowid, arasaac_id FROM concepts ORDER BY rowid').fetchall()
         conn.close()
-        assert rows == [(1, 101), (2, 201)]
+        assert rows == [(1, 101), (2, 201), (3, None)]
 
     def test_concept_with_null_ili_skipped(self, sample_db):
         mapping = {'i100': 101, 'i200': 201}
         populate(sample_db, mapping)
         conn = sqlite3.connect(str(sample_db))
-        count = conn.execute('SELECT COUNT(*) FROM arasaac').fetchone()[0]
+        count = conn.execute('SELECT COUNT(*) FROM concepts WHERE arasaac_id IS NOT NULL').fetchone()[0]
         conn.close()
-        assert count == 2  # concept 3 (NULL ili) not inserted
+        assert count == 2  # concept 3 (NULL ili) has none
 
     def test_unmatched_ili_skipped(self, sample_db):
         mapping = {'i999': 999}  # i999 not in concepts
@@ -125,13 +122,21 @@ class TestPopulate:
         populate(sample_db, mapping)
         n2 = populate(sample_db, mapping)
         conn = sqlite3.connect(str(sample_db))
-        count = conn.execute('SELECT COUNT(*) FROM arasaac').fetchone()[0]
+        count = conn.execute('SELECT COUNT(*) FROM concepts WHERE arasaac_id IS NOT NULL').fetchone()[0]
         conn.close()
         assert n2 == 2
-        assert count == 2  # no duplicates from second run
+        assert count == 2
 
-    def test_creates_table_if_missing(self, tmp_path):
-        """populate() creates arasaac table if the DB doesn't have it yet."""
+    def test_new_mapping_replaces_the_old(self, sample_db):
+        populate(sample_db, {'i100': 101, 'i200': 201})
+        populate(sample_db, {'i200': 202})
+        conn = sqlite3.connect(str(sample_db))
+        rows = conn.execute('SELECT rowid, arasaac_id FROM concepts ORDER BY rowid').fetchall()
+        conn.close()
+        assert rows == [(1, None), (2, 202), (3, None)]
+
+    def test_adds_the_column_if_missing(self, tmp_path):
+        """populate() adds concepts.arasaac_id if the DB doesn't have it yet."""
         db = tmp_path / 'bare.db'
         conn = sqlite3.connect(str(db))
         conn.executescript("""

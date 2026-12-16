@@ -219,7 +219,7 @@ def main() -> None:
     print(f'  Removed {n_orphans:,} orphaned lexemes')
 
     print('\nPhase 5: Computing sense indices...')
-    builder.compute_sense_indices()
+    builder.compute_sense_numbers()
 
     print('\nPhase 6: Inserting resource metadata...')
     builder.insert_resources()

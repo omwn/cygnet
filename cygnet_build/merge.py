@@ -88,9 +88,13 @@ CREATE TABLE languages (
     name  TEXT
 );
 CREATE TABLE concepts (
-    rowid INTEGER PRIMARY KEY,
-    ili   TEXT,
-    class TEXT NOT NULL
+    rowid      INTEGER PRIMARY KEY,
+    ili        TEXT,
+    class      TEXT NOT NULL,
+    -- 1 for the concepts of the OMW core set (cygnet_build/data/wn-core-ili.tab)
+    core       INTEGER NOT NULL DEFAULT 0,
+    -- The concept's ARASAAC pictogram (https://arasaac.org), if it has one
+    arasaac_id INTEGER
 );
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
@@ -114,7 +118,7 @@ CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    sense_index   INTEGER DEFAULT 1
+    sense_number  INTEGER DEFAULT 1
 );
 CREATE TABLE glosses (
     rowid                 INTEGER PRIMARY KEY,
@@ -131,14 +135,10 @@ CREATE TABLE gloss_annotations (
     end_offset   INTEGER NOT NULL,
     sense_rowid  INTEGER NOT NULL REFERENCES senses(rowid)
 );
+-- An example belongs to the senses its annotations name (at least one).
 CREATE TABLE examples (
     rowid   INTEGER PRIMARY KEY,
     example TEXT NOT NULL
-);
-CREATE TABLE sense_examples (
-    rowid         INTEGER PRIMARY KEY,
-    sense_rowid   INTEGER NOT NULL REFERENCES senses(rowid),
-    example_rowid INTEGER NOT NULL REFERENCES examples(rowid)
 );
 CREATE TABLE example_annotations (
     rowid         INTEGER PRIMARY KEY,
@@ -180,13 +180,6 @@ CREATE TABLE resources (
     concept_count  INTEGER,
     sense_count    INTEGER
 );
-CREATE TABLE arasaac (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    arasaac_id    INTEGER NOT NULL
-);
-CREATE TABLE core_concepts (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid)
-);
 CREATE TABLE build_info (
     version        TEXT NOT NULL,
     schema_version INTEGER NOT NULL
@@ -226,13 +219,10 @@ CREATE INDEX idx_concept_relations_source ON concept_relations(source_rowid);
 CREATE INDEX idx_concept_relations_target ON concept_relations(target_rowid);
 CREATE INDEX idx_sense_relations_source   ON sense_relations(source_rowid);
 CREATE INDEX idx_sense_relations_target   ON sense_relations(target_rowid);
-CREATE INDEX idx_sense_examples_sense     ON sense_examples(sense_rowid);
 CREATE INDEX idx_example_annotations_example ON example_annotations(example_rowid);
 CREATE INDEX idx_example_annotations_sense ON example_annotations(sense_rowid);
 CREATE INDEX idx_gloss_annotations_gloss  ON gloss_annotations(gloss_rowid);
 CREATE INDEX idx_gloss_annotations_sense  ON gloss_annotations(sense_rowid);
-CREATE INDEX idx_arasaac_concept ON arasaac(concept_rowid);
-CREATE INDEX idx_core_concepts ON core_concepts(concept_rowid);
 """
 
 # The resources of the build's own making: CILI and the machine-translated
@@ -327,6 +317,27 @@ WEB_DATA_FORMAT = 2
 # marked as indirect: the first of its hypernyms (the targets of its
 # hyponym_of relations) that has one, else of its similar concepts.
 PICTOGRAM_VIA = (tuple(registry().subtree('concept', 'hyponym_of')), ('similar',))
+
+
+def first_pictograms(mapping: Mapping[str, Mapping[str, list[int]]]) -> dict[str, int]:
+    """The pictogram of each ILI: the first ARASAAC id given for it.
+
+    The mapping (data/araasac-ili.json, Step 8) can give an ILI several
+    pictograms, by the lemma ARASAAC lists them under; a concept has one,
+    the first (``concepts.arasaac_id``).
+
+    Args:
+        mapping: {ILI: {lemma: [ARASAAC pictogram ids]}}.
+
+    Returns:
+        {ILI: pictogram id}, for the ILIs that have one.
+    """
+    first: dict[str, int] = {}
+    for ili, by_lemma in mapping.items():
+        pictogram = next((ids[0] for ids in by_lemma.values() if ids), None)
+        if pictogram is not None:
+            first[ili] = pictogram
+    return first
 
 
 def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> list[int] | None:
@@ -545,8 +556,8 @@ def cleaning_losses(record: Mapping) -> dict:
         the source's ``ofConcepts`` (its synsets), the ``sensesOfConcepts``
         that went with them, the ``senses`` of its ``ofSenses`` dropped for
         their own score, and the ``glosses`` and ``relations``.
-        ``examples`` of ``ofExamples`` if examples were left on a synset
-        because no sense could be found for them.  {} if neither.
+        ``examples`` of ``ofExamples`` if examples were left out because
+        no sense's word could be found in them.  {} if neither.
     """
     losses: dict = {}
     low = record.get('low_confidence', {})
@@ -582,6 +593,7 @@ class _CygFileState:
         self.senses: dict[str, str] = {}              # .cyg sense id -> merged sense id
         self.linked = 0
         self.skipped: dict[str, int] = defaultdict(int)
+        self.examples: set[int] = set()               # rowids of the examples it brought
 
     def concept(self, cid: str) -> str:
         return self.remap.get(cid, cid)
@@ -689,7 +701,11 @@ class MergeBuilder:
         self._gloss_ann_buf: list[tuple] = []
         self._examples_buf: list[tuple] = []
         self._ex_ann_buf: list[tuple] = []
-        self._sense_ex_buf: list[tuple] = []
+        # Each example text's rowid, so that a sentence is stored once
+        # whichever files and senses bring it; and the (example, start, end,
+        # sense rowid) annotations stored, so that none is stored twice.
+        self._example_rowids: dict[str, int] = {}
+        self._example_annotations: set[tuple[int, int, int, int]] = set()
         self._sense_rels_buf: list[tuple] = []
         self._concept_rels_buf: list[tuple] = []
         self._prov_buf: list[tuple] = []
@@ -1080,39 +1096,36 @@ class MergeBuilder:
                 and folded in self._english_glosses.get(concept_rowid, ()))
 
     def _add_example(
-        self, text: str, annotations: list[dict], owners: set[str], prov: list[tuple],
+        self, text: str, annotations: list[tuple[int, int, int]], prov: list[tuple],
+        state: '_CygFileState',
     ) -> None:
-        """Add an example sentence to the senses it illustrates.
+        """Add an example sentence, with an annotation per sense it illustrates.
+
+        A sentence is stored once: a text already stored (from this file or
+        an earlier one) takes the new annotations, and the provenance of
+        each file it comes from.
 
         Args:
             text: The sentence.
-            annotations: {'sense', 'start', 'end'} per span marking a sense's
-                word (merged sense ids); each annotated sense is an owner too.
-            owners: Merged ids of further senses the example belongs to.
+            annotations: (start, end, sense rowid) per span marking a
+                sense's words; at least one.
             prov: Provenance rows (see _insert_prov).
+            state: The file being merged.
         """
-        referenced = {
-            self.sense_id_to_rowid[sid]
-            for sid in owners | {a['sense'] for a in annotations}
-            if sid in self.sense_id_to_rowid
-        }
-        if not referenced:
-            return
-
-        ex_rowid = self._next_example_id
-        self._next_example_id += 1
-        self._examples_buf.append((ex_rowid, text))
-        self.n_prov += self._insert_prov('examples', ex_rowid, prov)
-        self.n_examples += 1
-
-        for sense_rowid in referenced:
-            self._sense_ex_buf.append((sense_rowid, ex_rowid))
-        for ann in annotations:
-            sense_rowid = self.sense_id_to_rowid.get(ann['sense'])
-            if sense_rowid:
-                self._ex_ann_buf.append(
-                    (ex_rowid, ann['start'], ann['end'], sense_rowid)
-                )
+        ex_rowid = self._example_rowids.get(text)
+        if ex_rowid is None:
+            ex_rowid = self._example_rowids[text] = self._next_example_id
+            self._next_example_id += 1
+            self._examples_buf.append((ex_rowid, text))
+            self.n_examples += 1
+        if ex_rowid not in state.examples:
+            state.examples.add(ex_rowid)
+            self.n_prov += self._insert_prov('examples', ex_rowid, prov)
+        for start, end, sense_rowid in annotations:
+            key = (ex_rowid, start, end, sense_rowid)
+            if key not in self._example_annotations:
+                self._example_annotations.add(key)
+                self._ex_ann_buf.append(key)
 
     def _add_relation(
         self, kind: str, rel_type: str, source: int, target: int,
@@ -1289,14 +1302,6 @@ class MergeBuilder:
             )
             self._ex_ann_buf.clear()
 
-    def _flush_sense_ex(self) -> None:
-        if self._sense_ex_buf:
-            self.cur.executemany(
-                'INSERT INTO sense_examples (sense_rowid, example_rowid) VALUES (?, ?)',
-                self._sense_ex_buf,
-            )
-            self._sense_ex_buf.clear()
-
     def _flush_sense_rels(self) -> None:
         if self._sense_rels_buf:
             self.cur.executemany(
@@ -1338,7 +1343,6 @@ class MergeBuilder:
         self._flush_gloss_ann()
         self._flush_examples()
         self._flush_ex_ann()
-        self._flush_sense_ex()
         self._flush_sense_rels()
         self._flush_concept_rels()
         self._flush_prov()
@@ -1387,7 +1391,8 @@ class MergeBuilder:
         a multi-lexicon release (share_concepts()) joins that concept.  A
         lexeme becomes one merged lexeme per class of its senses' concepts
         (as merged: the first file to bring a concept in gives its class).
-        An example that names only a concept (no sense) is not merged.  A
+        An example is merged with the annotations of the senses it
+        illustrates; one with none that names a merged sense is not.  A
         gloss annotation naming a sense of another file waits for that
         file (resolve_pending_annotations()).
 
@@ -1486,17 +1491,17 @@ class MergeBuilder:
                         _prov(rec.provenance, state.default()))
 
     def _cyg_example(self, rec: 'cyg.Example', state: _CygFileState) -> None:
-        if rec.sense is None:
-            state.skipped['examples of a concept (no sense)'] += 1
+        annotations = []
+        for start, end, sense in rec.annotations:
+            rowid = self.sense_id_to_rowid.get(state.senses.get(sense, ''))
+            if rowid is None:
+                state.skipped['example annotations of an unknown sense'] += 1
+            elif cyg.span_error(rec.text, start, end) is None:
+                annotations.append((start, end, rowid))
+        if not annotations:
+            state.skipped['examples of no merged sense'] += 1
             return
-        owner = state.senses.get(rec.sense)
-        if owner is None:
-            state.skipped['examples of an unknown sense'] += 1
-            return
-        annotations = [{'sense': state.senses[sense], 'start': start, 'end': end}
-                       for start, end, sense in rec.annotations if sense in state.senses]
-        self._add_example(rec.text, annotations, {owner},
-                          _prov(rec.provenance, state.default()))
+        self._add_example(rec.text, annotations, _prov(rec.provenance, state.default()), state)
 
     def _cyg_relation(self, rec: 'cyg.Relation', state: _CygFileState) -> None:
         prov = _prov(rec.provenance, state.default())
@@ -1703,7 +1708,6 @@ class MergeBuilder:
             ('sense_relations',     'target_rowid'),
             ('example_annotations', 'sense_rowid'),
             ('gloss_annotations',   'sense_rowid'),
-            ('sense_examples',      'sense_rowid'),
         ]:
             self.cur.execute(
                 f'UPDATE {table} SET {col} = ? WHERE {col} = ?',
@@ -1979,12 +1983,15 @@ class MergeBuilder:
             'concept_relations', 'source_rowid NOT IN (SELECT rowid FROM concepts) '
             'OR target_rowid NOT IN (SELECT rowid FROM concepts)')
         self.cur.execute("""
-            DELETE FROM sense_examples
-            WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
-        """)
-        self.cur.execute("""
             DELETE FROM example_annotations
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
+        """)
+        # Senses joined into one (merge_duplicate_senses()) may leave an
+        # example with the same annotation twice.
+        self.cur.execute("""
+            DELETE FROM example_annotations WHERE rowid NOT IN (
+                SELECT MIN(rowid) FROM example_annotations
+                GROUP BY example_rowid, start_offset, end_offset, sense_rowid)
         """)
         self.cur.execute("""
             DELETE FROM gloss_annotations
@@ -1995,15 +2002,13 @@ class MergeBuilder:
             WHERE concept_rowid NOT IN (SELECT rowid FROM concepts)
         """)
         counts['glosses'] = self.cur.rowcount
+        # An example belongs to the senses its annotations name: one with
+        # none left goes.
         self.cur.execute("""
             DELETE FROM examples
-            WHERE rowid NOT IN (SELECT example_rowid FROM sense_examples)
+            WHERE rowid NOT IN (SELECT example_rowid FROM example_annotations)
         """)
         counts['examples'] = self.cur.rowcount
-        self.cur.execute("""
-            DELETE FROM example_annotations
-            WHERE example_rowid NOT IN (SELECT rowid FROM examples)
-        """)
         return counts
 
     def remove_orphans(self) -> int:
@@ -2023,10 +2028,10 @@ class MergeBuilder:
         """)
         return n
 
-    def compute_sense_indices(self) -> None:
-        """Assign sense_index: position among senses sharing (language, lemma_lower, class)."""
+    def compute_sense_numbers(self) -> None:
+        """Assign sense_number: position among senses sharing (language, lemma_lower, class)."""
         self.cur.execute("""
-            UPDATE senses SET sense_index = sub.idx FROM (
+            UPDATE senses SET sense_number = sub.idx FROM (
                 SELECT s.rowid AS sid,
                        ROW_NUMBER() OVER (
                            PARTITION BY x.language_rowid, LOWER(f.form), c.class
@@ -2334,36 +2339,34 @@ class MergeBuilder:
                  cili_count))
 
     def load_core_concepts(self, tab_path: Path | None = None) -> int:
-        """Populate core_concepts from a tab file of ILI codes (one per line).
+        """Mark the core concepts (``concepts.core``) from a tab file of ILI
+        codes (one per line).
 
         Args:
             tab_path: Path to the ILI tab file. Defaults to
                       ``cygnet_build/data/wn-core-ili.tab`` relative to this file.
 
         Returns:
-            Number of core concepts inserted.
+            Number of concepts marked core.
         """
         if tab_path is None:
             tab_path = Path(__file__).parent / 'data' / 'wn-core-ili.tab'
         if not tab_path.exists():
             logger.warning('Core ILI file not found: %s', tab_path)
             return 0
-        ilis = {
+        ilis = sorted({
             line.strip() for line in tab_path.read_text().splitlines() if line.strip()
-        }
-        rows = self.cur.execute(
-            'SELECT rowid FROM concepts WHERE ili IN (%s)' % ','.join('?' * len(ilis)),
-            list(ilis),
-        ).fetchall()
-        self.cur.executemany(
-            'INSERT INTO core_concepts (concept_rowid) VALUES (?)',
-            rows,
+        })
+        self.cur.execute('UPDATE concepts SET core = 0')
+        self.cur.execute(
+            'UPDATE concepts SET core = 1 WHERE ili IN (%s)' % ','.join('?' * len(ilis)),
+            ilis,
         )
-        return len(rows)
+        return self.cur.rowcount
 
     def load_arasaac(self, mapping_path: Path) -> int:
-        """Populate the arasaac table: the pictogram of each concept whose
-        ILI has one.
+        """Give each concept whose ILI has an ARASAAC pictogram its id
+        (``concepts.arasaac_id``).
 
         This must run before write_concept_details(), which copies the
         pictogram ids into the concept files the web UI reads.
@@ -2380,13 +2383,12 @@ class MergeBuilder:
             return 0
         with open(mapping_path, encoding='utf-8') as f:
             raw = json.load(f)
-        first_id = {ili: next((ids[0] for ids in by_lemma.values() if ids), None)
-                    for ili, by_lemma in raw.items()}
-        rows = [(rowid, first_id[ili]) for rowid, ili in self.cur.execute(
+        first_id = first_pictograms(raw)
+        rows = [(first_id[ili], rowid) for rowid, ili in self.cur.execute(
                     'SELECT rowid, ili FROM concepts WHERE ili IS NOT NULL')
-                if first_id.get(ili) is not None]
-        self.cur.execute('DELETE FROM arasaac')
-        self.cur.executemany('INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', rows)
+                if ili in first_id]
+        self.cur.execute('UPDATE concepts SET arasaac_id = NULL')
+        self.cur.executemany('UPDATE concepts SET arasaac_id = ? WHERE rowid = ?', rows)
         return len(rows)
 
     def _concept_lexicon_concepts(self, with_senses: Collection[str]) -> dict[str, set[int]]:
@@ -2575,17 +2577,10 @@ class MergeBuilder:
                     for rel_type, info in relations.items()
                     if info.get('comparable') is not None
                 ]
-        has_core = self.cur.execute(
-            'SELECT COUNT(*) FROM core_concepts'
-        ).fetchone()[0] > 0
-        core_ex_join = (
-            'LEFT JOIN core_concepts cs ON cs.concept_rowid = c.rowid' if has_core else ''
-        )
-        core_ex_order = '(cs.concept_rowid IS NULL),' if has_core else ''
-        core_rel_join = (
-            'LEFT JOIN core_concepts cs ON cs.concept_rowid = sr.source_rowid' if has_core else ''
-        )
-        core_rel_order = '(cs.concept_rowid IS NULL),' if has_core else ''
+        # Core concepts first, where there are any
+        core_ex_order = '(c.core = 0),'
+        core_rel_join = 'JOIN concepts cs ON cs.rowid = sr.source_rowid'
+        core_rel_order = '(cs.core = 0),'
 
         senses_table = self._prov_table_rowid('senses')
         glosses_table = self._prov_table_rowid('glosses')
@@ -2661,15 +2656,15 @@ class MergeBuilder:
             ili_pct = round(100 * with_ili_total / total) if total else None
 
             ex_count = self.cur.execute("""
-                SELECT COUNT(*) FROM sense_examples se
-                WHERE se.sense_rowid IN (SELECT id FROM _sum_senses)
+                SELECT COUNT(DISTINCT a.example_rowid) FROM example_annotations a
+                WHERE a.sense_rowid IN (SELECT id FROM _sum_senses)
             """).fetchone()[0]
 
             lang_code = lang_by_code.get(code) or 'en'
 
             example_rows = self.cur.execute(f"""
                 WITH src_senses AS (
-                    SELECT s.rowid, s.concept_rowid, s.sense_index, s.lexeme_rowid
+                    SELECT s.rowid, s.concept_rowid, s.sense_number, s.lexeme_rowid
                     FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
                 ),
                 ranked AS (
@@ -2679,14 +2674,13 @@ class MergeBuilder:
                                ORDER BY {core_ex_order}
                                         (CASE WHEN UNICODE(SUBSTR(f.form,1,1)) BETWEEN 97 AND 122
                                                    OR UNICODE(SUBSTR(f.form,1,1)) >= 128 THEN 0 ELSE 1 END),
-                                        ss.sense_index, f.form
+                                        ss.sense_number, f.form
                            ) AS rn
                     FROM src_senses ss
                     JOIN concepts c ON c.rowid = ss.concept_rowid
                     JOIN lexemes x ON x.rowid = ss.lexeme_rowid
                     JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
                     JOIN languages l ON l.rowid = x.language_rowid
-                    {core_ex_join}
                     WHERE l.code = ?
                 )
                 SELECT cls, form, concept_rowid FROM ranked WHERE rn <= 5 ORDER BY cls, rn
@@ -2810,7 +2804,7 @@ class MergeBuilder:
         ``adaptStaticSearchRow()`` in web/index.html for the read-time
         adapter back to ``performSearch()``'s full field names): ``sid``
         (sense rowid), ``c`` (concept rowid), ``lg`` (language code),
-        ``cl`` (the concept's class), ``ind`` (sense_index), ``l``
+        ``cl`` (the concept's class), ``ind`` (sense_number), ``l``
         (lemma), ``rk`` (rank).
 
         Keys are in code-point order, so the forms that start with a
@@ -2834,7 +2828,7 @@ class MergeBuilder:
         # code-point order: the order the pack's keys must be in.
         for norm_form, sid, concept, lg, cls, ind, lemma, rank in self.cur.execute("""
             SELECT f.normalized_form, s.rowid, c.rowid, l.code, c.class,
-                   s.sense_index, f.form, f.rank
+                   s.sense_number, f.form, f.rank
             FROM wordforms f
             JOIN lexemes x ON f.lexeme_rowid = x.rowid
             JOIN senses s ON s.lexeme_rowid = x.rowid
@@ -2935,48 +2929,45 @@ class MergeBuilder:
         sense_base: dict[int, list[tuple]] = {}
         sense_to_concept: dict[int, int] = {}
         sense_to_lemma: dict[int, str] = {}
-        for sid, lexeme_rowid, concept_rowid, sense_index, lang_rowid in self.cur.execute("""
-            SELECT s.rowid, s.lexeme_rowid, s.concept_rowid, s.sense_index, x.language_rowid
+        for sid, lexeme_rowid, concept_rowid, sense_number, lang_rowid in self.cur.execute("""
+            SELECT s.rowid, s.lexeme_rowid, s.concept_rowid, s.sense_number, x.language_rowid
             FROM senses s JOIN lexemes x ON s.lexeme_rowid = x.rowid
             ORDER BY s.rowid  -- a concept's senses in a fixed order, whatever the query plan
         """):
             sense_base.setdefault(concept_rowid, []).append(
-                (sid, lexeme_rowid, sense_index, lang_rowid)
+                (sid, lexeme_rowid, sense_number, lang_rowid)
             )
             sense_to_concept[sid] = concept_rowid
             lemma, _variants, _wordform = lemma_variants_wordform(lexeme_rowid)
             sense_to_lemma[sid] = lemma
 
-        # Examples per sense -- the same example can be shared by several
-        # senses (via sense_examples), with different bold-token offsets
-        # per sense, so segments are built per (sense, example) pair, not
-        # cached across senses.
+        # Examples per sense: an example belongs to the senses its
+        # annotations name, and one sentence can illustrate several senses,
+        # so segments are built per (sense, example) pair, with that
+        # sense's words in bold.
         examples_by_sense: dict[int, list[int]] = {}
-        example_text: dict[int, str] = {}
-        for sense_rowid, example_rowid, example in self.cur.execute("""
-            SELECT se.sense_rowid, e.rowid, e.example
-            FROM sense_examples se JOIN examples e ON se.example_rowid = e.rowid
-        """):
-            examples_by_sense.setdefault(sense_rowid, []).append(example_rowid)
-            example_text[example_rowid] = example
-
-        anns_by_example: dict[int, list[tuple[int, int, int]]] = {}
-        for example_rowid, start_offset, end_offset, ann_sense in self.cur.execute(
+        spans_by_sense_example: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        for example_rowid, start_offset, end_offset, sense_rowid in self.cur.execute(
             'SELECT example_rowid, start_offset, end_offset, sense_rowid '
-            'FROM example_annotations ORDER BY example_rowid, start_offset'
+            'FROM example_annotations ORDER BY example_rowid, start_offset, end_offset'
         ):
-            anns_by_example.setdefault(example_rowid, []).append(
-                (start_offset, end_offset, ann_sense)
-            )
+            key = (sense_rowid, example_rowid)
+            if key not in spans_by_sense_example:
+                examples_by_sense.setdefault(sense_rowid, []).append(example_rowid)
+            spans_by_sense_example.setdefault(key, []).append((start_offset, end_offset))
+        example_text: dict[int, str] = dict(
+            self.cur.execute('SELECT rowid, example FROM examples').fetchall())
 
         def build_segments(example_rowid: int, owning_sense: int) -> list[dict]:
             text = example_text[example_rowid]
             segments = []
             last_idx = 0
-            for start, end, ann_sense in anns_by_example.get(example_rowid, []):
+            for start, end in spans_by_sense_example[(owning_sense, example_rowid)]:
+                if start < last_idx:
+                    continue   # overlaps the span before it
                 if start > last_idx:
                     segments.append({'text': text[last_idx:start], 'bold': False})
-                segments.append({'text': text[start:end], 'bold': ann_sense == owning_sense})
+                segments.append({'text': text[start:end], 'bold': True})
                 last_idx = end
             if last_idx < len(text):
                 segments.append({'text': text[last_idx:], 'bold': False})
@@ -3009,22 +3000,17 @@ class MergeBuilder:
                 {'so': start_offset, 'eo': end_offset, 's': ann_sense}
             )
 
-        arasaac_by_concept: dict[int, list[int]] = {}
-        for concept_rowid, arasaac_id in self.cur.execute(
-            'SELECT concept_rowid, arasaac_id FROM arasaac'
-        ):
-            arasaac_by_concept.setdefault(concept_rowid, []).append(arasaac_id)
-
-        core_concepts = {
-            r[0] for r in self.cur.execute('SELECT concept_rowid FROM core_concepts')
+        arasaac_by_concept: dict[int, list[int]] = {
+            concept_rowid: [arasaac_id] for concept_rowid, arasaac_id in self.cur.execute(
+                'SELECT rowid, arasaac_id FROM concepts WHERE arasaac_id IS NOT NULL')
         }
 
         writer = PackWriter(Path(data_dir), 'concepts', version, layout or PackLayout())
-        for concept_rowid, cls, ili in self.cur.execute(
-                'SELECT rowid, class, ili FROM concepts ORDER BY rowid'):
+        for concept_rowid, cls, ili, core in self.cur.execute(
+                'SELECT rowid, class, ili, core FROM concepts ORDER BY rowid'):
             senses_out: dict[str, dict] = {}
             s_by_lang: dict[str, list[int]] = {}
-            for sid, lexeme_rowid, sense_index, lang_rowid in sense_base.get(concept_rowid, []):
+            for sid, lexeme_rowid, sense_number, lang_rowid in sense_base.get(concept_rowid, []):
                 lemma, variants, lemma_wordform = lemma_variants_wordform(lexeme_rowid)
                 lg = lang_code.get(lang_rowid)
                 prons = pron_by_wordform.get(lemma_wordform, []) if lemma_wordform else []
@@ -3036,7 +3022,7 @@ class MergeBuilder:
                     'id': str(sid), 'l': lemma,
                     'v': variants or None,
                     'p': prons or None,
-                    'lg': lg, 'c': concept_rowid, 'ind': sense_index,
+                    'lg': lg, 'c': concept_rowid, 'ind': sense_number,
                     'ex': ex_out or None,
                     'sr': [sense_relation(r) for r in sense_out_rels.get(sid, [])] or None,
                     'si': [sense_relation(r) for r in sense_in_rels.get(sid, [])] or None,
@@ -3080,7 +3066,7 @@ class MergeBuilder:
                 'cr': outgoing or None,
                 'ci': incoming or None,
                 'ara': arasaac_by_concept.get(concept_rowid) or None,
-                'core': concept_rowid in core_concepts,
+                'core': bool(core),
             }
             if truncated_in:
                 concept['truncated'] = truncated_in
@@ -3100,7 +3086,7 @@ class MergeBuilder:
 
         ``<language>.json`` maps a concept rowid to that language's label
         for the concept: the rank-0 lemma of its sense with the lowest
-        ``sense_index``.  The page shows the label in the display
+        ``sense_number``.  The page shows the label in the display
         language, else the English one, else the concept's label in any
         language, as ``getConceptLabel()`` does on the live database.
         The last comes from ``fallback.json``, which maps a concept rowid
@@ -3123,7 +3109,7 @@ class MergeBuilder:
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
 
-        # Ordered by sense_index, so the first row seen for a (concept,
+        # Ordered by sense_number, so the first row seen for a (concept,
         # language) and for a concept are getConceptLabel()'s
         # requested-language and any-language picks.
         by_lang: dict[str, dict[int, str]] = {}
@@ -3133,7 +3119,7 @@ class MergeBuilder:
             FROM senses s
             JOIN lexemes x ON s.lexeme_rowid = x.rowid
             JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
-            ORDER BY s.concept_rowid, s.sense_index, s.rowid
+            ORDER BY s.concept_rowid, s.sense_number, s.rowid
         """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
@@ -3642,7 +3628,7 @@ class MergeBuilder:
                 headers may not be readable) against ``manifest.json``'s
                 ``version`` without depending on HTTP headers at all.
         """
-        # idx_wordforms_lower only speeds up merge_case_variants()/compute_sense_indices()
+        # idx_wordforms_lower only speeds up merge_case_variants()/compute_sense_numbers()
         # during the build itself -- the shipped web UI never queries LOWER(form)
         # (it uses the normalized_form column instead), so keeping this index in
         # the exported database just costs ~87MB for every visitor to download.

@@ -65,7 +65,7 @@ def builder_summaries(builder, tmp_path):
     builder.merge_case_variants()
     builder.cascade_delete()
     builder.remove_orphans()
-    builder.compute_sense_indices()
+    builder.compute_sense_numbers()
     builder.insert_resources()
     builder.load_core_concepts()
     return builder
@@ -109,7 +109,7 @@ class TestLeftOut:
         builder.merge_case_variants()
         removed = builder.cascade_delete()
         builder.remove_orphans()
-        builder.compute_sense_indices()
+        builder.compute_sense_numbers()
         builder.insert_resources()
 
         summary = _write_and_load(builder, tmp_path / 'summaries')

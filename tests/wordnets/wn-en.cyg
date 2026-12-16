@@ -118,8 +118,8 @@
     <Gloss definiendum="cili.i9" language="en" translated_from="fr">a small rodent with a pointed snout and a long tail</Gloss>
   </GlossLayer>
   <ExampleLayer>
-    <Example sense="sense.dog"><AnnotatedSentence>The <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> barked loudly.</AnnotatedSentence></Example>
-    <Example sense="sense.dog"><AnnotatedSentence>&lt;script&gt;window.__example_xss_fired=true;&lt;/script&gt;&lt;img src=x onerror="window.__example_xss_fired=true;"&gt;A <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> is dangerous.</AnnotatedSentence></Example>
+    <Example><AnnotatedSentence>The <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> barked loudly.</AnnotatedSentence></Example>
+    <Example><AnnotatedSentence>&lt;script&gt;window.__example_xss_fired=true;&lt;/script&gt;&lt;img src=x onerror="window.__example_xss_fired=true;"&gt;A <AnnotatedToken sense="sense.dog">dog</AnnotatedToken> is dangerous.</AnnotatedSentence></Example>
   </ExampleLayer>
   <SenseRelationLayer>
     <SenseRelation relation_type="antonym" source="sense.gleaming" target="sense.glowing"/>

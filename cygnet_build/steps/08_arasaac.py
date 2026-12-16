@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-Populate the arasaac table in cygnet.db from the ARASAAC pictogram API.
+Give the concepts of cygnet.db their ARASAAC pictograms (concepts.arasaac_id).
 
 Downloads the ARASAAC English pictogram data, maps each pictogram's WordNet
 3.1 synset IDs to ILIs via omw-en31, caches the result as araasac-ili.json,
-then inserts one row per concept and pictogram into cygnet.db.
+then sets the pictogram of each concept whose ILI has one in cygnet.db.
+The mapping can give an ILI several pictograms (one list per lemma); a
+concept has one, the first (cygnet_build.merge.first_pictograms()).
 
 The build itself gives the concepts their pictograms in Step 5
 (MergeBuilder.load_arasaac(), from the committed mapping), before it writes
@@ -26,6 +28,8 @@ from collections import defaultdict
 from pathlib import Path
 
 import wn
+
+from cygnet_build.merge import first_pictograms
 
 ARASAAC_API_URL = 'https://api.arasaac.org/api/pictograms/all/en'
 RAW_PATH = Path('bin/araasac-en.json')       # downloaded, not committed
@@ -98,51 +102,34 @@ def load_mapping(path: Path) -> dict[str, int]:
         Dict mapping ILI string (e.g. 'i58915') to first ARASAAC pictogram ID.
     """
     with open(path, encoding='utf-8') as f:
-        raw = json.load(f)
-
-    result = {}
-    for ili, lemma_map in raw.items():
-        for ids in lemma_map.values():
-            if ids:
-                result[ili] = ids[0]
-                break
-    return result
+        return first_pictograms(json.load(f))
 
 
 def populate(db_path: Path, mapping: dict[str, int]) -> int:
-    """Insert arasaac rows for concepts whose ILI appears in the mapping.
+    """Set concepts.arasaac_id for the concepts whose ILI is in the mapping.
 
     Args:
         db_path: Path to cygnet.db.
         mapping: Dict from ILI string to ARASAAC pictogram ID.
 
     Returns:
-        Number of rows inserted.
+        Number of concepts given a pictogram.
     """
     conn = sqlite3.connect(str(db_path))
     try:
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS arasaac (
-                concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-                arasaac_id    INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_arasaac_concept ON arasaac(concept_rowid);
-        """)
-
-        concepts = conn.execute(
-            'SELECT rowid, ili FROM concepts WHERE ili IS NOT NULL'
-        ).fetchall()
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(concepts)')}
+        if 'arasaac_id' not in columns:
+            conn.execute('ALTER TABLE concepts ADD COLUMN arasaac_id INTEGER')
 
         rows = [
-            (rowid, mapping[ili])
-            for rowid, ili in concepts
+            (mapping[ili], rowid)
+            for rowid, ili in conn.execute(
+                'SELECT rowid, ili FROM concepts WHERE ili IS NOT NULL')
             if ili in mapping
         ]
 
-        conn.execute('DELETE FROM arasaac')
-        conn.executemany(
-            'INSERT INTO arasaac (concept_rowid, arasaac_id) VALUES (?, ?)', rows
-        )
+        conn.execute('UPDATE concepts SET arasaac_id = NULL')
+        conn.executemany('UPDATE concepts SET arasaac_id = ? WHERE rowid = ?', rows)
         conn.commit()
         return len(rows)
     finally:
@@ -173,9 +160,9 @@ def main(rebuild: bool = False) -> None:
     mapping = load_mapping(MAPPING_PATH)
     print(f'  {len(mapping):,} ILIs with pictograms')
 
-    print(f'Populating arasaac table in {DB_PATH}...')
+    print(f'Setting the pictograms of the concepts in {DB_PATH}...')
     n = populate(DB_PATH, mapping)
-    print(f'  Inserted {n:,} rows')
+    print(f'  {n:,} concepts have a pictogram')
     print('Done.')
 
 

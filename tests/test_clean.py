@@ -146,7 +146,9 @@ class TestFixtureEndToEnd:
         assert [e.text for e in dog.iter('Example')] == ['Tämä esimerkki jää synsetille.']
         assert log['statistics']['examples']['left_on_synset'] == 1
         lost = log['left_out']['lmf-xx']
-        assert lost['examples_without_sense'] == 1
+        # The synset example, and the sense example 'Se on eläin.', in which
+        # the sense's word is not found: neither goes into the .cyg file.
+        assert lost['examples_without_sense'] == 2
         assert lost['examples'] == len(etree.parse(str(_WORDNETS / 'lmf-xx.xml')).findall('.//Example'))
 
     def test_output_validates_with_wn(self, cleaned):

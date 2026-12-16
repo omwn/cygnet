@@ -26,6 +26,13 @@ collections, or take arguments.  There are no compatibility aliases.
   `schema_version`) and every method that returns items or collections or
   takes arguments.
 - The README and the changelog say that cyg is a beta.
+- Schema 2 as finally released: an example belongs to the senses its
+  annotations name (no `sense_examples` table), so every example has at
+  least one annotation, and `Sense.examples()` gives the examples with an
+  annotation of the sense, each with all its annotations (an example
+  shared by several senses has the tokens of each).  `is_core` and
+  `pictograms()` read the `concepts` table's `core` and `arasaac_id`
+  columns; a concept has at most one pictogram.
 - The package ships a `py.typed` marker, so type checkers use its annotations.
 
 0.1.0 was never published to PyPI, so 0.2.0 is the first release on PyPI
@@ -63,8 +70,8 @@ vocabulary throughout.
   `None` when there is none) and `glosses()`; a `Gloss` has `truncated`
   and `translated_from`, and `sense_offsets()` gives its sense-tagged
   words.
-- **Examples** include those without annotations, and all of an example's
-  annotations; a sense without examples gives `[]`.
+- **Examples** come with all of an example's annotations; a sense without
+  examples gives `[]`.
 - New: `Wordform` (`Lexeme.wordforms()`, with pronunciations),
   `Concept.ili`, `id`, `is_core()`, `pictograms()`, `Sense.sense_index`,
   `Sense.lemma()`, `Cygnet.resources()`, `build_version`, `release()`,

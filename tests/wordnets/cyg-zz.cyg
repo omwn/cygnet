@@ -25,7 +25,7 @@
     <Gloss definiendum="cili.i3" language="de">ein Haustier, das bellt</Gloss>
   </GlossLayer>
   <ExampleLayer>
-    <Example sense="zz-hund-1"><AnnotatedSentence>Der <AnnotatedToken sense="zz-hund-1">Hund</AnnotatedToken> bellt.</AnnotatedSentence></Example>
+    <Example><AnnotatedSentence>Der <AnnotatedToken sense="zz-hund-1">Hund</AnnotatedToken> bellt.</AnnotatedSentence></Example>
   </ExampleLayer>
   <ConceptRelationLayer>
     <ConceptRelation relation_type="class_hyponym_of" source="cili.i3" target="cili.i2"/>

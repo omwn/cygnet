@@ -129,7 +129,7 @@ class TestStructure:
         assert sense.get('synset').startswith('cygnet-fi-')
         examples = {e.text: e.get('note') for e in sense.findall('Example')}
         assert examples['Koira haukkuu.'] == 'offsets=0,5'
-        assert examples['Se on eläin.'] is None
+        assert 'Se on eläin.' not in examples  # the sense's word is not in it
         # the language lexicon has a Synset for each concept it lexicalises, with its own definition
         synset = xx.find(f'Synset[@id="{sense.get("synset")}"]')
         assert synset.get('ili') == 'i3'
@@ -190,7 +190,7 @@ class TestMergedCyg:
         out, counts, conn = merged_cyg
         tables = {'ConceptLayer': 'concepts', 'LexemeLayer': 'lexemes', 'SenseLayer': 'senses',
                   'GlossLayer': 'glosses', 'ConceptRelationLayer': 'concept_relations',
-                  'SenseRelationLayer': 'sense_relations', 'ExampleLayer': 'sense_examples'}
+                  'SenseRelationLayer': 'sense_relations', 'ExampleLayer': 'examples'}
         for layer, table in tables.items():
             assert counts[layer] == conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0], layer
         header, records = cyg.read_cyg(out)
@@ -217,7 +217,7 @@ class TestMergedCyg:
         assert koira.wordforms[0].pronunciations[0].text == 'ˈkoi̯rɑ'
         sense = next(s for s in senses.values() if s.signifier == koira.id)
         example = next(r for r in records if isinstance(r, cyg.Example) and r.text == 'Koira haukkuu.')
-        assert example.sense == sense.id and example.annotations == [(0, 5, sense.id)]
+        assert example.annotations == [(0, 5, sense.id)]
         glosses = [r for r in records if isinstance(r, cyg.Gloss) and r.definiendum == 'cili.i3']
         assert 'kotieläin, joka haukkuu' in [g.text for g in glosses]
 

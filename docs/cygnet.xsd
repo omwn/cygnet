@@ -17,8 +17,8 @@
 
   This schema is normative for structure.  The rules it cannot express
   (language codes in canonical form and at one level, symmetric relations
-  stored once, an example naming a sense or a concept, ...) are listed in
-  docs/CYG_FORMAT.md, "Rules beyond the schema".
+  stored once, ...) are listed in docs/CYG_FORMAT.md, "Rules beyond the
+  schema".
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            elementFormDefault="qualified">
@@ -78,13 +78,10 @@
       <xs:selector xpath="SenseLayer/Sense"/>
       <xs:field xpath="@signified"/>
     </xs:keyref>
-    <xs:keyref name="ExampleSenseRef" refer="SenseKey">
-      <xs:selector xpath="ExampleLayer/Example"/>
+    <!-- An example's tokens name senses of this file. -->
+    <xs:keyref name="ExampleTokenSenseRef" refer="SenseKey">
+      <xs:selector xpath="ExampleLayer/Example/AnnotatedSentence/AnnotatedToken"/>
       <xs:field xpath="@sense"/>
-    </xs:keyref>
-    <xs:keyref name="ExampleConceptRef" refer="ConceptKey">
-      <xs:selector xpath="ExampleLayer/Example"/>
-      <xs:field xpath="@concept"/>
     </xs:keyref>
     <xs:keyref name="SenseRelationSourceRef" refer="SenseKey">
       <xs:selector xpath="SenseRelationLayer/SenseRelation"/>
@@ -102,9 +99,9 @@
       <xs:selector xpath="ConceptRelationLayer/ConceptRelation"/>
       <xs:field xpath="@target"/>
     </xs:keyref>
-    <!-- Gloss@definiendum and AnnotatedToken@sense are not keyrefs: a
-         resource of translated glosses, or CILI's sense-tagged glosses,
-         defines concepts and names senses of other resources. -->
+    <!-- Gloss@definiendum and a gloss's AnnotatedToken@sense are not
+         keyrefs: a resource of translated glosses, or CILI's sense-tagged
+         glosses, defines concepts and names senses of other resources. -->
   </xs:element>
 
   <!-- ====================================================== simple types -->
@@ -326,9 +323,10 @@
   </xs:element>
 
   <!-- A gloss of a concept (the definiendum) in one language.  Its text is
-       either the element's own text or, when words of it are tagged with
-       senses, an AnnotatedSentence.  translated_from is set on a machine
-       translation, and source_text gives the text it translates;
+       either the element's own text or, as the source has it, an
+       AnnotatedSentence whose tokens mark words of the gloss that are
+       instances of senses.  translated_from is set on a
+       machine translation, and source_text gives the text it translates;
        truncated="true" marks a gloss the source cut short, or a
        translation of one. -->
   <xs:element name="Gloss">
@@ -353,21 +351,19 @@
     </xs:complexType>
   </xs:element>
 
-  <!-- A usage example of a sense, or of a concept when no sense of it could
-       be found in the text.  Its text is the element's own text or an
-       AnnotatedSentence marking the word(s) of the sense. -->
+  <!-- A usage example: a sentence illustrating one or more senses.  It
+       belongs to the senses its tokens name (at least one), and to nothing
+       else: it has no attribute of its own. -->
   <xs:element name="Example">
-    <xs:complexType mixed="true">
+    <xs:complexType>
       <xs:sequence>
-        <xs:element ref="AnnotatedSentence" minOccurs="0"/>
+        <xs:element name="AnnotatedSentence" type="ExampleSentence"/>
         <xs:element ref="Provenance" minOccurs="0" maxOccurs="unbounded"/>
       </xs:sequence>
-      <xs:attribute name="sense" type="NonEmpty" use="optional"/>
-      <xs:attribute name="concept" type="NonEmpty" use="optional"/>
-      <xs:attribute name="language" type="LanguageCode" use="optional"/>
     </xs:complexType>
   </xs:element>
 
+  <!-- The text of a gloss: mixed text and any number of tokens. -->
   <xs:element name="AnnotatedSentence">
     <xs:complexType mixed="true">
       <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -375,6 +371,13 @@
       </xs:choice>
     </xs:complexType>
   </xs:element>
+
+  <!-- The text of an example: mixed text and at least one token. -->
+  <xs:complexType name="ExampleSentence" mixed="true">
+    <xs:sequence>
+      <xs:element ref="AnnotatedToken" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
 
   <!-- Words of a gloss or example that are an instance of a sense. -->
   <xs:element name="AnnotatedToken">
