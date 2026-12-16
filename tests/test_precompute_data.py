@@ -29,17 +29,17 @@ from cygnet_build.pack import PackLayout, load_index, pack_get, read_pack
 # are actually exercised. A SenseRelation and an annotated Example exercise
 # the remaining fields; "animal" is marked core after build.
 _BODY = """\
-<Concept id="cili.animal" ontological_category="NOUN" status="1">
+<Concept id="cili.i101" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.dog" ontological_category="NOUN" status="1">
+<Concept id="cili.i102" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.animal" language="en">
+<Gloss definiendum="cili.i101" language="en">
   <AnnotatedSentence>a living organism</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.dog" language="en">
+<Gloss definiendum="cili.i102" language="en">
   <AnnotatedSentence>a domesticated canine</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -55,16 +55,16 @@ _BODY = """\
   <Wordform form="chien"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.animal" signifier="lex.en.animal" signified="cili.animal">
+<Sense id="sense.animal" signifier="lex.en.animal" signified="cili.i101">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.dog">
+<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.i102">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.chien" signifier="lex.fr.chien" signified="cili.dog">
+<Sense id="sense.chien" signifier="lex.fr.chien" signified="cili.i102">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<ConceptRelation relation_type="hypernym" source="cili.dog" target="cili.animal">
+<ConceptRelation relation_type="hypernym" source="cili.i102" target="cili.i101">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 <SenseRelation relation_type="antonym" source="sense.dog" target="sense.animal">
@@ -85,17 +85,18 @@ def builder_precompute(builder, tmp_path):
     builder.merge_case_variants()
     builder.cascade_delete()
     builder.remove_orphans()
+    builder.finish_lexemes()
     builder.compute_sense_numbers()
     builder.insert_resources()
     builder.load_core_concepts()
 
     animal_rowid = builder.cur.execute(
-        "SELECT rowid FROM concepts WHERE ili = 'animal'"
+        "SELECT rowid FROM concepts WHERE ili = 'i101'"
     ).fetchone()[0]
     builder.cur.execute('UPDATE concepts SET core = 1 WHERE rowid = ?', (animal_rowid,))
     builder.animal_rowid = animal_rowid
     builder.dog_rowid = builder.cur.execute(
-        "SELECT rowid FROM concepts WHERE ili = 'dog'"
+        "SELECT rowid FROM concepts WHERE ili = 'i102'"
     ).fetchone()[0]
     return builder
 
@@ -190,7 +191,7 @@ class TestWriteConceptDetails:
         builder_precompute.write_concept_details(tmp_path, VERSION)
         dog = _concept(tmp_path, builder_precompute.dog_rowid)
         assert dog['class'] == 'noun'
-        assert dog['ili'] == 'dog'
+        assert dog['ili'] == 'i102'
         assert dog['g'] == {'en': 'a domesticated canine'}
         assert 'en' in dog['gr']
         assert dog['core'] is False
@@ -292,7 +293,7 @@ class TestWriteConceptDetails:
 
         assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith('concepts')) == [
             f'concepts-{VERSION}-01.gz', f'concepts-{VERSION}.idx.json']
-        assert _concept(tmp_path, builder_precompute.dog_rowid)['ili'] == 'dog'
+        assert _concept(tmp_path, builder_precompute.dog_rowid)['ili'] == 'i102'
 
 
 class TestBorrowedPictograms:
@@ -346,9 +347,9 @@ class TestWriteLabelsIndex:
         """A third concept, with a French lemma only."""
         cur = builder.cur
         french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
-        cur.execute("INSERT INTO concepts (ili, class) VALUES ('chat', 'noun')")
+        cur.execute("INSERT INTO concepts (id, ili, class) VALUES ('t.chat', 'chat', 'noun')")
         synset = cur.lastrowid
-        cur.execute("INSERT INTO lexemes (language_rowid) VALUES (?)", (french,))
+        cur.execute("INSERT INTO lexemes (id, language_rowid) VALUES ('fr:chat', ?)", (french,))
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'chat', 'chat', 0)", (entry,))
@@ -376,11 +377,11 @@ class TestWriteLabelsIndex:
         assert json.loads((out_dir / 'fallback.json').read_text()) == {str(cat): ['fr', 'chat']}
         assert json.loads((out_dir / 'fr.json').read_text())[str(cat)] == 'chat'
 
-    def test_a_language_label_is_its_lowest_sense_index(self, builder_precompute, tmp_path):
-        """A second English lemma for "dog", with a higher sense index."""
+    def test_a_language_label_is_its_lowest_sense_number(self, builder_precompute, tmp_path):
+        """A second English lemma for "dog", with a higher sense number."""
         cur = builder_precompute.cur
         english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
-        cur.execute("INSERT INTO lexemes (language_rowid) VALUES (?)", (english,))
+        cur.execute("INSERT INTO lexemes (id, language_rowid) VALUES ('en:hound', ?)", (english,))
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'hound', 'hound', 0)", (entry,))
@@ -762,8 +763,8 @@ class TestWriteIliIndex:
         n = builder_precompute.write_ili_index(out_dir)
         assert n == 2
         data = json.loads((out_dir / 'ili-index.json').read_text())
-        assert data['dog'] == builder_precompute.dog_rowid
-        assert data['animal'] == builder_precompute.animal_rowid
+        assert data['i102'] == builder_precompute.dog_rowid
+        assert data['i101'] == builder_precompute.animal_rowid
 
 
 class TestWriteManifest:
@@ -837,17 +838,17 @@ class TestConceptDetailsSubtype:
     """
 
     _BODY = """\
-<Concept id="cili.dog" ontological_category="NOUN" status="1">
+<Concept id="cili.i102" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.doggie" ontological_category="NOUN" status="1">
+<Concept id="cili.i103" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.dog" language="en">
+<Gloss definiendum="cili.i102" language="en">
   <AnnotatedSentence>dog</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.doggie" language="en">
+<Gloss definiendum="cili.i103" language="en">
   <AnnotatedSentence>doggie</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -859,13 +860,13 @@ class TestConceptDetailsSubtype:
   <Wordform form="doggie"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.dog">
+<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.i102">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.doggie" signifier="lex.en.doggie" signified="cili.doggie">
+<Sense id="sense.doggie" signifier="lex.en.doggie" signified="cili.i103">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<ConceptRelation relation_type="similar" source="cili.dog" target="cili.doggie"
+<ConceptRelation relation_type="similar" source="cili.i102" target="cili.i103"
     subtype="plwn:56" subtype_label="deminutywność">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
@@ -882,7 +883,7 @@ class TestConceptDetailsSubtype:
         builder.create_indexes()
         builder.insert_resources()
         builder.dog_rowid = builder.cur.execute(
-            "SELECT rowid FROM concepts WHERE ili = 'dog'"
+            "SELECT rowid FROM concepts WHERE ili = 'i102'"
         ).fetchone()[0]
         return builder
 
@@ -922,9 +923,9 @@ class TestLoadArasaac:
 
     def test_pictograms_reach_the_concept_files(self, builder_precompute, tmp_path):
         mapping = self._mapping(tmp_path, {
-            'dog': {'dog': [2253, 9999], 'hound': [7]},   # the first id is used
+            'i102': {'dog': [2253, 9999], 'hound': [7]},   # the first id is used
             'nosuch': {'thing': [1]},                      # no synset has this ILI
-            'animal': {'animal': []},                      # no pictogram after all
+            'i101': {'animal': []},                         # no pictogram after all
         })
         assert builder_precompute.load_arasaac(mapping) == 1
         builder_precompute.write_concept_details(tmp_path, VERSION)
@@ -934,8 +935,8 @@ class TestLoadArasaac:
         assert animal['ara'] is None
 
     def test_loading_again_replaces_the_pictograms(self, builder_precompute, tmp_path):
-        builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [1]}}))
-        builder_precompute.load_arasaac(self._mapping(tmp_path, {'dog': {'dog': [2]}}))
+        builder_precompute.load_arasaac(self._mapping(tmp_path, {'i102': {'dog': [1]}}))
+        builder_precompute.load_arasaac(self._mapping(tmp_path, {'i102': {'dog': [2]}}))
         rows = builder_precompute.cur.execute(
             'SELECT arasaac_id FROM concepts WHERE arasaac_id IS NOT NULL').fetchall()
         assert rows == [(2,)]

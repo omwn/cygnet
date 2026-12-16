@@ -109,7 +109,7 @@ class Resource(NamedTuple):
 # SQL
 # ---------------------------------------------------------------------------
 
-_CONCEPT_COLUMNS = "c.rowid AS rowid, c.ili AS ili, c.class AS class"
+_CONCEPT_COLUMNS = "c.rowid AS rowid, c.id AS cid, c.ili AS ili, c.class AS class"
 _SENSE_COLUMNS = (
     "s.rowid AS rowid, s.lexeme_rowid AS lexeme_rowid, s.concept_rowid AS concept_rowid, "
     "s.sense_number AS sense_index, l.code AS lang"
@@ -118,7 +118,7 @@ _LEMMA = (
     "(SELECT f0.form FROM wordforms f0 WHERE f0.lexeme_rowid = x.rowid "
     "ORDER BY f0.rank, f0.rowid LIMIT 1) AS lemma"
 )
-_LEXEME_COLUMNS = f"x.rowid AS rowid, l.code AS lang, {_LEMMA}"
+_LEXEME_COLUMNS = f"x.rowid AS rowid, x.id AS lid, l.code AS lang, {_LEMMA}"
 
 _SQL_CONCEPT_BY_ILI = f"SELECT {_CONCEPT_COLUMNS} FROM concepts c WHERE c.ili = ?"
 _SQL_CONCEPT_BY_ROWID = f"SELECT {_CONCEPT_COLUMNS} FROM concepts c WHERE c.rowid = ?"
@@ -381,11 +381,12 @@ class _Related(_Item):
 class Concept(_Related):
     """A meaning, shared across languages, with one class."""
 
-    __slots__ = ("_ili", "_class")
+    __slots__ = ("_index", "_ili", "_class")
     _table = "concept_relations"
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
         super().__init__(int(row["rowid"]), db)
+        self._index = str(row["cid"])
         self._ili: str | None = row["ili"]
         self._class = Class(row["class"])
 
@@ -406,9 +407,12 @@ class Concept(_Related):
         return self._class
 
     @property
-    def index(self) -> str | None:
-        """The concept's index: its ILI, or ``None`` for a concept of one wordnet."""
-        return self._ili
+    def index(self) -> str:
+        """The concept's Cygnet index, stable across builds: ``"cili.i46360"``
+        for a concept with an ILI, else its id in its wordnet's .cyg file
+        (``"<wordnet>.<synset id>"``, or the shared concept of a
+        multi-lexicon release)."""
+        return self._index
 
     def glosses(self, langs: Langs = None) -> list[Gloss]:
         """The glosses of this concept, by language code (at most one per language)."""
@@ -624,13 +628,15 @@ class Sense(_Related):
 
 
 class Lexeme(_Item):
-    """A word of one language, with its wordforms.  Its senses' concepts all
-    have one class, which is the lexeme's class."""
+    """A word of one language, with its wordforms.  No two lexemes have the
+    same language and wordforms; a lexeme's senses may have concepts of
+    several classes."""
 
-    __slots__ = ("_lang", "_lemma")
+    __slots__ = ("_index", "_lang", "_lemma")
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
         super().__init__(int(row["rowid"]), db)
+        self._index = str(row["lid"])
         self._lang = str(row["lang"])
         self._lemma = str(row["lemma"]) if row["lemma"] is not None else ""
 
@@ -639,8 +645,10 @@ class Lexeme(_Item):
 
     @property
     def index(self) -> str:
-        """The lexeme's id in the database, as a string."""
-        return str(self._rowid)
+        """The lexeme's Cygnet index, made from its data: ``"en:dog"``, with
+        ``~`` and a hash of its variants when another lexeme of the language
+        has the same lemma (``"en:colour~1a2b3c4d"``)."""
+        return self._index
 
     @property
     def lang(self) -> str:
@@ -654,7 +662,9 @@ class Lexeme(_Item):
 
     @property
     def class_(self) -> Class | None:
-        """The lexeme's class: that of its senses' concepts (``None`` if it has no senses)."""
+        """The class of its first sense's concept (``None`` if it has no
+        senses).  A lexeme whose senses have concepts of several classes has
+        several; this gives one."""
         row = self._db._storage.execute(_SQL_LEXEME_CLASS, (self._rowid,)).fetchone()
         return Class(row[0]) if row else None
 

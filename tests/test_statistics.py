@@ -32,9 +32,9 @@ def _seed_minimal(con: sqlite3.Connection) -> None:
     """One English noun concept with a gloss, example, and self-antonym relation."""
     con.execute("INSERT INTO languages (rowid, code, name) VALUES (1, 'en', 'English')")
     con.execute("INSERT INTO resources (rowid, code) VALUES (1, 'wn-test')")
-    con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (1, 'i1', 'noun')")
-    con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (2, 'i2', 'noun')")
-    con.execute("INSERT INTO lexemes (rowid, language_rowid) VALUES (1, 1)")
+    con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (1, 'cili.i1', 'i1', 'noun')")
+    con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (2, 'cili.i2', 'i2', 'noun')")
+    con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (1, 'x1', 1)")
     con.execute("INSERT INTO wordforms (rowid, lexeme_rowid, form) VALUES (1, 1, 'dog')")
     con.execute(
         "INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (1, 1, 1)"
@@ -95,9 +95,9 @@ class TestBreakdowns:
 
     def test_ranked_most_common_first(self, tmp_path):
         con = _build_db(tmp_path)
-        con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (1, 'i1', 'verb')")
-        con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (2, 'i2', 'noun')")
-        con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (3, 'i3', 'noun')")
+        con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (1, 'cili.i1', 'i1', 'verb')")
+        con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (2, 'cili.i2', 'i2', 'noun')")
+        con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (3, 'cili.i3', 'i3', 'noun')")
         con.commit()
         rows = fetch_column_breakdown(con.cursor(), "concepts", "class")
         assert rows[0] == ("noun", 2)
@@ -137,9 +137,9 @@ class TestFetchSensesByLanguage:
         con = _build_db(tmp_path)
         con.execute("INSERT INTO languages (rowid, code, name) VALUES (1, 'en', 'English')")
         con.execute("INSERT INTO languages (rowid, code, name) VALUES (2, 'fr', 'French')")
-        con.execute("INSERT INTO lexemes (rowid, language_rowid) VALUES (1, 1)")
-        con.execute("INSERT INTO lexemes (rowid, language_rowid) VALUES (2, 2)")
-        con.execute("INSERT INTO concepts (rowid, ili, class) VALUES (1, 'i1', 'noun')")
+        con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (1, 'x1', 1)")
+        con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (2, 'x2', 2)")
+        con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (1, 'cili.i1', 'i1', 'noun')")
         con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (1, 1, 1)")
         con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (2, 2, 1)")
         con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (3, 2, 1)")

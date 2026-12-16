@@ -23,6 +23,23 @@ from pathlib import Path
 import langcodes
 from lxml import etree
 
+# What an ILI looks like.  WN-LMF's ili="in" ("propose a new ILI") and ""
+# mean the synset has none, as does anything else that is not an ILI.
+ILI_RE = re.compile(r'i[0-9]+')
+
+
+def ili_or_none(value: str | None) -> str | None:
+    """*value* if it is an ILI (``i`` and digits, nothing around them),
+    else None: '', 'in', whitespace or any other junk means no ILI."""
+    return value if value and ILI_RE.fullmatch(value) else None
+
+
+def is_junk_ili(value: str | None) -> bool:
+    """True for an ili attribute that is neither an ILI nor one of WN-LMF's
+    two ways of saying there is none ('' and 'in')."""
+    return value not in (None, '', 'in') and ili_or_none(value) is None
+
+
 DC_NAMESPACES = (
     "https://globalwordnet.github.io/schemas/dc/",
     "http://globalwordnet.github.io/schemas/dc/",
@@ -256,7 +273,8 @@ def build_concept_map(path: Path) -> dict[str, str | None]:
         path: The concepts (language="mul") lexicon file
 
     Returns:
-        dc:identifier -> ILI, or None for '' and 'in'
+        dc:identifier -> ILI, or None for '', 'in' or any other value that
+        is not an ILI (ili_or_none())
     """
     with open_xml(path) as f:
         root = etree.parse(f).getroot()
@@ -265,6 +283,5 @@ def build_concept_map(path: Path) -> dict[str, str | None]:
     for synset in lexicon.iter("Synset"):
         ident = dc_identifier(synset)
         if ident is not None:
-            ili = synset.get("ili", "")
-            concepts[ident] = ili if ili not in ("", "in") else None
+            concepts[ident] = ili_or_none(synset.get("ili"))
     return concepts

@@ -64,19 +64,19 @@ class TestRelabelling:
         assert counts == {'relabelled': 3, 'removed': 0}
         assert _hyponymy(b) == {('wn-x.a', 'cili.i1'), ('wn-x.b', 'wn-x.a'), ('wn-x.c', 'wn-x.b')}
 
-    def test_senses_move_to_the_lexeme_of_the_new_class(self, chain):
+    def test_senses_stay_with_their_lexemes(self, chain):
+        """A lexeme has no class: relabelling a concept moves no sense, and
+        'race', a noun (race-a) and a verb (race-x), stays one lexeme."""
         b, _counts = chain
         rows = b.cur.execute('''
             SELECT s.lexeme_rowid, c.class, f.form FROM senses s
             JOIN concepts c ON c.rowid = s.concept_rowid
             JOIN wordforms f ON f.lexeme_rowid = s.lexeme_rowid AND f.rank = 0''').fetchall()
-        lexeme_classes: dict[int, set[str]] = {}
-        for lexeme, cls, _form in rows:
-            lexeme_classes.setdefault(lexeme, set()).add(cls)
-        assert all(len(found) == 1 for found in lexeme_classes.values())
-        # 'race' is a noun (race-a) and a verb (race-x): two lexemes now
-        race = {lexeme for lexeme, _cls, form in rows if form == 'race'}
-        assert len(race) == 2
+        race = {(lexeme, cls) for lexeme, cls, form in rows if form == 'race'}
+        assert len({lexeme for lexeme, _cls in race}) == 1
+        assert {cls for _lexeme, cls in race} == {'noun', 'verb'}
+        assert b.cur.execute('SELECT COUNT(*) FROM lexemes').fetchone()[0] == len(
+            {form for _l, _c, form in rows})
 
     def test_the_report_names_each_relabelling_by_resource(self, chain, tmp_path):
         b, _counts = chain

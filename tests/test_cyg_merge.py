@@ -536,11 +536,11 @@ def _write(path: Path, records: list) -> Path:
     return cyg.write_cyg(path, cyg.Header(path.stem, path.stem, '1', 'en'), records)
 
 
-class TestLexemesSplitByClass:
-    """A lexeme's senses all point to concepts of one class: a source entry
-    with senses of two classes becomes two lexemes."""
+class TestLexemes:
+    """A lexeme is its language and wordforms: one per distinct (language,
+    lemma, variants), whatever the classes of its senses' concepts."""
 
-    def test_entry_with_noun_and_verb_senses_becomes_two_lexemes(self, tmp_path):
+    def test_senses_of_two_classes_share_one_lexeme(self, tmp_path):
         b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
         b.process_file(_write(tmp_path / 'wn-a.cyg', [
             cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('cili.i2', 'verb', 'i2'),
@@ -549,12 +549,12 @@ class TestLexemesSplitByClass:
         ]))
         rows = b.cur.execute('''SELECT s.lexeme_rowid, c.class FROM senses s
                                 JOIN concepts c ON c.rowid = s.concept_rowid''').fetchall()
-        assert len({lexeme for lexeme, _cls in rows}) == 2
-        assert b.cur.execute('SELECT COUNT(*) FROM lexemes').fetchone()[0] == 2
+        assert sorted(cls for _lexeme, cls in rows) == ['noun', 'verb']
+        assert len({lexeme for lexeme, _cls in rows}) == 1
+        assert b.cur.execute('SELECT COUNT(*) FROM lexemes').fetchone()[0] == 1
 
     def test_a_concept_takes_the_class_of_the_first_file(self, tmp_path):
-        """wn-b has i1 as a verb; it is a noun, as wn-a (merged first) has
-        it, and wn-b's sense joins wn-b's word as a noun lexeme."""
+        """wn-b has i1 as a verb; it is a noun, as wn-a (merged first) has it."""
         b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
         b.process_file(_write(tmp_path / 'wn-a.cyg', [cyg.Concept('cili.i1', 'noun', 'i1')]))
         b.process_file(_write(tmp_path / 'wn-b.cyg', [
@@ -563,4 +563,98 @@ class TestLexemesSplitByClass:
             cyg.Sense('walk-1', 'walk', 'cili.i1'),
         ]))
         assert b.cur.execute('SELECT class FROM concepts').fetchall() == [('noun',)]
-        assert b.lexeme_id_to_rowid == {'en.noun.walk': 1}
+        assert b.cur.execute('SELECT COUNT(*) FROM senses').fetchone()[0] == 1
+
+    def _two_wordnets(self, tmp_path, second_forms):
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('cili.i2', 'verb', 'i2'),
+            cyg.Lexeme('a-dog', 'en', [cyg.Wordform('dog', pronunciations=[
+                cyg.Pronunciation('dɒg', variety='en-GB')])]),
+            cyg.Sense('a-dog-1', 'a-dog', 'cili.i1'),
+        ]))
+        b.process_file(_write(tmp_path / 'wn-b.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('cili.i2', 'verb', 'i2'),
+            cyg.Lexeme('b-dog', 'en', [cyg.Wordform(f) for f in second_forms]),
+            cyg.Sense('b-dog-1', 'b-dog', 'cili.i1'), cyg.Sense('b-dog-2', 'b-dog', 'cili.i2'),
+        ]))
+        b.finish_lexemes()
+        return b
+
+    def test_identical_lexemes_of_two_wordnets_are_one(self, tmp_path):
+        b = self._two_wordnets(tmp_path, ['dog'])
+        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:dog',)]
+        assert b.cur.execute('SELECT COUNT(*) FROM senses').fetchone()[0] == 2
+        assert b.cur.execute('SELECT variety FROM pronunciations').fetchall() == [('en-GB',)]
+        resources = b.prov_cur.execute('''
+            SELECT r.code FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
+            JOIN prov_resources r ON r.rowid = p.resource_rowid
+            WHERE t.name = 'lexemes' ORDER BY r.code''').fetchall()
+        assert resources == [('wn-a',), ('wn-b',)]
+
+    def test_same_lemma_other_variants_are_two_lexemes(self, tmp_path):
+        b = self._two_wordnets(tmp_path, ['dog', 'dogge'])
+        ids = [lid for (lid,) in b.cur.execute('SELECT id FROM lexemes ORDER BY rowid')]
+        assert ids == ['en:dog', 'en:dog~' + _hash('dogge')]
+        # the index comes from the data alone: the same in another build
+        (tmp_path / 'again').mkdir()
+        again = self._two_wordnets(tmp_path / 'again', ['dog', 'dogge'])
+        assert [lid for (lid,) in again.cur.execute('SELECT id FROM lexemes ORDER BY rowid')] == ids
+
+    def test_lexemes_made_identical_by_a_later_step_are_merged(self, tmp_path):
+        b = self._two_wordnets(tmp_path, ['dog', 'dogge'])
+        b.process_file(_write(tmp_path / 'wn-c.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'),
+            cyg.Lexeme('c-dog', 'en', [cyg.Wordform('dog')]),
+            cyg.Sense('c-dog-1', 'c-dog', 'cili.i1')]))
+        # As merge_case_variants() can: give the first lexeme the variant
+        b.cur.execute("INSERT INTO wordforms (lexeme_rowid, form, rank) VALUES (1, 'dogge', 1)")
+        assert b.finish_lexemes() == 1
+        # one lexeme is left, and no other has its lemma: no suffix
+        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:dog',)]
+        senses = b.cur.execute('SELECT lexeme_rowid, concept_rowid FROM senses').fetchall()
+        assert len(senses) == len(set(senses)) == 2
+
+    def test_a_sense_is_unique_per_lexeme_and_concept(self, tmp_path):
+        b = self._two_wordnets(tmp_path, ['dog'])
+        b.create_indexes()
+        with pytest.raises(sqlite3.IntegrityError):
+            b.cur.execute('INSERT INTO senses (lexeme_rowid, concept_rowid) '
+                          'SELECT lexeme_rowid, concept_rowid FROM senses LIMIT 1')
+
+
+def _hash(variants: str) -> str:
+    import hashlib
+    return hashlib.sha256(variants.encode()).hexdigest()[:8]
+
+
+class TestConceptIds:
+    def test_every_concept_has_its_cyg_id(self, tmp_path):
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('wn-a.x', 'noun')]))
+        b.process_file(_write(tmp_path / 'wn-b.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('wn-b.x', 'noun')]))
+        rows = b.cur.execute('SELECT id, ili FROM concepts ORDER BY rowid').fetchall()
+        assert rows == [('cili.i1', 'i1'), ('wn-a.x', None), ('wn-b.x', None)]
+
+    def test_concepts_without_an_ili_are_never_joined_by_it(self, tmp_path):
+        """Two synsets with ili="in" (the cleaner drops it) stay two concepts,
+        each with its own id; so do two with the same local id in two files."""
+        lmf = '''<?xml version="1.0" encoding="UTF-8"?>
+<LexicalResource xmlns:dc="https://globalwordnet.github.io/schemas/dc/">
+  <Lexicon id="{lid}" label="{lid}" language="en" email="a@b.c" license="CC BY 4.0" version="1.0">
+    <LexicalEntry id="{lid}-e"><Lemma writtenForm="{form}" partOfSpeech="n"/>
+      <Sense id="{lid}-s" synset="{lid}-new"/></LexicalEntry>
+    <Synset id="{lid}-new" ili="in" partOfSpeech="n"><Definition>{form}</Definition></Synset>
+  </Lexicon>
+</LexicalResource>'''
+        paths = []
+        for lid, form in (('wn-a', 'zorb'), ('wn-b', 'blip')):
+            path = tmp_path / f'{lid}-1.0.xml'
+            path.write_text(lmf.format(lid=lid, form=form), encoding='utf-8')
+            paths.append(path)
+        build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', paths)
+        conn = sqlite3.connect(str(tmp_path / 'c.db'))
+        rows = conn.execute("SELECT id, ili FROM concepts WHERE id LIKE 'wn-%'").fetchall()
+        assert sorted(rows) == [('wn-a.wn-a-new', None), ('wn-b.wn-b-new', None)]

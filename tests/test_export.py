@@ -76,7 +76,7 @@ class TestStructure:
         concepts = root.find('Lexicon[@id="cygnet"]')
         dog_rowid = conn.execute("SELECT rowid FROM concepts WHERE ili = 'i3'").fetchone()[0]
         dog = concepts.find(f'Synset[@id="cygnet-{dog_rowid}"]')
-        assert dog.get('ili') == 'i3' and dog.get(f'{DC}identifier') == f'cyg:{dog_rowid}'
+        assert dog.get('ili') == 'i3' and dog.get(f'{DC}identifier') == 'cili.i3'
         langs = {d.get('language') for d in dog.findall('Definition')}
         assert {'en', 'fi'} <= langs   # wn-fr's gloss copies the English one and is dropped
         rels = [(r.get('relType'), r.get('target')) for r in dog.findall('SynsetRelation')]

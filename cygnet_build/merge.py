@@ -12,16 +12,18 @@ streamed twice and freed before the next: once for its concepts and the
 concepts of each lexeme's senses, once for everything else.
 
 Concepts are unified by their id (``cili.<ili>`` for an ILI concept, the
-shared concept of a multi-lexicon release, else the source's own), and the
-first file to bring a concept in gives its class.  Lexemes are unified by
-(language, class, wordforms): a lexeme's senses all point to concepts of
-one class, so a source entry whose senses are of two classes becomes two
-lexemes.  Relations are stored once, in the direction the relation
+shared concept of a multi-lexicon release, else the source's own), which
+is stored as ``concepts.id``, and the first file to bring a concept in
+gives its class.  Lexemes are unified by (language, wordforms): no two
+lexemes hold the same data, and a lexeme's senses may have concepts of
+several classes.  Each lexeme's index, ``lexemes.id``, is made from its
+data (lexeme_index()); a sense is one per (lexeme, concept).  Relations are stored once, in the direction the relation
 registry gives (cygnet_build/relations.toml); a symmetric one with the
 lower concept or sense rowid as its source.  No inverse is stored.
 """
 
 import gzip
+import hashlib
 import itertools
 import json
 import logging
@@ -33,7 +35,7 @@ import sys
 import unicodedata
 from array import array
 from collections import defaultdict, deque
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 import langcodes
@@ -47,9 +49,8 @@ from cygnet_build.licences import normalise_licence
 from cygnet_build.lmf import (
     CONFIDENCE_THRESHOLD,
     PARSER_OPTIONS,
-    lexeme_id,
 )
-from cygnet_build.multilex import open_xml
+from cygnet_build.multilex import ili_or_none, open_xml
 from cygnet_build.pack import FORMAT as PACK_FORMAT
 from cygnet_build.pack import PackLayout, PackWriter, gzip_member
 from cygnet_build.package import package_name
@@ -89,6 +90,10 @@ CREATE TABLE languages (
 );
 CREATE TABLE concepts (
     rowid      INTEGER PRIMARY KEY,
+    -- The concept's Cygnet index, its id in the .cyg files: 'cili.<ili>'
+    -- for a CILI concept, else '<resource>.<source synset id>' or the id of
+    -- the shared concept of a multi-lexicon release.  Stable across builds.
+    id         TEXT NOT NULL UNIQUE,
     ili        TEXT,
     class      TEXT NOT NULL,
     -- 1 for the concepts of the OMW core set (cygnet_build/data/wn-core-ili.tab)
@@ -98,6 +103,11 @@ CREATE TABLE concepts (
 );
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
+    -- The lexeme's Cygnet index, '<language>:<lemma>', with '~' and a hash
+    -- of its variants when lexemes of one language and lemma differ in
+    -- their variants (lexeme_index()).  No two lexemes have the same
+    -- language and wordforms (finish_lexemes()).
+    id             TEXT NOT NULL UNIQUE,
     language_rowid INTEGER NOT NULL REFERENCES languages(rowid)
 );
 CREATE TABLE wordforms (
@@ -212,7 +222,8 @@ CREATE TABLE build_info (
 INDEXES = """
 CREATE INDEX idx_wordforms_normalized  ON wordforms(normalized_form);
 CREATE INDEX idx_wordforms_lower       ON wordforms(LOWER(form), rank, lexeme_rowid);
-CREATE INDEX idx_senses_lexeme         ON senses(lexeme_rowid);
+-- A sense is one lexeme with one concept: at most one per pair.
+CREATE UNIQUE INDEX idx_senses_lexeme_concept ON senses(lexeme_rowid, concept_rowid);
 CREATE INDEX idx_senses_concept        ON senses(concept_rowid);
 CREATE INDEX idx_glosses_concept       ON glosses(concept_rowid);
 CREATE INDEX idx_concept_relations_source ON concept_relations(source_rowid);
@@ -535,10 +546,47 @@ def shared_concept_ids(cyg_files: Iterable[Path]) -> dict[str, str]:
     return shared
 
 
+def lexeme_forms(written: Iterable[str]) -> list[str]:
+    """A lexeme's wordforms as the merge stores them: the lemma (the first
+    form) and then its variants, each once, in code-point order, all
+    normalised (normalize_form()).  Empty forms are dropped."""
+    forms = [normalize_form(form) for form in written if form]
+    if not forms:
+        return []
+    lemma = forms[0]
+    return [lemma, *sorted(set(forms[1:]) - {lemma})]
+
+
+def lexeme_key(language: str, forms: Sequence[str]) -> str:
+    """The key the merge unifies lexemes by: the language and the wordforms,
+    lemma first, in rank order.  Two lexemes with the same key hold the
+    same data, so they are one lexeme."""
+    return '\x1f'.join([language, *forms])
+
+
+def lexeme_index(language: str, forms: Sequence[str], suffixed: bool) -> str:
+    """A lexeme's Cygnet index: '<language>:<lemma>' (``en:dog``) and, when
+    *suffixed*, '~' and the first 8 hex digits of the SHA-256 of its
+    variants (``en:colour~1a2b3c4d``).  Made from the data alone, so the
+    same lexeme has the same index in every build.
+
+    Args:
+        language: The language code.
+        forms: The wordforms, lemma first, in rank order.
+        suffixed: True when other lexemes of the language have the same
+            lemma (see MergeBuilder.finish_lexemes()).
+    """
+    index = f'{language}:{forms[0]}'
+    if suffixed:
+        digest = hashlib.sha256('\x1f'.join(forms[1:]).encode('utf-8')).hexdigest()
+        index += f'~{digest[:8]}'
+    return index
+
+
 def concept_of(concept: 'cyg.Concept', shared: Mapping[str, str]) -> str:
     """The id of the merged concept a .cyg concept is: its own, or the
     shared concept its identifier names when it has no ILI."""
-    if concept.ili is None and concept.identifier and concept.identifier in shared:
+    if ili_or_none(concept.ili) is None and concept.identifier and concept.identifier in shared:
         return shared[concept.identifier]
     return concept.id
 
@@ -589,7 +637,7 @@ class _CygFileState:
         self.version = header.version
         self.remap: dict[str, str] = {}               # .cyg concept id -> merged, where they differ
         self.sense_concepts: dict[str, list[str]] = defaultdict(list)  # lexeme id -> concept ids
-        self.lexemes: dict[tuple[str, str], str] = {}  # (lexeme id, class) -> merged lexeme id
+        self.lexemes: dict[str, str] = {}             # .cyg lexeme id -> merged lexeme key
         self.senses: dict[str, str] = {}              # .cyg sense id -> merged sense id
         self.linked = 0
         self.skipped: dict[str, int] = defaultdict(int)
@@ -869,11 +917,13 @@ class MergeBuilder:
         """
         if cid in self.concept_id_to_rowid:
             raise ValueError(f'Duplicate concept id: {cid}')
+        # The .cyg file is valid (Concept@ili is an ILI or absent: the
+        # cleaner drops '', 'in' and junk), so the value is taken as it is.
         if ili is None and cid.startswith('cili.'):
             ili = cid.removeprefix('cili.')
         rowid = self._next_concept_id
         self._next_concept_id += 1
-        self._concepts_buf.append((rowid, ili, cls))
+        self._concepts_buf.append((rowid, cid, ili, cls))
         self._classes.append(cyg.CLASSES.index(cls))
         self.concept_id_to_rowid[cid] = rowid
         self._concept_rowid_to_id[rowid] = cid
@@ -889,8 +939,7 @@ class MergeBuilder:
         """Create a lexeme, or merge into the one with the same id.
 
         Args:
-            lid: The id lexemes are unified by (see cygnet_build.lmf.lexeme_id,
-                given the class).
+            lid: The key lexemes are unified by (lexeme_key()).
             language: Language code.
             forms: (written form, [(variety, pronunciation, audio), ...]) in
                 rank order; a form seen twice keeps its first occurrence.
@@ -976,7 +1025,9 @@ class MergeBuilder:
         lang_rowid = self._lang_rowid(language)
         lexeme_rowid = self._next_lexeme_id
         self._next_lexeme_id += 1
-        self._lexemes_buf.append((lexeme_rowid, lang_rowid))
+        # A provisional id: finish_lexemes() gives the lexeme its index
+        # once no lexeme will change any more.
+        self._lexemes_buf.append((lexeme_rowid, f'#{lexeme_rowid}', lang_rowid))
         self.lexeme_id_to_rowid[lid] = lexeme_rowid
         self.n_prov += self._insert_prov('lexemes', lexeme_rowid, prov)
         self.n_lexemes += 1
@@ -1015,7 +1066,10 @@ class MergeBuilder:
         self._next_sense_id += 1
         self._senses_buf.append((sense_rowid, lexeme_rowid, concept_rowid))
         self.sense_id_to_rowid[sid] = sense_rowid
-        self._sense_rowid_to_id[sense_rowid] = sid
+        # For log messages: 'en:dog|cili.i3' (a sense id is the lexeme's key
+        # and the concept's id, see _cyg_sense())
+        parts = sid.split('\x1f')
+        self._sense_rowid_to_id[sense_rowid] = f'{parts[0]}:{parts[1]}|{parts[-1]}' if len(parts) > 2 else sid
         self.n_prov += self._insert_prov('senses', sense_rowid, prov)
         self.n_senses += 1
         if len(self._senses_buf) >= BATCH_SIZE:
@@ -1225,7 +1279,7 @@ class MergeBuilder:
     def _flush_concepts(self) -> None:
         if self._concepts_buf:
             self.cur.executemany(
-                'INSERT INTO concepts (rowid, ili, class) VALUES (?, ?, ?)',
+                'INSERT INTO concepts (rowid, id, ili, class) VALUES (?, ?, ?, ?)',
                 self._concepts_buf,
             )
             self._concepts_buf.clear()
@@ -1233,7 +1287,7 @@ class MergeBuilder:
     def _flush_lexemes(self) -> None:
         if self._lexemes_buf:
             self.cur.executemany(
-                'INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)',
+                'INSERT INTO lexemes (rowid, id, language_rowid) VALUES (?, ?, ?)',
                 self._lexemes_buf,
             )
             self._lexemes_buf.clear()
@@ -1389,8 +1443,9 @@ class MergeBuilder:
         concepts of each lexeme's senses; a second merges everything else.
         A concept without an ILI whose identifier names a shared concept of
         a multi-lexicon release (share_concepts()) joins that concept.  A
-        lexeme becomes one merged lexeme per class of its senses' concepts
-        (as merged: the first file to bring a concept in gives its class).
+        lexeme joins the merged lexeme with the same language and wordforms
+        (lexeme_key()), whatever the classes of its senses' concepts; a
+        concept's class is the one the first file to bring it in gives it.
         An example is merged with the annotations of the senses it
         illustrates; one with none that names a merged sense is not.  A
         gloss annotation naming a sense of another file waits for that
@@ -1451,32 +1506,29 @@ class MergeBuilder:
         if not concepts:
             state.skipped['lexemes without senses'] += 1
             return
-        written = [wf.form for wf in rec.wordforms if wf.form]
         if not rec.wordforms or not rec.wordforms[0].form:
             state.skipped['lexemes without a lemma'] += 1
             return
-        lemma = written[0]
-        forms = [lemma, *sorted(set(written[1:]) - {lemma})]
+        if not any(c in self.concept_id_to_rowid for c in concepts):
+            return
+        forms = lexeme_forms(wf.form for wf in rec.wordforms)
         prons: dict[str, list] = defaultdict(list)
         for wf in rec.wordforms:
-            prons[wf.form].extend((p.variety, p.text, p.audio) for p in wf.pronunciations
-                                  if p.text or p.audio)
-        classes = {self._class_of(rowid) for rowid in
-                   (self.concept_id_to_rowid.get(c) for c in concepts) if rowid}
-        prov = _prov(rec.provenance, state.default(rec.id))
-        for cls in sorted(classes):
-            lid = lexeme_id(rec.language, cls, forms)
-            self._add_lexeme(lid, rec.language, [(f, prons.get(f, [])) for f in forms], prov)
-            state.lexemes[(rec.id, cls)] = lid
+            prons[normalize_form(wf.form)].extend(
+                (p.variety, p.text, p.audio) for p in wf.pronunciations if p.text or p.audio)
+        # One lexeme, whatever the classes of its senses' concepts
+        lid = lexeme_key(rec.language, forms)
+        self._add_lexeme(lid, rec.language, [(f, prons.get(f, [])) for f in forms],
+                         _prov(rec.provenance, state.default(rec.id)))
+        state.lexemes[rec.id] = lid
 
     def _cyg_sense(self, rec: 'cyg.Sense', state: _CygFileState) -> None:
         cid = state.concept(rec.signified)
-        rowid = self.concept_id_to_rowid.get(cid)
-        lid = state.lexemes.get((rec.signifier, self._class_of(rowid))) if rowid else None
-        if lid is None:
+        lid = state.lexemes.get(rec.signifier)
+        if lid is None or cid not in self.concept_id_to_rowid:
             state.skipped['senses of an unknown lexeme or concept'] += 1
             return
-        sid = f'{lid}.{cid}'
+        sid = f'{lid}\x1f{cid}'
         state.senses[rec.id] = sid
         self._add_sense(sid, lid, cid, _prov(rec.provenance, state.default(rec.id)))
 
@@ -1767,8 +1819,8 @@ class MergeBuilder:
            concepts is fixed in one pass.
         3. A hyponymy relation that still joins two classes (two CILI
            concepts, a concept whose hypernyms disagree) is removed.
-        4. A relabelled concept's senses move to the lexeme of its new
-           class (see _move_senses_to_class()).
+        A lexeme has no class of its own, so a relabelled concept's senses
+        stay with their lexemes.
 
         Each relabelling and removal is logged and kept, by the resource
         it came from, in ``class_report`` (write_class_report()).
@@ -1824,7 +1876,6 @@ class MergeBuilder:
                     del self._hyp_pair_rows[(src, tgt)]
                     self._hyp_children[src].remove(tgt)
         self.n_concept_rels -= len(removed)
-        self._move_senses_to_class({node: new for node, _old, new in relabelled})
         self._report_cross_class(relabelled, removed)
         return {'relabelled': len(relabelled), 'removed': len(removed)}
 
@@ -1882,67 +1933,6 @@ class MergeBuilder:
         path.write_text(json.dumps(dict(sorted(self.class_report.items())), indent=1,
                                    ensure_ascii=False), encoding='utf-8')
 
-    def _move_senses_to_class(self, new_class: dict[int, str]) -> int:
-        """Move the senses of relabelled concepts to the lexemes of their
-        new class: the lexeme of the same language and wordforms, made (as a
-        copy of the old one) when there is none.  A lexeme left with no
-        senses goes in remove_orphans().
-
-        Args:
-            new_class: Concept rowid -> its new class.
-
-        Returns:
-            The number of senses moved.
-        """
-        if not new_class:
-            return 0
-        rows: list[tuple[int, int, int]] = []
-        concepts = sorted(new_class)
-        for start in range(0, len(concepts), 500):
-            chunk = concepts[start:start + 500]
-            rows += self.cur.execute(
-                'SELECT rowid, lexeme_rowid, concept_rowid FROM senses '
-                f'WHERE concept_rowid IN ({",".join("?" * len(chunk))}) ORDER BY rowid',
-                chunk).fetchall()
-        wanted = {lexeme for _s, lexeme, _c in rows}
-        lexeme_ids = {rowid: lid for lid, rowid in self.lexeme_id_to_rowid.items()
-                      if rowid in wanted}
-        moved = 0
-        for sense, lexeme, concept in rows:
-            language, _cls, forms = lexeme_ids[lexeme].split('.', 2)
-            lid = f'{language}.{new_class[concept]}.{forms}'
-            target = self.lexeme_id_to_rowid.get(lid) or self._copy_lexeme(lexeme, lid)
-            self._sense_keys.discard((lexeme, concept))
-            if (target, concept) in self._sense_keys:
-                (keep,) = self.cur.execute(
-                    'SELECT rowid FROM senses WHERE lexeme_rowid = ? AND concept_rowid = ?',
-                    (target, concept)).fetchone()
-                self._merge_sense_into(keep, sense)
-            else:
-                self._sense_keys.add((target, concept))
-                self.cur.execute('UPDATE senses SET lexeme_rowid = ? WHERE rowid = ?',
-                                 (target, sense))
-            moved += 1
-        self._dedup_sense_relations()
-        return moved
-
-    def _copy_lexeme(self, lexeme: int, lid: str) -> int:
-        """A new lexeme with the language, wordforms, pronunciations and
-        provenance of another; returns its rowid."""
-        rowid = self._next_lexeme_id
-        self._next_lexeme_id += 1
-        self.cur.execute('INSERT INTO lexemes (rowid, language_rowid) '
-                         'SELECT ?, language_rowid FROM lexemes WHERE rowid = ?', (rowid, lexeme))
-        self._copy_wordforms(lexeme, rowid, set(), 0)
-        table = self._prov_table_rowid('lexemes')
-        self.prov_cur.execute(
-            'INSERT INTO provenance (table_rowid, item_rowid, resource_rowid, version, original_id) '
-            'SELECT table_rowid, ?, resource_rowid, version, original_id FROM provenance '
-            'WHERE table_rowid = ? AND item_rowid = ?', (rowid, table, lexeme))
-        self.lexeme_id_to_rowid[lid] = rowid
-        self.n_lexemes += 1
-        return rowid
-
     def _leave_out(self, table: str, where: str) -> int:
         """Delete the rows of a table that match, remembering their rowids
         in ``left_out``.
@@ -1986,13 +1976,9 @@ class MergeBuilder:
             DELETE FROM example_annotations
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
         """)
-        # Senses joined into one (merge_duplicate_senses()) may leave an
+        # Senses joined into one (merge_case_variants()) may leave an
         # example with the same annotation twice.
-        self.cur.execute("""
-            DELETE FROM example_annotations WHERE rowid NOT IN (
-                SELECT MIN(rowid) FROM example_annotations
-                GROUP BY example_rowid, start_offset, end_offset, sense_rowid)
-        """)
+        self._dedup_annotations()
         self.cur.execute("""
             DELETE FROM gloss_annotations
             WHERE sense_rowid NOT IN (SELECT rowid FROM senses)
@@ -2027,6 +2013,120 @@ class MergeBuilder:
             WHERE wordform_rowid NOT IN (SELECT rowid FROM wordforms)
         """)
         return n
+
+    def finish_lexemes(self) -> int:
+        """Make the lexemes unique, and give each its index.
+
+        No two lexemes may hold the same data: the same language and the
+        same wordforms (the lemma, then the variants in rank order).  The
+        merge unifies lexemes by that key (lexeme_key()), but
+        merge_case_variants() copies wordforms onto a lexeme, which can make
+        it identical to another.  Such lexemes become one (the lowest
+        rowid): their senses join (a sense for the same concept is merged,
+        see _merge_sense_into()), and their pronunciations and provenance
+        are kept.  Then every lexeme gets its index (lexeme_index()): the
+        language and lemma, with a hash of the variants when another lexeme
+        of the language has the same lemma.  Run after remove_orphans().
+
+        Returns:
+            The number of lexemes merged into another.
+
+        Raises:
+            AssertionError: If two lexemes still hold the same data.
+        """
+        self._flush_all()
+        languages = dict(self.cur.execute('SELECT rowid, code FROM languages'))
+        forms: dict[int, list[str]] = defaultdict(list)
+        for lexeme, form in self.cur.execute(
+                'SELECT lexeme_rowid, form FROM wordforms ORDER BY lexeme_rowid, rank, rowid'):
+            forms[lexeme].append(form)
+        by_key: dict[str, list[int]] = defaultdict(list)
+        language_of: dict[int, str] = {}
+        for lexeme, language in self.cur.execute(
+                'SELECT rowid, language_rowid FROM lexemes ORDER BY rowid'):
+            language_of[lexeme] = languages[language]
+            by_key[lexeme_key(languages[language], forms[lexeme])].append(lexeme)
+        merged = 0
+        for keep, *others in by_key.values():
+            for other in others:
+                self._merge_lexeme_into(keep, other)
+                merged += 1
+        if merged:
+            self._dedup_sense_relations()
+            self._dedup_annotations()
+        kept = [lexemes[0] for lexemes in by_key.values()]
+        lemmas = defaultdict(int)
+        for lexeme in kept:
+            lemmas[(language_of[lexeme], forms[lexeme][0])] += 1
+        rows = []
+        for lexeme in kept:
+            language, lemma_forms = language_of[lexeme], forms[lexeme]
+            shared = lemmas[(language, lemma_forms[0])] > 1
+            # Of lexemes that share a lemma, one with no variants keeps the
+            # plain index
+            rows.append((lexeme_index(language, lemma_forms, shared and len(lemma_forms) > 1),
+                         lexeme))
+        indexes = [index for index, _rowid in rows]
+        assert len(set(indexes)) == len(indexes), 'two lexemes have the same index'
+        self.cur.executemany('UPDATE lexemes SET id = ? WHERE rowid = ?', rows)
+        self.n_lexemes -= merged
+        return merged
+
+    def _merge_lexeme_into(self, keep: int, other: int) -> None:
+        """Merge a lexeme into one with the same data: its senses (one for
+        a concept *keep* already has merges into that sense), the
+        pronunciations its wordforms have that *keep*'s lack, and its
+        provenance; then delete it."""
+        for sense, concept in self.cur.execute(
+                'SELECT rowid, concept_rowid FROM senses WHERE lexeme_rowid = ?',
+                (other,)).fetchall():
+            row = self.cur.execute(
+                'SELECT rowid FROM senses WHERE lexeme_rowid = ? AND concept_rowid = ?',
+                (keep, concept)).fetchone()
+            self._sense_keys.discard((other, concept))
+            if row:
+                self._merge_sense_into(row[0], sense)
+            else:
+                self.cur.execute('UPDATE senses SET lexeme_rowid = ? WHERE rowid = ?',
+                                 (keep, sense))
+                self._sense_keys.add((keep, concept))
+        targets = dict(self.cur.execute(
+            'SELECT form, rowid FROM wordforms WHERE lexeme_rowid = ?', (keep,)))
+        for wordform, form in self.cur.execute(
+                'SELECT rowid, form FROM wordforms WHERE lexeme_rowid = ?', (other,)).fetchall():
+            target = targets[form]
+            self.cur.execute("""
+                INSERT INTO pronunciations (wordform_rowid, variety, pronunciation, audio)
+                SELECT ?, p.variety, p.pronunciation, p.audio FROM pronunciations p
+                WHERE p.wordform_rowid = ? AND NOT EXISTS (
+                    SELECT 1 FROM pronunciations q WHERE q.wordform_rowid = ?
+                    AND q.variety IS p.variety AND q.pronunciation = p.pronunciation)
+            """, (target, wordform, target))
+            self.cur.execute('DELETE FROM pronunciations WHERE wordform_rowid = ?', (wordform,))
+        self.cur.execute('DELETE FROM wordforms WHERE lexeme_rowid = ?', (other,))
+        self.cur.execute('DELETE FROM lexemes WHERE rowid = ?', (other,))
+        table = self._prov_table_rowid('lexemes')
+        self.prov_cur.execute("""
+            INSERT INTO provenance (table_rowid, item_rowid, resource_rowid, version, original_id)
+            SELECT p.table_rowid, ?, p.resource_rowid, p.version, p.original_id
+            FROM provenance p WHERE p.table_rowid = ? AND p.item_rowid = ? AND NOT EXISTS (
+                SELECT 1 FROM provenance q WHERE q.table_rowid = p.table_rowid
+                AND q.item_rowid = ? AND q.resource_rowid = p.resource_rowid
+                AND q.original_id IS p.original_id)
+        """, (keep, table, other, keep))
+        self.prov_cur.execute('DELETE FROM provenance WHERE table_rowid = ? AND item_rowid = ?',
+                              (table, other))
+
+    def _dedup_annotations(self) -> None:
+        """Remove example and gloss annotations that became copies of
+        others when senses were merged."""
+        for table, owner in (('example_annotations', 'example_rowid'),
+                             ('gloss_annotations', 'gloss_rowid')):
+            self.cur.execute(f"""
+                DELETE FROM {table} WHERE rowid NOT IN (
+                    SELECT MIN(rowid) FROM {table}
+                    GROUP BY {owner}, start_offset, end_offset, sense_rowid)
+            """)
 
     def compute_sense_numbers(self) -> None:
         """Assign sense_number: position among senses sharing (language, lemma_lower, class)."""

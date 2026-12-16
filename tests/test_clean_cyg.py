@@ -280,3 +280,17 @@ def test_a_bad_span_is_discarded_and_logged(tmp_path, monkeypatch):
     examples = log['cyg']['examples']
     assert examples['discarded_by_reason']['bad_span'] == 1
     assert examples['bad_spans'][0]['text'] == text
+
+
+@pytest.mark.parametrize('ili', ['', 'in', ' i1', 'i1 ', 'I1', 'x7', 'ili-1'])
+def test_a_value_that_is_not_an_ili_means_no_ili(tmp_path, ili):
+    """ili="" and ili="in" (WN-LMF's 'propose a new ILI') mean the synset has
+    no ILI; so does any other value that is not i and digits, which is
+    logged.  The concept keeps its own id."""
+    body = _entry('e1', 'dog', _sense('s1', 'tt-1')) + _synset('tt-1', ili)
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body))
+    (concept,) = by_type[Concept]
+    assert (concept.id, concept.ili) == ('tt.tt-1', None)
+    junk = ili not in ('', 'in')
+    assert log['junk_ili']['count'] == junk
+    assert log['junk_ili']['synsets'] == ({'tt-1': ili} if junk else {})

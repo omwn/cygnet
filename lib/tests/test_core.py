@@ -118,7 +118,7 @@ def test_senses_filtered_by_class(db: Cygnet) -> None:
 def test_concept_attributes(db: Cygnet) -> None:
     dog = c(db, DOG)
     assert dog.ili == DOG
-    assert dog.index == DOG
+    assert dog.index == f"cili.{DOG}"
     assert dog.id == 3
     assert repr(dog) == "Concept(id=3, ili='i3', class_='noun')"
 
@@ -126,7 +126,7 @@ def test_concept_attributes(db: Cygnet) -> None:
 def test_local_concept_has_no_ili(db: Cygnet) -> None:
     (rex,) = db.concepts(form="Rex")
     assert rex.ili is None
-    assert rex.index is None
+    assert rex.index == "test.rex"  # its id in its wordnet: every concept has one
 
 
 def test_concept_lookup_by_unknown_ili(db: Cygnet) -> None:
@@ -286,7 +286,7 @@ def test_lexeme(db: Cygnet) -> None:
     assert isinstance(lexeme, Lexeme)
     assert lexeme.lemma == "dog"
     assert lexeme.lang == "en"
-    assert lexeme.index == str(lexeme.id)
+    assert lexeme.index == "en:dog"
     assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
     assert lexeme.class_ is Class.NOUN
     assert lexeme.all_forms() == ["dog", "dogs"]

@@ -217,8 +217,10 @@ def main() -> None:
     print('\nPhase 4: Removing orphaned lexemes...')
     n_orphans = builder.remove_orphans()
     print(f'  Removed {n_orphans:,} orphaned lexemes')
+    n_same = builder.finish_lexemes()
+    print(f'  Merged {n_same:,} lexemes identical to another; every lexeme has its index')
 
-    print('\nPhase 5: Computing sense indices...')
+    print('\nPhase 5: Numbering the senses of each lemma...')
     builder.compute_sense_numbers()
 
     print('\nPhase 6: Inserting resource metadata...')

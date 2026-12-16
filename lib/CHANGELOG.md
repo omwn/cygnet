@@ -33,6 +33,15 @@ collections, or take arguments.  There are no compatibility aliases.
   shared by several senses has the tokens of each).  `is_core` and
   `pictograms()` read the `concepts` table's `core` and `arasaac_id`
   columns; a concept has at most one pictogram.
+- `Concept.index` is the concept's Cygnet index, stable across builds
+  (`concepts.id`: `"cili.i46360"`, or for a concept without an ILI its
+  wordnet's id), never `None`; it was the ILI.  `Lexeme.index` is the
+  lexeme's index (`lexemes.id`: `"en:dog"`, with `~` and a hash of the
+  variants when lexemes of one language share a lemma); it was the
+  rowid.  A lexeme is no longer split by class: its senses may have
+  concepts of several classes, and `Lexeme.class_` gives that of its first
+  sense.  The senses' number is read from `senses.sense_number`
+  (`Sense.sense_index` keeps its name).
 - The package ships a `py.typed` marker, so type checkers use its annotations.
 
 0.1.0 was never published to PyPI, so 0.2.0 is the first release on PyPI

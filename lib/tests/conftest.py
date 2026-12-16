@@ -21,6 +21,7 @@ The data (``python -c`` friendly names are the lemmas)::
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import sqlite3
 from collections.abc import Iterator
@@ -45,6 +46,7 @@ CREATE TABLE languages (
 );
 CREATE TABLE concepts (
     rowid      INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL UNIQUE,
     ili        TEXT,
     class      TEXT NOT NULL,
     core       INTEGER NOT NULL DEFAULT 0,
@@ -52,6 +54,7 @@ CREATE TABLE concepts (
 );
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
+    id             TEXT NOT NULL UNIQUE,
     language_rowid INTEGER NOT NULL REFERENCES languages(rowid)
 );
 CREATE TABLE wordforms (
@@ -230,6 +233,15 @@ LEXEMES = [
     ("de", ["Hund"], []),  # a lexeme without senses
 ]
 
+
+def _lexeme_index(code: str, forms: list[str]) -> str:
+    """The lexeme's index as the build makes it (cygnet_build.merge.lexeme_index())."""
+    index = f"{code}:{forms[0]}"
+    if sum(c == code and f[0] == forms[0] for c, f, _ in LEXEMES) > 1 and len(forms) > 1:
+        index += "~" + hashlib.sha256("\x1f".join(forms[1:]).encode()).hexdigest()[:8]
+    return index
+
+
 CONCEPT_RELATIONS = [
     ("animal", "class_hyponym_of", "entity"),
     ("dog", "class_hyponym_of", "animal"),
@@ -279,12 +291,21 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
     lang = {code: i for i, (code, _n) in enumerate(LANGUAGES, 1)}
     cur.executemany("INSERT INTO languages (code, name) VALUES (?, ?)", LANGUAGES)
     concept = {name: i for i, name in enumerate(CONCEPTS, 1)}
-    cur.executemany("INSERT INTO concepts (ili, class) VALUES (?, ?)", list(CONCEPTS.values()))
+    cur.executemany(
+        "INSERT INTO concepts (id, ili, class) VALUES (?, ?, ?)",
+        [
+            (f"cili.{ili}" if ili else f"test.{name}", ili, cls)
+            for name, (ili, cls) in CONCEPTS.items()
+        ],
+    )
 
     sense: dict[tuple[str, str], int] = {}
     index: dict[tuple[str, str, str], int] = {}
     for code, forms, concepts in LEXEMES:
-        cur.execute("INSERT INTO lexemes (language_rowid) VALUES (?)", (lang[code],))
+        cur.execute(
+            "INSERT INTO lexemes (id, language_rowid) VALUES (?, ?)",
+            (_lexeme_index(code, forms), lang[code]),
+        )
         lexeme = cur.lastrowid
         for rank, form in enumerate(forms):
             cur.execute(

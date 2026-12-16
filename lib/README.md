@@ -68,7 +68,9 @@ Form matches are exact and case-sensitive, against any wordform of a lexeme (lem
 c = db.concept("i46360")
 c.ili              # "i46360", or None for a concept of one wordnet only
 c.class_           # Class.NOUN (a str: c.class_ == "noun")
-c.id               # the rowid in this database
+c.index            # "cili.i46360": its Cygnet index, stable across builds
+                   # (a concept without an ILI: its wordnet's id, "<wordnet>.<synset>")
+c.id               # the rowid in this database (changes between builds)
 c.gloss("en")      # a Gloss, or None
 c.glosses()        # every gloss, one per language
 c.senses("en")     # its senses, optionally by language(s)
@@ -155,11 +157,14 @@ hot.related("extension_of")       # metaphors, metonyms, ... of this sense
 ## Lexemes and wordforms
 
 ```python
-db.lexemes(form="run", langs="en")      # two lexemes: the noun and the verb
+db.lexemes(form="run", langs="en")      # one lexeme per language and set of wordforms
 lx = db.lexemes(form="ran")[0]
+lx.index            # "en:run~…": its Cygnet index, made from its data
+                    # ("en:dog"; "~" and a hash of the variants when another
+                    # lexeme of the language has the same lemma)
 lx.lemma            # "run"
 lx.lang             # "en"
-lx.class_           # Class.VERB: the class of its senses' concepts
+lx.class_           # Class.VERB: the class of its first sense's concept
 lx.all_forms()      # ["run", "ran", "runs"]: lemma first
 lx.wordforms()      # [Wordform("run"), ...] with .form, .rank, .is_lemma, .pronunciations()
 lx.senses()         # its senses

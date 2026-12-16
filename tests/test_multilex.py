@@ -20,6 +20,8 @@ from cygnet_build.multilex import (
     base_language,
     build_concept_map,
     fix_language,
+    ili_or_none,
+    is_junk_ili,
     language_problem,
     match_language,
     read_lexicon_header,
@@ -136,6 +138,16 @@ def test_build_concept_map(tmp_path):
     concepts = build_concept_map(_write(tmp_path / "kin.xml", _CONCEPTS))
     assert concepts["K:Pa"] == "i100"
     assert concepts["K:Fa"] is None
+
+
+@pytest.mark.parametrize("value, ili, junk", [
+    ("i100", "i100", False), ("", None, False), ("in", None, False), (None, None, False),
+    (" i100", None, True), ("i100 ", None, True), ("I100", None, True), ("i", None, True),
+    ("100", None, True), ("i1a", None, True),
+])
+def test_only_an_ili_is_an_ili(value, ili, junk):
+    assert ili_or_none(value) == ili
+    assert is_junk_ili(value) == junk
 
 
 def test_read_lexicon_header(tmp_path):

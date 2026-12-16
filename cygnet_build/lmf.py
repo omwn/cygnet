@@ -15,7 +15,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from cygnet_build.multilex import DC_NAMESPACES, dc_attr, encode_for_xml_id, open_xml
+from cygnet_build.multilex import DC_NAMESPACES, dc_attr, open_xml
 
 # ----------------------------------------------------------------- files
 
@@ -195,21 +195,6 @@ def entry_written_forms(entry: etree._Element) -> list[str]:
     }
     others.discard(lemma_form)
     return [lemma_form, *sorted(others)]
-
-
-def lexeme_id(language: str, pos: str, forms: list[str]) -> str:
-    """The id under which the merge unifies entries across files: one per
-    (language, POS label, set of written forms).
-
-    Args:
-        language: The lexicon's language code.
-        pos: The POS label (see pos_label()).
-        forms: The written forms, as entry_written_forms() orders them.
-
-    Returns:
-        An id such as 'en.NOUN.dog-domestic_dog'.
-    """
-    return f"{language}.{pos}.{'-'.join(encode_for_xml_id(f) for f in forms)}"
 
 
 def shorten_uri(value: str) -> str:

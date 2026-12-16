@@ -933,6 +933,27 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             items=[],
         ))
 
+    # ili values that are not ILIs ("i" and digits), '' or "in"
+    junk = log.get("junk_ili", {})
+    if junk.get("count"):
+        _add(Issue(
+            severity="WARNING",
+            title="ili values that are not ILIs",
+            total=junk["count"],
+            explanation=(
+                f"{junk['count']:,} synset(s) have an ili attribute that is not an ILI "
+                "(an i followed by digits), nor \"\" or \"in\".  Cygnet treats them as "
+                "synsets without an ILI."
+            ),
+            recommendation=(
+                'Write ili="" for a synset that has no ILI, ili="in" to propose a '
+                "new one, and the ILI itself, with no spaces, otherwise."
+            ),
+            items=[f"{sid}: ili={value!r}"
+                   for sid, value in list(junk.get("synsets", {}).items())[:MAX_EXAMPLES]],
+            source_hint=f"{log_path.name} (junk_ili)" if log_path else "",
+        ))
+
     # ILIs given to more than one synset; dropped from all of them
     repeated = log.get("repeated_ili", {}).get("synsets", {})
     if repeated:

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from cygnet_build.format import cyg
 from cygnet_build.lmf import collapse_whitespace, pos_label
+from cygnet_build.multilex import ili_or_none
 
 # The .cyg file of CILI, in bin/cyg.
 CILI_CYG_NAME = 'cili.cyg'
@@ -144,6 +145,10 @@ def write_cili_cyg(
     counts = {'concepts': 0, 'glosses': 0, 'annotations': 0, 'annotations dropped': 0}
     with cyg.CygWriter(out, CILI_HEADER) as writer:
         for row in read_cili_tsv(tsv_path):
+            if ili_or_none(row.ili) is None:
+                counts.setdefault('rows without an ILI', 0)
+                counts['rows without an ILI'] += 1
+                continue
             letter = row.original_id[-1:].lower()
             if letter not in cyg.CLASS_OF_POS:
                 raise ValueError(f'{row.ili}: no class for {row.original_id!r}')

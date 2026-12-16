@@ -16,17 +16,17 @@ from cygnet_build.merge import cleaning_losses
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource.
 # A SenseRelation and an annotated Example exercise the remaining fields.
 _SUMMARY_BODY = """\
-<Concept id="cili.animal" ontological_category="NOUN" status="1">
+<Concept id="cili.i301" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.dog" ontological_category="NOUN" status="1">
+<Concept id="cili.i302" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.animal" language="en">
+<Gloss definiendum="cili.i301" language="en">
   <AnnotatedSentence>a living organism</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.dog" language="en">
+<Gloss definiendum="cili.i302" language="en">
   <AnnotatedSentence>a domesticated canine</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -38,13 +38,13 @@ _SUMMARY_BODY = """\
   <Wordform form="dog"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.animal" signifier="lex.en.animal" signified="cili.animal">
+<Sense id="sense.animal" signifier="lex.en.animal" signified="cili.i301">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.dog">
+<Sense id="sense.dog" signifier="lex.en.dog" signified="cili.i302">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<ConceptRelation relation_type="hypernym" source="cili.dog" target="cili.animal">
+<ConceptRelation relation_type="hypernym" source="cili.i302" target="cili.i301">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 <SenseRelation relation_type="antonym" source="sense.dog" target="sense.animal">
@@ -65,6 +65,7 @@ def builder_summaries(builder, tmp_path):
     builder.merge_case_variants()
     builder.cascade_delete()
     builder.remove_orphans()
+    builder.finish_lexemes()
     builder.compute_sense_numbers()
     builder.insert_resources()
     builder.load_core_concepts()
@@ -80,17 +81,17 @@ def _write_and_load(builder, out_dir: Path) -> dict:
 # A third concept with a word and a hypernym but no definition: the build
 # leaves it out (cascade_delete()), with its sense and its relation.
 _UNDEFINED = """\
-<Concept id="cili.ghost" ontological_category="NOUN" status="1">
+<Concept id="cili.i303" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
 <Lexeme id="lex.en.ghost" language="en" grammatical_category="NOUN">
   <Wordform form="ghost"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.ghost" signifier="lex.en.ghost" signified="cili.ghost">
+<Sense id="sense.ghost" signifier="lex.en.ghost" signified="cili.i303">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<ConceptRelation relation_type="hypernym" source="cili.ghost" target="cili.animal">
+<ConceptRelation relation_type="hypernym" source="cili.i303" target="cili.i301">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 """
@@ -109,6 +110,7 @@ class TestLeftOut:
         builder.merge_case_variants()
         removed = builder.cascade_delete()
         builder.remove_orphans()
+        builder.finish_lexemes()
         builder.compute_sense_numbers()
         builder.insert_resources()
 
@@ -124,17 +126,17 @@ class TestLeftOut:
         no other wordnet defines either; its first joined wn-a's concept."""
         (tmp_path / 'a.xml').write_text(wn_xml('wn-a', _SUMMARY_BODY))
         (tmp_path / 'b.xml').write_text(wn_xml('wn-b', """\
-            <Concept id="cili.dog" ontological_category="NOUN" status="1">
+            <Concept id="cili.i302" ontological_category="NOUN" status="1">
               <Provenance resource="wn-b" version="1.0"/>
             </Concept>
-            <Concept id="cili.ghost" ontological_category="NOUN" status="1">
+            <Concept id="cili.i303" ontological_category="NOUN" status="1">
               <Provenance resource="wn-b" version="1.0"/>
             </Concept>
             <Lexeme id="lex.fr.chien" language="fr" grammatical_category="NOUN">
               <Wordform form="chien"/>
               <Provenance resource="wn-b" version="1.0"/>
             </Lexeme>
-            <Sense id="sense.chien" signifier="lex.fr.chien" signified="cili.dog">
+            <Sense id="sense.chien" signifier="lex.fr.chien" signified="cili.i302">
               <Provenance resource="wn-b" version="1.0"/>
             </Sense>
         """, language='fr'))

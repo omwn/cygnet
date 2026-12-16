@@ -33,7 +33,7 @@ def _seed_db(path: Path) -> None:
                     (code,))
     for rowid, lang in enumerate([1, 2, 3], 1):
         con.execute(
-            "INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)",
+            "INSERT INTO lexemes (rowid, id, language_rowid) VALUES (?1, 'x' || ?1, ?2)",
             (rowid, lang),
         )
     con.commit()
@@ -156,9 +156,9 @@ def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
     for code in ["cili", "omw-arb", "tufs-ar", "omw-da", "dn"]:
         con.execute("INSERT INTO resources (code, version) VALUES (?, '1')", (code,))
     for rowid, lang in [(1, 1), (2, 2), (3, 3), (4, 3)]:
-        con.execute("INSERT INTO lexemes (rowid, language_rowid) VALUES (?, ?)", (rowid, lang))
+        con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (?1, 'x' || ?1, ?2)", (rowid, lang))
     for rowid in [1, 2]:
-        con.execute("INSERT INTO concepts (rowid, class) VALUES (?, 'noun')", (rowid,))
+        con.execute("INSERT INTO concepts (rowid, id, class) VALUES (?, ?, 'noun')", (rowid, f"c{rowid}"))
     con.commit()
     con.close()
 

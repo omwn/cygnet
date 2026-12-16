@@ -119,7 +119,7 @@ from cygnet_build.format.cyg import (
 )
 from cygnet_build.languages import LanguageCodeError, normalise_language
 from cygnet_build.licences import UnknownLicence, normalise_licence
-from cygnet_build.multilex import encode_for_xml_id
+from cygnet_build.multilex import encode_for_xml_id, is_junk_ili
 from cygnet_build.presynth import log_path
 from cygnet_build.relations import registry
 
@@ -326,6 +326,9 @@ class LmfCleaner:
                                       'concept_relations': {'count': 0}},
             },
             'missing_cili_concepts': {'count': 0},
+            # ili values that are not an ILI, '' or 'in' (cleared): count,
+            # and up to 100 of them by synset id
+            'junk_ili': {'count': 0, 'synsets': {}},
             'repeated_ili': {'count': 0, 'synsets': {}},
             'missing_lemmas': {'count': 0},
             'entries_without_senses': 0,
@@ -505,7 +508,17 @@ class LmfCleaner:
             self.log['low_confidence_skipped']['synsets'] += 1
             self._lost['low_confidence']['synsets'] += 1
             self._changed('synsets.low_confidence')
-        info = _Synset(sid, elem.get('ili') or '', elem.get('partOfSpeech') or '', kept,
+        ili = elem.get('ili') or ''
+        if is_junk_ili(ili):
+            # Not an ILI: the synset has none, like ili="" and ili="in"
+            junk = self.log['junk_ili']
+            junk['count'] += 1
+            if len(junk['synsets']) < 100:
+                junk['synsets'][sid] = ili
+            logger.warning('  %s: ili=%r is not an ILI: cleared', sid, ili)
+            self._changed('synsets.ili_junk')
+            ili = ''
+        info = _Synset(sid, ili, elem.get('partOfSpeech') or '', kept,
                        dc_identifier(elem), lexicon['language'], lexicon['id'],
                        elem.get('partOfSpeech') or '')
         self.synsets[sid] = info

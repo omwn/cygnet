@@ -23,13 +23,13 @@ _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 # Two concepts: c1 has a definition, c2 does not.
 # Senses: foo→c1 (survives), bar→c2 (cascade-deleted).
 _CASCADE_BODY = """\
-<Concept id="cili.c1" ontological_category="NOUN" status="1">
+<Concept id="cili.i211" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.c2" ontological_category="NOUN" status="1">
+<Concept id="cili.i212" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.c1" language="en">
+<Gloss definiendum="cili.i211" language="en">
   <AnnotatedSentence>a defined concept</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -37,24 +37,24 @@ _CASCADE_BODY = """\
   <Wordform form="foo"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.foo" signifier="lex.en.foo" signified="cili.c1">
+<Sense id="sense.foo" signifier="lex.en.foo" signified="cili.i211">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
 <Lexeme id="lex.en.bar" language="en" grammatical_category="NOUN">
   <Wordform form="bar"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.bar" signifier="lex.en.bar" signified="cili.c2">
+<Sense id="sense.bar" signifier="lex.en.bar" signified="cili.i212">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
 """
 
 # One concept: entries "dog" and "Dog" both sense the same concept — case variants.
 _CASE_VARIANT_BODY = """\
-<Concept id="cili.v1" ontological_category="NOUN" status="1">
+<Concept id="cili.i251" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.v1" language="en">
+<Gloss definiendum="cili.i251" language="en">
   <AnnotatedSentence>a dog</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -66,27 +66,27 @@ _CASE_VARIANT_BODY = """\
   <Wordform form="Dog"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.dog.lower" signifier="lex.en.dog.lower" signified="cili.v1">
+<Sense id="sense.dog.lower" signifier="lex.en.dog.lower" signified="cili.i251">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.dog.upper" signifier="lex.en.Dog.upper" signified="cili.v1">
+<Sense id="sense.dog.upper" signifier="lex.en.Dog.upper" signified="cili.i251">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
 """
 
 # Two concepts: "bank" (institution) and "bank" (geography) — same lemma, different synsets.
 _POLYSEMY_BODY = """\
-<Concept id="cili.p1" ontological_category="NOUN" status="1">
+<Concept id="cili.i231" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.p2" ontological_category="NOUN" status="1">
+<Concept id="cili.i232" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.p1" language="en">
+<Gloss definiendum="cili.i231" language="en">
   <AnnotatedSentence>a financial institution</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.p2" language="en">
+<Gloss definiendum="cili.i232" language="en">
   <AnnotatedSentence>a sloping land beside a body of water</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -98,10 +98,10 @@ _POLYSEMY_BODY = """\
   <Wordform form="bank"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.bank1" signifier="lex.en.bank1" signified="cili.p1">
+<Sense id="sense.bank1" signifier="lex.en.bank1" signified="cili.i231">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.bank2" signifier="lex.en.bank2" signified="cili.p2">
+<Sense id="sense.bank2" signifier="lex.en.bank2" signified="cili.i232">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
 """
@@ -111,10 +111,10 @@ _POLYSEMY_BODY = """\
 # NFC (precomposed é) and NFD (e + combining acute) — as different source
 # wordnets might. Must be treated as the same lemma, not case/encoding variants.
 _UNICODE_VARIANT_BODY = """\
-<Concept id="cili.u1" ontological_category="NOUN" status="1">
+<Concept id="cili.i241" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.u1" language="en">
+<Gloss definiendum="cili.i241" language="en">
   <AnnotatedSentence>a coffee shop</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -126,10 +126,10 @@ _UNICODE_VARIANT_BODY = """\
   <Wordform form="café"/>
   <Provenance resource="wn-a" version="1.0"/>
 </Lexeme>
-<Sense id="sense.cafe.nfc" signifier="lex.en.cafe.nfc" signified="cili.u1">
+<Sense id="sense.cafe.nfc" signifier="lex.en.cafe.nfc" signified="cili.i241">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
-<Sense id="sense.cafe.nfd" signifier="lex.en.cafe.nfd" signified="cili.u1">
+<Sense id="sense.cafe.nfd" signifier="lex.en.cafe.nfd" signified="cili.i241">
   <Provenance resource="wn-a" version="1.0"/>
 </Sense>
 """
@@ -183,7 +183,7 @@ class TestCascadeDelete:
         ilis = {r[0] for r in builder_cascade.cur.execute(
             'SELECT ili FROM concepts'
         ).fetchall()}
-        assert ilis == {'c1'}
+        assert ilis == {'i211'}
 
     def test_sense_of_deleted_synset_removed(self, builder_cascade):
         builder_cascade.cascade_delete()
@@ -280,21 +280,21 @@ class TestMergeCaseVariants:
 
 def _variant_lexeme(lid: str, lemma: str, others: tuple[str, ...] = (),
                     lang: str = 'ja') -> str:
-    """Return a Lexeme with a sense for cili.h1."""
+    """Return a Lexeme with a sense for cili.i221."""
     forms = ''.join(f'<Wordform form="{f}"/>' for f in (lemma, *others))
     return (
         f'<Lexeme id="{lid}" language="{lang}" grammatical_category="NOUN">'
         f'{forms}<Provenance resource="wn-a" version="1.0"/></Lexeme>'
-        f'<Sense id="s.{lid}" signifier="{lid}" signified="cili.h1">'
+        f'<Sense id="s.{lid}" signifier="{lid}" signified="cili.i221">'
         f'<Provenance resource="wn-a" version="1.0"/></Sense>'
     )
 
 
 _H1 = """\
-<Concept id="cili.h1" ontological_category="NOUN" status="1">
+<Concept id="cili.i221" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.h1" language="en">
+<Gloss definiendum="cili.i221" language="en">
   <AnnotatedSentence>a thing</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
@@ -548,38 +548,38 @@ class TestResources:
 
 # XML body: three concepts A→B→C (no cycle)
 _CHAIN_BODY = """\
-<Concept id="cili.a1" ontological_category="NOUN" status="1">
+<Concept id="cili.i201" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.a2" ontological_category="NOUN" status="1">
+<Concept id="cili.i202" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.a3" ontological_category="NOUN" status="1">
+<Concept id="cili.i203" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Gloss definiendum="cili.a1" language="en">
+<Gloss definiendum="cili.i201" language="en">
   <AnnotatedSentence>alpha</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.a2" language="en">
+<Gloss definiendum="cili.i202" language="en">
   <AnnotatedSentence>beta</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<Gloss definiendum="cili.a3" language="en">
+<Gloss definiendum="cili.i203" language="en">
   <AnnotatedSentence>gamma</AnnotatedSentence>
   <Provenance resource="wn-a" version="1.0"/>
 </Gloss>
-<ConceptRelation relation_type="hypernym" source="cili.a1" target="cili.a2">
+<ConceptRelation relation_type="hypernym" source="cili.i201" target="cili.i202">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
-<ConceptRelation relation_type="hypernym" source="cili.a2" target="cili.a3">
+<ConceptRelation relation_type="hypernym" source="cili.i202" target="cili.i203">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 """
 
 # XML body: adds the back-edge a3→a1 to close a cycle
 _CYCLE_BODY = _CHAIN_BODY + """\
-<ConceptRelation relation_type="hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 """
@@ -641,7 +641,7 @@ class TestCheckAndRemoveNewCycles:
 
         back_file = tmp_path / 'wn-back.xml'
         back_file.write_text(wn_xml('wn-b', """\
-<ConceptRelation relation_type="hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
@@ -662,7 +662,7 @@ class TestCheckAndRemoveNewCycles:
 
         back_file = tmp_path / 'wn-back.xml'
         back_file.write_text(wn_xml('wn-b', """\
-<ConceptRelation relation_type="hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
@@ -704,10 +704,10 @@ class TestDoubledPairCycle:
         builder.process_file(tmp_path / 'chain.xml')
 
         (tmp_path / 'back.xml').write_text(wn_xml('wn-b', """\
-<ConceptRelation relation_type="hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
-<ConceptRelation relation_type="instance_hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="instance_hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="wn-b" version="1.0"/>
 </ConceptRelation>
 """))
@@ -716,7 +716,7 @@ class TestDoubledPairCycle:
         removed = builder.check_and_remove_new_cycles('wn-b', first)
 
         assert removed == 2
-        assert _count_hyper_rows(builder, 'cili.a3', 'cili.a1') == 0
+        assert _count_hyper_rows(builder, 'cili.i203', 'cili.i201') == 0
         assert builder.detect_cycles() == 0
         # One log record per removed row, not one row logged twice
         rels = sorted(c['rel'] for c in builder._conflicts['cycles'])
@@ -743,16 +743,16 @@ def _load_synth():
 # Three concepts plus a trusted edge a2->a3. Two low-trust files add
 # a1->a2 and a3->a1; together they close a cycle.
 _TRUST_BASE_BODY = """\
-<Concept id="cili.a1" ontological_category="NOUN" status="1">
+<Concept id="cili.i201" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.a2" ontological_category="NOUN" status="1">
+<Concept id="cili.i202" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<Concept id="cili.a3" ontological_category="NOUN" status="1">
+<Concept id="cili.i203" ontological_category="NOUN" status="1">
   <Provenance resource="wn-a" version="1.0"/>
 </Concept>
-<ConceptRelation relation_type="hypernym" source="cili.a2" target="cili.a3">
+<ConceptRelation relation_type="hypernym" source="cili.i202" target="cili.i203">
   <Provenance resource="wn-a" version="1.0"/>
 </ConceptRelation>
 """
@@ -768,13 +768,13 @@ class TestLowTrustMergedLast:
         files = {
             # 'Wn-worst' sorts before everything else by filename (uppercase)
             'Wn-worst-1.0.xml': wn_xml('Wn-worst', """\
-<ConceptRelation relation_type="hypernym" source="cili.a3" target="cili.a1">
+<ConceptRelation relation_type="hypernym" source="cili.i203" target="cili.i201">
   <Provenance resource="Wn-worst" version="1.0"/>
 </ConceptRelation>
 """),
             'wn-a-1.0.xml': wn_xml('wn-a', _TRUST_BASE_BODY),
             'wn-mild-1.0.xml': wn_xml('wn-mild', """\
-<ConceptRelation relation_type="hypernym" source="cili.a1" target="cili.a2">
+<ConceptRelation relation_type="hypernym" source="cili.i201" target="cili.i202">
   <Provenance resource="wn-mild" version="1.0"/>
 </ConceptRelation>
 """),
@@ -795,9 +795,9 @@ class TestLowTrustMergedLast:
     def test_worst_edge_removed_others_kept(self, builder, tmp_path, monkeypatch):
         self._merge(builder, tmp_path, monkeypatch)
         assert builder.detect_cycles() == 0
-        assert _count_hyper_rows(builder, 'cili.a3', 'cili.a1') == 0
-        assert _count_hyper_rows(builder, 'cili.a1', 'cili.a2') == 1
-        assert _count_hyper_rows(builder, 'cili.a2', 'cili.a3') == 1
+        assert _count_hyper_rows(builder, 'cili.i203', 'cili.i201') == 0
+        assert _count_hyper_rows(builder, 'cili.i201', 'cili.i202') == 1
+        assert _count_hyper_rows(builder, 'cili.i202', 'cili.i203') == 1
 
 
 # ---------------------------------------------------------------------------

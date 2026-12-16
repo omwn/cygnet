@@ -108,9 +108,6 @@ class TestLmfReadingHelpers:
         assert lmf.entry_written_forms(entry) == ['zebra', 'Zebra', 'zebras']
         assert lmf.entry_written_forms(etree.fromstring('<LexicalEntry id="e"/>')) == []
 
-    def test_lexeme_id_scheme(self):
-        assert lmf.lexeme_id('en', 'NOUN', ['dog', 'dogs']) == 'en.NOUN.dog-dogs'
-
     def test_relation_type_and_subtype(self):
         dc = 'xmlns:dc="https://globalwordnet.github.io/schemas/dc/"'
         plain = etree.fromstring(f'<SynsetRelation {dc} relType="hypernym" target="t"/>')
