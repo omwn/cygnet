@@ -463,18 +463,15 @@ class TestCiliAndMtg:
         assert rows == [(12, 20, koira)]
 
     def test_translation_files_are_one_resource_that_is_not_a_wordnet(self, tmp_path):
-        """Two translation files (two wordnets translated) are one resource,
-        mtg, which the manifest's wordnet count leaves out."""
+        """The translation file is one resource, mtg, which the manifest's wordnet count leaves out."""
         write_cili_cyg_from = tmp_path / 'cili.tsv'
         write_cili_cyg_from.write_text(_CILI_TSV, encoding='utf-8')
         write_cili_cyg(write_cili_cyg_from, tmp_path / 'cili.cyg', {})
         files = [tmp_path / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml']
-        for wordnet in ('lmf-xx', 'lmf-yy'):
-            inventory = Inventory(wordnet, 'L', [SourceGloss(c, 'fi', t) for c, t, _e in _MTG])
-            path = tmp_path / f'{wordnet}.cyg.gz'
-            write_translations(path, inventory, {('fi', c, t): Translation(e, False, 'm')
-                                                 for c, t, e in _MTG}, inventory.glosses, 'm')
-            files.append(path)
+        path = tmp_path / 'translations.cyg.gz'
+        write_translations(path, [SourceGloss(c, 'fi', t) for c, t, _e in _MTG],
+                           {('fi', c, t): Translation(e, 'm') for c, t, e in _MTG}, 'm')
+        files.append(path)
         build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', files)
         conn = sqlite3.connect(str(tmp_path / 'c.db'))
         codes = sorted(c for (c,) in conn.execute('SELECT code FROM resources'))

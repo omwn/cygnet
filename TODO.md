@@ -59,10 +59,6 @@ apart from what is listed here.
 - [ ] `check-wordnets.yml` still compares wordnets.toml URLs (and reads
       the last run's `pending` count); Step 4 makes the exact, per-gloss
       check in every build.
-- [ ] Installing the `translate` extra on the release runner pulls in
-      PyTorch with its CUDA libraries (argostranslate → stanza → torch);
-      a CPU-only torch index for Linux in `pyproject.toml` would make it
-      much smaller and faster.
 - [ ] `docs/schema.svg` was drawn by a stand-in script; regenerate it with
       mermaid-cli (`docs/SCHEMA.md`).
 

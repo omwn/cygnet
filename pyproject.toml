@@ -14,7 +14,10 @@ dependencies = [
 
 [project.optional-dependencies]
 glosstag = ["simple-colors"]
-translate = ["argostranslate"]
+# torch comes in through argostranslate (stanza); it is named here only so
+# that Linux (the release runners, which have no GPU) takes the CPU-only
+# build from the index below instead of the CUDA one (several GB).
+translate = ["argostranslate", "torch"]
 # Per-language spaCy tokenizer / lemmatizer dependencies.
 # Install with e.g. `uv pip install "cygnet[ja,ru]"`.
 # Korean (ko) also requires the system-level mecab binary and mecab-ko-dic;
@@ -47,6 +50,14 @@ testpaths = ["tests"]
 # pytest's defaults, plus lib/ and the build outputs, for `pytest .`.
 norecursedirs = [".*", "*.egg", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
                  "lib", "bin", "web"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [dependency-groups]
 dev = [
