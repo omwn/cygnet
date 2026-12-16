@@ -1,182 +1,730 @@
 # The Cygnet resource format (`.cyg`)
 
-A `.cyg` file holds one resource in the shape Cygnet merges: concepts,
-lexemes, senses, glosses, examples and relations, each in its own layer.
-The schema is [`docs/cygnet.xsd`](cygnet.xsd), and the reader, writer and
-validator are in `cygnet_build/format/cyg.py`.
+A `.cyg` file is an XML file that holds one resource in the shape Cygnet
+merges.  The resource is concepts, lexemes, senses, glosses, examples and
+relations, each kind in its own layer.  The vocabulary is that of the
+Cygnet paper (Maudslay and Bond, LREC 2026).
 
-Step 1 of the build writes one `.cyg` file per source lexicon to
-`bin/cyg/<lexicon id>-<version>.cyg`, and CILI as `bin/cyg/cili.cyg`;
-Step 4 keeps the machine-translated glosses of each wordnet in
-`bin/cyg/translations/<wordnet id>.cyg.gz` (see "Translation files"
-below).  The
-merge reads these files and nothing else (`docs/SCHEMA.md`); the cleaned
-WN-LMF files are written only with `build.sh --with-clmf`.  Step 9 can
-write the merged database back out as one `.cyg` file
-(`--with-cyg-xml`).  A wordnet
-can also be given to the build as a `.cyg` file (a `url` in
-`wordnets.toml` ending `.cyg`, `.cyg.gz` or `.cyg.xz`): it is validated
-against the schema and copied to `bin/cyg/` unchanged.  A file may be
-compressed with gzip or xz, chosen by its name.
+* **The schema is normative for structure.**  [`docs/cygnet.xsd`](cygnet.xsd)
+  (XML Schema 1.0) fixes the elements, their order, the attributes, their
+  types, the controlled vocabularies and the id cross-references that XSD
+  can express.  A file that does not validate is not a `.cyg` file.
+* **This document adds what the schema cannot say.**  It covers the id
+  formats, the rules the build relies on, how the build checks them
+  ([Rules beyond the schema](#rules-beyond-the-schema)), and how the three
+  kinds of file differ.  Where this document and the schema disagree,
+  the schema wins for structure and this document is wrong.
+* The reader, writer and validator are in `cygnet_build/format/cyg.py`.
+  `tests/test_cyg_format.py` checks that the schema's enumerations match
+  the relation registry (`cygnet_build/relations.toml`) and the classes
+  (`cyg.CLASSES`).
+
+Contents: [Where .cyg files come from](#where-cyg-files-come-from) ·
+[Vocabulary](#vocabulary) · [A complete example](#a-complete-example) ·
+[Element tree](#element-tree) · [Element reference](#element-reference) ·
+[Controlled vocabularies](#controlled-vocabularies) ·
+[Identifiers and cross-references](#identifiers-and-cross-references) ·
+[Text and annotations](#text-and-annotations) ·
+[Rules beyond the schema](#rules-beyond-the-schema) ·
+[Translation files](#translation-files) ·
+[The merged export](#the-merged-export-cygnetcyg) ·
+[Reading and writing in Python](#reading-and-writing-in-python)
+
+## Where `.cyg` files come from
+
+| File | Written by | Resource `id` |
+|---|---|---|
+| `bin/cyg/<lexicon id>-<version>.cyg` | Step 1, the cleaner (`cygnet_build/clean.py`): one file per source WN-LMF file | the source's (first) Lexicon id |
+| `bin/cyg/<name>.cyg[.gz\|.xz]` | a wordnet given to the build as a `.cyg` file (a `url` in `wordnets.toml` ending `.cyg`, `.cyg.gz` or `.cyg.xz`): validated against the schema and copied unchanged | its own |
+| `bin/cyg/cili.cyg` | Step 1, from `bin/cili.tsv` (`cygnet_build/cili.py`); Step 3 writes it again with its glosses sense-tagged (GlossTag) | `cili` |
+| `bin/cyg/translations/<wordnet id>.cyg.gz` | Step 4, machine-translated glosses (`cygnet_build/mtg.py`), see [Translation files](#translation-files) | `mtg` |
+| `cygnet.cyg` | Step 9, the whole merged database (`cygnet_build/export.py`, `build.sh --with-cyg-xml`), see [The merged export](#the-merged-export-cygnetcyg) | `cygnet` |
+
+The merge (Step 5, `cygnet_build/merge.py`) reads the `.cyg` files and
+nothing else (`docs/SCHEMA.md`).  The cleaned WN-LMF files are a
+by-product, written only with `build.sh --with-lmf`.
+
+**Encoding.**  UTF-8, with an XML declaration.  There is no namespace
+and no DOCTYPE.  A file may be compressed with gzip or xz, chosen by its
+name: `.cyg`, `.cyg.gz` or `.cyg.xz` (`cyg.is_cyg()`).
 
 ## Vocabulary
 
 | Term | Is |
 |---|---|
-| concept | A meaning, shared across languages; `cili.<ili>` when CILI has it |
-| class | A concept's grammatical class (`noun`, `verb`, `adj`, ...); every concept has one |
+| concept | A meaning, shared across languages: `cili.<ili>` when the Collaborative Interlingual Index (CILI) has it |
+| class | A concept's grammatical class (`noun`, `verb`, `adj`, ...); every concept has exactly one |
 | lexeme | A word of one language: its wordforms, the first being the lemma |
 | wordform | One written form of a lexeme, with its pronunciations |
-| sense | A lexeme meaning a concept (`signifier` → `signified`) |
-| gloss | A definition of a concept in one language |
-| example | A sentence using a sense (or, not yet linked to one, a concept) |
-| concept relation, sense relation | A typed link between two concepts or two senses |
+| sense | A lexeme (the *signifier*) meaning a concept (the *signified*) |
+| gloss | A definition of a concept (the *definiendum*) in one language |
+| example | A sentence using a sense (or, when no sense could be found in it, a concept) |
+| concept relation, sense relation | A typed, directed link between two concepts or two senses |
+| provenance | Where an element came from: a resource, its version and the element's id there |
 
 "Synset" is used only for the elements and ids of a source WN-LMF file.
 
-## Layout
+## A complete example
+
+A source wordnet as the cleaner writes it, with at least one of every
+element.  The ids and ILIs are only illustrations.
+`tests/test_cyg_format.py` validates the XML examples of this document.
 
 ```xml
-<CygnetResource id="omw-fi" label="FinnWordNet" version="2.0" language="fi"
+<?xml version="1.0" encoding="UTF-8"?>
+<CygnetResource id="ex-en" label="Example English Wordnet" version="1.0" language="en"
                 licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/"
-                url="..." citation="..." email="..." built_by="cygnet-clean 0123abcd">
+                url="https://example.org/ex-en" citation="A. Author (2026). An example wordnet."
+                email="ex@example.org" built_by="cygnet-clean 0123456789abcdef">
   <ConceptLayer>
-    <Concept id="cili.i35545" class="noun" ili="i35545">
-      <Provenance resource="omw-fi" version="2.0" original_id="omw-fi-02084071-n"/>
+    <Concept id="cili.i46360" class="noun" ili="i46360">
+      <Provenance resource="ex-en" version="1.0" original_id="ex-en-02084071-n"/>
     </Concept>
+    <Concept id="cili.i46311" class="noun" ili="i46311"/>
+    <Concept id="ex-en.ex-en-90000001-n" class="noun"/>
   </ConceptLayer>
   <LexemeLayer>
-    <Lexeme id="omw-fi-koira-n" language="fi">
-      <Wordform form="koira"/>
-      <Provenance resource="omw-fi" version="2.0" original_id="omw-fi-koira-n"/>
+    <Lexeme id="ex-en-dog-n" language="en">
+      <Wordform form="dog">
+        <Pronunciation variety="en-GB" notation="ipa" phonemic="true">dɒɡ</Pronunciation>
+      </Wordform>
+      <Wordform form="dogs"/>
+      <Provenance resource="ex-en" version="1.0" original_id="ex-en-dog-n"/>
+    </Lexeme>
+    <Lexeme id="ex-en-hound-n" language="en">
+      <Wordform form="hound"/>
+    </Lexeme>
+    <Lexeme id="ex-en-canine-n" language="en">
+      <Wordform form="canine"/>
     </Lexeme>
   </LexemeLayer>
   <SenseLayer>
-    <Sense id="omw-fi-koira-n-02084071-n" signifier="omw-fi-koira-n" signified="cili.i35545"/>
+    <Sense id="ex-en-dog-02084071-n" signifier="ex-en-dog-n" signified="cili.i46360"/>
+    <Sense id="ex-en-hound-02084071-n" signifier="ex-en-hound-n" signified="cili.i46360"/>
+    <Sense id="ex-en-hound-90000001-n" signifier="ex-en-hound-n" signified="ex-en.ex-en-90000001-n"/>
+    <Sense id="ex-en-canine-02083346-n" signifier="ex-en-canine-n" signified="cili.i46311"/>
   </SenseLayer>
   <GlossLayer>
-    <Gloss definiendum="cili.i35545" language="fi">kotieläin, joka haukkuu</Gloss>
+    <Gloss definiendum="cili.i46360" language="en">a domesticated carnivorous mammal</Gloss>
+    <Gloss definiendum="ex-en.ex-en-90000001-n" language="en"><AnnotatedSentence>a mean and contemptible <AnnotatedToken sense="ex-en-hound-90000001-n">person</AnnotatedToken></AnnotatedSentence></Gloss>
   </GlossLayer>
   <ExampleLayer>
-    <Example sense="omw-fi-koira-n-02084071-n"><AnnotatedSentence>...</AnnotatedSentence></Example>
+    <Example sense="ex-en-dog-02084071-n"><AnnotatedSentence>the <AnnotatedToken sense="ex-en-dog-02084071-n">dog</AnnotatedToken> barked all night</AnnotatedSentence></Example>
+    <Example concept="cili.i46311">wolves, foxes and jackals</Example>
   </ExampleLayer>
-  <SenseRelationLayer>...</SenseRelationLayer>
+  <SenseRelationLayer>
+    <SenseRelation relation_type="metaphor_of" source="ex-en-hound-90000001-n" target="ex-en-hound-02084071-n"/>
+  </SenseRelationLayer>
   <ConceptRelationLayer>
-    <ConceptRelation relation_type="class_hyponym_of" source="cili.i35545" target="cili.i35538"/>
+    <ConceptRelation relation_type="class_hyponym_of" source="cili.i46360" target="cili.i46311"/>
   </ConceptRelationLayer>
 </CygnetResource>
 ```
 
-The layers come in this order, each optional.  Ids are unique within a
-file: concept, lexeme and sense ids are keys, and senses, examples and
-relations must name ones in the same file.  A gloss's `definiendum` and an
-annotated token's `sense` are not checked, so a resource of glosses alone
-(translations, CILI's glosses) can name another resource's concepts.
+Read as data: the concept `cili.i46360` (a noun) is signified by two
+lexemes, *dog* and *hound*.  It is a class hyponym of `cili.i46311`.  A
+second sense of *hound*, signifying a concept with no ILI, is a metaphor
+of the first.  The second gloss tags the characters 24–30 (`person`) with
+that sense.
 
-### Header
+## Element tree
 
-`id`, `label`, `version` and `language` are required.  `version` is the
-source's own version.  `licence` is a name from the licence table
-(`cygnet_build/licences.py`: "CC BY 4.0", "WordNet Licence", "MIT", ...)
-and `licence_url` its URL.  `built_by` names the program that wrote the
-file (`cygnet-clean <hash of the cleaner's code>`).  `translates` and
-`inventory` are set on a translation file only.
+`?` is optional, `*` is any number, `+` is one or more; children are in
+this order.  Attributes in **bold** are required.
 
-### Concepts
+```
+CygnetResource  @id @label @version @language
+                @licence @licence_url @url @citation @email @built_by @translates @inventory
+├── ConceptLayer?
+│   └── Concept*                @id @class @ili @identifier
+│       └── Provenance*
+├── LexemeLayer?
+│   └── Lexeme*                 @id @language
+│       ├── Wordform+           @form @script
+│       │   └── Pronunciation*  @variety @notation @phonemic @audio   (text: the pronunciation)
+│       └── Provenance*
+├── SenseLayer?
+│   └── Sense*                  @id @signifier @signified
+│       └── Provenance*
+├── GlossLayer?
+│   └── Gloss*                  @definiendum @language @translated_from @source_text @truncated
+│       ├── (text) | AnnotatedSentence?
+│       └── Provenance*
+├── ExampleLayer?
+│   └── Example*                @sense @concept @language
+│       ├── (text) | AnnotatedSentence?
+│       └── Provenance*
+├── SenseRelationLayer?
+│   └── SenseRelation*          @relation_type @source @target @subtype @subtype_label
+│       └── Provenance*
+└── ConceptRelationLayer?
+    └── ConceptRelation*        @relation_type @source @target @subtype @subtype_label
+        └── Provenance*
 
-`class` is one of `noun verb adj adv adp cconj sconj nref num det propn aux
-pron part punct sym phrase`; there is no unknown class.  The cleaner
-decides it in this order: the class CILI gives an ILI-linked concept, the
-source synset's part of speech, the majority of its lemmas' parts of
-speech, then its hypernyms' (or hyponyms') class in the same file.  A
-concept still without one is left out, with its senses, and counted in
-the log (`cyg.without_class`).
+AnnotatedSentence: mixed text and AnnotatedToken* (@sense; text: the tagged words)
+Provenance:        @resource @version @original_id (empty element)
+```
 
-`ili` is the concept's CILI id.  `identifier` is a source's own key for a
-concept shared across files (a multi-lexicon release's `dc:identifier`).
+The seven layers come in this order, and each may be left out.  The
+writer leaves out a layer that has no members.  Unlike WN-LMF, nothing
+nests across kinds: a sense is not inside its lexeme, and a gloss is not
+inside its concept.  They are joined by id.
 
-### Glosses and examples
+## Element reference
 
-A gloss's text may carry `AnnotatedSentence` / `AnnotatedToken` markup
-naming the sense a word has.  `truncated="true"` marks a gloss the source
-cut short (`truncated_suffixes` in `wordnets.toml`), or a machine
-translation of one; `translated_from` names the language a
-machine-translated gloss was translated from, and `source_text` the text
-it translates.
+Types: *NonEmpty* is a string of at least one character.  *LanguageCode*
+is a string matching `[a-z]{2,3}(-[A-Za-z0-9]{2,8})*`, in Cygnet's
+canonical form ([Language codes](#language-codes)).  *boolean* is XSD's
+`true`/`false`/`1`/`0`; the writer writes `true` or `false`.
 
-An example names its `sense`, with the sense's word marked as an
-`AnnotatedToken`.  A source's synset example that could not be linked to
-a sense names its `concept` instead.
+### `CygnetResource` (root)
 
-### Relations
+Describes the resource.  The merge stores the descriptive attributes in
+its `resources` table, which the site shows on the wordnet's pages.
 
-Relation types are those of `cygnet_build/relations.toml` (Table 5 of the
-WN-LMF 2026 paper), and the schema's enumerations are tested against it.
-Each relation is stored once, in the direction its name reads (`X
-class_hyponym_of Y`: X is a kind of Y); a symmetric one (`opposite`,
-`similar`, `see_also`, `antonym` and their subtypes) once, from the lower
-id.  The inverse is implied.
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `id` | NonEmpty | yes | The resource's id.  For a cleaned source, its Lexicon id (the first Lexicon of a multi-lexicon file).  `cili` for CILI, `mtg` for every translation file, `cygnet` for the merged export.  Provenance names resources by this id. |
+| `label` | string | yes | Its name (the Lexicon's `label`, else its id) |
+| `version` | string | yes | Its version as the source publishes it, without the suffix Cygnet appends to the version of a cleaned WN-LMF file (`.cyg-lmf`).  For a translation file, the MT model (`argos-1`); for the export, the build version. |
+| `language` | LanguageCode | yes | Its language: the first Lexicon's, canonical.  `mul` for CILI, for a multi-lexicon release's concepts file and for the merged export. |
+| `licence` | string | no | The licence as a clean name from `cygnet_build/licences.py`: `CC BY 4.0`, `CC BY-SA 3.0`, `WordNet Licence`, `MIT`, `Apache 2.0`, `GPL 3.0`, `ODC-By`, `CeCILL-C`, `COW Licence`, ...  If the table does not know a source's value, the cleaner writes it as given, warns, and records it as `cyg.unknown_licence` in the cleaning log. |
+| `licence_url` | anyURI | no | The licence's URL.  It is absent when the licence is unknown. |
+| `url` | string | no | The resource's home page |
+| `citation` | string | no | How to cite it (free text; sources often use reStructuredText markup) |
+| `email` | string | no | A contact address |
+| `built_by` | string | no | What wrote the file: `cygnet-clean <16 hex digits>` (the hash of the cleaner's code), `cygnet-mt argostranslate <version>` or `cygnet_build.export`.  CILI's file has none. |
+| `translates` | NonEmpty | no | Translation files only: the id of the wordnet whose glosses the file translates |
+| `inventory` | NonEmpty | no | Translation files only: the hash of the source glosses the file covers |
 
-Concept relations: `hyponym_of` (`class_hyponym_of`,
-`instance_hyponym_of`), `meronym_of` (`member_`, `part_`, `substance_`,
-`location_`, `portion_meronym_of`), `opposite` (`gradable_`,
-`complementary_`, `converse_opposite`), `similar`, `see_also`, `value_of`
-(adjective to noun), `state_of`, `distinguished_by`, `causes`, `entails`,
-`subevent_of`, `classifier_of`, `restrictor_of`.
+### `ConceptLayer` / `Concept`
 
-Sense relations: `antonym` (`gradable_`, `complementary_`,
-`converse_antonym`), `extension_of` (`metaphor_of`, `metonym_of` with
-`synecdoche_of`, `generalization_of`, `specialization_of`), `see_also`.
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `id` | NonEmpty | yes | The concept's id, a key ([Identifiers](#identifiers-and-cross-references)) |
+| `class` | Class | yes | Its class ([Classes](#classes)).  There is no "unknown" class. |
+| `ili` | `i[0-9]+` | no | Its CILI id.  When present, `id` is `cili.<ili>` (in the merged export, see there). |
+| `identifier` | string | no | A source's own key for a concept shared across the lexicons of a multi-lexicon release (the source's `dc:identifier`).  The merge uses it to join concepts ([Rules](#concepts-and-classes)). |
 
-The registry maps each WN-LMF relType to one of these, flipped where the
-LMF name reads the other way (`hyponym`, `mero_part`, `has_metaphor`), or
-lists it as dropped (`domain_topic`, `derivation`, `pertainym`, `other`,
-...).  The cleaner counts what it drops in its log
-(`cyg.relations_dropped`).  `subtype` and `subtype_label` keep a source's
-finer type (the Polish wordnet's relation numbers, a `dc:type`).
+Children: `Provenance*`.
 
-### Provenance
+The cleaner decides a concept's class in this order:
+1. the class CILI gives an ILI-linked concept (its part of speech);
+2. the source synset's `partOfSpeech`;
+3. the majority of its lemmas' parts of speech;
+4. its hypernyms' class in the same file if they agree, else its
+   hyponyms', repeated until nothing changes.
 
-`Provenance` children of a concept, lexeme, sense, gloss, example or
-relation name the `resource`, its `version` and the item's `original_id`
-in the source.
+A concept still without a class is left out with its senses.  The cleaner
+counts these in its log (`cyg.without_class`); `cyg.class_from` says how
+each class was found.
+
+### `LexemeLayer` / `Lexeme`
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `id` | NonEmpty | yes | The lexeme's id, a key: the source's LexicalEntry id, or `cygnet.l<n>` in the export |
+| `language` | LanguageCode | yes | Its language: its Lexicon's, canonical.  It can differ from the root's in a multi-lexicon file. |
+
+Children: `Wordform+` (the lemma first, then the other forms), then
+`Provenance*`.  A lexeme has no class of its own.  It takes the classes of
+the concepts its senses signify ([Rules](#lexemes-and-senses)).
+
+### `Wordform`
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `form` | NonEmpty | yes | The written form |
+| `script` | string | no | Its script (an ISO 15924 code such as `Latn`), when the source gives one |
+
+Children: `Pronunciation*`.
+
+### `Pronunciation`
+
+Text content: the pronunciation (for example IPA).  It may be empty when
+there is an `audio`.
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `variety` | string | no | The variety it is a pronunciation in (a language tag such as `en-GB`, as the source gives it) |
+| `notation` | string | no | The notation, if not IPA (as the source gives it) |
+| `phonemic` | boolean | no | `true` if phonemic, `false` if phonetic |
+| `audio` | string | no | A URL or file name of a recording |
+
+### `SenseLayer` / `Sense`
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `id` | NonEmpty | yes | The sense's id, a key: the source's Sense id, or `cygnet.s<n>` in the export |
+| `signifier` | NonEmpty | yes | The lexeme: a `Lexeme@id` of this file (keyref) |
+| `signified` | NonEmpty | yes | The concept: a `Concept@id` of this file (keyref) |
+
+Children: `Provenance*`.  A lexeme's senses come in its order of senses.
+
+### `GlossLayer` / `Gloss`
+
+A gloss's text is either the element's own text or a single
+`AnnotatedSentence` when words of it are tagged with senses
+([Text and annotations](#text-and-annotations)).  After the text comes
+`Provenance*`.
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `definiendum` | NonEmpty | yes | The concept it defines.  This is **not** a keyref: it may name a concept of another file (a translation file glosses a wordnet's concepts, and any file may gloss `cili.*` concepts). |
+| `language` | LanguageCode | yes | The gloss's language: the source Definition's own `language`, canonical, else its Lexicon's.  The cleaner logs a Definition language that cannot be made valid (`cyg.invalid_gloss_languages`) and uses the Lexicon's instead. |
+| `translated_from` | LanguageCode | no | Set on a machine translation: the language of the gloss it translates |
+| `source_text` | string | no | On a machine translation: the text it translates |
+| `truncated` | boolean | no (default `false`) | `true` marks a gloss the source cut short (`truncated_suffixes` in `wordnets.toml`: the text ends in one of them), or a translation of one.  The writer leaves the attribute out when it is false. |
+
+The cleaner writes plain glosses.  CILI's glosses carry sense annotations
+(from GlossTag, Step 3).
+
+### `ExampleLayer` / `Example`
+
+A usage example.  Its text is the element's own text, or an
+`AnnotatedSentence` marking the word(s) of its sense.  After the text
+comes `Provenance*`.
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `sense` | NonEmpty | no¹ | The sense it exemplifies: a `Sense@id` of this file (keyref) |
+| `concept` | NonEmpty | no¹ | For an example the cleaner could not link to a sense (a source synset example in which no sense's word was found): the concept, a `Concept@id` of this file (keyref) |
+| `language` | LanguageCode | no | The example's language, if it needs saying.  The cleaner does not write it, and the merge does not read it. |
+
+¹ Exactly one of `sense` and `concept` (a rule beyond the schema).
+
+### `AnnotatedSentence` and `AnnotatedToken`
+
+`AnnotatedSentence` has mixed content: text with `AnnotatedToken`
+elements in it, which do not nest.  The sentence's text is all of its
+character data in order, tokens included.
+
+| `AnnotatedToken` attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `sense` | NonEmpty | yes | The sense the token's words are an instance of.  This is not a keyref ([Identifiers](#identifiers-and-cross-references)). |
+
+Text content: the tagged words, at least one character.
+
+### `SenseRelationLayer` / `SenseRelation` and `ConceptRelationLayer` / `ConceptRelation`
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `relation_type` | SenseRelationType / ConceptRelationType | yes | The relation ([Relation types](#relation-types)) |
+| `source` | NonEmpty | yes | X in "X *relation_type* Y": a `Sense@id` / `Concept@id` of this file (keyref) |
+| `target` | NonEmpty | yes | Y: likewise |
+| `subtype` | string | no | A source's finer code for the relation (its `dc:type`, for example plWordNet's relation numbers), when it differs from the relation's own name |
+| `subtype_label` | string | no | That subtype's label (the source's `dc:description` or `dc:relation`) |
+
+Children: `Provenance*`.
+
+### `Provenance`
+
+An empty element; any number of them may close a concept, lexeme, sense,
+gloss, example or relation.
+
+| Attribute | Type | Req. | Meaning |
+|---|---|---|---|
+| `resource` | NonEmpty | yes | The resource the element came from: a resource id (a source's Lexicon id, `pwn` for CILI's PWN 3.0 origin, `mtg`) |
+| `version` | string | no | That resource's version |
+| `original_id` | string | no | The element's id there: a source synset, LexicalEntry or Sense id, or a PWN synset offset |
+
+An element merged from several (two LexicalEntries the cleaner joined, a
+sense with duplicates collapsed into it) has one `Provenance` per origin.
+An element without `Provenance` comes from the file's own resource.  The
+merge then attributes it to (root `id`, root `version`, the element's own
+id) for a concept, lexeme or sense, and to (root `id`, root `version`, no
+id) for a gloss, example or relation.
+
+## Controlled vocabularies
+
+### Classes
+
+The `Class` type: the eight classes of the Cygnet paper's Table 3 and the
+new ones of the WN-LMF 2026 paper's Table 1.  The second column is the
+WN-LMF `partOfSpeech` the cleaner reads as that class (`cyg.CLASS_OF_POS`).
+WN-LMF `u` (unknown) and anything else give no class.
+
+| Class | WN-LMF | Is | | Class | WN-LMF | Is |
+|---|---|---|---|---|---|---|
+| `noun` | n | noun | | `num` | b | numeral |
+| `verb` | v | verb | | `det` | d | determiner |
+| `adj` | a, s | adjective | | `propn` | e | proper noun |
+| `adv` | r | adverb | | `aux` | h | auxiliary |
+| `adp` | p | adposition | | `pron` | i | pronoun |
+| `cconj` | c | coordinating conjunction | | `part` | l | particle |
+| `sconj` | o | subordinating conjunction | | `punct` | m | punctuation |
+| `nref` | x | non-referential | | `sym` | y | symbol |
+| | | | | `phrase` | z, t | phrase |
+
+CILI's own parts of speech map to `noun`, `verb`, `adj` and `adv`.
+
+### Relation types
+
+The relation types are those of `cygnet_build/relations.toml`: Table 5 of
+the WN-LMF 2026 paper, in lowercase.  Every name reads from source to
+target as an English sentence: "X `class_hyponym_of` Y" is "X is a class
+hyponym of Y".  A relation is stored once, in that direction, and the
+inverse (Y "class hypernym of" X) is implied, never stored.  A subtype
+(indented) is a kind of its parent.  A parent is a type in its own right:
+a source that says only `meronym` gives `meronym_of`.  A query for a type
+covers its subtypes.  A symmetric type (sym.) implies Y r X from X r Y.
+
+The last column gives the WN-LMF `relType`s the cleaner maps to the type,
+from relations.toml's `lmf` (X *relType* Y is X *type* Y) and
+`lmf_inverse` (turned round: X *relType* Y is Y *type* X).  The type's own
+name is accepted too.
+
+**Concept relations** (`ConceptRelationType`)
+
+| Type | Sym. | Reads | From WN-LMF (as is; turned round) |
+|---|---|---|---|
+| `hyponym_of` | | hyponym of | — |
+|   `class_hyponym_of` | | class hyponym of | `hypernym`, `class_hypernym`; `hyponym`, `class_hyponym` |
+|   `instance_hyponym_of` | | instance of | `instance_hypernym`; `instance_hyponym` |
+| `meronym_of` | | part or member of | `holonym`; `meronym` |
+|   `member_meronym_of` | | member of | `holo_member`, `member_holonym`; `mero_member`, `member_meronym` |
+|   `part_meronym_of` | | part of | `holo_part`, `part_holonym`; `mero_part`, `part_meronym` |
+|   `substance_meronym_of` | | substance of | `holo_substance`, `substance_holonym`; `mero_substance`, `substance_meronym` |
+|   `location_meronym_of` | | location in | `holo_location`; `mero_location` |
+|   `portion_meronym_of` | | portion of | `holo_portion`; `mero_portion` |
+| `opposite` | sym. | opposite of | `antonym`, `opposite` |
+|   `gradable_opposite` | sym. | gradable opposite of | `anto_gradable` |
+|   `complementary_opposite` | sym. | complementary opposite of | `anto_simple` |
+|   `converse_opposite` | sym. | converse opposite of | `anto_converse` |
+| `similar` | sym. | similar to | `similar` |
+| `see_also` | sym. | see also | `also` |
+| `value_of` | | value of (adjective → noun) | `attribute`, in either direction¹ |
+| `state_of` | | state of | `state_of`; `be_in_state` |
+| `distinguished_by` | | distinguished by | `in_manner`; `manner_of` |
+| `causes` | | causes | `causes`; `is_caused_by`, `caused_by` |
+| `entails` | | entails | `entails`; `is_entailed_by`, `entailed_by` |
+| `subevent_of` | | subevent of | `is_subevent_of`; `subevent` |
+| `classifier_of` | | classifier of | `classifies`; `classified_by` |
+| `restrictor_of` | | restrictor of | `restricts`; `restricted_by` |
+
+¹ Sources store `attribute` both ways.  A `value_of` from a noun concept
+to an adjective concept is turned round so that the source is the
+adjective (relations.toml's `source_class` and `target_class`).
+
+**Sense relations** (`SenseRelationType`)
+
+| Type | Sym. | Reads | From WN-LMF (as is; turned round) |
+|---|---|---|---|
+| `antonym` | sym. | antonym of | `antonym` |
+|   `gradable_antonym` | sym. | gradable antonym of | `anto_gradable` |
+|   `complementary_antonym` | sym. | complementary antonym of | `anto_simple` |
+|   `converse_antonym` | sym. | converse antonym of | `anto_converse` |
+| `extension_of` | | extension of | — |
+|   `metaphor_of` | | metaphor of | `metaphor`; `has_metaphor` |
+|   `metonym_of` | | metonym of | `metonym`; `has_metonym` |
+|     `synecdoche_of` | | synecdoche of | — |
+|   `generalization_of` | | generalization of | — |
+|   `specialization_of` | | specialization of | — |
+| `see_also` | sym. | see also | `also` |
+
+The other WN-LMF relTypes (`domain_topic`, `derivation`, `pertainym`,
+`other`, ..., relations.toml's `[dropped]`) and any type in neither list
+have no Cygnet type.  The cleaner drops them and counts them per type in
+its log (`cyg.relations_dropped`).
 
 ### Language codes
 
-Every code is canonical (`cygnet_build/languages.py`): an individual
-language is written as its macrolanguage where that is its usual name
-(`arb` → `ar`, `cmn` → `zh`), deprecated codes are replaced (`tl` →
-`fil`), and a script subtag is written only when it is not the language's
-usual script (`zh-Hant`, `sr-Latn`, but `zh` for `cmn-Hans`).  `mul` is
-the language of a multi-lexicon release's concepts lexicon.  The build
-stops if its `.cyg` files carry codes at different levels.
+Every language code a file carries is in Cygnet's canonical form, the
+form `cygnet_build.languages.normalise_language()` returns.  That covers
+the root's `language`, each `Lexeme@language`, each `Gloss@language` and
+`@translated_from`, and each `Example@language`.  The rule:
+
+1. known fixes are applied (`ua` → `uk`, `no` → `nb`);
+2. the code takes its BCP 47 canonical form with macrolanguage folding.
+   An individual language is written as its macrolanguage where that is
+   its usual name (`arb` → `ar`, `cmn` → `zh`, `zsm` → `ms`), and
+   deprecated codes are replaced (`tl` → `fil`).  An individual language
+   that is its own usual name keeps its code (`yue`, `apc`, `ckb`);
+3. a script subtag that is the language's likely script is dropped
+   (`cmn-Hans` → `zh`, `ja-Jpan` → `ja`).  Others stay (`zh-Hant`,
+   `sr-Latn`), as do region subtags (`pt-BR`).
+
+So a bare code always means the language in its usual script: `zh` beside
+`zh-Hant` is two varieties, not two levels.  `mul` (multiple languages) is
+kept as it is.  The schema's pattern checks only the shape of a code;
+canonical form and levels are [rules beyond the schema](#language-codes-1).
+
+## Identifiers and cross-references
+
+### What the schema checks
+
+| Constraint | Kind | Selector / field |
+|---|---|---|
+| `ConceptKey` | key | `ConceptLayer/Concept/@id` |
+| `LexemeKey` | key | `LexemeLayer/Lexeme/@id` |
+| `SenseKey` | key | `SenseLayer/Sense/@id` |
+| `SenseSignifierRef` | keyref → LexemeKey | `Sense/@signifier` |
+| `SenseSignifiedRef` | keyref → ConceptKey | `Sense/@signified` |
+| `ExampleSenseRef` | keyref → SenseKey | `Example/@sense` |
+| `ExampleConceptRef` | keyref → ConceptKey | `Example/@concept` |
+| `SenseRelationSourceRef`, `SenseRelationTargetRef` | keyref → SenseKey | `SenseRelation/@source`, `@target` |
+| `ConceptRelationSourceRef`, `ConceptRelationTargetRef` | keyref → ConceptKey | `ConceptRelation/@source`, `@target` |
+
+So concept ids are unique among a file's concepts, lexeme ids among its
+lexemes and sense ids among its senses.  Each kind is its own key, so a
+concept and a lexeme could share an id, though no writer makes such
+files.  A sense, an example and a relation name only items of their own
+file.
+
+`Gloss@definiendum` and `AnnotatedToken@sense` are **not** keyrefs.  A
+file of glosses alone (a translation file, CILI's sense-tagged glosses)
+defines concepts of other files and names senses of other files.
+
+### Id formats and scope
+
+| Item | Id in a cleaned source file | In the merged export | Scope |
+|---|---|---|---|
+| concept with an ILI | `cili.<ili>` | `cili.<ili>` | **global**: the same id is the same concept in every file |
+| concept of a multi-lexicon release (`dc:identifier`, no ILI) | `<concepts lexicon id>.<identifier>`, the identifier encoded with `multilex.encode_for_xml_id()` (ASCII letters and digits kept, any other character `xHHHH`) | `cygnet.<n>` | global |
+| other concept | `<lexicon id>.<source synset id>` | `cygnet.<n>` | global |
+| lexeme | the source's LexicalEntry id | `cygnet.l<n>` | the file only |
+| sense | the source's Sense id | `cygnet.s<n>` | the file only |
+
+The merge joins concepts by id across files.  A `cili.i46360` in two
+wordnets is one concept, and the `<resource>.` prefix keeps the other
+concepts of different resources apart.  Lexeme and sense ids mean nothing
+outside their file: the merge makes its own lexemes and senses
+([Rules](#lexemes-and-senses)).
+
+`AnnotatedToken@sense` is resolved as follows:
+* **in an Example**, it names a sense of the same file.  The merge drops
+  a token whose sense is not in the file;
+* **in a Gloss**, it names a sense of the same file, or a sense of
+  another file by its **original id**: the `original_id` of that sense's
+  provenance.  CILI's glosses name OEWN's senses by their OEWN sense ids.
+  The merge resolves such tokens once every file is in
+  (`resolve_pending_annotations()`), and drops one that names no merged
+  sense.
+
+## Text and annotations
+
+* **Whitespace is significant.**  The text of a `Gloss` or `Example` is
+  exactly its character data before its first child element: the
+  `AnnotatedSentence`, or the first `Provenance` of a plain gloss.
+  Nothing is stripped.  Write `Provenance` directly after the text
+  (`…</AnnotatedSentence><Provenance …/>` or `text<Provenance …/>`).
+  Indentation before it would become part of the text.  The writer
+  never indents inside a gloss or example.
+* When there is an `AnnotatedSentence`, it holds the whole text.  The
+  reader ignores any other character data of the `Gloss` or `Example`.
+* The cleaner writes text in Unicode NFC, with HTML entities decoded and
+  runs of whitespace collapsed to one space (`clean.normalise_text()`).
+* **Offsets.**  The reader turns annotated text into a plain string plus
+  `(start, end, sense)` spans.  Offsets count Unicode code points (Python
+  `str` indices), and `end` is exclusive.  In the example above,
+  `(24, 30, 'ex-en-hound-90000001-n')` covers `person`.  The spans of
+  one text are in order, do not overlap and are not empty.  The writer
+  refuses spans that overlap or fall outside the text.  The cleaner drops
+  an example span that overlaps an earlier one; CILI drops a gloss
+  annotation that does.
+* An `AnnotatedSentence` with no token is valid, and reads as plain text.
+
+## Rules beyond the schema
+
+The schema cannot express the rules below.  "Checked" says what
+enforces each one.  The cleaner and the exporter write files that keep
+all of them.  A `.cyg` source given to the build is checked against the
+schema and the language rules, and the merge handles breaches of the rest
+as described.
+
+### File and header
+
+1. **Layer order matters to readers.**  The merge and the
+   translation-inventory pass read a file's concepts, lexemes and senses
+   first, and stop at the first record of a later layer.  The schema's
+   sequence guarantees the order.
+2. **One resource per `id`.**  Two wordnet files should not share a root
+   `id`.  If they do, the merge keeps the first file's header as the
+   resource's description.  The translation files all share `mtg`, and
+   that is intended.
+3. `translates` and `inventory` are on translation files only.  A file
+   whose root `id` is `mtg` is a translation file.
+
+### Concepts and classes
+
+4. **Every concept has exactly one class**; a source concept with none
+   is left out (not written), never given an "unknown" class.
+5. **The `ili` and the id agree.**  A concept has `ili="iN"` if and only
+   if its id is `cili.iN`.  The cleaner writes no ILI for `in` (a
+   proposed new ILI) and clears repeated or unknown ILIs.  (The merged
+   export differs slightly, see there.)
+6. **One class per concept across files.**  When two files give one
+   concept different classes, the first file merged decides.  The merge
+   order is CILI, the English base wordnet, the multi-lexicon concepts
+   files, the other wordnets, the low-trust ones, then the translation
+   files.
+7. **Shared concepts by identifier.**  A concept with no `ili` whose
+   `identifier` is the `identifier` of a concept in a `mul` file (a
+   multi-lexicon release's concepts file) is that concept.  The merge and
+   Step 4 remap it to the shared concept's id (`merge.concept_of()`).
+
+### Lexemes and senses
+
+8. **Wordforms:** the first is the lemma.  The forms of a lexeme are
+   distinct, and so are the (variety, text) pairs of a wordform's
+   pronunciations.  A pronunciation has text, an `audio`, or both.
+9. **Every lexeme has at least one sense.**  The cleaner writes no
+   lexeme without one, and the merge skips such a lexeme.
+10. **A lexeme's class is its senses' concepts' class.**  In a source
+    file a lexeme's senses may signify concepts of several classes.  The
+    merge makes one lexeme per class, with its id built from language,
+    class and forms.  In the merged export a lexeme's senses all signify
+    concepts of one class.
+11. **One sense per lexeme and concept.**  The cleaner collapses
+    duplicate senses into one, with a `Provenance` for each.  The merge
+    would join them in any case: a merged sense is identified by its
+    lexeme and concept.
+12. A multi-lexicon release's concepts file (language `mul`) has concepts
+    and glosses but no lexemes: the cleaner leaves out its placeholder
+    entries, and also the `lexicalized="false"` senses (gaps) of its
+    member lexicons.
+
+### Glosses and examples
+
+13. **An example names exactly one of `sense` and `concept`.**  The
+    merge keeps only examples of a sense.  It skips an example of a
+    concept, and one whose sense is not in the file.
+14. A gloss's `definiendum` should be a concept of some file of the
+    build.  The merge drops a gloss of a concept it does not have.
+15. **Glosses per concept and language.**  In a source file a concept
+    may have several glosses in one language, but not two with the same
+    text.  The merge keeps the first gloss per (concept, language) and
+    adds the provenance of later ones to it.  It drops a non-English
+    gloss that only copies the concept's English one.
+16. `source_text` is set only on a machine translation, that is, beside
+    `translated_from`.  A translation file sets both on every gloss.
+    Step 4 reuses a translation only if its `source_text` is still the
+    text of the source gloss.
+
+### Relations
+
+17. **Stored once, in the type's direction.**  The inverse is never
+    stored.  A relation whose WN-LMF name reads the other way
+    (`hyponym`, `mero_part`, `has_metaphor`, ...) is turned round.
+18. **Symmetric relations once, from the lower id.**  For a symmetric
+    type (`opposite`, `similar`, `see_also`, `antonym` and their
+    subtypes) the source is the id that sorts first in code-point
+    order: `source < target`.
+19. **No self-relations, no duplicates.**  Source and target differ.  No
+    two relations share type, source and target.
+20. **No reversed pairs.**  A non-symmetric relation and its reverse (Y r
+    X beside X r Y) should not both be present.  The merge keeps the
+    first it meets, skips the other, and records the conflict
+    (`relation_conflicts.json`).
+21. **`value_of` runs from an adjective to a noun** when the two
+    concepts have those classes.
+22. **Hyponymy across classes and cycles.**  A source file may hold
+    hyponymy (`hyponym_of` and its subtypes) between concepts of two
+    classes; the cleaner counts it (`cyg.cross_class_hyponymy`).  It may
+    also hold hyponymy cycles.  The merge removes edges that close a
+    cycle.  It relabels a concept without an ILI to its hypernyms' class
+    and then removes the hyponymy that still joins two classes
+    (`cross_class_hyponymy.json`).  The merged export therefore has
+    neither.
+
+### Language codes
+
+23. **Canonical form.**  Every code is canonical
+    ([Language codes](#language-codes)).  The cleaner makes it so, and a
+    lexicon whose code cannot be made valid is an error.
+24. **One level.**  Across the whole build, no individual language
+    appears beside the macrolanguage it folds into (never `cmn` and
+    `zh`), and no code is non-canonical (never `zh-Hans` or `tl`).
+    Step 1 checks this over every wordnet file, cleaned and `.cyg`
+    sources alike (`languages.assert_language_levels()`).  It stops the
+    build on any problem.  This matters most for `.cyg` sources, which
+    are copied as they are.
 
 ## Translation files
 
 Step 4 (`cygnet_build/mtg.py`) keeps one file of machine-translated
-glosses per wordnet whose concepts lack an English gloss:
+English glosses per wordnet whose concepts lack an English gloss.  It is
+`bin/cyg/translations/<wordnet id>.cyg.gz`, kept between builds in the
+rolling `translated-glosses` GitHub release.  It is an ordinary `.cyg`
+file with a `GlossLayer` only:
 
 ```xml
+<?xml version="1.0" encoding="UTF-8"?>
 <CygnetResource id="mtg" label="Machine-translated glosses" version="argos-1"
                 language="en" built_by="cygnet-mt argostranslate 1.9.6"
                 translates="dn" inventory="3f9c0a1b2c4d5e6f">
   <GlossLayer>
-    <Gloss definiendum="dn.synset-16705" language="en" translated_from="da"
-           source_text="(større) virksomhed hvor der på industriel vis fre…"
-           truncated="true">(larger) company where industrially ...<Provenance
-           resource="mtg" version="argos-1"/></Gloss>
+    <Gloss definiendum="dn.synset-16705" language="en" translated_from="da" source_text="(større) virksomhed hvor der på industriel vis fremstilles" truncated="true">(larger) company where industrially produced<Provenance resource="mtg" version="argos-1"/></Gloss>
   </GlossLayer>
 </CygnetResource>
 ```
 
-The glosses that need translating (the wordnet's *inventory*) are its
-non-English glosses, not themselves translations, of concepts that are not
-CILI's and that no source glosses in English, each named by the concept id
-the merge gives it.  `inventory` is the first 16 hex digits of the SHA-256
-of the sorted, distinct lines `language TAB concept TAB text TAB truncated`
-(text with its whitespace collapsed, truncated `0` or `1`) of the source
-glosses the file covers: those it translates and those the model has no
-translation for.  `version` is the MT model.  A file whose `inventory` and
-`version` match the wordnet's inventory now and the current model is used
-as it is; any other is rebuilt, reusing the translations whose
-`source_text` is unchanged.
+How it differs from a source file:
+
+| | Translation file |
+|---|---|
+| root `id` | `mtg`, in every translation file |
+| root `version` | the MT model (`mtg.MT_MODEL`, now `argos-1`) |
+| root `language` | `en` |
+| root `translates` | the id of the wordnet translated |
+| root `inventory` | the hash of the source glosses covered (below) |
+| layers | `GlossLayer` only |
+| `Gloss@definiendum` | a concept of the translated wordnet, named as the merge names it (after rule 7), so it is a concept of another file |
+| `Gloss@language` | `en` |
+| `Gloss@translated_from` | the source gloss's language (always set) |
+| `Gloss@source_text` | the source gloss's text, whitespace collapsed (always set) |
+| `Gloss@truncated` | carried over from the source gloss |
+| `Provenance` | `resource="mtg" version="<model>"` on every gloss |
+
+The glosses that need translating are the wordnet's *inventory*: its
+non-English glosses that are not themselves translations, of concepts
+that are not CILI's and that no source glosses in English.  `inventory`
+is the first 16 hex digits of the SHA-256 of the sorted, distinct lines
+`language TAB concept TAB text TAB truncated` (text with its whitespace
+collapsed, truncated `0` or `1`) of the source glosses the file covers:
+those it translates and those the model has no translation for.
+
+A file whose `inventory` and `version` match the wordnet's inventory now
+and the current model is used as it is.  Any other file is rebuilt,
+reusing the translations whose `source_text` is unchanged.  The merge
+reads translation files last, after every wordnet.
+
+## The merged export (`cygnet.cyg`)
+
+Step 9 (`build.sh --with-cyg-xml`, `cygnet_build/export.py`) writes the
+whole merged database as one `.cyg` file and validates it against the
+schema.  It is the same format, with these differences:
+
+| | Merged export |
+|---|---|
+| root | `id="cygnet" label="Cygnet" language="mul"`, `version` the build version, `licence="CC BY 4.0"` with its URL, Cygnet's `url`, `citation` and `email`, `built_by="cygnet_build.export"` |
+| concept ids | `cili.<ili>`, or `cygnet.<n>` for a concept without an ILI (*n* is the database rowid).  If two merged concepts ever carried one ILI, the second would be written as `cygnet.<n>` with that `ili`: rule 5 is then broken, and `ili` is not a key. |
+| lexeme, sense ids | `cygnet.l<n>`, `cygnet.s<n>` |
+| lexemes | one per language, class and forms.  Its wordforms are the lemma, then the other forms in the merge's order.  A lexeme without wordforms is left out. |
+| senses | a lexeme's senses all signify concepts of one class |
+| glosses | at most one per (concept, language).  Annotations name `cygnet.s<n>` senses of the file.  `source_text` is not written. |
+| examples | only examples of a sense, never of a concept.  An example the merge shares between several senses is written once per sense, with the same text and annotations. |
+| relations | rules 17–22 hold; no hyponymy joins two classes and none forms a cycle |
+| provenance | every element carries the `Provenance` of every source that contributed it, from `provenance.db` (none if the build has no provenance database) |
+| not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`, `Example@language`, `translates`, `inventory`.  The merge does not keep them. |
+
+## Reading and writing in Python
+
+`cygnet_build/format/cyg.py` streams both ways, so a file of any size
+needs the memory of one record:
+
+* `cyg.Header` holds the root attributes.  The records are `Concept`,
+  `Lexeme` (with `Wordform` and `Pronunciation`), `Sense`, `Gloss`,
+  `Example` and `Relation` (`kind` `'concept'` or `'sense'`), each with
+  a list of `Provenance`.  Annotated text is `text` plus `annotations`,
+  a list of `(start, end, sense)` spans.
+* `CygWriter(path, header)` takes records in any order and writes each
+  to its layer; `close()` puts the layers together in schema order.
+  `write_cyg(path, header, records)` does it in one call.  The file
+  name's suffix picks the compression.
+* `read_header(path)` reads the root alone.  `iter_records(path)`
+  streams the records in file order, and `read_cyg(path)` reads it all.
+* `validate(path)` checks a file against the schema, streaming, and
+  returns the errors.  `languages(path)` gives every language code the
+  file carries.  The rules beyond the schema are not checked here: Step 1
+  checks the language rules, and the merge handles the rest as above.

@@ -6,7 +6,8 @@ Two exports, each of the whole database:
 docs/CYG_FORMAT.md), valid against docs/cygnet.xsd: every concept (id
 ``cili.<ili>``, or ``cygnet.<rowid>`` for a concept without an ILI),
 lexeme (``cygnet.l<rowid>``), sense (``cygnet.s<rowid>``), gloss, example
-and relation, each relation once in the registry's direction, with its
+and relation, each relation once in the registry's direction (a symmetric
+one from the lower of its two ids, as in every .cyg file), with its
 provenance from provenance.db.  The records are read in rowid order and
 the provenance alongside, so memory stays bounded.
 
@@ -548,12 +549,17 @@ class CygExporter:
         for kind, table, ids in (('sense', 'sense_relations', sense_cyg_id),
                                  ('concept', 'concept_relations', self.concept_ids.__getitem__)):
             prov = self._prov(table)
-            for rowid, source, target, name, subtype, label in conn.execute(f"""
-                    SELECT r.rowid, r.source_rowid, r.target_rowid, rt.type, r.subtype, r.subtype_label
+            for rowid, source, target, name, symmetric, subtype, label in conn.execute(f"""
+                    SELECT r.rowid, r.source_rowid, r.target_rowid, rt.type, rt.symmetric,
+                           r.subtype, r.subtype_label
                     FROM {table} r JOIN relation_types rt ON rt.rowid = r.type_rowid
                     ORDER BY r.rowid"""):
-                yield cyg.Relation(kind, name, ids(source), ids(target), subtype, label,
-                                   prov.get(rowid))
+                a, b = ids(source), ids(target)
+                # The database stores a symmetric relation from its lower
+                # rowid; the .cyg format, from its lower id.
+                if symmetric and b < a:
+                    a, b = b, a
+                yield cyg.Relation(kind, name, a, b, subtype, label, prov.get(rowid))
 
     def _pronunciations(self, wordform_rowid: int) -> list[cyg.Pronunciation]:
         return [cyg.Pronunciation(text, variety or None, audio=audio or None)

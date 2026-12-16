@@ -12,7 +12,13 @@
   the WN-LMF 2026 paper); tests/test_cyg_format.py checks that the
   enumerations below match it.  Every relation is stored once, in the
   direction its name reads ("X class_hyponym_of Y"); a symmetric one once,
-  from the lower id.  The inverse is implied.
+  from the lower of its two ids (in code-point order).  The inverse is
+  implied.
+
+  This schema is normative for structure.  The rules it cannot express
+  (language codes in canonical form and at one level, symmetric relations
+  stored once, an example naming a sense or a concept, ...) are listed in
+  docs/CYG_FORMAT.md, "Rules beyond the schema".
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            elementFormDefault="qualified">
@@ -213,7 +219,9 @@
   <!-- A concept.  Its id is "cili.<ili>" for a concept of the
        Collaborative Interlingual Index, otherwise "<resource>.<source id>"
        (or "<concepts resource>.<identifier>" for the shared concepts of a
-       multi-lexicon release). -->
+       multi-lexicon release).  A concept id means the same concept in
+       every file (the merge joins concepts by id); lexeme and sense ids
+       are local to their file. -->
   <xs:element name="Concept">
     <xs:complexType>
       <xs:sequence>
@@ -245,8 +253,10 @@
   </xs:element>
 
   <!-- A lexeme: its wordforms, the lemma first and the variants after it.
-       A lexeme has no class of its own: its senses all signify concepts of
-       one class, and that is its class. -->
+       A lexeme has no class of its own.  In a source file its senses may
+       signify concepts of several classes; the merge makes one lexeme per
+       class, so in the merged export (cygnet.cyg) a lexeme's senses all
+       signify concepts of one class, and that is its class. -->
   <xs:element name="Lexeme">
     <xs:complexType>
       <xs:sequence>
