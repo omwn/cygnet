@@ -102,7 +102,7 @@ class TestLeftOut:
     def test_a_wordnet_that_lost_nothing_has_no_entry(self, builder_summaries, tmp_path):
         assert 'leftOut' not in _write_and_load(builder_summaries, tmp_path / 'summaries')
 
-    def test_synsets_senses_and_relations_left_out_are_counted(self, builder, tmp_path):
+    def test_concepts_senses_and_relations_left_out_are_counted(self, builder, tmp_path):
         (tmp_path / 'wn.xml').write_text(wn_xml('wn-a', _SUMMARY_BODY + _UNDEFINED))
         builder.process_file(tmp_path / 'wn.xml')
         builder.create_indexes()
@@ -116,8 +116,8 @@ class TestLeftOut:
 
         assert (removed['concepts'], removed['senses']) == (1, 1)
         assert summary['leftOut'] == {
-            'synsets': 1, 'ofSynsets': 3, 'senses': 1, 'ofSenses': 3, 'relations': 1}
-        assert {r['pos']: r['cnt'] for r in summary['posStats']} == {'NOUN': 2}
+            'concepts': 1, 'ofConcepts': 3, 'senses': 1, 'ofSenses': 3, 'relations': 1}
+        assert {r['class']: r['count'] for r in summary['classStats']} == {'noun': 2}
 
     def test_a_synset_that_joined_a_concept_counts_for_its_wordnet(self, builder, tmp_path):
         """wn-b has no definition of its own for its second synset, which
@@ -147,7 +147,7 @@ class TestLeftOut:
         builder.write_wordnet_summaries(tmp_path / 'summaries')
 
         lost = json.loads((tmp_path / 'summaries' / 'wn-b.json').read_text())['leftOut']
-        assert lost == {'synsets': 1, 'ofSynsets': 2, 'senses': 0, 'ofSenses': 1, 'relations': 0}
+        assert lost == {'concepts': 1, 'ofConcepts': 2, 'senses': 0, 'ofSenses': 1, 'relations': 0}
         assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
 
 
@@ -176,8 +176,8 @@ class TestCleaningLosses:
 
         summary = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
         assert summary['leftOut'] == {
-            'lowConfidence': {'threshold': 0.6, 'synsets': 60, 'ofSynsets': 90, 'sensesOfSynsets': 95,
-                              'senses': 2, 'ofSenses': 150, 'definitions': 3, 'relations': 4},
+            'lowConfidence': {'threshold': 0.6, 'concepts': 60, 'ofConcepts': 90, 'sensesOfConcepts': 95,
+                              'senses': 2, 'ofSenses': 150, 'glosses': 3, 'relations': 4},
             'examples': 17, 'ofExamples': 40}
 
     def test_a_log_with_nothing_left_out_adds_nothing(self, builder_summaries, tmp_path):
@@ -213,7 +213,7 @@ class TestCleaningLosses:
         builder.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
 
         lost = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())['leftOut']
-        assert lost['synsets'] == 1 and lost['examples'] == 1 and lost['ofExamples'] == 5
+        assert lost['concepts'] == 1 and lost['examples'] == 1 and lost['ofExamples'] == 5
         assert 'lowConfidence' not in lost
 
     def test_no_record_is_no_loss(self):
@@ -254,15 +254,20 @@ class TestWriteWordnetSummaries:
         assert n == 1
         assert (out_dir / 'wn-a.json').exists()
 
-    def test_pos_stats_and_ili_coverage(self, builder_summaries, tmp_path):
+    def test_class_stats_and_ili_coverage(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
-        assert summary['posStats'] == [{'pos': 'NOUN', 'cnt': 2, 'withIli': 2}]
+        assert summary['classStats'] == [{'class': 'noun', 'count': 2, 'iliCount': 2}]
         assert summary['iliPct'] == 100
 
-    def test_definition_and_example_counts(self, builder_summaries, tmp_path):
+    def test_gloss_and_example_counts(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
-        assert summary['defCount'] == 2
-        assert summary['exCount'] == 1
+        assert summary['glossCount'] == 2
+        assert summary['exampleCount'] == 1
+
+    def test_example_lemmas_name_their_class_and_concept(self, builder_summaries, tmp_path):
+        summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
+        assert {(e['class'], e['form']) for e in summary['examples']} == {('noun', 'animal'), ('noun', 'dog')}
+        assert all(isinstance(e['concept'], int) for e in summary['examples'])
 
     def test_example_lemmas_include_both_forms(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
@@ -271,27 +276,27 @@ class TestWriteWordnetSummaries:
 
     def test_concept_relation_distribution(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
-        assert len(summary['relDist']) == 1
-        rel = summary['relDist'][0]
-        assert rel['type'] == 'hypernym'
-        assert rel['cnt'] == 1
+        assert len(summary['conceptRelations']) == 1
+        rel = summary['conceptRelations'][0]
+        assert rel['type'] == 'class_hyponym_of'
+        assert rel['count'] == 1
+        assert {'source', 'target'} <= set(rel)
 
-    def test_inverse_concept_relation_excluded(self, builder_summaries, tmp_path):
-        """hyponym is hypernym's inverse and must not appear separately."""
+    def test_a_relation_is_counted_once_in_its_stored_direction(self, builder_summaries, tmp_path):
+        """A relation is stored once; there is no inverse type to count."""
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
-        types = {r['type'] for r in summary['relDist']}
-        assert 'hyponym' not in types
+        types = [r['type'] for r in summary['conceptRelations']]
+        assert types == ['class_hyponym_of']
 
     def test_sense_relation_distribution_with_forms(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
-        assert len(summary['senseRelDist']) == 1
-        rel = summary['senseRelDist'][0]
+        assert len(summary['senseRelations']) == 1
+        rel = summary['senseRelations'][0]
         assert rel['type'] == 'antonym'
-        # 'antonym' is symmetric: stored once, but the web data has it
-        # both ways (as schema 1 did), so the one relation counts 2.
-        assert rel['cnt'] == 2
+        # 'antonym' is symmetric: stored once, and counted once.
+        assert rel['count'] == 1
         # stored from the sense with the lower rowid
-        assert {rel['src_form'], rel['tgt_form']} == {'dog', 'animal'}
+        assert {rel['sourceForm'], rel['targetForm']} == {'dog', 'animal'}
 
     def test_stale_summary_files_are_cleared(self, builder_summaries, tmp_path):
         out_dir = tmp_path / 'summaries'

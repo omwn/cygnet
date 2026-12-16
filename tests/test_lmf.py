@@ -6,7 +6,7 @@ import json
 import pytest
 from lxml import etree
 
-from cygnet_build import lmf, merge
+from cygnet_build import lmf
 from cygnet_build.lmf import (
     CONCEPT_INVERSE_ONLY_TYPES,
     CONCEPT_REVERSE_RELATIONS,
@@ -22,10 +22,6 @@ from cygnet_build.lmf import (
 
 
 class TestRelationTables:
-    def test_merge_shares_the_tables(self):
-        assert merge.INVERSE_CONCEPT_RELATIONS is lmf.INVERSE_CONCEPT_RELATIONS
-        assert merge.INVERSE_SENSE_RELATIONS is lmf.INVERSE_SENSE_RELATIONS
-
     def test_inverse_dicts_drop_only_the_none_entries(self):
         assert lmf.INVERSE_CONCEPT_RELATIONS['hypernym'] == 'hyponym'
         assert lmf.INVERSE_CONCEPT_RELATIONS['antonym'] == 'antonym'

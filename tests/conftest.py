@@ -234,7 +234,7 @@ def build_test_db(db_path: Path, prov_path: Path,
         'labels': b.write_labels_index(data_dir / 'labels'),
         'graph': b.write_relation_graph(data_dir, build_version),
         'forms': b.write_forms_list(data_dir, build_version),
-        'definitions': b.write_definitions(data_dir / 'definitions'),
+        'glosses': b.write_glosses(data_dir / 'glosses'),
     }
     b.write_ili_index(data_dir)
     b.write_manifest(data_dir, build_version, packs, files)
@@ -258,19 +258,17 @@ def _published_page(path: Path) -> str:
         return html
 
 
-@pytest.fixture(scope='session')
-def test_db_dir(tmp_path_factory):
-    """Merge wn-en + wn-fr into a test DB; return a directory for HTTP serving."""
-    build_dir = tmp_path_factory.mktemp('db_build')
+def _serve_dir_of(tmp_path_factory, name: str, wordnets: list[Path]) -> Path:
+    """Merge *wordnets* into a test DB and assemble a directory to serve:
+    the page, relations.json, the compressed databases, the summaries, the
+    static data and local.json."""
+    build_dir = tmp_path_factory.mktemp(f'{name}_build')
     db_path = build_dir / 'cygnet.db'
     prov_path = build_dir / 'provenance.db'
-    build_test_db(db_path, prov_path, [
-        _WORDNETS_DIR / 'wn-en.cyg',
-        _WORDNETS_DIR / 'wn-fr.cyg',
-    ])
+    build_test_db(db_path, prov_path, wordnets)
 
     # Assemble the server root: index.html + compressed DBs
-    serve_dir = tmp_path_factory.mktemp('serve')
+    serve_dir = tmp_path_factory.mktemp(name)
     web_dir = Path(__file__).parent.parent / 'web'
     (serve_dir / 'index.html').write_text(_published_page(web_dir / 'index.html'),
                                           encoding='utf-8')
@@ -294,6 +292,44 @@ def test_db_dir(tmp_path_factory):
         ],
     }))
     return serve_dir
+
+
+@pytest.fixture(scope='session')
+def test_db_dir(tmp_path_factory):
+    """Merge wn-en + wn-fr into a test DB; return a directory for HTTP serving."""
+    return _serve_dir_of(tmp_path_factory, 'serve', [
+        _WORDNETS_DIR / 'wn-en.cyg',
+        _WORDNETS_DIR / 'wn-fr.cyg',
+    ])
+
+
+@pytest.fixture(scope='session')
+def parts_db_dir(tmp_path_factory):
+    """wn-en + wn-fr + wn-parts (a part and an untyped meronym of the same
+    concept, a truncated gloss and its translation, a numeral)."""
+    return _serve_dir_of(tmp_path_factory, 'serve_parts', [
+        _WORDNETS_DIR / 'wn-en.cyg',
+        _WORDNETS_DIR / 'wn-fr.cyg',
+        _WORDNETS_DIR / 'wn-parts.cyg',
+    ])
+
+
+@pytest.fixture(scope='session')
+def http_server_with_parts(parts_db_dir):
+    """The wn-parts build, from its static data."""
+    server, url = _start_server(str(parts_db_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_with_parts_database(parts_db_dir, tmp_path_factory):
+    """The wn-parts build with no static data: the page reads the database."""
+    own_dir = tmp_path_factory.mktemp('serve_parts_database')
+    _copy_serve_dir(parts_db_dir, own_dir, skip={'data'})
+    server, url = _start_server(str(own_dir))
+    yield url
+    server.shutdown()
 
 
 @pytest.fixture(scope='session')
@@ -653,7 +689,7 @@ def http_server_with_database_before_subtypes(test_db_dir, tmp_path_factory):
     raw_path = old_dir / 'cygnet.db'
     raw_path.write_bytes(gzip.decompress((old_dir / 'cygnet.db.gz').read_bytes()))
     conn = sqlite3.connect(raw_path)
-    for table in ('synset_relations', 'sense_relations'):
+    for table in ('concept_relations', 'sense_relations'):
         conn.executescript(f'''
             CREATE TABLE before_subtypes AS
                 SELECT rowid AS rowid, source_rowid, target_rowid, type_rowid FROM {table};

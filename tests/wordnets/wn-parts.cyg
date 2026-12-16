@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Written by hand for the UI tests of schema 2 (merged after wn-en and
+  wn-fr by the http_server_with_parts fixture):
+  - tail is part of dog (part_meronym_of, a subtype of meronym_of) and
+    "part or member of" mouse (meronym_of itself, untyped), so the page
+    shows two relations under one top-level relation;
+  - tail's French gloss is truncated (the source gives only its start),
+    and its English gloss is a machine translation of it;
+  - seven is a numeral (class num), for the class filter.
+-->
+<CygnetResource id="wn-parts" label="Test Parts WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="A test wordnet of parts." email="test@example.org">
+  <ConceptLayer>
+    <Concept id="cili.i3" class="noun" ili="i3">
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-dog-n"/>
+    </Concept>
+    <Concept id="cili.i9" class="noun" ili="i9">
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-mouse-n"/>
+    </Concept>
+    <Concept id="wn-parts.tail" class="noun">
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-tail-n"/>
+    </Concept>
+    <Concept id="wn-parts.seven" class="num">
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-seven-num"/>
+    </Concept>
+  </ConceptLayer>
+  <LexemeLayer>
+    <Lexeme id="wn-parts-tail-n" language="en">
+      <Wordform form="tail"/>
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-tail-n"/>
+    </Lexeme>
+    <Lexeme id="wn-parts-seven-num" language="en">
+      <Wordform form="seven"/>
+      <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-seven-num"/>
+    </Lexeme>
+  </LexemeLayer>
+  <SenseLayer>
+    <Sense id="sense.tail" signifier="wn-parts-tail-n" signified="wn-parts.tail">
+      <Provenance resource="wn-parts" version="1.0" original_id="sense.tail"/>
+    </Sense>
+    <Sense id="sense.seven" signifier="wn-parts-seven-num" signified="wn-parts.seven">
+      <Provenance resource="wn-parts" version="1.0" original_id="sense.seven"/>
+    </Sense>
+  </SenseLayer>
+  <GlossLayer>
+    <Gloss definiendum="wn-parts.tail" language="fr" truncated="true">la partie postérieure et flexible du corps de certains</Gloss>
+    <Gloss definiendum="wn-parts.tail" language="en" translated_from="fr">the rear and flexible part of the body of certain</Gloss>
+    <Gloss definiendum="wn-parts.seven" language="en">the cardinal number that is the sum of six and one</Gloss>
+  </GlossLayer>
+  <ConceptRelationLayer>
+    <ConceptRelation relation_type="part_meronym_of" source="wn-parts.tail" target="cili.i3"/>
+    <ConceptRelation relation_type="meronym_of" source="wn-parts.tail" target="cili.i9"/>
+  </ConceptRelationLayer>
+</CygnetResource>

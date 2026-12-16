@@ -44,12 +44,8 @@ from cygnet_build.graph import MAGIC as GRAPH_MAGIC
 from cygnet_build.graph import REVERSED as GRAPH_REVERSED
 from cygnet_build.licences import normalise_licence
 from cygnet_build.lmf import (
-    CONCEPT_REVERSE_RELATIONS,
     CONFIDENCE_THRESHOLD,
-    INVERSE_CONCEPT_RELATIONS,
-    INVERSE_SENSE_RELATIONS,
     PARSER_OPTIONS,
-    SENSE_REVERSE_RELATIONS,
     lexeme_id,
 )
 from cygnet_build.multilex import open_xml
@@ -308,9 +304,9 @@ SEARCH_LAYOUT = PackLayout(max_records=100_000, max_raw=32_000)
 SENSES_LAYOUT = PackLayout(max_records=4_096, max_raw=64_000)
 IDS_LAYOUT = PackLayout(max_records=512, max_raw=16_000)
 
-# The provenance tables whose items the page shows the sources of, as the
-# page names them in the sources pack (see write_sources()).
-SOURCE_TABLES = {'synsets': 'concepts', 'senses': 'senses', 'definitions': 'glosses'}
+# The provenance tables whose items the page shows the sources of (see
+# write_sources()).
+SOURCE_TABLES = ('concepts', 'senses', 'glosses')
 # The provenance "table" of a source's concept that joined a concept another
 # source had already brought in: the row keeps the source's id for it (its
 # synset id), and item_rowid is the concept's rowid.  The source that
@@ -320,61 +316,26 @@ CONCEPT_IDS = 'concept_ids'
 # A language code that can name a labels file, <code>.json.
 LABEL_FILE_LANGUAGE = re.compile(r'[A-Za-z0-9]+(-[A-Za-z0-9]+)*')
 
-# ---------------------------------------------------------------------------
-# The static web data keeps the shape of schema 1 until the page reads
-# schema 2 (Phase 2b): the WN-LMF relation names, both directions of each
-# relation, and the old part-of-speech labels.
-# ---------------------------------------------------------------------------
-
-# A concept's class -> the part-of-speech label the page knows.  The classes
-# WN-LMF 1.4 had no letter for were "unknown" there.
-WEB_POS = {'noun': 'NOUN', 'verb': 'VERB', 'adj': 'ADJ', 'adv': 'ADV', 'cconj': 'CONJ',
-           'adp': 'ADP', 'nref': 'NREF'}
-
-
-def web_pos(cls: str | None) -> str:
-    """The page's part-of-speech label for a class ('noun' -> 'NOUN')."""
-    return WEB_POS.get(cls or '', 'UNK')
-
-
-# Relations with no WN-LMF name of their own, shown as their subtypes are.
-_WEB_RELATION_OVERRIDES = {'hyponym_of': ('hypernym', 'hyponym')}
-
-
-def web_relation_names(name: str) -> tuple[str, str | None]:
-    """The WN-LMF names the page shows a relation under.
-
-    Args:
-        name: A relation of the registry, e.g. 'part_meronym_of'.
-
-    Returns:
-        (the name of the relation from its source to its target, the name
-        of the inverse from its target to its source, or None when it has
-        none), e.g. ('holo_part', 'mero_part'); a symmetric relation has
-        its own name both ways.
-    """
-    if name in _WEB_RELATION_OVERRIDES:
-        return _WEB_RELATION_OVERRIDES[name]
-    reg = registry()
-    kind = next(k for k in KINDS if name in reg.relations[k])
-    rel = reg.get(kind, name)
-    reverse = CONCEPT_REVERSE_RELATIONS if kind == 'concept' else SENSE_REVERSE_RELATIONS
-    forward = rel.lmf[0] if rel.lmf else name
-    if rel.lmf_inverse:
-        return forward, rel.lmf_inverse[0]
-    if rel.symmetric:
-        return forward, forward
-    return forward, reverse.get(forward)
-
+# The format of the static web data (the manifest, packs, labels, glosses,
+# graph and summaries), written to the manifest as ``format``.  A page
+# reads only data of the format it knows: 2 is schema 2's vocabulary
+# (concepts, lexemes, glosses, classes, relations stored once).
+WEB_DATA_FORMAT = 2
 
 # A concept with no pictogram of its own shows that of a related concept,
-# marked as indirect: the first of its hypernyms that has one, else of its
-# equivalent synonyms, else of its similar concepts.
-PICTOGRAM_VIA = (('hypernym', 'instance_hypernym'), ('eq_synonym',), ('similar',))
+# marked as indirect: the first of its hypernyms (the targets of its
+# hyponym_of relations) that has one, else of its similar concepts.
+PICTOGRAM_VIA = (tuple(registry().subtree('concept', 'hyponym_of')), ('similar',))
 
 
 def _pictograms_via(relations: list[dict], pictograms: dict[int, list[int]]) -> list[int] | None:
-    """The pictograms a concept borrows from a related one, or ``None``."""
+    """The pictograms a concept borrows from a related one, or ``None``.
+
+    Args:
+        relations: The concept's outgoing relations (``cr`` of its record:
+            a symmetric relation is outgoing from both its concepts).
+        pictograms: Concept rowid -> its pictograms.
+    """
     for types in PICTOGRAM_VIA:
         for relation in relations:
             if relation['type'] in types and relation['to'] in pictograms:
@@ -579,22 +540,22 @@ def cleaning_losses(record: Mapping) -> dict:
 
     Returns:
         ``lowConfidence`` if anything was dropped for a confidence score
-        under CONFIDENCE_THRESHOLD: the ``threshold``, the ``synsets`` of
-        the source's ``ofSynsets``, the ``sensesOfSynsets`` that went with
-        them, the ``senses`` of its ``ofSenses`` dropped for their own
-        score, and the ``definitions`` and ``relations``.  ``examples`` of
-        ``ofExamples`` if examples were left on a synset because no sense
-        could be found for them.  {} if neither.
+        under CONFIDENCE_THRESHOLD: the ``threshold``, the ``concepts`` of
+        the source's ``ofConcepts`` (its synsets), the ``sensesOfConcepts``
+        that went with them, the ``senses`` of its ``ofSenses`` dropped for
+        their own score, and the ``glosses`` and ``relations``.
+        ``examples`` of ``ofExamples`` if examples were left on a synset
+        because no sense could be found for them.  {} if neither.
     """
     losses: dict = {}
     low = record.get('low_confidence', {})
     if any(low.values()):
         losses['lowConfidence'] = {
             'threshold': CONFIDENCE_THRESHOLD,
-            'synsets': low.get('synsets', 0), 'ofSynsets': record.get('synsets', 0),
-            'sensesOfSynsets': low.get('senses_of_synsets', 0),
+            'concepts': low.get('synsets', 0), 'ofConcepts': record.get('synsets', 0),
+            'sensesOfConcepts': low.get('senses_of_synsets', 0),
             'senses': low.get('senses', 0), 'ofSenses': record.get('senses', 0),
-            'definitions': low.get('definitions', 0), 'relations': low.get('relations', 0),
+            'glosses': low.get('definitions', 0), 'relations': low.get('relations', 0),
         }
     if record.get('examples_without_sense'):
         losses['examples'] = record['examples_without_sense']
@@ -675,7 +636,6 @@ class MergeBuilder:
         self._prov_table_cache: dict[str, int] = {}
         self._symmetric: set[int] = set()
         self._insert_relation_types()
-        self._web_views()
 
         # Cross-file ID → rowid maps (persist for the entire build)
         self.concept_id_to_rowid: dict[str, int] = {}
@@ -2464,8 +2424,8 @@ class MergeBuilder:
         that have no gloss.
 
         Returns:
-            {resource code: {'synsets': its concepts that were removed,
-            'ofSynsets': all its concepts, 'relations': the concept relations
+            {resource code: {'concepts': its concepts that were removed,
+            'ofConcepts': all its concepts, 'relations': the concept relations
             it states that were removed with them}}, for the wordnets that
             lost a concept (the keys are the web data's).
         """
@@ -2480,10 +2440,10 @@ class MergeBuilder:
             'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
             "WHERE pt.name IN ('concepts', ?)", (CONCEPT_IDS,),
         ):
-            counts = lost.setdefault(code, {'synsets': 0, 'ofSynsets': 0, 'relations': 0})
-            counts['ofSynsets'] += 1
-            counts['synsets'] += concept in gone
-        lost = {code: counts for code, counts in lost.items() if counts['synsets']}
+            counts = lost.setdefault(code, {'concepts': 0, 'ofConcepts': 0, 'relations': 0})
+            counts['ofConcepts'] += 1
+            counts['concepts'] += concept in gone
+        lost = {code: counts for code, counts in lost.items() if counts['concepts']}
         gone = self.left_out['concept_relations']
         for code, relation in self.prov_cur.execute(
             'SELECT pr.code, p.item_rowid FROM provenance p '
@@ -2494,45 +2454,46 @@ class MergeBuilder:
                 lost[code]['relations'] += 1
         return lost
 
-    # --- Static web data (still in the shape of schema 1; see web_relation_names()) ---
+    # --- Static web data (format WEB_DATA_FORMAT; docs/WEB_UI.md) ---
 
-    def _web_views(self) -> None:
-        """Make the temporary views the web-data writers read relations
-        from, as schema 1 had them: ``_web_concept_relations`` and
-        ``_web_sense_relations`` hold each relation in both directions,
-        typed by ``_web_relation_types``, whose names are WN-LMF's (see
-        web_relation_names()).  A relation's row has rowid 2n, its inverse
-        2n + 1 (with the subtype only if the relation is symmetric).  The views read the tables as they are
-        when queried; the SQL function web_pos() gives a class's
-        part-of-speech label (web_pos())."""
-        self.conn.create_function('web_pos', 1, web_pos, deterministic=True)
-        names: dict[str, int] = {}
-        rows: list[tuple[int, int, int | None]] = []
-        for name, rowid in self._rel_type_cache.items():
-            forward, inverse = web_relation_names(name)
-            fwd = names.setdefault(forward, len(names) + 1)
-            inv = names.setdefault(inverse, len(names) + 1) if inverse else None
-            rows.append((rowid, fwd, inv))
-        self.cur.execute('CREATE TEMP TABLE _web_relation_types '
-                         '(rowid INTEGER PRIMARY KEY, type TEXT NOT NULL UNIQUE)')
-        self.cur.executemany('INSERT INTO _web_relation_types VALUES (?, ?)',
-                             [(rowid, name) for name, rowid in names.items()])
-        self.cur.execute('CREATE TEMP TABLE _web_relation_names '
-                         '(type_rowid INTEGER PRIMARY KEY, fwd INTEGER NOT NULL, inv INTEGER)')
-        self.cur.executemany('INSERT INTO _web_relation_names VALUES (?, ?, ?)', rows)
-        for table in ('concept_relations', 'sense_relations'):
-            self.cur.execute(f"""
-                CREATE TEMP VIEW _web_{table} AS
-                SELECT r.rowid * 2 AS rowid, r.source_rowid, r.target_rowid, w.fwd AS type_rowid,
-                       r.subtype, r.subtype_label
-                FROM main.{table} r JOIN _web_relation_names w ON w.type_rowid = r.type_rowid
-                UNION ALL
-                SELECT r.rowid * 2 + 1, r.target_rowid, r.source_rowid, w.inv,
-                       CASE WHEN w.inv = w.fwd THEN r.subtype END,
-                       CASE WHEN w.inv = w.fwd THEN r.subtype_label END
-                FROM main.{table} r JOIN _web_relation_names w ON w.type_rowid = r.type_rowid
-                WHERE w.inv IS NOT NULL
-            """)
+    def _relations_by_end(self, table: str) -> tuple[dict[int, list[tuple]], dict[int, list[tuple]]]:
+        """Every relation of a table, at both its ends, for the web data.
+
+        A relation is stored once (docs/SCHEMA.md); the web data lists it
+        with each of its two items: as outgoing at its source and as
+        incoming at its target.  A symmetric relation reads the same
+        either way, so it is outgoing at both ends.
+
+        Args:
+            table: 'concept_relations' or 'sense_relations'.
+
+        Returns:
+            (outgoing, incoming): item rowid -> its relations, each
+            ``(type name, the item at the other end, subtype,
+            subtype label)``, in rowid order of the relations.
+        """
+        outgoing: dict[int, list[tuple]] = {}
+        incoming: dict[int, list[tuple]] = {}
+        for source, target, name, symmetric, subtype, label in self.cur.execute(f"""
+            SELECT r.source_rowid, r.target_rowid, t.type, t.symmetric, r.subtype, r.subtype_label
+            FROM {table} r JOIN relation_types t ON t.rowid = r.type_rowid
+            ORDER BY r.rowid
+        """):
+            outgoing.setdefault(source, []).append((name, target, subtype, label))
+            ends = outgoing if symmetric else incoming
+            ends.setdefault(target, []).append((name, source, subtype, label))
+        return outgoing, incoming
+
+    @staticmethod
+    def _relation_entry(name: str, other: int, subtype: str | None, label: str | None) -> dict:
+        """A relation as the web data writes it: its ``type`` (the
+        registry name) and ``to``, the item at the other end."""
+        entry: dict = {'type': name, 'to': other}
+        if subtype:
+            entry['subtype'] = subtype
+        if label:
+            entry['subtypeLabel'] = label
+        return entry
 
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
@@ -2572,16 +2533,26 @@ class MergeBuilder:
                 its cleaned file is packaged as, so the page never links
                 to an archive that was not made.
 
+        A summary has ``classStats`` (``class``, ``count`` of concepts and
+        ``iliCount`` of those with an ILI, per class), ``iliPct``,
+        ``glossCount``, ``exampleCount``, ``examples`` (up to five lemmas
+        per class: ``class``, ``form``, ``concept``), and the relations of
+        its concepts and senses by type, ``conceptRelations`` and
+        ``senseRelations`` (``type``, the registry name; ``count``; an
+        example ``source`` and ``target``, and for senses their
+        ``sourceForm`` and ``targetForm``).  A relation is counted once,
+        in its stored direction; a symmetric one whichever end the
+        wordnet has.
+
         A wordnet the build leaves something out of gets ``leftOut``.  If
-        it lost synsets to cascade_delete() (their concepts have no
-        definition): how many of its synsets (``synsets`` of
-        ``ofSynsets``), of its senses (``senses`` of ``ofSenses``) and of
-        the synset relations it states (``relations``) are not in the
-        build.  From the cleaning log beside its file, where sources_path
-        is given: ``lowConfidence``, what the cleaner dropped for a
-        confidence score under ``threshold``, and ``examples`` of
-        ``ofExamples``, the examples no sense could be found for (see
-        cleaning_losses()).
+        it lost concepts to cascade_delete() (they have no gloss): how
+        many of its concepts (``concepts`` of ``ofConcepts``), of its
+        senses (``senses`` of ``ofSenses``) and of the concept relations
+        it states (``relations``) are not in the build.  From the cleaning
+        log beside its file, where sources_path is given:
+        ``lowConfidence``, what the cleaner dropped for a confidence score
+        under ``threshold``, and ``examples`` of ``ofExamples``, the
+        examples no sense could be found for (see cleaning_losses()).
 
         Returns:
             Number of summary files written.
@@ -2603,20 +2574,11 @@ class MergeBuilder:
                     for rel_type, info in relations.items()
                     if info.get('comparable') is not None
                 ]
-        # Symmetric relations (e.g. 'similar': 'similar') map to themselves
-        # and must be kept -- only exclude the *other* side of a genuinely
-        # directional pair (e.g. 'hypernym': 'hyponym' excludes 'hyponym').
-        inverse_synset_rels = {
-            v for k, v in INVERSE_CONCEPT_RELATIONS.items() if k != v
-        }
-        inverse_sense_rels = {
-            v for k, v in INVERSE_SENSE_RELATIONS.items() if k != v
-        }
         has_core = self.cur.execute(
             'SELECT COUNT(*) FROM core_concepts'
         ).fetchone()[0] > 0
         core_ex_join = (
-            'LEFT JOIN core_concepts cs ON cs.concept_rowid = syn.rowid' if has_core else ''
+            'LEFT JOIN core_concepts cs ON cs.concept_rowid = c.rowid' if has_core else ''
         )
         core_ex_order = '(cs.concept_rowid IS NULL),' if has_core else ''
         core_rel_join = (
@@ -2625,7 +2587,7 @@ class MergeBuilder:
         core_rel_order = '(cs.concept_rowid IS NULL),' if has_core else ''
 
         senses_table = self._prov_table_rowid('senses')
-        defs_table = self._prov_table_rowid('glosses')
+        glosses_table = self._prov_table_rowid('glosses')
 
         # One pass over each provenance subset, grouped by resource in
         # Python -- avoids re-scanning provenance.db once per resource
@@ -2639,11 +2601,11 @@ class MergeBuilder:
         ):
             resource_senses.setdefault(code, set()).add(item_rowid)
 
-        def_counts: dict[str, int] = dict(self.prov_cur.execute(
+        gloss_counts: dict[str, int] = dict(self.prov_cur.execute(
             'SELECT pr.code, COUNT(*) FROM provenance p '
             'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
             'WHERE p.table_rowid = ? GROUP BY pr.code',
-            (defs_table,),
+            (glosses_table,),
         ).fetchall())
 
         lang_by_code: dict[str, str] = dict(self.cur.execute(
@@ -2657,7 +2619,7 @@ class MergeBuilder:
         out_dir.mkdir(parents=True, exist_ok=True)
         for stale in out_dir.glob('*.json'):
             stale.unlink()
-        # The resource being summarised: its senses, and its synsets (those
+        # The resource being summarised: its senses, and its concepts (those
         # of its senses, or what a concepts lexicon states: it has no senses).
         self.cur.execute('CREATE TEMP TABLE _sum_senses (id INTEGER PRIMARY KEY)')
         self.cur.execute('CREATE TEMP TABLE _sum_concepts (id INTEGER PRIMARY KEY)')
@@ -2683,21 +2645,18 @@ class MergeBuilder:
                     'SELECT DISTINCT s.concept_rowid FROM senses s '
                     'WHERE s.rowid IN (SELECT id FROM _sum_senses)')
 
-            pos_rows = self.cur.execute("""
-                WITH src AS (
-                    SELECT id AS synset_rowid FROM _sum_concepts
-                )
-                SELECT web_pos(syn.class), COUNT(*) AS cnt,
-                       SUM(CASE WHEN syn.ili IS NOT NULL THEN 1 ELSE 0 END) AS with_ili
-                FROM src JOIN concepts syn ON syn.rowid = src.synset_rowid
-                GROUP BY web_pos(syn.class) ORDER BY cnt DESC
+            class_rows = self.cur.execute("""
+                SELECT c.class, COUNT(*) AS cnt,
+                       SUM(CASE WHEN c.ili IS NOT NULL THEN 1 ELSE 0 END) AS with_ili
+                FROM _sum_concepts src JOIN concepts c ON c.rowid = src.id
+                GROUP BY c.class ORDER BY cnt DESC, c.class
             """).fetchall()
-            pos_stats = [
-                {'pos': pos, 'cnt': cnt, 'withIli': with_ili}
-                for pos, cnt, with_ili in pos_rows
+            class_stats = [
+                {'class': cls, 'count': cnt, 'iliCount': with_ili}
+                for cls, cnt, with_ili in class_rows
             ]
-            total = sum(r['cnt'] for r in pos_stats)
-            with_ili_total = sum(r['withIli'] for r in pos_stats)
+            total = sum(r['count'] for r in class_stats)
+            with_ili_total = sum(r['iliCount'] for r in class_stats)
             ili_pct = round(100 * with_ili_total / total) if total else None
 
             ex_count = self.cur.execute("""
@@ -2713,32 +2672,40 @@ class MergeBuilder:
                     FROM senses s WHERE s.rowid IN (SELECT id FROM _sum_senses)
                 ),
                 ranked AS (
-                    SELECT web_pos(syn.class) AS pos, f.form, syn.rowid AS synset_rowid,
+                    SELECT c.class AS cls, f.form, c.rowid AS concept_rowid,
                            ROW_NUMBER() OVER (
-                               PARTITION BY web_pos(syn.class)
+                               PARTITION BY c.class
                                ORDER BY {core_ex_order}
                                         (CASE WHEN UNICODE(SUBSTR(f.form,1,1)) BETWEEN 97 AND 122
                                                    OR UNICODE(SUBSTR(f.form,1,1)) >= 128 THEN 0 ELSE 1 END),
                                         ss.sense_index, f.form
                            ) AS rn
                     FROM src_senses ss
-                    JOIN concepts syn ON syn.rowid = ss.concept_rowid
-                    JOIN lexemes e ON e.rowid = ss.lexeme_rowid
-                    JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
-                    JOIN languages l ON l.rowid = e.language_rowid
+                    JOIN concepts c ON c.rowid = ss.concept_rowid
+                    JOIN lexemes x ON x.rowid = ss.lexeme_rowid
+                    JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+                    JOIN languages l ON l.rowid = x.language_rowid
                     {core_ex_join}
                     WHERE l.code = ?
                 )
-                SELECT pos, form, synset_rowid FROM ranked WHERE rn <= 5 ORDER BY pos, rn
+                SELECT cls, form, concept_rowid FROM ranked WHERE rn <= 5 ORDER BY cls, rn
             """, (lang_code,)).fetchall()
             examples = [
-                {'pos': pos, 'form': form, 'synset_rowid': syn_rowid}
-                for pos, form, syn_rowid in example_rows
+                {'class': cls, 'form': form, 'concept': concept_rowid}
+                for cls, form, concept_rowid in example_rows
             ]
 
+            # Each relation once, in its stored direction: those from the
+            # wordnet's concepts, and the symmetric ones to them.
             rel_rows = self.cur.execute(f"""
-                WITH src AS (
-                    SELECT id AS synset_rowid FROM _sum_concepts
+                WITH edges AS (
+                    SELECT r.rowid, r.source_rowid, r.target_rowid, r.type_rowid
+                    FROM concept_relations r
+                    WHERE r.source_rowid IN (SELECT id FROM _sum_concepts)
+                    UNION
+                    SELECT r.rowid, r.source_rowid, r.target_rowid, r.type_rowid
+                    FROM concept_relations r JOIN relation_types t ON t.rowid = r.type_rowid
+                    WHERE t.symmetric = 1 AND r.target_rowid IN (SELECT id FROM _sum_concepts)
                 ),
                 rels AS (
                     SELECT rt.type, sr.source_rowid, sr.target_rowid,
@@ -2748,35 +2715,42 @@ class MergeBuilder:
                                ORDER BY {core_rel_order}
                                         (CASE WHEN NOT EXISTS(
                                             SELECT 1 FROM senses s2
-                                            JOIN lexemes e2 ON e2.rowid = s2.lexeme_rowid
-                                            JOIN languages l2 ON l2.rowid = e2.language_rowid
+                                            JOIN lexemes x2 ON x2.rowid = s2.lexeme_rowid
+                                            JOIN languages l2 ON l2.rowid = x2.language_rowid
                                             WHERE s2.concept_rowid = sr.target_rowid AND l2.code = ?
                                         ) THEN 1 ELSE 0 END),
                                         sr.rowid
                            ) AS rn
-                    FROM _web_concept_relations sr
-                    JOIN src ON src.synset_rowid = sr.source_rowid
-                    JOIN _web_relation_types rt ON rt.rowid = sr.type_rowid
+                    FROM edges sr
+                    JOIN relation_types rt ON rt.rowid = sr.type_rowid
                     {core_rel_join}
                 )
                 SELECT type, cnt, source_rowid, target_rowid
                 FROM rels WHERE rn = 1
-                ORDER BY cnt DESC
+                ORDER BY cnt DESC, type
             """, (lang_code,)).fetchall()
-            rel_dist = [
-                {'type': t, 'cnt': cnt, 'ex_src_rowid': src, 'ex_tgt_rowid': tgt}
-                for t, cnt, src, tgt in rel_rows if t not in inverse_synset_rels
+            concept_relations = [
+                {'type': t, 'count': cnt, 'source': src, 'target': tgt}
+                for t, cnt, src, tgt in rel_rows
             ]
 
             sense_rel_rows = self.cur.execute("""
-                WITH rels AS (
+                WITH edges AS (
+                    SELECT r.rowid, r.source_rowid, r.target_rowid, r.type_rowid
+                    FROM sense_relations r
+                    WHERE r.source_rowid IN (SELECT id FROM _sum_senses)
+                    UNION
+                    SELECT r.rowid, r.source_rowid, r.target_rowid, r.type_rowid
+                    FROM sense_relations r JOIN relation_types t ON t.rowid = r.type_rowid
+                    WHERE t.symmetric = 1 AND r.target_rowid IN (SELECT id FROM _sum_senses)
+                ),
+                rels AS (
                     SELECT rt.type,
                            sr.source_rowid, sr.target_rowid,
                            COUNT(*) OVER (PARTITION BY rt.type) AS cnt,
                            ROW_NUMBER() OVER (PARTITION BY rt.type ORDER BY sr.rowid) AS rn
-                    FROM _web_sense_relations sr
-                    JOIN _sum_senses ws ON ws.id = sr.source_rowid
-                    JOIN _web_relation_types rt ON rt.rowid = sr.type_rowid
+                    FROM edges sr
+                    JOIN relation_types rt ON rt.rowid = sr.type_rowid
                 )
                 SELECT r.type, r.cnt, r.source_rowid, r.target_rowid,
                        (SELECT f.form FROM wordforms f WHERE f.lexeme_rowid =
@@ -2784,25 +2758,24 @@ class MergeBuilder:
                        (SELECT f.form FROM wordforms f WHERE f.lexeme_rowid =
                            (SELECT lexeme_rowid FROM senses WHERE rowid = r.target_rowid) AND f.rank = 0 LIMIT 1) AS tgt_form
                 FROM rels r WHERE rn = 1
-                ORDER BY r.cnt DESC
+                ORDER BY r.cnt DESC, r.type
             """).fetchall()
-            sense_rel_dist = [
+            sense_relations = [
                 {
-                    'type': t, 'cnt': cnt, 'ex_src_rowid': src, 'ex_tgt_rowid': tgt,
-                    'src_form': src_form, 'tgt_form': tgt_form,
+                    'type': t, 'count': cnt, 'source': src, 'target': tgt,
+                    'sourceForm': src_form, 'targetForm': tgt_form,
                 }
                 for t, cnt, src, tgt, src_form, tgt_form in sense_rel_rows
-                if t not in inverse_sense_rels
             ]
 
             summary = {
-                'posStats': pos_stats,
+                'classStats': class_stats,
                 'iliPct': ili_pct,
-                'defCount': def_counts.get(code),
-                'exCount': ex_count,
+                'glossCount': gloss_counts.get(code),
+                'exampleCount': ex_count,
                 'examples': examples,
-                'relDist': rel_dist,
-                'senseRelDist': sense_rel_dist,
+                'conceptRelations': concept_relations,
+                'senseRelations': sense_relations,
                 'directionSwaps': direction_swaps_by_code.get(code, []),
             }
             not_included: dict = {}
@@ -2835,8 +2808,9 @@ class MergeBuilder:
         A key's value is the list of its matches, as compact rows (see
         ``adaptStaticSearchRow()`` in web/index.html for the read-time
         adapter back to ``performSearch()``'s full field names): ``sid``
-        (sense rowid), ``syn`` (synset rowid), ``lg`` (language code),
-        ``pos``, ``ind`` (sense_index), ``l`` (lemma), ``rk`` (rank).
+        (sense rowid), ``c`` (concept rowid), ``lg`` (language code),
+        ``cl`` (the concept's class), ``ind`` (sense_index), ``l``
+        (lemma), ``rk`` (rank).
 
         Keys are in code-point order, so the forms that start with a
         prefix are one run of records: an exact search reads one group,
@@ -2857,14 +2831,14 @@ class MergeBuilder:
         total_rows = 0
         # SQLite's default collation compares UTF-8 bytes, which is
         # code-point order: the order the pack's keys must be in.
-        for norm_form, sid, syn, lg, pos, ind, lemma, rank in self.cur.execute("""
-            SELECT f.normalized_form, s.rowid, syn.rowid, l.code, web_pos(syn.class),
+        for norm_form, sid, concept, lg, cls, ind, lemma, rank in self.cur.execute("""
+            SELECT f.normalized_form, s.rowid, c.rowid, l.code, c.class,
                    s.sense_index, f.form, f.rank
             FROM wordforms f
-            JOIN lexemes e ON f.lexeme_rowid = e.rowid
-            JOIN senses s ON s.lexeme_rowid = e.rowid
-            JOIN concepts syn ON s.concept_rowid = syn.rowid
-            JOIN languages l ON e.language_rowid = l.rowid
+            JOIN lexemes x ON f.lexeme_rowid = x.rowid
+            JOIN senses s ON s.lexeme_rowid = x.rowid
+            JOIN concepts c ON s.concept_rowid = c.rowid
+            JOIN languages l ON x.language_rowid = l.rowid
             ORDER BY f.normalized_form, s.rowid, f.rank, f.rowid
         """):
             if norm_form != form:
@@ -2872,7 +2846,7 @@ class MergeBuilder:
                     writer.add(form, matches)
                 form, matches = norm_form, []
             matches.append({
-                'sid': sid, 'syn': syn, 'lg': lg, 'pos': pos,
+                'sid': sid, 'c': concept, 'lg': lg, 'cl': cls,
                 'ind': ind, 'l': lemma, 'rk': rank,
             })
             total_rows += 1
@@ -2884,37 +2858,40 @@ class MergeBuilder:
 
     def write_concept_details(self, data_dir: Path, version: str,
                               layout: PackLayout | None = None) -> dict:
-        """Precompute one JSON record per concept (synset), covering
-        everything the live ``queryConcept()``/``querySense()`` functions
-        in web/index.html compute via synchronous SQL, so the browser's
-        dominant search-and-browse path never needs the full database.
+        """Precompute one record per concept, with everything the page's
+        live ``queryConcept()``/``querySense()`` (web/index.html) read from
+        the database, so the search-and-browse path never needs it.
 
-        Relation types are stored **raw** (``relation_types.type``), not
-        mapped to ``RELATION_TO_SHORT``'s short codes -- the client
-        applies that mapping at read time, matching
-        ``write_wordnet_summaries()``'s existing convention. Inverse
-        relations are **not** suppressed here (unlike
-        ``write_wordnet_summaries()``) -- ``queryConcept()`` returns
-        every stored relation live, so the precomputed version must too.
+        A record (docs/WEB_UI.md)::
 
-        Sense-relation entries embed the target sense's lemma
-        (``toForm``) and owning concept (``toConcept``) directly,
-        mirroring ``write_wordnet_summaries()``'s ``src_form``/``tgt_form``
-        pattern, so rendering a sense relation never needs a separate
-        sense-index lookup on the hot path.
+            {"class": "noun", "ili": "i123",
+             "g": {lang: gloss}, "gr": {lang: gloss rowid},
+             "gtf": {lang: the language a machine-translated gloss is from},
+             "truncated": {lang: true},       only if a gloss is truncated
+             "ga": [GlossTag annotations of the English gloss],
+             "s": {lang: [sense rowid, ...]}, "senses": {sense rowid: sense},
+             "cr": [outgoing relations], "ci": [incoming relations],
+             "ara": [pictograms], "arv": [borrowed pictograms], "core": bool}
 
-        Generation is set-oriented (a handful of bulk queries grouped in
-        Python), not one query per concept -- avoids ~10 round trips x
-        hundreds of thousands of concepts.
+        A sense is ``{"id", "l" (lemma), "v" (variants), "p"
+        (pronunciations), "lg", "c" (concept), "ind" (sense index), "ex"
+        (examples, as segments), "sr" (outgoing), "si" (incoming),
+        "class"}``.
+
+        Relations are stored once; a record lists the relations its
+        concept (or sense) is the source of as outgoing (``cr``, ``sr``)
+        and those it is the target of as incoming (``ci``, ``si``), each
+        ``{"type": registry name, "to": the other end}`` (plus
+        ``subtype``/``subtypeLabel``; a sense relation also ``toForm``, the
+        other sense's lemma, and ``toConcept``, its concept).  A symmetric
+        relation is outgoing at both ends.  The page labels an incoming
+        relation with the registry's inverse label (web/relations.json).
 
         A concept with no pictogram (``ara``) may have ``arv``, the
-        pictograms of a related concept (see ``PICTOGRAM_VIA``), so the
-        page need not read its hypernyms to find one.
+        pictograms of a related concept (see ``PICTOGRAM_VIA``).
 
-        The records go into the ``concepts`` pack (see ``cygnet_build.pack``),
-        keyed by synset rowid: a few files the page reads one small group
-        at a time, where one file per concept was hundreds of thousands
-        of files.
+        The records go into the ``concepts`` pack (see
+        ``cygnet_build.pack``), keyed by concept rowid.
 
         Args:
             data_dir: The static data directory (``web/data``).
@@ -2929,44 +2906,44 @@ class MergeBuilder:
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
 
-        forms_by_entry: dict[int, list[tuple[int, str, int]]] = {}
-        for entry_rowid, form_rowid, form, rank in self.cur.execute(
+        forms_by_lexeme: dict[int, list[tuple[int, str, int]]] = {}
+        for lexeme_rowid, wordform_rowid, form, rank in self.cur.execute(
             'SELECT lexeme_rowid, rowid, form, rank FROM wordforms ORDER BY lexeme_rowid, rank'
         ):
-            forms_by_entry.setdefault(entry_rowid, []).append((form_rowid, form, rank))
+            forms_by_lexeme.setdefault(lexeme_rowid, []).append((wordform_rowid, form, rank))
 
-        def lemma_variants_formrowid(entry_rowid: int) -> tuple[str, list[str], int | None]:
-            flist = forms_by_entry.get(entry_rowid, [])
+        def lemma_variants_wordform(lexeme_rowid: int) -> tuple[str, list[str], int | None]:
+            flist = forms_by_lexeme.get(lexeme_rowid, [])
             lemma_row = next((f for f in flist if f[2] == 0), None)
             lemma = lemma_row[1] if lemma_row else ''
-            lemma_form_rowid = lemma_row[0] if lemma_row else None
+            lemma_wordform = lemma_row[0] if lemma_row else None
             variants = [f[1] for f in flist if f[2] > 0]
-            return lemma, variants, lemma_form_rowid
+            return lemma, variants, lemma_wordform
 
-        pron_by_form: dict[int, list[dict]] = {}
-        for form_rowid, variety, pronunciation, audio in self.cur.execute(
+        pron_by_wordform: dict[int, list[dict]] = {}
+        for wordform_rowid, variety, pronunciation, audio in self.cur.execute(
             'SELECT wordform_rowid, variety, pronunciation, audio FROM pronunciations ORDER BY rowid'
         ):
-            pron_by_form.setdefault(form_rowid, []).append({
+            pron_by_wordform.setdefault(wordform_rowid, []).append({
                 'variety': variety, 'pronunciation': pronunciation, 'audio': audio,
             })
 
-        # Base sense rows, grouped by synset -- and a global sense_rowid ->
-        # (synset_rowid, lemma) lookup, since sense relations can target a
-        # sense in a different concept.
+        # Base sense rows, grouped by concept -- and a global sense rowid ->
+        # (concept rowid, lemma) lookup, since sense relations can reach a
+        # sense of another concept.
         sense_base: dict[int, list[tuple]] = {}
-        sense_to_synset: dict[int, int] = {}
+        sense_to_concept: dict[int, int] = {}
         sense_to_lemma: dict[int, str] = {}
-        for sid, entry_rowid, synset_rowid, sense_index, lang_rowid in self.cur.execute("""
-            SELECT s.rowid, s.lexeme_rowid, s.concept_rowid, s.sense_index, e.language_rowid
-            FROM senses s JOIN lexemes e ON s.lexeme_rowid = e.rowid
+        for sid, lexeme_rowid, concept_rowid, sense_index, lang_rowid in self.cur.execute("""
+            SELECT s.rowid, s.lexeme_rowid, s.concept_rowid, s.sense_index, x.language_rowid
+            FROM senses s JOIN lexemes x ON s.lexeme_rowid = x.rowid
             ORDER BY s.rowid  -- a concept's senses in a fixed order, whatever the query plan
         """):
-            sense_base.setdefault(synset_rowid, []).append(
-                (sid, entry_rowid, sense_index, lang_rowid)
+            sense_base.setdefault(concept_rowid, []).append(
+                (sid, lexeme_rowid, sense_index, lang_rowid)
             )
-            sense_to_synset[sid] = synset_rowid
-            lemma, _variants, _form_rowid = lemma_variants_formrowid(entry_rowid)
+            sense_to_concept[sid] = concept_rowid
+            lemma, _variants, _wordform = lemma_variants_wordform(lexeme_rowid)
             sense_to_lemma[sid] = lemma
 
         # Examples per sense -- the same example can be shared by several
@@ -3004,127 +2981,113 @@ class MergeBuilder:
                 segments.append({'text': text[last_idx:], 'bold': False})
             return segments
 
-        sense_rels: dict[int, list[dict]] = {}
-        for source_rowid, rel_type, target_rowid, rid, subtype, subtype_label in self.cur.execute("""
-            SELECT sr.source_rowid, rt.type, sr.target_rowid, sr.rowid,
-                   sr.subtype, sr.subtype_label
-            FROM _web_sense_relations sr JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
-        """):
-            entry = {
-                'type': rel_type, 'to': target_rowid, 'rid': rid,
-                'toForm': sense_to_lemma.get(target_rowid, ''),
-                'toConcept': sense_to_synset.get(target_rowid),
-            }
-            if subtype:
-                entry['subtype'] = subtype
-            if subtype_label:
-                entry['subtypeLabel'] = subtype_label
-            sense_rels.setdefault(source_rowid, []).append(entry)
+        def sense_relation(rel: tuple) -> dict:
+            entry = self._relation_entry(*rel)
+            entry['toForm'] = sense_to_lemma.get(rel[1], '')
+            entry['toConcept'] = sense_to_concept.get(rel[1])
+            return entry
 
-        concept_rels: dict[int, list[dict]] = {}
-        for source_rowid, rel_type, target_rowid, rid, subtype, subtype_label in self.cur.execute("""
-            SELECT sr.source_rowid, rt.type, sr.target_rowid, sr.rowid,
-                   sr.subtype, sr.subtype_label
-            FROM _web_concept_relations sr JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
-        """):
-            entry = {'type': rel_type, 'to': target_rowid, 'rid': rid}
-            if subtype:
-                entry['subtype'] = subtype
-            if subtype_label:
-                entry['subtypeLabel'] = subtype_label
-            concept_rels.setdefault(source_rowid, []).append(entry)
+        sense_out_rels, sense_in_rels = self._relations_by_end('sense_relations')
+        concept_out_rels, concept_in_rels = self._relations_by_end('concept_relations')
 
-        defs_by_synset: dict[int, list[tuple]] = {}
-        for def_rowid, synset_rowid, definition, def_lang_rowid, translated_from in self.cur.execute(
-            'SELECT rowid, concept_rowid, gloss, language_rowid, translated_from_rowid '
+        glosses_by_concept: dict[int, list[tuple]] = {}
+        for gloss_rowid, concept_rowid, gloss, gloss_lang_rowid, translated_from, truncated in self.cur.execute(
+            'SELECT rowid, concept_rowid, gloss, language_rowid, translated_from_rowid, truncated '
             'FROM glosses ORDER BY language_rowid'
         ):
-            defs_by_synset.setdefault(synset_rowid, []).append(
-                (def_rowid, definition, def_lang_rowid, translated_from)
+            glosses_by_concept.setdefault(concept_rowid, []).append(
+                (gloss_rowid, gloss, gloss_lang_rowid, translated_from, truncated)
             )
 
-        def_anns_by_def: dict[int, list[dict]] = {}
-        for definition_rowid, start_offset, end_offset, ann_sense in self.cur.execute(
+        gloss_anns: dict[int, list[dict]] = {}
+        for gloss_rowid, start_offset, end_offset, ann_sense in self.cur.execute(
             'SELECT gloss_rowid, start_offset, end_offset, sense_rowid '
             'FROM gloss_annotations'
         ):
-            def_anns_by_def.setdefault(definition_rowid, []).append(
+            gloss_anns.setdefault(gloss_rowid, []).append(
                 {'so': start_offset, 'eo': end_offset, 's': ann_sense}
             )
 
-        arasaac_by_synset: dict[int, list[int]] = {}
-        for synset_rowid, arasaac_id in self.cur.execute(
+        arasaac_by_concept: dict[int, list[int]] = {}
+        for concept_rowid, arasaac_id in self.cur.execute(
             'SELECT concept_rowid, arasaac_id FROM arasaac'
         ):
-            arasaac_by_synset.setdefault(synset_rowid, []).append(arasaac_id)
+            arasaac_by_concept.setdefault(concept_rowid, []).append(arasaac_id)
 
-        core_synsets = {
+        core_concepts = {
             r[0] for r in self.cur.execute('SELECT concept_rowid FROM core_concepts')
         }
 
         writer = PackWriter(Path(data_dir), 'concepts', version, layout or PackLayout())
-        for synset_rowid, oc, ili in self.cur.execute(
-                'SELECT rowid, web_pos(class), ili FROM concepts ORDER BY rowid'):
+        for concept_rowid, cls, ili in self.cur.execute(
+                'SELECT rowid, class, ili FROM concepts ORDER BY rowid'):
             senses_out: dict[str, dict] = {}
             s_by_lang: dict[str, list[int]] = {}
-            for sid, entry_rowid, sense_index, lang_rowid in sense_base.get(synset_rowid, []):
-                lemma, variants, lemma_form_rowid = lemma_variants_formrowid(entry_rowid)
+            for sid, lexeme_rowid, sense_index, lang_rowid in sense_base.get(concept_rowid, []):
+                lemma, variants, lemma_wordform = lemma_variants_wordform(lexeme_rowid)
                 lg = lang_code.get(lang_rowid)
-                prons = pron_by_form.get(lemma_form_rowid, []) if lemma_form_rowid else []
+                prons = pron_by_wordform.get(lemma_wordform, []) if lemma_wordform else []
                 ex_out = [
                     build_segments(ex_rowid, sid)
                     for ex_rowid in examples_by_sense.get(sid, [])
                 ]
-                sr_out = sense_rels.get(sid, [])
-
                 senses_out[str(sid)] = {
                     'id': str(sid), 'l': lemma,
                     'v': variants or None,
                     'p': prons or None,
-                    'lg': lg, 'c': synset_rowid, 'ind': sense_index,
+                    'lg': lg, 'c': concept_rowid, 'ind': sense_index,
                     'ex': ex_out or None,
-                    'sr': sr_out or None,
-                    'ontological_category': oc,
+                    'sr': [sense_relation(r) for r in sense_out_rels.get(sid, [])] or None,
+                    'si': [sense_relation(r) for r in sense_in_rels.get(sid, [])] or None,
+                    'class': cls,
                 }
                 s_by_lang.setdefault(lg, []).append(sid)
 
-            d: dict[str, str] = {}
-            dr: dict[str, int] = {}
-            dtf: dict[str, str] = {}
-            da = None
-            for def_rowid, definition, def_lang_rowid, translated_from in defs_by_synset.get(synset_rowid, []):
-                lang = lang_code.get(def_lang_rowid)
+            g: dict[str, str] = {}
+            gr: dict[str, int] = {}
+            gtf: dict[str, str] = {}
+            truncated_in: dict[str, bool] = {}
+            ga = None
+            for gloss_rowid, gloss, gloss_lang_rowid, translated_from, truncated in glosses_by_concept.get(concept_rowid, []):
+                lang = lang_code.get(gloss_lang_rowid)
                 if lang is None:
                     continue
-                d[lang] = definition
-                dr[lang] = def_rowid
+                g[lang] = gloss
+                gr[lang] = gloss_rowid
+                if truncated:
+                    truncated_in[lang] = True
                 if translated_from is not None:
                     tf_code = lang_code.get(translated_from)
                     if tf_code:
-                        dtf[lang] = tf_code
+                        gtf[lang] = tf_code
                 if lang == 'en':
-                    anns = def_anns_by_def.get(def_rowid)
+                    anns = gloss_anns.get(gloss_rowid)
                     if anns:
-                        da = anns
+                        ga = anns
 
+            outgoing = [self._relation_entry(*r) for r in concept_out_rels.get(concept_rowid, [])]
+            incoming = [self._relation_entry(*r) for r in concept_in_rels.get(concept_rowid, [])]
             concept = {
-                'oc': oc,
+                'class': cls,
                 'ili': ili,
-                'd': d or None,
-                'dr': dr or None,
-                'dtf': dtf or None,
-                'da': da,
+                'g': g or None,
+                'gr': gr or None,
+                'gtf': gtf or None,
+                'ga': ga,
                 's': s_by_lang or None,
                 'senses': senses_out or None,
-                'cr': concept_rels.get(synset_rowid) or None,
-                'ara': arasaac_by_synset.get(synset_rowid) or None,
-                'core': synset_rowid in core_synsets,
+                'cr': outgoing or None,
+                'ci': incoming or None,
+                'ara': arasaac_by_concept.get(concept_rowid) or None,
+                'core': concept_rowid in core_concepts,
             }
+            if truncated_in:
+                concept['truncated'] = truncated_in
             if not concept['ara']:
-                borrowed = _pictograms_via(concept['cr'] or [], arasaac_by_synset)
+                borrowed = _pictograms_via(outgoing, arasaac_by_concept)
                 if borrowed:
                     concept['arv'] = borrowed
-            writer.add(synset_rowid, concept)
+            writer.add(concept_rowid, concept)
 
         # One file per concept, as builds before the pack wrote them.
         _remove_loose(Path(data_dir) / 'concepts')
@@ -3134,12 +3097,12 @@ class MergeBuilder:
         """Precompute concept labels, one file per language, so a list of
         related concepts can show their names without fetching each one.
 
-        ``<language>.json`` maps a synset rowid to that language's label
+        ``<language>.json`` maps a concept rowid to that language's label
         for the concept: the rank-0 lemma of its sense with the lowest
         ``sense_index``.  The page shows the label in the display
         language, else the English one, else the concept's label in any
         language, as ``getConceptLabel()`` does on the live database.
-        The last comes from ``fallback.json``, which maps a synset rowid
+        The last comes from ``fallback.json``, which maps a concept rowid
         to ``[language, label]`` for every concept with no English label
         (one with an English label never needs it).
 
@@ -3159,23 +3122,23 @@ class MergeBuilder:
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
 
-        # Ordered by sense_index, so the first row seen for a (synset,
-        # language) and for a synset are getConceptLabel()'s
+        # Ordered by sense_index, so the first row seen for a (concept,
+        # language) and for a concept are getConceptLabel()'s
         # requested-language and any-language picks.
         by_lang: dict[str, dict[int, str]] = {}
         fallback: dict[int, list[str]] = {}
-        for synset_rowid, lang_rowid, form in self.cur.execute("""
-            SELECT s.concept_rowid, e.language_rowid, f.form
+        for concept_rowid, lang_rowid, form in self.cur.execute("""
+            SELECT s.concept_rowid, x.language_rowid, f.form
             FROM senses s
-            JOIN lexemes e ON s.lexeme_rowid = e.rowid
-            JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
+            JOIN lexemes x ON s.lexeme_rowid = x.rowid
+            JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
             ORDER BY s.concept_rowid, s.sense_index, s.rowid
         """):
             lang = lang_code.get(lang_rowid)
             if lang is None:
                 continue
-            by_lang.setdefault(lang, {}).setdefault(synset_rowid, form)
-            fallback.setdefault(synset_rowid, [lang, form])
+            by_lang.setdefault(lang, {}).setdefault(concept_rowid, form)
+            fallback.setdefault(concept_rowid, [lang, form])
 
         for lang in by_lang:
             if not LABEL_FILE_LANGUAGE.fullmatch(lang) or lang == 'fallback':
@@ -3183,8 +3146,8 @@ class MergeBuilder:
         english = by_lang.get('en', {})
         files = {lang: labels for lang, labels in by_lang.items()}
         files['fallback'] = {
-            synset_rowid: label for synset_rowid, label in fallback.items()
-            if synset_rowid not in english
+            concept_rowid: label for concept_rowid, label in fallback.items()
+            if concept_rowid not in english
         }
 
         out_dir = Path(out_dir)
@@ -3201,7 +3164,7 @@ class MergeBuilder:
 
     def write_sense_index(self, data_dir: Path, version: str,
                           layout: PackLayout | None = None) -> dict:
-        """Precompute the sense rowid -> synset rowid index, as the
+        """Precompute the sense rowid -> concept rowid index, as the
         ``senses`` pack (see ``cygnet_build.pack``), for the one case that needs
         it: a direct ``#/search?sense=<id>`` URL with no concept ID
         already in hand.  Search results and sense-relation entries both
@@ -3217,10 +3180,10 @@ class MergeBuilder:
             The pack's manifest entry (see ``PackWriter.close()``).
         """
         writer = PackWriter(Path(data_dir), 'senses', version, layout or SENSES_LAYOUT)
-        for sense_rowid, synset_rowid in self.cur.execute(
+        for sense_rowid, concept_rowid in self.cur.execute(
             'SELECT rowid, concept_rowid FROM senses ORDER BY rowid'
         ):
-            writer.add(sense_rowid, synset_rowid)
+            writer.add(sense_rowid, concept_rowid)
         _remove_loose(Path(data_dir) / 'sense-index')
         return writer.close()
 
@@ -3231,9 +3194,10 @@ class MergeBuilder:
         The path finder walks relations in either direction, so the graph
         is stored undirected: a node's neighbours are the concepts it has
         a relation to and those that have one to it.  Each (node,
-        neighbour) pair is kept once, with the type of the relation from
-        the node to the neighbour if there is one, else of the one back
-        (marked, so the page can say which way it reads).
+        neighbour) pair is kept once, with the type (the registry name) of
+        the relation from the node to the neighbour if there is one, else
+        of the one back, marked REVERSED so that the page labels it with
+        the inverse label.  A symmetric relation reads from both ends.
 
         ``cygnet_build.graph`` describes the file and reads it back.
 
@@ -3255,11 +3219,11 @@ class MergeBuilder:
         types: list[str] = []
         type_index: dict[str, int] = {}
         neighbours: list[dict[int, int]] = [{} for _ in ids]
-        for source, target, name in self.cur.execute("""
-            SELECT sr.source_rowid, sr.target_rowid, rt.type
-            FROM _web_concept_relations sr
-            JOIN _web_relation_types rt ON sr.type_rowid = rt.rowid
-            ORDER BY sr.source_rowid, sr.target_rowid, rt.type
+        for source, target, name, symmetric in self.cur.execute("""
+            SELECT r.source_rowid, r.target_rowid, t.type, t.symmetric
+            FROM concept_relations r
+            JOIN relation_types t ON r.type_rowid = t.rowid
+            ORDER BY r.source_rowid, r.target_rowid, t.rowid
         """):
             if source not in index or target not in index or source == target:
                 continue
@@ -3269,7 +3233,11 @@ class MergeBuilder:
             a, b, code = index[source], index[target], type_index[name]
             if neighbours[a].get(b, GRAPH_REVERSED) >= GRAPH_REVERSED:
                 neighbours[a][b] = code                      # a relation from a to b
-            neighbours[b].setdefault(a, code | GRAPH_REVERSED)   # known to b only from a's side
+            if symmetric:
+                if neighbours[b].get(a, GRAPH_REVERSED) >= GRAPH_REVERSED:
+                    neighbours[b][a] = code                  # reads the same from b
+            else:
+                neighbours[b].setdefault(a, code | GRAPH_REVERSED)   # known to b only from a's side
         if len(types) >= GRAPH_REVERSED:
             raise ValueError(f'{len(types)} relation types: the graph format holds {GRAPH_REVERSED - 1}')
 
@@ -3342,18 +3310,16 @@ class MergeBuilder:
         _replace_versioned(Path(data_dir), name, 'forms-*.txt.gz*', data)
         return {'file': name, 'bytes': len(data), 'forms': len(lines)}
 
-    def write_definitions(self, out_dir: Path) -> dict[str, int]:
-        """Write the definitions of each language, for ``def:`` search:
-        ``<language>.json``, a map from synset rowid to the concept's
-        definition in that language (its definitions joined by line
-        breaks, if it has several).
+    def write_glosses(self, out_dir: Path) -> dict[str, int]:
+        """Write the glosses of each language, for ``def:`` search:
+        ``<language>.json``, a map from concept rowid to the concept's
+        gloss in that language.
 
         A ``def:`` search reads the files of the languages it searches
         and nothing else, where it used to need the whole database.
 
         Args:
-            out_dir: Directory to write the files into
-                (``web/data/definitions``).
+            out_dir: Directory to write the files into (``web/data/glosses``).
 
         Returns:
             The size of each language's file as a host would send it
@@ -3366,7 +3332,7 @@ class MergeBuilder:
             self.cur.execute('SELECT rowid, code FROM languages').fetchall()
         )
         by_lang: dict[str, dict[int, str]] = {}
-        for synset_rowid, lang_rowid, definition in self.cur.execute("""
+        for concept_rowid, lang_rowid, gloss in self.cur.execute("""
             SELECT concept_rowid, language_rowid, gloss
             FROM glosses
             WHERE gloss != ''
@@ -3375,13 +3341,13 @@ class MergeBuilder:
             lang = lang_code.get(lang_rowid)
             if lang is None:
                 continue
-            definitions = by_lang.setdefault(lang, {})
-            earlier = definitions.get(synset_rowid)
-            definitions[synset_rowid] = f'{earlier}\n{definition}' if earlier else definition
+            glosses = by_lang.setdefault(lang, {})
+            earlier = glosses.get(concept_rowid)
+            glosses[concept_rowid] = f'{earlier}\n{gloss}' if earlier else gloss
 
         for lang in by_lang:
             if not LABEL_FILE_LANGUAGE.fullmatch(lang):
-                raise ValueError(f'language code {lang!r} cannot name a definitions file')
+                raise ValueError(f'language code {lang!r} cannot name a glosses file')
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -3432,11 +3398,11 @@ class MergeBuilder:
         A record has everything the page shows sources for while one
         concept is open, so that it needs no other::
 
-            {"s": [0],                the concept's own sources
-             "n": {"<sense>": [0, 3]},        its senses'
-             "d": {"<definition>": [0]},      its definitions'
-             "r": {"<synset>": [1]},  the concepts its relations point to
-             "t": {"<sense>": [2]}}   the senses its senses' relations point to
+            {"s": [0],                     the concept's own sources
+             "n": {"<sense>": [0, 3]},     its senses'
+             "g": {"<gloss>": [0]},        its glosses'
+             "r": {"<concept>": [1]},      the concepts at the other end of its relations
+             "t": {"<sense>": [2]}}        the senses at the other end of its senses' relations
 
         A source is a number: its place in the ``names`` the manifest
         entry carries, each a ``[resource code, version]`` pair.  A part
@@ -3452,36 +3418,39 @@ class MergeBuilder:
             ``names``.
         """
         names: dict[tuple[str, str | None], int] = {}
-        of = {part: self._item_sources(table, names) for part, table in SOURCE_TABLES.items()}
-        targets = ('SELECT DISTINCT source_rowid, target_rowid FROM _web_concept_relations '
-                   'ORDER BY source_rowid, target_rowid')
-        sense_targets = ('SELECT DISTINCT s.concept_rowid, sr.target_rowid '
-                         'FROM _web_sense_relations sr JOIN senses s ON s.rowid = sr.source_rowid '
-                         'ORDER BY s.concept_rowid, sr.target_rowid')
+        of = {table: self._item_sources(table, names) for table in SOURCE_TABLES}
+        # A relation is stored once: the other end of each, from either end.
+        targets = ('SELECT source_rowid, target_rowid FROM concept_relations '
+                   'UNION SELECT target_rowid, source_rowid FROM concept_relations '
+                   'ORDER BY 1, 2')
+        sense_targets = ('SELECT DISTINCT s.concept_rowid, e.other FROM ('
+                         'SELECT source_rowid AS one, target_rowid AS other FROM sense_relations '
+                         'UNION ALL SELECT target_rowid, source_rowid FROM sense_relations) e '
+                         'JOIN senses s ON s.rowid = e.one ORDER BY 1, 2')
         parts = [
             ('n', 'senses', 'SELECT concept_rowid, rowid FROM senses ORDER BY concept_rowid, rowid'),
-            ('d', 'definitions', 'SELECT concept_rowid, rowid FROM glosses ORDER BY concept_rowid, rowid'),
-            ('r', 'synsets', targets),
+            ('g', 'glosses', 'SELECT concept_rowid, rowid FROM glosses ORDER BY concept_rowid, rowid'),
+            ('r', 'concepts', targets),
             ('t', 'senses', sense_targets),
         ]
         runs = [(key, of[table], _Runs(self.conn.cursor().execute(query)))
                 for key, table, query in parts]
         writer = PackWriter(Path(data_dir), 'sources', version, layout)
-        for (synset,) in self.conn.cursor().execute('SELECT rowid FROM concepts ORDER BY rowid'):
+        for (concept,) in self.conn.cursor().execute('SELECT rowid FROM concepts ORDER BY rowid'):
             record: dict[str, object] = {}
-            if synset in of['synsets']:
-                record['s'] = of['synsets'][synset]
+            if concept in of['concepts']:
+                record['s'] = of['concepts'][concept]
             for key, sources, items in runs:
-                found = {item: sources[item] for item in items.take(synset) if item in sources}
+                found = {item: sources[item] for item in items.take(concept) if item in sources}
                 if found:
                     record[key] = found
             if record:
-                writer.add(synset, record)
+                writer.add(concept, record)
         return {**writer.close(), 'names': [list(name) for name in names]}
 
     def write_original_ids(self, data_dir: Path, version: str,
                            layout: PackLayout | None = None) -> dict:
-        """Write the ids the source wordnets gave their synsets, as the
+        """Write the ids the source wordnets gave their concepts (their synset ids), as the
         ``ids`` pack (see ``cygnet_build.pack``).  A ``#/search?id=<original id>``
         link, which stays valid across builds, is resolved with it.
 
@@ -3495,8 +3464,8 @@ class MergeBuilder:
         one item per concept: the wordnets whose id is ``<wordnet>-<key>``,
         then (if any) those whose id is the key as it stands.  A wordnet is
         a number, its place in the ``names`` the manifest entry carries.
-        The concept is its synset rowid, or 0 if the build left it out
-        (cascade_delete(): it has no definition).
+        The concept is its rowid, or 0 if the build left it out
+        (cascade_delete(): it has no gloss).
 
         Args:
             data_dir: The static data directory (``web/data``).
@@ -3512,7 +3481,7 @@ class MergeBuilder:
         codes = dict(self.prov_cur.execute('SELECT rowid, code FROM prov_resources').fetchall())
         names: dict[str, int] = {}
         rows: list[tuple[str, bool, int, int]] = []  # key, whole, wordnet, concept
-        for original_id, resource, synset in self.prov_cur.execute("""
+        for original_id, resource, concept in self.prov_cur.execute("""
             SELECT p.original_id, p.resource_rowid, p.item_rowid
             FROM provenance p JOIN prov_tables t ON t.rowid = p.table_rowid
             WHERE t.name IN ('concepts', ?) AND p.original_id IS NOT NULL AND p.original_id != ''
@@ -3522,7 +3491,7 @@ class MergeBuilder:
             rest = original_id.removeprefix(f'{code}-')
             whole = rest == original_id or not rest
             rows.append((original_id if whole else rest, whole,
-                         names.setdefault(code, len(names)), synset if synset in existing else 0))
+                         names.setdefault(code, len(names)), concept if concept in existing else 0))
         # A stable sort: of two concepts a wordnet gave one id, the first stays.
         rows.sort(key=lambda row: row[:3])
         writer = PackWriter(Path(data_dir), 'ids', version, layout or IDS_LAYOUT)
@@ -3538,16 +3507,16 @@ class MergeBuilder:
         return {**writer.close(), 'names': list(names)}
 
     def write_ili_index(self, out_dir: Path) -> int:
-        """Precompute a flat ILI -> synset_rowid index for ``i123``/
+        """Precompute a flat ILI -> concept rowid index for ``i123``/
         ``cili.i123`` search queries. Small enough (one entry per
-        ILI-mapped synset) to ship as a single file, fetched lazily on
+        ILI concept) to ship as a single file, fetched lazily on
         first use.
 
         Args:
             out_dir: Directory to write ``ili-index.json`` into.
 
         Returns:
-            Number of ILI-mapped synsets indexed.
+            Number of ILI concepts indexed.
         """
         rows = self.cur.execute(
             'SELECT ili, rowid FROM concepts WHERE ili IS NOT NULL'
@@ -3566,17 +3535,20 @@ class MergeBuilder:
                        packs: dict[str, dict] | None = None,
                        files: dict[str, object] | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
-        first: the one build-version value (see ``build_info``, written
-        to both databases by ``finalize()``) plus everything the browser
-        used to populate from an eager DB load -- languages, resources,
-        DB-wide stats, and the ``core_synsets``/``translated_from_rowid``
-        feature flags -- so dropping eager DB loading doesn't also drop
-        the Wordnets tab, About-page stats, language filters, core-concept
-        stars, or translated-definition handling.
+        first: the web-data ``format`` (WEB_DATA_FORMAT), the build
+        ``version`` (also written to ``build_info`` in both databases by
+        ``finalize()``), the languages, the resources and the counts the
+        About tab shows, so the page needs no database for them.
 
-        ``packs`` lists the packed data files (see ``cygnet_build.pack``).  The page
-        reads static data only when the manifest has it, and otherwise
-        loads the whole database, as it does with no manifest at all.
+        A resource is ``{code, version, label, language, url, citation,
+        licence (its name), licenceUrl, email, conceptCount,
+        senseCount}``; ``stats`` has ``concepts``, ``lexemes``,
+        ``senses``, ``glosses``, ``languages`` and ``wordnets``.
+
+        ``packs`` lists the packed data files (see ``cygnet_build.pack``).
+        The page reads static data only when the manifest has them in a
+        format it knows, and otherwise loads the whole database, as it
+        does with no manifest at all.
 
         Args:
             out_dir: Directory to write ``manifest.json`` into.
@@ -3587,8 +3559,8 @@ class MergeBuilder:
             files: The other static data, by manifest key, as the
                 writers return it: ``labels`` (``write_labels_index()``),
                 ``graph`` (``write_relation_graph()``), ``forms``
-                (``write_forms_list()``) and ``definitions``
-                (``write_definitions()``).
+                (``write_forms_list()``) and ``glosses``
+                (``write_glosses()``).
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -3597,18 +3569,15 @@ class MergeBuilder:
             )
         ]
 
-        # The keys of schema 1, which the page reads; 'licence' is the
-        # licence's URL where there is one, as the page links it.
         resources = [
             dict(zip((
                 'code', 'version', 'label', 'language', 'url', 'citation',
-                'licence', 'email', 'status', 'confidence_score', 'extra',
-                'synset_count', 'sense_count',
+                'licence', 'licenceUrl', 'email', 'conceptCount', 'senseCount',
             ), row))
             for row in self.cur.execute("""
                 SELECT r.code, r.version, r.label, l.code AS language,
-                       r.url, r.citation, COALESCE(r.licence_url, r.licence), r.email,
-                       NULL, NULL, NULL, r.concept_count, r.sense_count
+                       r.url, r.citation, r.licence, r.licence_url, r.email,
+                       r.concept_count, r.sense_count
                 FROM resources r
                 LEFT JOIN languages l ON r.language_rowid = l.rowid
                 ORDER BY r.label
@@ -3619,29 +3588,24 @@ class MergeBuilder:
             return self.cur.execute(sql).fetchone()[0]
 
         stats = {
-            'synsets': count('SELECT COUNT(*) FROM concepts'),
-            'entries': count('SELECT COUNT(*) FROM lexemes'),
+            'concepts': count('SELECT COUNT(*) FROM concepts'),
+            'lexemes': count('SELECT COUNT(*) FROM lexemes'),
             'senses': count('SELECT COUNT(*) FROM senses'),
+            'glosses': count('SELECT COUNT(*) FROM glosses'),
             'languages': count('SELECT COUNT(DISTINCT language_rowid) FROM lexemes'),
+            # The build's own resources (BOOKKEEPING_RESOURCES) and PWN,
+            # which CILI's concepts cite, are not contributed wordnets.
             'wordnets': count(
-                # 'mtg' is the synthetic machine-translated-glosses pseudo-resource
-                # 04_translate.py writes (see cygnet_build/steps/04_translate.py)
-                # -- not a contributed wordnet in its own right, so it's excluded
-                # alongside the 'cili'/'pwn' bookkeeping resources.
                 "SELECT COUNT(*) FROM resources WHERE code NOT IN ('cili', 'pwn', 'mtg')"
             ),
         }
 
-        has_core_table = True
-        has_translated_from = True
-
         manifest = {
+            'format': WEB_DATA_FORMAT,
             'version': version,
             'languages': languages,
             'resources': resources,
             'stats': stats,
-            'hasCoreTable': has_core_table,
-            'hasTranslatedFrom': has_translated_from,
         }
         if packs:
             manifest['packs'] = {'format': PACK_FORMAT, **packs}

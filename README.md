@@ -10,7 +10,7 @@ single SQLite database, indexed by the
 
 | Metric | Count |
 |---|---|
-| Concepts (synsets) | ~180,000 |
+| Concepts | ~180,000 |
 | Lexemes (entries) | ~1,400,000 |
 | Senses | ~2,100,000 |
 | Languages | 40+ |
@@ -158,19 +158,18 @@ con = sqlite3.connect('web/cygnet.db')
 
 # Find all English senses of "dog"
 rows = con.execute('''
-    SELECT f.form, s.sense_index, substr(d.definition, 1, 60) AS def
-    FROM forms f
-    JOIN entries e   ON f.entry_rowid  = e.rowid
-    JOIN languages l ON e.language_rowid = l.rowid
-    JOIN senses s    ON s.entry_rowid  = e.rowid
-    JOIN synsets sy  ON s.synset_rowid = sy.rowid
-    LEFT JOIN definitions d ON d.synset_rowid = sy.rowid
-        AND d.language_rowid = l.rowid
-    WHERE f.normalized_form = 'dog' AND l.code = 'en'
+    SELECT w.form, s.sense_index, substr(g.gloss, 1, 60) AS gloss
+    FROM wordforms w
+    JOIN lexemes x   ON w.lexeme_rowid = x.rowid
+    JOIN languages l ON x.language_rowid = l.rowid
+    JOIN senses s    ON s.lexeme_rowid = x.rowid
+    LEFT JOIN glosses g ON g.concept_rowid = s.concept_rowid
+        AND g.language_rowid = l.rowid
+    WHERE w.normalized_form = 'dog' AND l.code = 'en'
     ORDER BY s.sense_index
 ''').fetchall()
-for form, idx, defn in rows:
-    print(f'{form}#{idx}  {defn}')
+for form, idx, gloss in rows:
+    print(f'{form}#{idx}  {gloss}')
 ```
 
 For detailed schema documentation and more query examples see
@@ -197,7 +196,7 @@ Node.js), so visitors skip about 4 seconds of compiling on every page load.
 | `dog` | Exact lemma match |
 | `dog*`, `*ness` | Glob pattern |
 | `i46360`, `cili.i46360` | ILI lookup |
-| `def:domesticated animal` | Definition search |
+| `def:domesticated animal` | Gloss search |
 
 See [`docs/WEB_UI.md`](docs/WEB_UI.md) for developer documentation.
 

@@ -46,7 +46,7 @@ from pathlib import Path
 
 from lxml import etree
 
-from cygnet_build.merge import INVERSE_CONCEPT_RELATIONS
+from cygnet_build.lmf import INVERSE_CONCEPT_RELATIONS
 from cygnet_build.multilex import open_xml
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent

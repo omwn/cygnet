@@ -853,3 +853,22 @@ Decisions made in Phase 2a (merge reads `.cyg`, schema v2):
   Cross-language sense relations are not written to the LMF export.
 - **Paper facts** renamed `cygnet.synsets/entries/definitions` to
   `cygnet.concepts/lexemes/glosses`.
+
+## Phase 2b-lib done (2026-12-16)
+
+`lib/` (cyg 0.1.0) reads schema 2 only (checks `build_info.schema_version`): `Class` enum and `concept.class_`; relations stored once, with inverses/symmetric read by the library and type subtrees by recursive CTE (`related(type, inverse)`, `relations()`, `hypernyms()`, `meronyms()`, ...); `Gloss.truncated`/`translated_from`; urllib only; tests on a fixture DB whose DDL and relation types are checked against `merge.py`/`relations.toml` (`lib/tests/test_fixture.py`).
+
+## Phase 2b-web done (2026-12-16)
+
+Web data format 2 (`merge.WEB_DATA_FORMAT`, the manifest's `format`) in the
+schema 2 vocabulary; the temporary views and `web_pos`/`web_relation_names`
+are gone.  Concept and sense records list outgoing (`cr`, `sr`) and incoming
+(`ci`, `si`) relations under registry names, a symmetric one outgoing at both
+ends; `truncated` marks cut-short glosses; `definitions/` is `glosses/`;
+manifest and summary keys renamed (`conceptCount`, `classStats`,
+`conceptRelations`, ...).  `web/relations.json` is written from
+`relations.toml` by Step 5 (`relations.write_web_relations()`).  The page
+reads format 2 and schema 2 SQL (database mode and provenance again tested),
+groups relations by top-level relation with each row labelled by its own
+relation ("part of", "part or member of", "has part"), lists the UD-style
+classes, and marks truncated glosses.  Test wordnet `tests/wordnets/wn-parts.cyg`.

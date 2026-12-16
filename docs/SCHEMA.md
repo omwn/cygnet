@@ -10,7 +10,7 @@ Both have a `build_info` table whose `schema_version` is **2**; a reader
 (the `cyg` library) checks it first.  The page itself does not read the
 databases on the dictionary path: Step 5 also writes the static web data
 (`web/data/`: packs, labels, glosses, the relation graph, the summaries),
-still in the shape schema 1 gave it; see "The static web data" below.
+in the vocabulary of schema 2; see "The static web data" below.
 
 The schema follows the vocabulary of the Cygnet paper and of the `.cyg`
 format (`docs/CYG_FORMAT.md`): **concept**, **lexeme**, **wordform**,
@@ -409,22 +409,26 @@ WHERE pt.name IN ('concepts', 'concept_ids') AND p.item_rowid = 35549;
 The page reads precomputed files, not the databases (`web/data/`, written
 by Step 5: the concept, search, sense-index, source and id packs, the
 labels and glosses by language, the relation graph, the manifest, and
-`web/summaries/`).  Until the page moves to schema 2, these keep the keys
-and relation names schema 1 gave them:
+`web/summaries/`), and `web/relations.json`, the relation registry as the
+page reads it (`relations.write_web_relations()`).  The manifest's
+`format` is the web-data format, **2** (`merge.WEB_DATA_FORMAT`); a page
+that reads another format loads the database instead.  The records use
+the names of this schema:
 
-- relations appear in both directions, under the WN-LMF names the page
-  knows (`hypernym` / `hyponym`, `holo_part` / `mero_part`, `antonym`,
-  ...), taken from the registry's `lmf` and `lmf_inverse` names
-  (`merge.web_relation_names()`); a symmetric relation has the same name
-  both ways;
-- a class appears as the part-of-speech label the page knows (`NOUN`,
-  `VERB`, ...; `merge.web_pos()`);
-- the manifest and summaries keep their keys (`synset_count`, `licence`,
-  ...).
+- a class is the class name (`noun`, `num`, `propn`, ...);
+- a relation has its registry name (`class_hyponym_of`,
+  `part_meronym_of`, ...) and is stored once, as in the tables: a concept
+  or sense record lists the relations it is the source of (`cr`, `sr`)
+  and those it is the target of (`ci`, `si`), and a symmetric relation is
+  listed as outgoing at both ends; the page reads an incoming relation
+  with its inverse label;
+- a gloss the source cut short is listed in the concept record's
+  `truncated`;
+- the manifest's resources and counts, and the summaries, use `concept`,
+  `sense`, `gloss` and `class` in their keys (`conceptCount`,
+  `classStats`, `glossCount`, `conceptRelations`, ...).
 
-The writers read the tables through temporary views
-(`MergeBuilder._web_views()`), so the databases themselves carry only
-schema 2.
+`docs/WEB_UI.md` lists every record's fields.
 
 ---
 

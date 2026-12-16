@@ -33,7 +33,7 @@
         .compact-view .sr-lemma strong, .compact-view .sr-def { font-size: 0.875rem !important; line-height: 1.25rem !important; }
         .compact-view .sr-lemma > div { display: inline !important; margin: 0 0 0 0.5rem !important; }
         .compact-view .concept-inner { padding: 0.125rem 0.375rem !important; }
-        .compact-view .sr-pos { display: none; }   /* the group heading gives the part of speech */
+        .compact-view .sr-pos { display: none; }   /* the group heading gives the class */
         /* Pictograms are one size on every row, like the other repeated
            parts of a row: a little taller than a line, so a one-line row
            that has one grows slightly and nothing else changes. */
@@ -54,10 +54,20 @@
     <script type="text/babel">
         const { useState, useEffect, useRef, useCallback } = React;
 
-        // ========== RELATION MAPPINGS ==========
-        // Map full DB relation names to short codes used by the UI
-        // Relation config loaded from relations.json at startup.
-        // Structure: { dbName: { short, color, en, [langCode]: label, ... } }
+        // ========== RELATIONS ==========
+        // The relation registry (cygnet_build/relations.toml), as the build
+        // writes it to relations.json: { format, concept: { name: entry },
+        // sense: { name: entry } }, each entry { parent, top, symmetric,
+        // label, inverse_label, category, colour, [labels], [inverse_labels] },
+        // in registry order.  Loaded at startup.
+        //
+        // The page names a link by the relation's registry name, with a '-'
+        // before it when the link is read from the relation's target (an
+        // incoming relation, labelled with the inverse label): a concept
+        // with "dog class_hyponym_of animal" has the link 'class_hyponym_of'
+        // to animal, and animal has '-class_hyponym_of' to dog.  A symmetric
+        // relation reads the same from both ends and has no '-' link.
+        const RELATIONS_FORMAT = 1;
         let _relConfig = {};
         let _relLang = 'en';
 
@@ -74,37 +84,97 @@
                 }
             });
 
-        // Build lookup tables from _relConfig once loaded.
-        let RELATION_TO_SHORT = {};
-        let _relColors = {};
-        function _buildRelLookups() {
-            RELATION_TO_SHORT = {};
-            _relColors = {};
-            for (const [name, entry] of Object.entries(_relConfig)) {
-                if (entry.short) RELATION_TO_SHORT[name] = entry.short;
-                if (entry.color) _relColors[entry.short || name] = entry.color;
-            }
+        const isInverseRel = (link) => link.startsWith('-');
+        const relName = (link) => isInverseRel(link) ? link.slice(1) : link;
+
+        // The registry entry of a relation of a kind ('concept' or
+        // 'sense'); a name of the other kind if this one has none.
+        function relInfo(link, kind = 'concept') {
+            const name = relName(link);
+            const other = kind === 'sense' ? 'concept' : 'sense';
+            return _relConfig[kind]?.[name] || _relConfig[other]?.[name] || null;
         }
 
-        const getRelLabel = (shortOrName) => {
-            // Find entry by short code or DB name
-            const entry = _relConfig[shortOrName]
-                ?? Object.values(_relConfig).find(e => e.short === shortOrName);
-            if (entry) return entry[_relLang] ?? entry.en ?? shortOrName;
-            return shortOrName.replace(/_/g, ' ').replace(/^-/, '');
+        // The label of a link: the relation's label, or its inverse label
+        // for an incoming link, in the display language where the registry
+        // has one.  Without relations.json, the name itself.
+        const getRelLabel = (link, kind = 'concept') => {
+            const info = relInfo(link, kind);
+            if (!info) return relName(link).replace(/_/g, ' ');
+            return isInverseRel(link)
+                ? (info.inverse_labels?.[_relLang] ?? info.inverse_label)
+                : (info.labels?.[_relLang] ?? info.label);
         };
+        const relColour = (link, kind = 'concept') => relInfo(link, kind)?.colour || '#999';
+        // The relation a link comes under: its own top-level parent.
+        const relTop = (link, kind = 'concept') => relInfo(link, kind)?.top || relName(link);
+
+        // Links in registry order, each relation's outgoing link before its
+        // incoming one; names the registry does not have go last.
+        function relOrder(link, kind = 'concept') {
+            const names = Object.keys(_relConfig[kind] || {});
+            const at = names.indexOf(relName(link));
+            return (at < 0 ? names.length : at) * 2 + (isInverseRel(link) ? 1 : 0);
+        }
+        const byRelOrder = (kind) => (a, b) => relOrder(a, kind) - relOrder(b, kind);
+
+        // A list of links ({ t, ... }) grouped for display: by the relation
+        // they come under (top), and within it by link, in registry order.
+        // Returns [{ top, category, links: [[link, [rel, ...]], ...] }].
+        function groupRelations(rels, kind = 'concept') {
+            const byLink = {};
+            for (const rel of rels) (byLink[rel.t] ||= []).push(rel);
+            const groups = [];
+            for (const link of Object.keys(byLink).sort(byRelOrder(kind))) {
+                const top = relTop(link, kind);
+                let group = groups.find(g => g.top === top);
+                if (!group) {
+                    group = { top, category: relInfo(link, kind)?.category || null, links: [] };
+                    groups.push(group);
+                }
+                group.links.push([link, byLink[link]]);
+            }
+            return groups;
+        }
 
         // Test hook — allows Playwright tests to inspect and manipulate rel config
         window._relTestHook = {
             setLang: (l) => { _relLang = l; },
-            getLabel: (s) => getRelLabel(s),
+            getLabel: (s, kind) => getRelLabel(s, kind),
             getConfig: () => _relConfig,
+            group: (links, kind) => groupRelations(links.map(t => ({ t })), kind)
+                .map(g => ({ top: g.top, links: g.links.map(([link]) => link) })),
         };
 
-        const posToHumanReadable = {
-            'NOUN': 'Noun', 'VERB': 'Verb', 'ADJ': 'Adjective', 'ADV': 'Adverb',
-            'CONJ': 'Conjunction', 'ADP': 'Adposition', 'NREF': 'Non-referential', 'UNK': 'Unknown'
+        // ========== CLASSES ==========
+        // A concept's class (docs/cygnet.xsd), in the order the page lists
+        // them, with the name it shows.
+        const CLASS_NAMES = {
+            noun: 'noun', verb: 'verb', adj: 'adjective', adv: 'adverb',
+            propn: 'proper noun', pron: 'pronoun', num: 'numeral', det: 'determiner',
+            adp: 'adposition', cconj: 'coordinating conjunction',
+            sconj: 'subordinating conjunction', aux: 'auxiliary', part: 'particle',
+            nref: 'non-referential', phrase: 'phrase', punct: 'punctuation', sym: 'symbol',
         };
+        const CLASSES = Object.keys(CLASS_NAMES);
+        const className = (cls, capitalize = false) => {
+            const name = CLASS_NAMES[cls] || cls || '';
+            return capitalize ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+        };
+        const classOrder = (cls) => { const at = CLASSES.indexOf(cls); return at < 0 ? CLASSES.length : at; };
+        // A class filter in a link from before the classes had these names
+        // (?pos=NOUN), as a class.
+        const OLD_CLASS_NAMES = { NOUN: 'noun', VERB: 'verb', ADJ: 'adj', ADV: 'adv', CONJ: 'cconj', ADP: 'adp', NREF: 'nref' };
+        const classFromUrl = (value) => OLD_CLASS_NAMES[value] || value;
+
+        // A gloss the source cut short (glosses.truncated), or a machine
+        // translation of one: what its note says, or null.
+        function glossTruncation(concept, lang) {
+            if (concept?.truncated?.[lang]) return 'The source gives only the start of this gloss';
+            const from = concept?.gtf?.[lang];
+            if (from && concept?.truncated?.[from]) return 'The source gives only the start of the gloss this translates';
+            return null;
+        }
 
         const remove_accents = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -118,14 +188,25 @@
         // this page); another host must allow cross-origin reads and answer
         // HTTP Range requests.
         const PACK_FORMAT = 1;
+        // The format of the web data (manifest.json's "format"; merge.py's
+        // WEB_DATA_FORMAT): 2 has schema 2's vocabulary.
+        const DATA_FORMAT = 2;
         let DATA_BASE = 'data/';
         let _manifest = null;
-        // A manifest counts only if it lists packs in a format this page
+        // A manifest counts only if it lists packs in formats this page
         // reads.  Without one (no static data, or data built for another
         // version of the page) the whole database is loaded, as before.
+        // Data of a later format means this page is out of date: it asks
+        // for a reload.
         const PACKS = ['search', 'concepts', 'senses'];
-        const usableManifest = (m) =>
-            (m && m.packs && m.packs.format === PACK_FORMAT && PACKS.every(name => m.packs[name])) ? m : null;
+        const usableManifest = (m) => {
+            if (m && m.packs && m.format > DATA_FORMAT) {
+                setTimeout(() => reportPackError(new PackError('stale', `manifest.json: format ${m.format}`)), 0);
+                return null;
+            }
+            return (m && m.format === DATA_FORMAT && m.packs && m.packs.format === PACK_FORMAT
+                && PACKS.every(name => m.packs[name])) ? m : null;
+        };
         const _manifestPromise = _configPromise
             .then(() => {
                 const url = _siteConfig.data?.url;
@@ -138,11 +219,11 @@
 
         // True when the static data covers everything the page does, so that
         // it never loads a database: the main one is needed without the form
-        // list, the definitions or the relation graph, and the provenance one
+        // list, the glosses or the relation graph, and the provenance one
         // without the sources and ids packs.
         function staticDataComplete() {
             const m = _manifest;
-            return !!(m?.packs && m.graph && m.forms && m.definitions
+            return !!(m?.packs && m.graph && m.forms && m.glosses
                 && m.packs.sources && m.packs.ids);
         }
 
@@ -389,8 +470,8 @@
         // Compact search row -> the full field names performSearch() consumes.
         function adaptStaticSearchRow(row) {
             return {
-                sense_id: row.sid, synset_id: row.syn, lemma: row.l,
-                matched_rank: row.rk, lg: row.lg, pos: row.pos, ind: row.ind,
+                sense_id: row.sid, concept_id: row.c, lemma: row.l,
+                matched_rank: row.rk, lg: row.lg, cls: row.cl, ind: row.ind,
             };
         }
 
@@ -433,7 +514,7 @@
         // How much a search reads before it stops and says how much more
         // there is: each form is a read from the search pack, each concept
         // one from the concepts pack.  (An object, so tests can lower them.)
-        const _searchLimits = { globForms: 300, definitionConcepts: 100 };
+        const _searchLimits = { globForms: 300, glossConcepts: 100 };
         let _formsPromise = null;
         function loadForms() {
             if (!_formsPromise) {
@@ -484,42 +565,42 @@
             return { rows, shown: found.length, total };
         }
 
-        // "def:" search reads the definitions of the languages searched
-        // (write_definitions() in cygnet_build/merge.py: one file per language, a
-        // map from synset rowid to the definition), then the concepts found.
-        const _definitionFiles = {};
-        function fetchDefinitions(lang) {
-            if (!_definitionFiles[lang]) {
-                _definitionFiles[lang] = fetchData(`definitions/${lang}.json`)
+        // "def:" search reads the glosses of the languages searched
+        // (write_glosses() in cygnet_build/merge.py: one file per language, a
+        // map from concept rowid to the gloss), then the concepts found.
+        const _glossFiles = {};
+        function fetchGlosses(lang) {
+            if (!_glossFiles[lang]) {
+                _glossFiles[lang] = fetchData(`glosses/${lang}.json`)
                     .then(r => {
-                        if (!r.ok) throw new PackError(r.status === 404 ? 'stale' : 'network', `definitions/${lang}.json: HTTP ${r.status}`);
+                        if (!r.ok) throw new PackError(r.status === 404 ? 'stale' : 'network', `glosses/${lang}.json: HTTP ${r.status}`);
                         return r.json();
                     })
                     .catch(err => {
-                        delete _definitionFiles[lang];
-                        throw err instanceof PackError ? err : new PackError('network', `Could not fetch definitions/${lang}.json`);
+                        delete _glossFiles[lang];
+                        throw err instanceof PackError ? err : new PackError('network', `Could not fetch glosses/${lang}.json`);
                     });
             }
-            return _definitionFiles[lang];
+            return _glossFiles[lang];
         }
 
         // Resolves to { rows, shown, total }: the senses of the first
-        // _searchLimits.definitionConcepts concepts whose definition in one of `languages`
+        // _searchLimits.glossConcepts concepts whose gloss in one of `languages`
         // contains `term` (letter case ignored), and how many concepts did.
-        async function searchDefinitionStatic(term, languages) {
+        async function searchGlossStatic(term, languages) {
             const needle = term.toLowerCase();
             if (!needle) return { rows: [], shown: 0, total: 0 };
             const found = new Set();
-            for (const definitions of await Promise.all(languages.map(fetchDefinitions))) {
-                for (const id in definitions) {
-                    if (definitions[id].toLowerCase().includes(needle)) found.add(Number(id));
+            for (const glosses of await Promise.all(languages.map(fetchGlosses))) {
+                for (const id in glosses) {
+                    if (glosses[id].toLowerCase().includes(needle)) found.add(Number(id));
                 }
             }
-            const ids = [...found].sort((a, b) => a - b).slice(0, _searchLimits.definitionConcepts);
+            const ids = [...found].sort((a, b) => a - b).slice(0, _searchLimits.glossConcepts);
             const concepts = await Promise.all(ids.map(id => packGet('concepts', id)));
             const rows = concepts.flatMap(concept => Object.values(concept?.senses || {})).map(sense => ({
-                sense_id: parseInt(sense.id, 10), synset_id: sense.c, lemma: sense.l,
-                matched_rank: 0, lg: sense.lg, pos: sense.ontological_category, ind: sense.ind,
+                sense_id: parseInt(sense.id, 10), concept_id: sense.c, lemma: sense.l,
+                matched_rank: 0, lg: sense.lg, cls: sense.class, ind: sense.ind,
             }));
             return { rows, shown: ids.length, total: found.size };
         }
@@ -555,7 +636,7 @@
             return _graphPromise;
         }
 
-        // The node of a synset rowid: its place in the sorted ids, or -1.
+        // The node of a concept rowid: its place in the sorted ids, or -1.
         function graphNode(graph, rowid) {
             let lo = 0, hi = graph.ids.length - 1;
             while (lo <= hi) {
@@ -569,7 +650,7 @@
         // Static equivalent of findPath(): a shortest path over relations
         // taken in either direction, as [{ node, rel, back }] from fromId to
         // toId, or null if there is none within PATH_MAX_DEPTH steps.  `back`
-        // marks a relation that is stored from the later concept only.
+        // marks a relation read from its target (shown with its inverse label).
         function findPathInGraph(graph, fromId, toId) {
             if (fromId === toId) return [{ node: fromId, rel: null }];
             const start = graphNode(graph, fromId), goal = graphNode(graph, toId);
@@ -612,14 +693,14 @@
             const seen = new Set();
             const targets = [];
             for (const row of rows) {
-                if (seen.has(row.syn)) continue;
-                seen.add(row.syn);
-                targets.push({ rowid: row.syn, form: row.l, pos: row.pos });
+                if (seen.has(row.c)) continue;
+                seen.add(row.c);
+                targets.push({ rowid: row.c, form: row.l, cls: row.cl });
             }
-            targets.sort((a, b) => a.pos === b.pos ? a.rowid - b.rowid : (a.pos < b.pos ? -1 : 1));
+            targets.sort((a, b) => a.cls === b.cls ? a.rowid - b.rowid : classOrder(a.cls) - classOrder(b.cls));
             const shown = targets.slice(0, 8);
             const concepts = await Promise.all(shown.map(target => fetchConceptStatic(target.rowid)));
-            return shown.map((target, n) => ({ ...target, def: concepts[n]?.d?.[lang] || null }));
+            return shown.map((target, n) => ({ ...target, gloss: concepts[n]?.g?.[lang] || null }));
         }
 
         let _iliIndexPromise = null;
@@ -635,17 +716,17 @@
         async function searchByIliStatic(term) {
             const norm = term.replace(/^cili\./, '');
             const index = await fetchIliIndex();
-            const synsetId = index[norm];
-            if (synsetId == null) return [];
-            const concept = await fetchConceptStatic(synsetId);
+            const conceptId = index[norm];
+            if (conceptId == null) return [];
+            const concept = await fetchConceptStatic(conceptId);
             if (!concept || !concept.senses) return [];
             return Object.values(concept.senses).map(s => ({
-                sense_id: parseInt(s.id, 10), synset_id: s.c, lemma: s.l,
-                matched_rank: 0, lg: s.lg, pos: s.ontological_category, ind: s.ind,
+                sense_id: parseInt(s.id, 10), concept_id: s.c, lemma: s.l,
+                matched_rank: 0, lg: s.lg, cls: s.class, ind: s.ind,
             }));
         }
 
-        // Labels are one file per language, a map from synset rowid to that
+        // Labels are one file per language, a map from concept rowid to that
         // language's label, plus fallback.json: [language, label] for each
         // concept with no English label (write_labels_index() in
         // cygnet_build/merge.py).  manifest.labels lists the languages with a file.
@@ -668,9 +749,9 @@
         // else English, else the concept's label in any language.  Resolves
         // to null if the concept has no label, undefined if a file could
         // not be read.
-        async function getConceptLabelStatic(synsetRowid, lang = 'en') {
+        async function getConceptLabelStatic(conceptRowid, lang = 'en') {
             await _manifestPromise;
-            const key = String(synsetRowid);
+            const key = String(conceptRowid);
             const languages = _manifest?.labels || [];
             for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
                 if (!languages.includes(l)) continue;
@@ -683,12 +764,15 @@
             return fallback[key] ? { form: fallback[key][1], lang: fallback[key][0] } : null;
         }
 
-        // Build-time storage shapes (cr/sr) carry a raw relation_types.type
-        // string, not RELATION_TO_SHORT's short code -- stay correct even if
-        // relations.json changes without a DB rebuild. Map it at read time.
-        function adaptRelation(rel) {
-            const { type, ...rest } = rel;
-            return { ...rest, t: RELATION_TO_SHORT[type] || type };
+        // A record's relations -- outgoing (cr, sr) and incoming (ci, si),
+        // each { type: registry name, to: the other end, ... } -- as the
+        // page's links (see RELATIONS): { t, to, ... }, t '-'-prefixed for
+        // an incoming one.  undefined if there are none.
+        function adaptRelations(outgoing, incoming) {
+            const links = [];
+            for (const { type, ...rest } of outgoing || []) links.push({ ...rest, t: type });
+            for (const { type, ...rest } of incoming || []) links.push({ ...rest, t: '-' + type });
+            return links.length > 0 ? links : undefined;
         }
 
         // Resolves to the concept, to null if there is no such concept, or
@@ -707,19 +791,19 @@
             return _conceptCache[key];
         }
 
-        async function getConceptStatic(synsetRowid) {
-            const concept = await fetchConceptStatic(synsetRowid);
+        async function getConceptStatic(conceptRowid) {
+            const concept = await fetchConceptStatic(conceptRowid);
             if (!concept) return concept;      // null: none; undefined: not read
             const senses = {};
             if (concept.senses) {
-                for (const [sid, sense] of Object.entries(concept.senses)) {
-                    senses[sid] = { ...sense, sr: sense.sr ? sense.sr.map(adaptRelation) : undefined };
+                for (const [sid, { si, ...sense }] of Object.entries(concept.senses)) {
+                    senses[sid] = { ...sense, sr: adaptRelations(sense.sr, si) };
                 }
             }
             return {
-                oc: concept.oc, ili: concept.ili, d: concept.d, dr: concept.dr,
-                dtf: concept.dtf, da: concept.da, s: concept.s,
-                cr: concept.cr ? concept.cr.map(adaptRelation) : undefined,
+                class: concept.class, ili: concept.ili, g: concept.g, gr: concept.gr,
+                gtf: concept.gtf, ga: concept.ga, truncated: concept.truncated, s: concept.s,
+                cr: adaptRelations(concept.cr, concept.ci),
                 ara: concept.ara, arv: concept.arv, core: concept.core, senses,
             };
         }
@@ -735,14 +819,14 @@
                 if (concept === undefined) return undefined;
                 return concept?.senses?.[String(senseRowid)] || null;
             }
-            let synsetId;
+            let conceptId;
             try {
-                synsetId = await packGet('senses', Number(senseRowid));
+                conceptId = await packGet('senses', Number(senseRowid));
             } catch (err) {
                 reportPackError(err);
                 return undefined;
             }
-            return synsetId == null ? null : getSenseStatic(senseRowid, synsetId);
+            return conceptId == null ? null : getSenseStatic(senseRowid, conceptId);
         }
 
         // Test hook -- lets Playwright assert the full DB was never loaded.
@@ -925,7 +1009,7 @@
             if (_db && !(table in _subtypeColumns)) {
                 const names = cachedExec('SELECT name FROM pragma_table_info(?)', [table]).map(r => r.name);
                 _subtypeColumns[table] = names.includes('subtype')
-                    ? 'sr.subtype, sr.subtype_label'
+                    ? 'r.subtype, r.subtype_label'
                     : 'NULL AS subtype, NULL AS subtype_label';
             }
             return _subtypeColumns[table] || 'NULL AS subtype, NULL AS subtype_label';
@@ -946,19 +1030,19 @@
             });
         }
 
-        const _SENSE_COLS = `s.rowid as sense_id, e.language_rowid as lang_rowid, syn.pos as pos,
-                       f.form as lemma, f.rank as matched_rank, s.sense_index as ind, syn.rowid as synset_id`;
-        const _SENSE_JOINS = `FROM forms f
-                JOIN entries e ON f.entry_rowid = e.rowid
-                JOIN senses s ON s.entry_rowid = e.rowid
-                JOIN synsets syn ON s.synset_rowid = syn.rowid`;
+        const _SENSE_COLS = `s.rowid as sense_id, x.language_rowid as lang_rowid, c.class as cls,
+                       f.form as lemma, f.rank as matched_rank, s.sense_index as ind, c.rowid as concept_id`;
+        const _SENSE_JOINS = `FROM wordforms f
+                JOIN lexemes x ON f.lexeme_rowid = x.rowid
+                JOIN senses s ON s.lexeme_rowid = x.rowid
+                JOIN concepts c ON s.concept_rowid = c.rowid`;
 
         function searchWordform(term) {
             const normalized = remove_accents(term.toLowerCase());
             const rows = cachedExec(`
                 SELECT ${_SENSE_COLS} ${_SENSE_JOINS}
                 WHERE f.normalized_form = ?
-                ORDER BY e.language_rowid, f.form
+                ORDER BY x.language_rowid, f.form
             `, [normalized]);
             return rows.map(r => ({ ...r, lg: _langRowidToCode[r.lang_rowid] }));
         }
@@ -976,17 +1060,17 @@
             const norm = term.replace(/^cili\./, '');
             const rows = cachedExec(`
                 SELECT ${_SENSE_COLS}
-                FROM synsets syn
-                JOIN senses s ON s.synset_rowid = syn.rowid
-                JOIN entries e ON s.entry_rowid = e.rowid
-                JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
-                WHERE syn.ili = ?
-                ORDER BY e.language_rowid, f.form
+                FROM concepts c
+                JOIN senses s ON s.concept_rowid = c.rowid
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+                WHERE c.ili = ?
+                ORDER BY x.language_rowid, f.form
             `, [norm]);
             return rows.map(r => ({ ...r, lg: _langRowidToCode[r.lang_rowid] }));
         }
 
-        function searchDefinition(term, langCodes) {
+        function searchGloss(term, langCodes) {
             const params = [`%${term}%`];
             let langClause = '';
             if (langCodes && langCodes.size > 0) {
@@ -994,36 +1078,62 @@
                     .filter(([, code]) => langCodes.has(code))
                     .map(([rowid]) => parseInt(rowid));
                 if (rowids.length > 0) {
-                    langClause = `AND d.language_rowid IN (${rowids.map(() => '?').join(',')})`;
+                    langClause = `AND g.language_rowid IN (${rowids.map(() => '?').join(',')})`;
                     params.push(...rowids);
                 }
             }
             const rows = cachedExec(`
                 SELECT ${_SENSE_COLS}
-                FROM definitions d
-                JOIN synsets syn ON d.synset_rowid = syn.rowid
-                JOIN senses s ON s.synset_rowid = syn.rowid
-                JOIN entries e ON s.entry_rowid = e.rowid
-                JOIN forms f ON f.entry_rowid = e.rowid AND f.rank = 0
-                WHERE d.definition LIKE ? ${langClause} LIMIT 2000
+                FROM glosses g
+                JOIN concepts c ON g.concept_rowid = c.rowid
+                JOIN senses s ON s.concept_rowid = c.rowid
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                JOIN wordforms f ON f.lexeme_rowid = x.rowid AND f.rank = 0
+                WHERE g.gloss LIKE ? ${langClause} LIMIT 2000
             `, params);
             return rows.map(r => ({ ...r, lg: _langRowidToCode[r.lang_rowid] }));
         }
 
         function detectSearchMode(term) {
             if (/^(cili\.)?i\d+$/.test(term)) return 'ili';
-            if (term.startsWith('def:')) return 'definition';
+            if (term.startsWith('def:')) return 'gloss';
             if (term.includes('*') || term.includes('?')) return 'glob';
             return 'exact';
         }
 
+        // The relations of an item from a relation table, as the page's
+        // links (see RELATIONS): those it is the source of, and those it
+        // is the target of -- incoming, or for a symmetric relation the
+        // same link as from the other end.
+        function queryRelations(table, rowid) {
+            const rows = cachedExec(`
+                SELECT rt.type, rt.symmetric, r.source_rowid, r.target_rowid,
+                       ${subtypeColumns(table)}
+                FROM ${table} r
+                JOIN relation_types rt ON r.type_rowid = rt.rowid
+                WHERE r.source_rowid = ? OR r.target_rowid = ?
+                ORDER BY r.rowid
+            `, [rowid, rowid]);
+            const links = rows.map(rel => {
+                const outgoing = rel.source_rowid === rowid;
+                return {
+                    t: outgoing || rel.symmetric ? rel.type : '-' + rel.type,
+                    to: outgoing ? rel.target_rowid : rel.source_rowid,
+                    subtype: rel.subtype || undefined,
+                    subtypeLabel: rel.subtype_label || undefined,
+                };
+            });
+            // The outgoing ones first, as in the static data.
+            return links.sort((a, b) => isInverseRel(a.t) - isInverseRel(b.t));
+        }
+
         function querySense(senseRowid) {
             const rows = cachedExec(`
-                SELECT s.rowid as id, e.language_rowid as lang_rowid, e.pos as entry_pos,
-                       syn.pos as pos, syn.rowid as c, s.sense_index as ind
+                SELECT s.rowid as id, x.language_rowid as lang_rowid,
+                       c.class as cls, c.rowid as c, s.sense_index as ind
                 FROM senses s
-                JOIN entries e ON s.entry_rowid = e.rowid
-                JOIN synsets syn ON s.synset_rowid = syn.rowid
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                JOIN concepts c ON s.concept_rowid = c.rowid
                 WHERE s.rowid = ?
             `, [senseRowid]);
             if (rows.length === 0) return null;
@@ -1031,8 +1141,8 @@
 
             // Get lemma (rank 0) and variants (rank > 0)
             const forms = cachedExec(`
-                SELECT rowid, form, rank FROM forms
-                WHERE entry_rowid = (SELECT entry_rowid FROM senses WHERE rowid = ?)
+                SELECT rowid, form, rank FROM wordforms
+                WHERE lexeme_rowid = (SELECT lexeme_rowid FROM senses WHERE rowid = ?)
                 ORDER BY rank
             `, [senseRowid]);
             const lemmaForm = forms.find(f => f.rank === 0);
@@ -1040,7 +1150,7 @@
             const variants = forms.filter(f => f.rank > 0).map(f => f.form);
             const pronunciations = lemmaForm ? cachedExec(`
                 SELECT variety, pronunciation, audio FROM pronunciations
-                WHERE form_rowid = ? ORDER BY rowid
+                WHERE wordform_rowid = ? ORDER BY rowid
             `, [lemmaForm.rowid]) : [];
 
             // Get examples with annotations
@@ -1078,21 +1188,7 @@
                 return segments;
             });
 
-            // Get sense relations
-            const senseRels = cachedExec(`
-                SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       ${subtypeColumns('sense_relations')}
-                FROM sense_relations sr
-                JOIN relation_types rt ON sr.type_rowid = rt.rowid
-                WHERE sr.source_rowid = ?
-            `, [senseRowid]);
-            const sr = senseRels.map(rel => ({
-                t: RELATION_TO_SHORT[rel.type] || rel.type,
-                to: rel.target,
-                rid: rel.rid,
-                subtype: rel.subtype || undefined,
-                subtypeLabel: rel.subtype_label || undefined,
-            }));
+            const sr = queryRelations('sense_relations', senseRowid);
 
             return {
                 id: r.id.toString(),
@@ -1104,57 +1200,58 @@
                 ind: r.ind,
                 ex: ex.length > 0 ? ex : undefined,
                 sr: sr.length > 0 ? sr : undefined,
-                ontological_category: r.pos
+                class: r.cls,
             };
         }
 
-        function queryConcept(synsetRowid) {
+        function queryConcept(conceptRowid) {
             const rows = cachedExec(`
-                SELECT rowid, ili, pos FROM synsets WHERE rowid = ?
-            `, [synsetRowid]);
+                SELECT rowid, ili, class FROM concepts WHERE rowid = ?
+            `, [conceptRowid]);
             if (rows.length === 0) return null;
             const r = rows[0];
 
-            // Get definitions grouped by language
-            const defs = cachedExec(`
-                SELECT rowid as def_rowid, definition, language_rowid
-                       ${_hasTranslatedFrom ? ', translated_from_rowid' : ''}
-                FROM definitions
-                WHERE synset_rowid = ? ORDER BY language_rowid
-            `, [synsetRowid]);
-            const d = {};
-            const dr = {};
-            const dtf = {};
-            defs.forEach(def => {
-                const lang = _langRowidToCode[def.language_rowid];
-                d[lang] = def.definition;
-                dr[lang] = def.def_rowid;
-                if (def.translated_from_rowid) {
-                    dtf[lang] = _langRowidToCode[def.translated_from_rowid];
+            // Get glosses by language
+            const glosses = cachedExec(`
+                SELECT rowid as gloss_rowid, gloss, language_rowid, translated_from_rowid, truncated
+                FROM glosses
+                WHERE concept_rowid = ? ORDER BY language_rowid
+            `, [conceptRowid]);
+            const g = {};
+            const gr = {};
+            const gtf = {};
+            const truncated = {};
+            glosses.forEach(row => {
+                const lang = _langRowidToCode[row.language_rowid];
+                g[lang] = row.gloss;
+                gr[lang] = row.gloss_rowid;
+                if (row.truncated) truncated[lang] = true;
+                if (row.translated_from_rowid) {
+                    gtf[lang] = _langRowidToCode[row.translated_from_rowid];
                 }
             });
 
-            // Get definition annotations (for English)
+            // Get gloss annotations (for English)
             const enLangCode = Object.entries(_langRowidToCode).find(([_, code]) => code === 'en');
             const enLangRowid = enLangCode ? parseInt(enLangCode[0]) : null;
-            const enDef = defs.find(def => def.language_rowid === enLangRowid);
-            let da = undefined;
-            if (enDef) {
+            const enGloss = glosses.find(row => row.language_rowid === enLangRowid);
+            let ga = undefined;
+            if (enGloss) {
                 const anns = cachedExec(`
                     SELECT start_offset as so, end_offset as eo, sense_rowid as s
-                    FROM definition_annotations WHERE definition_rowid = ?
-                `, [enDef.def_rowid]);
-                if (anns.length > 0) da = anns;
+                    FROM gloss_annotations WHERE gloss_rowid = ?
+                `, [enGloss.gloss_rowid]);
+                if (anns.length > 0) ga = anns;
             }
 
             // Get senses grouped by language
             const senses = cachedExec(`
-                SELECT s.rowid as sense_id, e.language_rowid
+                SELECT s.rowid as sense_id, x.language_rowid
                 FROM senses s
-                JOIN entries e ON s.entry_rowid = e.rowid
-                WHERE s.synset_rowid = ?
-                ORDER BY e.language_rowid
-            `, [synsetRowid]);
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                WHERE s.concept_rowid = ?
+                ORDER BY x.language_rowid, s.rowid
+            `, [conceptRowid]);
             const s = {};
             senses.forEach(sense => {
                 const lang = _langRowidToCode[sense.language_rowid];
@@ -1162,62 +1259,52 @@
                 s[lang].push(sense.sense_id);
             });
 
-            // Get concept relations
-            const rels = cachedExec(`
-                SELECT rt.type, sr.target_rowid as target, sr.rowid as rid,
-                       ${subtypeColumns('synset_relations')}
-                FROM synset_relations sr
-                JOIN relation_types rt ON sr.type_rowid = rt.rowid
-                WHERE sr.source_rowid = ?
-            `, [synsetRowid]);
-            const cr = rels.map(rel => ({
-                t: RELATION_TO_SHORT[rel.type] || rel.type,
-                to: rel.target,
-                rid: rel.rid,
-                subtype: rel.subtype || undefined,
-                subtypeLabel: rel.subtype_label || undefined,
-            }));
+            const cr = queryRelations('concept_relations', conceptRowid);
 
             // Get ARASAAC pictogram IDs
             const arasaacRows = cachedExec(`
-                SELECT arasaac_id FROM arasaac WHERE synset_rowid = ?
-            `, [synsetRowid]);
+                SELECT arasaac_id FROM arasaac WHERE concept_rowid = ?
+            `, [conceptRowid]);
             const ara = arasaacRows.length > 0 ? arasaacRows.map(a => a.arasaac_id) : undefined;
 
             return {
-                oc: r.pos,
+                class: r.class,
                 ili: r.ili,
-                d: Object.keys(d).length > 0 ? d : undefined,
-                dr: Object.keys(dr).length > 0 ? dr : undefined,
-                dtf: Object.keys(dtf).length > 0 ? dtf : undefined,
-                da,
+                g: Object.keys(g).length > 0 ? g : undefined,
+                gr: Object.keys(gr).length > 0 ? gr : undefined,
+                gtf: Object.keys(gtf).length > 0 ? gtf : undefined,
+                truncated: Object.keys(truncated).length > 0 ? truncated : undefined,
+                ga,
                 s: Object.keys(s).length > 0 ? s : undefined,
                 cr: cr.length > 0 ? cr : undefined,
                 ara
             };
         }
 
+        // The path between two concepts through their relations, in either
+        // direction: [{ node, rel, back }], rel the relation's name and back
+        // true if it is read from its target (labelled with its inverse).
         function findPath(fromId, toId) {
-            if (fromId === toId) return [{ node: fromId, rel: null }];
+            if (fromId === toId) return [{ node: fromId, rel: null, back: false }];
             const MAX_DEPTH = 12;
-            const visited = new Map([[fromId, { prev: null, rel: null }]]);
+            const visited = new Map([[fromId, { prev: null, rel: null, back: false }]]);
             let frontierArr = [fromId];
             let frontierSet = new Set([fromId]);
             for (let depth = 0; depth < MAX_DEPTH && frontierArr.length > 0; depth++) {
                 const ph = frontierArr.map(() => '?').join(',');
                 const rows = cachedExec(`
-                    SELECT source_rowid as src, target_rowid as tgt, rt.type as rel
-                    FROM synset_relations sr
-                    JOIN relation_types rt ON sr.type_rowid = rt.rowid
+                    SELECT source_rowid as src, target_rowid as tgt, rt.type as rel, rt.symmetric as sym
+                    FROM concept_relations r
+                    JOIN relation_types rt ON r.type_rowid = rt.rowid
                     WHERE source_rowid IN (${ph}) OR target_rowid IN (${ph})
                 `, [...frontierArr, ...frontierArr]);
                 const nextArr = [];
                 const nextSet = new Set();
                 let found = false;
-                for (const {src, tgt, rel} of rows) {
-                    for (const [node, neighbor] of [[src, tgt], [tgt, src]]) {
+                for (const {src, tgt, rel, sym} of rows) {
+                    for (const [node, neighbor, back] of [[src, tgt, false], [tgt, src, !sym]]) {
                         if (!frontierSet.has(node) || visited.has(neighbor)) continue;
-                        visited.set(neighbor, { prev: node, rel });
+                        visited.set(neighbor, { prev: node, rel, back });
                         if (neighbor === toId) { found = true; break; }
                         if (!nextSet.has(neighbor)) { nextArr.push(neighbor); nextSet.add(neighbor); }
                     }
@@ -1227,8 +1314,8 @@
                     const path = [];
                     let cur = toId;
                     while (cur !== null) {
-                        const { prev, rel } = visited.get(cur);
-                        path.unshift({ node: cur, rel });
+                        const { prev, rel, back } = visited.get(cur);
+                        path.unshift({ node: cur, rel, back });
                         cur = prev;
                     }
                     return path;
@@ -1242,7 +1329,6 @@
         const _labelCache = {};
         const _summaryCache = {};
         let _hasCoreTable = null;
-        let _hasTranslatedFrom = null;
 
         async function readChunksToUint8Array(reader, onProgress) {
             const chunks = [];
@@ -1260,38 +1346,38 @@
             return out;
         }
 
-        function getConceptLabel(synsetRowid, lang = 'en') {
-            const key = `${synsetRowid}-${lang}`;
+        function getConceptLabel(conceptRowid, lang = 'en') {
+            const key = `${conceptRowid}-${lang}`;
             if (_labelCache[key] !== undefined) return _labelCache[key];
             const queryLang = `
                 SELECT f.form FROM senses s
-                JOIN entries e ON s.entry_rowid = e.rowid
-                JOIN forms f ON f.entry_rowid = e.rowid
-                JOIN languages l ON e.language_rowid = l.rowid
-                WHERE s.synset_rowid = ? AND l.code = ? AND f.rank = 0
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                JOIN wordforms f ON f.lexeme_rowid = x.rowid
+                JOIN languages l ON x.language_rowid = l.rowid
+                WHERE s.concept_rowid = ? AND l.code = ? AND f.rank = 0
                 ORDER BY s.sense_index LIMIT 1`;
             const queryAny = `
                 SELECT f.form, l.code as lang_code FROM senses s
-                JOIN entries e ON s.entry_rowid = e.rowid
-                JOIN forms f ON f.entry_rowid = e.rowid
-                JOIN languages l ON e.language_rowid = l.rowid
-                WHERE s.synset_rowid = ? AND f.rank = 0
+                JOIN lexemes x ON s.lexeme_rowid = x.rowid
+                JOIN wordforms f ON f.lexeme_rowid = x.rowid
+                JOIN languages l ON x.language_rowid = l.rowid
+                WHERE s.concept_rowid = ? AND f.rank = 0
                 ORDER BY s.sense_index LIMIT 1`;
-            let rows = cachedExec(queryLang, [synsetRowid, lang]);
+            let rows = cachedExec(queryLang, [conceptRowid, lang]);
             if (rows.length > 0) {
                 const result = { form: rows[0].form, lang };
                 _labelCache[key] = result;
                 return result;
             }
             if (lang !== 'en') {
-                rows = cachedExec(queryLang, [synsetRowid, 'en']);
+                rows = cachedExec(queryLang, [conceptRowid, 'en']);
                 if (rows.length > 0) {
                     const result = { form: rows[0].form, lang: 'en' };
                     _labelCache[key] = result;
                     return result;
                 }
             }
-            rows = cachedExec(queryAny, [synsetRowid]);
+            rows = cachedExec(queryAny, [conceptRowid]);
             const result = rows[0]?.form ? { form: rows[0].form, lang: rows[0].lang_code } : null;
             _labelCache[key] = result;
             return result;
@@ -1302,15 +1388,13 @@
             return rows.map(r => r.code);
         }
 
+        // The resources, with the manifest's keys (write_manifest() in
+        // cygnet_build/merge.py).
         function queryResources() {
-            const cols = new Set(cachedExec('PRAGMA table_info(resources)').map(c => c.name));
-            const coverage = cols.has('synset_count')
-                ? ', r.synset_count, r.sense_count'
-                : ', null AS synset_count, null AS sense_count';
             return cachedExec(
                 `SELECT r.code, r.version, r.label, l.code AS language,
-                        r.url, r.citation, r.licence, r.email, r.status,
-                        r.confidence_score, r.extra${coverage}
+                        r.url, r.citation, r.licence, r.licence_url AS licenceUrl, r.email,
+                        r.concept_count AS conceptCount, r.sense_count AS senseCount
                  FROM resources r
                  LEFT JOIN languages l ON r.language_rowid = l.rowid
                  ORDER BY r.label`
@@ -1320,10 +1404,11 @@
         function queryStats() {
             const get = sql => { const r = cachedExec(sql); return r.length ? Object.values(r[0])[0] : 0; };
             return {
-                synsets:   get(`SELECT COUNT(*) FROM synsets`),
-                entries:   get(`SELECT COUNT(*) FROM entries`),
+                concepts:  get(`SELECT COUNT(*) FROM concepts`),
+                lexemes:   get(`SELECT COUNT(*) FROM lexemes`),
                 senses:    get(`SELECT COUNT(*) FROM senses`),
-                languages: get(`SELECT COUNT(DISTINCT language_rowid) FROM entries`),
+                glosses:   get(`SELECT COUNT(*) FROM glosses`),
+                languages: get(`SELECT COUNT(DISTINCT language_rowid) FROM lexemes`),
                 // 'mtg' is the synthetic machine-translated-glosses pseudo-resource,
                 // not a contributed wordnet -- excluded alongside 'cili'/'pwn'.
                 wordnets:  get(`SELECT COUNT(*) FROM resources WHERE code NOT IN ('cili', 'pwn', 'mtg')`),
@@ -1361,19 +1446,19 @@
             );
         }
 
-        const SYNSET_BY_ORIGINAL_ID =
+        const CONCEPT_BY_ORIGINAL_ID =
             `SELECT p.item_rowid
              FROM provenance p
              JOIN prov_tables pt ON p.table_rowid = pt.rowid
-             WHERE pt.name IN ('synsets', 'synset_ids') AND p.original_id = ?
+             WHERE pt.name IN ('concepts', 'concept_ids') AND p.original_id = ?
              LIMIT 1`;
 
-        // Rowid of the synset a source wordnet called originalId (its LMF
+        // Rowid of the concept a source wordnet called originalId (its LMF
         // synset id), so that links stay stable across rebuilds.  The id is
-        // in a 'synsets' row if the wordnet brought the concept in, and in a
-        // 'synset_ids' row if its synset joined one that was there.
-        function findSynsetByOriginalId(originalId) {
-            const rows = cachedExecProv(SYNSET_BY_ORIGINAL_ID, [originalId]);
+        // in a 'concepts' row if the wordnet brought the concept in, and in a
+        // 'concept_ids' row if its synset joined one that was there.
+        function findConceptByOriginalId(originalId) {
+            const rows = cachedExecProv(CONCEPT_BY_ORIGINAL_ID, [originalId]);
             return rows.length ? rows[0].item_rowid : null;
         }
 
@@ -1383,36 +1468,36 @@
         // is open.  A source is a number, its place in the pack's `names`.
         const hasSourcesPack = () => !!_manifest?.packs?.sources;
         const SOURCES_RETRY_MS = 10000;
-        const _sourceRecords = new Map();   // synset rowid -> its record ({} if it has none)
-        const _sourceRequests = new Map();  // synset rowid -> the read on its way
-        const _sourceFailures = new Map();  // synset rowid -> when its read last failed
+        const _sourceRecords = new Map();   // concept rowid -> its record ({} if it has none)
+        const _sourceRequests = new Map();  // concept rowid -> the read on its way
+        const _sourceFailures = new Map();  // concept rowid -> when its read last failed
 
         // Reads a concept's record, once; 'cygnet-sources' says it is in.
-        function fetchSources(synsetRowid) {
-            if (_sourceRecords.has(synsetRowid) || _sourceRequests.has(synsetRowid)) return;
-            if (Date.now() - (_sourceFailures.get(synsetRowid) || 0) < SOURCES_RETRY_MS) return;
-            _sourceRequests.set(synsetRowid, packGet('sources', synsetRowid)
+        function fetchSources(conceptRowid) {
+            if (_sourceRecords.has(conceptRowid) || _sourceRequests.has(conceptRowid)) return;
+            if (Date.now() - (_sourceFailures.get(conceptRowid) || 0) < SOURCES_RETRY_MS) return;
+            _sourceRequests.set(conceptRowid, packGet('sources', conceptRowid)
                 .then(record => {
-                    _sourceRecords.set(synsetRowid, record || {});
+                    _sourceRecords.set(conceptRowid, record || {});
                     window.dispatchEvent(new Event('cygnet-sources'));
                 })
                 .catch(err => {
-                    _sourceFailures.set(synsetRowid, Date.now());
+                    _sourceFailures.set(conceptRowid, Date.now());
                     reportPackError(err);
                 })
-                .finally(() => _sourceRequests.delete(synsetRowid)));
+                .finally(() => _sourceRequests.delete(conceptRowid)));
         }
 
         // Static equivalent of queryProvenance(), for an item shown while
         // the concept `owner` is open: the concept itself, one of its senses
-        // or definitions, or the target of one of its relations.  Asks for
+        // or glosses, or the other end of one of its relations.  Asks for
         // the record and returns [] until it is in.
         function sourcesFromPack(tableName, itemRowid, owner) {
             const record = _sourceRecords.get(owner);
             if (!record) { fetchSources(owner); return []; }
-            const numbers = tableName === 'definitions' ? record.d?.[itemRowid]
+            const numbers = tableName === 'glosses' ? record.g?.[itemRowid]
                 : tableName === 'senses' ? (record.n?.[itemRowid] ?? record.t?.[itemRowid])
-                : tableName === 'synsets' ? (itemRowid === owner ? record.s : record.r?.[itemRowid])
+                : tableName === 'concepts' ? (itemRowid === owner ? record.s : record.r?.[itemRowid])
                 : null;
             const names = _manifest.packs.sources.names;
             return (numbers || []).filter(n => names[n])
@@ -1421,11 +1506,11 @@
 
         // The ids pack (write_original_ids()).  A key is an original id
         // without "<wordnet>-", or the whole id if it does not begin so.  A
-        // record has one item per concept: [synset rowid, the wordnets whose
+        // record has one item per concept: [concept rowid, the wordnets whose
         // id is "<wordnet>-<key>", those whose id is the key as it stands],
         // a wordnet being its place in the pack's `names`.  Rowid 0: the
-        // build left the synset out.
-        // Returns { resource code: synset rowid or 0 } for the wordnets that
+        // build left the concept out.
+        // Returns { resource code: concept rowid or 0 } for the wordnets that
         // have a synset called originalId.
         async function wordnetsOfOriginalId(originalId) {
             const names = _manifest.packs.ids.names;
@@ -1449,34 +1534,39 @@
 
         // Static equivalent of the lookup above: the resource asked for, else
         // the one the id begins with, else any.  Returns { wordnet, rowid },
-        // rowid being 0 for a synset the build left out, or null if no
+        // rowid being 0 for a concept the build left out, or null if no
         // wordnet has the id.
         function conceptOfOriginalId(found, originalId, wn) {
             const code = (wn && wn in found) ? wn : (resourceForId(found, originalId, null) ?? Object.keys(found)[0]);
             return code === undefined ? null : { wordnet: code, rowid: found[code] };
         }
 
-        async function findSynsetByOriginalIdStatic(originalId, wn) {
+        async function findConceptByOriginalIdStatic(originalId, wn) {
             return conceptOfOriginalId(await wordnetsOfOriginalId(originalId), originalId, wn);
         }
 
         // A licence that wordnets give by name, and the page that describes it.
         const LICENCE_PAGES = { wordnet: 'https://omwn.org/doc/wordnet-licence.html' };
 
-        // Where to read a wordnet's licence: the address it gives, or the
-        // page for a licence it names; null if it names one we have no page for.
+        // Where to read a licence: the address given, or the page for a
+        // licence given by name; null if it names one we have no page for.
         function licenceUrl(licence) {
             if (!licence) return null;
             if (/^https?:\/\//.test(licence)) return licence;
             return LICENCE_PAGES[licence.trim().toLowerCase()] || null;
         }
+        // A resource's licence: its name (licence), else its address (licenceUrl).
+        const resourceLicence = (r) => r?.licence || r?.licenceUrl || null;
+        // Where to read a resource's licence: the address it gives, else the
+        // page for the licence it names.
+        const resourceLicenceUrl = (r) => r?.licenceUrl || licenceUrl(r?.licence);
 
-        // What went with the synsets a wordnet has that the build left out
+        // What went with the concepts a wordnet has that the build left out
         // (leftOut in its summary file): a sentence, or '' if nothing did.
         function leftOutLosses(lost) {
             const parts = [];
             if (lost.senses) parts.push(`${lost.senses.toLocaleString()} of its ${lost.ofSenses.toLocaleString()} senses`);
-            if (lost.relations) parts.push(`${lost.relations.toLocaleString()} of the synset relations it states`);
+            if (lost.relations) parts.push(`${lost.relations.toLocaleString()} of the concept relations it states`);
             return parts.length ? ` With them go ${parts.join(' and ')}.` : '';
         }
 
@@ -1490,12 +1580,12 @@
             const low = lost.lowConfidence;
             if (low) {
                 const parts = [];
-                if (low.synsets) {
-                    parts.push(`${n(low.synsets)} of its ${count(low.ofSynsets, 'synset', 'synsets')}`
-                        + (low.sensesOfSynsets ? ` (with ${count(low.sensesOfSynsets, 'sense', 'senses')})` : ''));
+                if (low.concepts) {
+                    parts.push(`${n(low.concepts)} of its ${count(low.ofConcepts, 'concept', 'concepts')}`
+                        + (low.sensesOfConcepts ? ` (with ${count(low.sensesOfConcepts, 'sense', 'senses')})` : ''));
                 }
                 if (low.senses) parts.push(`${n(low.senses)} of its ${count(low.ofSenses, 'sense', 'senses')}`);
-                if (low.definitions) parts.push(count(low.definitions, 'definition', 'definitions'));
+                if (low.glosses) parts.push(count(low.glosses, 'gloss', 'glosses'));
                 if (low.relations) parts.push(count(low.relations, 'relation', 'relations'));
                 if (parts.length) {
                     const list = parts.length > 1
@@ -1506,7 +1596,7 @@
             if (lost.examples) {
                 const [are, they, them] = lost.examples === 1 ? ['is', 'it is', 'it'] : ['are', 'they are', 'them'];
                 said.push(`${n(lost.examples)} of the source's ${count(lost.ofExamples, 'example', 'examples')} `
-                    + `${are} not shown: ${they} given for a synset, and none of the synset's words `
+                    + `${are} not shown: ${they} given for a concept, and none of the concept's words `
                     + `could be found in ${them}.`);
             }
             return said;
@@ -1626,7 +1716,7 @@
             const [provError, setProvError] = useState(null);
             const [pendingOriginalId, setPendingOriginalId] = useState(null);
             // An id link that opened nothing: { id, wordnet }, the wordnet whose
-            // synset the build left out, or null if no wordnet has the id.
+            // concept the build left out, or null if no wordnet has the id.
             const [idNote, setIdNote] = useState(null);
             const [showProvenance, setShowProvenance] = useState(() =>
                 localStorage.getItem('showProvenance') === 'true'
@@ -1651,7 +1741,7 @@
             const [loadingResults, setLoadingResults] = useState(false);
             // The last search could not be read (see PackError): not the same as no results.
             const [searchFailed, setSearchFailed] = useState(false);
-            // What a search left out or did not look at: { kind: 'forms' | 'definitions', shown, total, ... }.
+            // What a search left out or did not look at: { kind: 'forms' | 'glosses', shown, total, ... }.
             const [searchNote, setSearchNote] = useState(null);
             const [loadedSenses, setLoadedSenses] = useState({});
             const [loadedConcepts, setLoadedConcepts] = useState({});
@@ -1683,12 +1773,12 @@
             const [relationsView, setRelationsView] = useState(() =>
                 localStorage.getItem('relationsView') || 'graph'
             );
-            const [definitionLanguage, setDefinitionLanguage] = useState(() =>
+            const [glossLanguage, setGlossLanguage] = useState(() =>
                 localStorage.getItem('definitionLanguage') || 'en'
             );
             // For callbacks that outlive a render (performSearch).
-            const definitionLanguageRef = useRef(definitionLanguage);
-            definitionLanguageRef.current = definitionLanguage;
+            const glossLanguageRef = useRef(glossLanguage);
+            glossLanguageRef.current = glossLanguage;
             const [relatedConcepts, setRelatedConcepts] = useState({});
             const [expandedRelGroups, setExpandedRelGroups] = useState(() => new Set());
             const [visibleNodes, setVisibleNodes] = useState(new Set());
@@ -1744,11 +1834,11 @@
                         return r.json();
                     })
                     .then(cfg => {
-                        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
-                            throw new Error('relations.json: unexpected shape (expected an object)');
+                        if (!cfg || typeof cfg !== 'object' || cfg.format !== RELATIONS_FORMAT
+                            || !cfg.concept || !cfg.sense) {
+                            throw new Error(`relations.json: not in format ${RELATIONS_FORMAT}`);
                         }
                         _relConfig = cfg;
-                        _buildRelLookups();
                         setRelConfigLoaded(v => v + 1);
                     })
                     .catch(e => {
@@ -1800,7 +1890,7 @@
                         }
                     }
                     if (displayLanguage && !localStorage.getItem('definitionLanguage')) {
-                        setDefinitionLanguage(displayLanguage);
+                        setGlossLanguage(displayLanguage);
                     }
                     if (searchLanguage) {
                         const langs = Array.isArray(searchLanguage) ? searchLanguage : [searchLanguage];
@@ -1813,7 +1903,7 @@
             // DB. Called eagerly below only as a fallback when no precomputed
             // static data is available; with static data nothing needs it,
             // unless the data was written by a build from before the form
-            // list, the definition files or the relation graph (then def:
+            // list, the gloss files or the relation graph (then def:
             // search, a non-prefix glob or path-finding loads it on demand).
             // _dbLoadPromise de-dupes concurrent callers and lets a
             // failed load be retried (a fresh call after a rejected one
@@ -1938,11 +2028,10 @@
                     // Fail loudly on a schema mismatch/corrupt DB rather than letting
                     // every cachedExec() call below catch it internally, return [],
                     // and silently reach setMainDbReady(true) with a broken database.
-                    for (const table of ['synsets', 'senses', 'entries', 'languages', 'resources']) {
+                    for (const table of ['concepts', 'senses', 'lexemes', 'glosses', 'languages', 'resources']) {
                         _db.exec(`SELECT 1 FROM ${table} LIMIT 1`);
                     }
-                    _hasCoreTable = cachedExec(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_synsets'`).length > 0;
-                    _hasTranslatedFrom = cachedExec(`PRAGMA table_info(definitions)`).some(c => c.name === 'translated_from_rowid');
+                    _hasCoreTable = cachedExec(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_concepts'`).length > 0;
                     buildLangNames();
                     setAllLanguages(getAllLanguages());
                     setAllResources(queryResources());
@@ -1972,8 +2061,6 @@
                         setAllLanguages(manifest.languages.map(l => l.code));
                         setAllResources(manifest.resources);
                         setDbStats(manifest.stats);
-                        _hasCoreTable = manifest.hasCoreTable;
-                        _hasTranslatedFrom = manifest.hasTranslatedFrom;
                         setDbReady(true);
                         return;
                     }
@@ -1987,14 +2074,6 @@
             const getLangName = (langCode) => langCode ? (_langNames[langCode] || langCode.toUpperCase()) : '';
             const getLangFullName = getLangName;
 
-            const getPosName = (posCode, capitalize = false) => {
-                const names = {
-                    'NOUN': 'noun', 'VERB': 'verb', 'ADJ': 'adjective', 'ADV': 'adverb',
-                    'CONJ': 'conjunction', 'ADP': 'adposition', 'NREF': 'non-referential', 'UNK': 'unknown'
-                };
-                const name = names[posCode] || posCode?.toLowerCase() || '';
-                return capitalize ? name.charAt(0).toUpperCase() + name.slice(1) : name;
-            };
 
             const toggleSection = (key) => {
                 setCollapsedSections(prev => ({ ...prev, [key]: !prev[key] }));
@@ -2048,7 +2127,7 @@
                 return loadedConcepts[cid] || null;
             };
 
-            // Returns [text, actualLang] for a concept's definitions, falling back
+            // Returns [text, actualLang] for a concept's glosses, falling back
             // through English then the first available language.
             const selectDef = (defs, lang, fallback = '') => {
                 if (!defs) return [fallback, null];
@@ -2065,11 +2144,20 @@
                     ? <span className={`text-xs text-slate-500 ${ml}`}>[{lang}]</span>
                     : null;
 
-            // Unobtrusive note on a machine-translated definition, e.g. "(from Hungarian)".
+            // Unobtrusive note on a machine-translated gloss, e.g. "(from Hungarian)".
             const TranslatedBadge = ({ fromLang, ml = 'ml-1' }) =>
                 fromLang
-                    ? <span className={`text-xs text-slate-500 ${ml}`} title="Machine-translated definition">(from {getLangName(fromLang)})</span>
+                    ? <span className={`text-xs text-slate-500 ${ml}`} title="Machine-translated gloss">(from {getLangName(fromLang)})</span>
                     : null;
+
+            // "(truncated)" after a gloss the source cut short, or after a
+            // machine translation of one (see glossTruncation()).
+            const TruncatedNote = ({ concept, lang, ml = 'ml-1' }) => {
+                const note = glossTruncation(concept, lang);
+                return note
+                    ? <span className={`text-xs text-slate-500 ${ml}`} title={note} data-truncated="true">(truncated)</span>
+                    : null;
+            };
 
             // The help/ⓘ button's icon — shared so inline prose mentioning
             // "the ⓘ button" renders the same glyph instead of a stale "?".
@@ -2109,16 +2197,18 @@
             ));
 
             // Returns { ids, isIndirect } for the best available ARASAAC pictogram(s).
-            // Priority: direct image > hypernym > eq_synonym > similar.
+            // Priority: direct image > hypernym (hyponym_of and the relations
+            // under it) > similar, as PICTOGRAM_VIA in cygnet_build/merge.py.
             const getArasaacFallback = (concept) => {
                 const directIds = concept?.ara;
                 // Static data has the borrowed pictogram worked out (arv):
                 // finding it here would read every hypernym of every result.
                 let fallbackIds = (!directIds && concept?.arv) || null;
                 if (!directIds && _db && concept?.cr) {
-                    for (const types of [['hyp', 'ihyp'], ['eqs'], ['sim']]) {
+                    const isHyponymy = (t) => !isInverseRel(t) && relTop(t) === 'hyponym_of';
+                    for (const matches of [isHyponymy, (t) => t === 'similar']) {
                         for (const rel of concept.cr) {
-                            if (types.includes(rel.t)) {
+                            if (matches(rel.t)) {
                                 const related = getConceptData(rel.to.toString()) || loadConcept(rel.to.toString());
                                 if (related?.ara) { fallbackIds = related.ara; break; }
                             }
@@ -2169,34 +2259,28 @@
                 return relations;
             }, [loadedConcepts, loadConcept]);
 
+            // A concept's links ({ link: [target, ...] }) by the graph menu's
+            // categories: a top-level relation read one way, the link of
+            // its top-level parent ('hyponym_of' for every kind of hypernym,
+            // '-hyponym_of' for every kind of hyponym), in registry order.
+            // Returns { category: [{ type, target }] }.
             const categorizeRelations = useCallback((relations) => {
-                const categories = {
-                    hypernyms: [], hyponyms: [], meronyms: [], holonyms: [],
-                    roles: [], inferences: [], opposites: [], other: []
-                };
-                for (const relType in relations) {
-                    const targets = relations[relType];
-                    const isInverse = relType.startsWith('-');
-                    const baseType = isInverse ? relType.substring(1) : relType;
-
-                    if (baseType === 'hyp' || baseType === 'ihyp') {
-                        if (isInverse) categories.hyponyms.push(...targets.map(t => ({ type: relType, target: t })));
-                        else categories.hypernyms.push(...targets.map(t => ({ type: relType, target: t })));
-                    } else if (baseType === 'mmer' || baseType === 'pmer' || baseType === 'smer') {
-                        if (isInverse) categories.holonyms.push(...targets.map(t => ({ type: relType, target: t })));
-                        else categories.meronyms.push(...targets.map(t => ({ type: relType, target: t })));
-                    } else if (['aga','paa','rea','iag','iac','rag','pag','ipa','ire','pre'].includes(baseType)) {
-                        categories.roles.push(...targets.map(t => ({ type: relType, target: t })));
-                    } else if (baseType === 'cau' || baseType === 'ent') {
-                        categories.inferences.push(...targets.map(t => ({ type: relType, target: t })));
-                    } else if (baseType === 'opp') {
-                        categories.opposites.push(...targets.map(t => ({ type: relType, target: t })));
-                    } else {
-                        categories.other.push(...targets.map(t => ({ type: relType, target: t })));
-                    }
+                const categories = {};
+                for (const link of Object.keys(relations).sort(byRelOrder('concept'))) {
+                    const top = relTop(link);
+                    const category = isInverseRel(link) ? '-' + top : top;
+                    (categories[category] ||= []).push(...relations[link].map(t => ({ type: link, target: t })));
                 }
                 return categories;
-            }, []);
+            }, [relConfigLoaded]);
+            // The graph menu's name for a category: its top-level relation's
+            // label (inverse label for '-'), capitalised.
+            const categoryLabel = (category) => {
+                const label = getRelLabel(category);
+                return label.charAt(0).toUpperCase() + label.slice(1);
+            };
+            // The category the graph opens with: the concept's hypernyms.
+            const INITIAL_CATEGORY = 'hyponym_of';
 
             const loadConceptWithRelations = useCallback((conceptId) => {
                 const cid = conceptId.toString();
@@ -2207,14 +2291,14 @@
                 const initialSelected = {};
                 const categories = categorizeRelations(relations);
 
-                if (categories.hypernyms.length > 0) {
+                if (categories[INITIAL_CATEGORY]?.length > 0) {
                     const updates = {};
-                    categories.hypernyms.forEach(rel => {
+                    categories[INITIAL_CATEGORY].forEach(rel => {
                         initialVisible.add(rel.target);
                         loadConcept(rel.target);
                         updates[rel.target] = loadConceptRelations(rel.target);
                     });
-                    initialSelected[cid] = new Set(['hypernyms']);
+                    initialSelected[cid] = new Set([INITIAL_CATEGORY]);
                     setVisibleNodes(initialVisible);
                     setSelectedCategories(initialSelected);
                     setRelatedConcepts(prev => ({ ...prev, [cid]: relations, ...updates }));
@@ -2251,7 +2335,7 @@
                     // and the server's mtime as loadMainDb() does: the rowids
                     // provenance rows point at change with every build, so a
                     // cached provenance DB from before a redeploy would label
-                    // items with the wrong sources (a dog definition attributed
+                    // items with the wrong sources (a dog gloss attributed
                     // to a wordnet in another language).
                     let buf;
                     try {
@@ -2320,12 +2404,12 @@
                 // displayLanguage, else English) is not a choice, and saving it
                 // on a first visit would stop displayLanguage from applying.
                 const siteDefault = _siteConfig.displayLanguage || 'en';
-                if (definitionLanguage !== siteDefault || localStorage.getItem('definitionLanguage') !== null) {
-                    localStorage.setItem('definitionLanguage', definitionLanguage);
+                if (glossLanguage !== siteDefault || localStorage.getItem('definitionLanguage') !== null) {
+                    localStorage.setItem('definitionLanguage', glossLanguage);
                 }
-                _relLang = definitionLanguage;
+                _relLang = glossLanguage;
                 setRelConfigLoaded(v => v + 1);
-            }, [definitionLanguage]);
+            }, [glossLanguage]);
 
             useEffect(() => {
                 if (view === 'concept') window.scrollTo(0, 0);
@@ -2347,7 +2431,7 @@
                     if (currentSearch) params.set('q', currentSearch);
                     if (languageFilter.size > 0) params.set('search_lang', Array.from(languageFilter).join(','));
                     if (posFilter.size > 0) params.set('pos', Array.from(posFilter).join(','));
-                    if (definitionLanguage !== 'en') params.set('display_lang', definitionLanguage);
+                    if (glossLanguage !== 'en') params.set('display_lang', glossLanguage);
                     if (senseFilter) params.set('s', senseFilter);
                     const qs = params.toString();
                     newUrl = qs ? '#/search?' + qs : '#/search';
@@ -2359,7 +2443,7 @@
                 if (newUrl && newUrl !== window.location.hash) {
                     window.history.pushState({}, '', newUrl);
                 }
-            }, [view, currentSearch, languageFilter, posFilter, senseFilter, selectedConcept, selectedSense, dbReady, activeTab, definitionLanguage, selectedWordnet]);
+            }, [view, currentSearch, languageFilter, posFilter, senseFilter, selectedConcept, selectedSense, dbReady, activeTab, glossLanguage, selectedWordnet]);
 
             // Handle popstate
             useEffect(() => {
@@ -2382,7 +2466,7 @@
                         const rawSearchLang = params.get('search_lang');
                         const urlSearchLang = rawSearchLang ? new Set(rawSearchLang.split(',')) : null;
                         const urlDisplayLang = params.get('display_lang');
-                        const urlPos = params.get('pos') ? new Set(params.get('pos').split(',')) : new Set();
+                        const urlPos = params.get('pos') ? new Set(params.get('pos').split(',').map(classFromUrl)) : new Set();
                         const urlSense = params.get('sense');
                         const urlSenseFilter = params.get('s');
                         const urlConcept = params.get('concept');
@@ -2390,7 +2474,7 @@
                         const urlWn = params.get('wn');
 
                         if (urlSearchLang !== null) setLanguageFilter(urlSearchLang);
-                        if (urlDisplayLang) setDefinitionLanguage(urlDisplayLang);
+                        if (urlDisplayLang) setGlossLanguage(urlDisplayLang);
                         setPosFilter(urlPos);
                         setSenseFilter(urlSenseFilter);
                         setSynonymsCollapsed({});
@@ -2440,7 +2524,7 @@
                 return () => window.removeEventListener('popstate', handlePopState);
             }, [dbReady, loadConceptWithRelations, loadSenseData]);
 
-            // #/search?id=<original synset id>[&wn=<resource>]: find the synset
+            // #/search?id=<original synset id>[&wn=<resource>]: find the concept
             // and show it as an ordinary concept URL.  The static data's ids
             // pack answers with one read.  Without it the whole provenance DB
             // is loaded.
@@ -2459,7 +2543,7 @@
                 if (_manifest?.packs?.ids) {
                     // Static data: one read from the ids pack, no database.
                     let cancelled = false;
-                    findSynsetByOriginalIdStatic(id, wn).then(hit => {
+                    findConceptByOriginalIdStatic(id, wn).then(hit => {
                         if (cancelled) return;
                         setPendingOriginalId(null);
                         if (hit?.rowid) {
@@ -2486,7 +2570,7 @@
                     }
                     return;
                 }
-                const rowid = findSynsetByOriginalId(id);
+                const rowid = findConceptByOriginalId(id);
                 setPendingOriginalId(null);
                 if (rowid === null) {
                     setIdNote({ id, wordnet: null });
@@ -2522,11 +2606,11 @@
                 const globPrefix = mode === 'glob' ? staticGlobPrefix(t) : null;
                 // Exact term, ILI lookup, and a literal-prefix glob (e.g.
                 // "hot*") are read from the search pack and the ILI index.
-                // Other globs and definition search read their own static
+                // Other globs and gloss search read their own static
                 // files; only data built before those existed (or no static
                 // data at all) still needs the full relational engine.
                 const otherGlob = mode === 'glob' && globPrefix == null;
-                const needsFullDb = !_db && ((mode === 'definition' && !_manifest?.definitions)
+                const needsFullDb = !_db && ((mode === 'gloss' && !_manifest?.glosses)
                     || (otherGlob && !_manifest?.forms));
                 let results;
                 let note = null;
@@ -2544,7 +2628,7 @@
                     // Full DB loaded (no static data, or an earlier search
                     // needed it) -- use it for every mode, unchanged from
                     // before static-mode support existed.
-                    results = mode === 'definition' ? searchDefinition(t.slice(4).trim(), lang)
+                    results = mode === 'gloss' ? searchGloss(t.slice(4).trim(), lang)
                         : mode === 'ili' ? searchByIli(t) : mode === 'glob' ? searchGlob(t) : searchWordform(t);
                 } else {
                     try {
@@ -2557,20 +2641,20 @@
                             if (found.total > found.shown) note = { kind: 'forms', shown: found.shown, total: found.total };
                         } else {
                             // The languages filtered to, else the display
-                            // language: every language's definitions are
+                            // language: every language's glosses are
                             // tens of megabytes, read only when asked for.
-                            const available = Object.keys(_manifest.definitions);
+                            const available = Object.keys(_manifest.glosses);
                             const chosen = lang && lang.size > 0 ? available.filter(code => lang.has(code))
-                                : options.allDefinitionLanguages ? available
-                                : available.includes(definitionLanguageRef.current) ? [definitionLanguageRef.current]
+                                : options.allGlossLanguages ? available
+                                : available.includes(glossLanguageRef.current) ? [glossLanguageRef.current]
                                 : available.includes('en') ? ['en'] : available.slice(0, 1);
-                            const found = await searchDefinitionStatic(t.slice(4).trim(), chosen);
+                            const found = await searchGlossStatic(t.slice(4).trim(), chosen);
                             results = found.rows;
                             note = {
-                                kind: 'definitions', shown: found.shown, total: found.total, languages: chosen,
+                                kind: 'glosses', shown: found.shown, total: found.total, languages: chosen,
                                 others: lang && lang.size > 0 ? 0 : available.length - chosen.length,
                                 bytes: available.filter(code => !chosen.includes(code))
-                                    .reduce((sum, code) => sum + _manifest.definitions[code], 0),
+                                    .reduce((sum, code) => sum + _manifest.glosses[code], 0),
                             };
                         }
                     } catch (err) {
@@ -2589,7 +2673,7 @@
 
                 results.forEach(r => {
                     if (lang && lang.size > 0 && !lang.has(r.lg)) return;
-                    if (pos && pos.size > 0 && !pos.has(r.pos)) return;
+                    if (pos && pos.size > 0 && !pos.has(r.cls)) return;
                     const sid = r.sense_id.toString();
                     if (sense && sid !== sense) return;
 
@@ -2598,9 +2682,9 @@
                         id: sid,
                         l: r.lemma,
                         lg: r.lg,
-                        c: r.synset_id,
+                        c: r.concept_id,
                         ind: r.ind,
-                        ontological_category: r.pos,
+                        class: r.cls,
                         matched_rank: prev ? Math.max(prev.matched_rank, r.matched_rank) : r.matched_rank,
                     };
                 });
@@ -2686,9 +2770,9 @@
                     if (!sense) continue;
                     const lang = sense.lg;
                     if (languageFilter.size > 0 && !languageFilter.has(lang)) continue;
-                    const pos = sense.ontological_category || getConceptData(sense.c?.toString())?.oc || 'UNK';
-                    if (posFilter.size > 0 && !posFilter.has(pos)) continue;
-                    results.push({ ...sense, id: senseId, ontological_category: pos });
+                    const cls = sense.class || getConceptData(sense.c?.toString())?.class || '';
+                    if (posFilter.size > 0 && !posFilter.has(cls)) continue;
+                    results.push({ ...sense, id: senseId, class: cls });
                 }
                 return results;
             };
@@ -2790,12 +2874,12 @@
                 return parts;
             };
 
-            const renderDefinitionWithLinks = (definitionText, annotations) => {
-                if (!annotations || annotations.length === 0) return definitionText;
+            const renderGlossWithLinks = (glossText, annotations) => {
+                if (!annotations || annotations.length === 0) return glossText;
                 // A link needs the lemma of the sense it points to.  With the
                 // database loaded that is read now.  From static data each
                 // one would be a request for another concept, for every link
-                // in every definition shown: it is read when the link is
+                // in every gloss shown: it is read when the link is
                 // followed.
                 if (_db) {
                     annotations.forEach(ann => {
@@ -2816,9 +2900,9 @@
                 const sorted = [...annotations].sort((a, b) => a.so - b.so);
                 sorted.forEach((ann, idx) => {
                     if (ann.so > lastIndex) {
-                        parts.push(<span key={`text-${idx}`}>{definitionText.substring(lastIndex, ann.so)}</span>);
+                        parts.push(<span key={`text-${idx}`}>{glossText.substring(lastIndex, ann.so)}</span>);
                     }
-                    const text = definitionText.substring(ann.so, ann.eo);
+                    const text = glossText.substring(ann.so, ann.eo);
                     const linkedSense = loadedSenses[ann.s.toString()];
                     if (linkedSense?.l || !_db) {
                         parts.push(
@@ -2832,8 +2916,8 @@
                     }
                     lastIndex = ann.eo;
                 });
-                if (lastIndex < definitionText.length) {
-                    parts.push(<span key="text-end">{definitionText.substring(lastIndex)}</span>);
+                if (lastIndex < glossText.length) {
+                    parts.push(<span key="text-end">{glossText.substring(lastIndex)}</span>);
                 }
                 return parts;
             };
@@ -2911,7 +2995,7 @@
                     .sort((a, b) => getLangName(a).localeCompare(getLangName(b)))
                     .map(lang => <option key={lang} value={lang}>{getLangFullName(lang)}</option>),
             ];
-            const hasActiveSettings = definitionLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
+            const hasActiveSettings = glossLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
 
             // Concept graph
             const relationsMap = relatedConcepts[selectedConcept];
@@ -2929,16 +3013,7 @@
                 const relations = relatedConcepts[conceptId];
                 if (!relations) return [];
                 const categories = categorizeRelations(relations);
-                const available = [];
-                if (categories.hypernyms.length > 0) available.push('hypernyms');
-                if (categories.hyponyms.length > 0) available.push('hyponyms');
-                if (categories.meronyms.length > 0) available.push('meronyms');
-                if (categories.holonyms.length > 0) available.push('holonyms');
-                if (categories.roles.length > 0) available.push('roles');
-                if (categories.inferences.length > 0) available.push('inferences');
-                if (categories.opposites.length > 0) available.push('opposites');
-                if (categories.other.length > 0) available.push('other');
-                return available;
+                return Object.keys(categories).filter(category => categories[category].length > 0);
             };
 
             const handleCategorySelect = (conceptId, category) => {
@@ -3022,11 +3097,11 @@
                     const addNode = (id) => {
                         if (nodesMap.has(id)) return;
                         const concept = loadedConcepts[id] || loadConcept(id);
-                        const pos = getPosName(concept?.oc || '');
-                        const lblInfo = getConceptLabelDual(parseInt(id), definitionLanguage);
-                        const labelBase = lblInfo?.form || concept?.d?.[definitionLanguage] || concept?.d?.en || '';
+                        const pos = className(concept?.class || '');
+                        const lblInfo = getConceptLabelDual(parseInt(id), glossLanguage);
+                        const labelBase = lblInfo?.form || concept?.g?.[glossLanguage] || concept?.g?.en || '';
                         const labelActualLang = lblInfo?.lang;
-                        const label = (labelActualLang && labelActualLang !== definitionLanguage)
+                        const label = (labelActualLang && labelActualLang !== glossLanguage)
                             ? `${labelBase} [${labelActualLang}]` : labelBase;
                         nodesMap.set(id, {
                             id, label, pos,
@@ -3040,9 +3115,9 @@
                     });
 
                     // Build links from relations. Each concept's own relation list
-                    // already carries both directions of a pair (the forward type,
-                    // e.g. "hyp", from the narrower concept, and the inverse type,
-                    // e.g. "-hyp", from the broader one) -- so walking every visible
+                    // already carries both directions of a pair (the relation,
+                    // e.g. "class_hyponym_of", from the narrower concept, and the
+                    // incoming link "-class_hyponym_of" from the broader one) -- so walking every visible
                     // node would add the same edge twice, once per direction. Since
                     // edges are now drawn with a directional arrowhead, that would
                     // show two overlapping arrows pointing opposite ways. Dedupe by
@@ -3056,16 +3131,16 @@
                         for (const relType in rels) {
                             rels[relType].forEach(targetId => {
                                 if (!visibleNodes.has(targetId)) return;
-                                const isInverse = relType.startsWith('-');
-                                const shortCode = isInverse ? relType.substring(1) : relType;
+                                const isInverse = isInverseRel(relType);
+                                const name = relName(relType);
                                 const pairKey = sourceId < targetId ? `${sourceId}|${targetId}` : `${targetId}|${sourceId}`;
-                                const key = `${pairKey}|${shortCode}`;
+                                const key = `${pairKey}|${name}`;
                                 const existing = edgeMap.get(key);
                                 if (existing && !(existing.isInverse && !isInverse)) return;
                                 edgeMap.set(key, {
                                     source: sourceId, target: targetId,
                                     type: relType, isInverse,
-                                    color: _relColors[shortCode] || '#999'
+                                    color: relColour(name)
                                 });
                             });
                         }
@@ -3308,7 +3383,7 @@
                 };
             }, []);
 
-            const allPosValues = ['NOUN', 'VERB', 'ADJ', 'ADV', 'CONJ', 'ADP', 'NREF', 'UNK'];
+            const allPosValues = CLASSES;
             const siteName = siteConfig.name || siteConfig.title || '';
 
             useEffect(() => { if (dbError) setActiveTab('about'); }, [dbError]);
@@ -3320,9 +3395,9 @@
                 const lang = sense.lg;
                 const conceptId = sense.c?.toString();
                 // From static data the concept is read when its row nears
-                // the viewport; the search row already has the POS.
+                // the viewport; the search row already has the class.
                 const concept = conceptId ? (getConceptData(conceptId) || (_db ? loadConcept(conceptId) : null)) : null;
-                const pos = concept?.oc || sense.ontological_category || 'UNK';
+                const pos = concept?.class || sense.class || '';
                 if (!groupedByLanguageAndPos[lang]) groupedByLanguageAndPos[lang] = {};
                 if (!groupedByLanguageAndPos[lang][pos]) groupedByLanguageAndPos[lang][pos] = [];
                 const existing = groupedByLanguageAndPos[lang][pos].find(g => g.conceptId === conceptId);
@@ -3395,7 +3470,7 @@
                                             <div><span className="font-mono font-semibold">word</span> — exact match</div>
                                             <div><span className="font-mono font-semibold">hot*</span> or <span className="font-mono font-semibold">*ness</span> — glob (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
                                             <div><span className="font-mono font-semibold">i1234</span> or <span className="font-mono font-semibold">cili.i1234</span> — look up concept by ILI</div>
-                                            <div><span className="font-mono font-semibold">def:word</span> — search inside definitions</div>
+                                            <div><span className="font-mono font-semibold">def:word</span> — search inside glosses</div>
                                             <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for more</div>
                                         </div>
                                     )}
@@ -3413,12 +3488,12 @@
                                                     <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Search syntax</p>
                                                     <div><span className="font-mono font-semibold">dog</span> — exact word match</div>
                                                     <div><span className="font-mono font-semibold">dog*</span> or <span className="font-mono font-semibold">*ness</span> — wildcard (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
-                                                    <div><span className="font-mono font-semibold">def:bright</span> — search inside definitions</div>
+                                                    <div><span className="font-mono font-semibold">def:bright</span> — search inside glosses</div>
                                                     <div><span className="font-mono font-semibold">i1234</span> — look up concept by ILI</div>
                                                 </div>
                                                 <div className="space-y-1">
                                                     <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Filtering &amp; display</p>
-                                                    <p>Use <strong>⚙ Settings</strong> to filter results by language or part of speech, and to set the display language for definitions and synset labels.</p>
+                                                    <p>Use <strong>⚙ Settings</strong> to filter results by language or class, and to set the display language for glosses and concept labels.</p>
                                                 </div>
                                             </div>
                                         </div>
@@ -3434,12 +3509,12 @@
                                             <circle cx="12" cy="12" r="10" />
                                             <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
                                         </svg>
-                                        <span className="whitespace-nowrap">{getLangName(definitionLanguage)}</span>
+                                        <span className="whitespace-nowrap">{getLangName(glossLanguage)}</span>
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 flex-shrink-0 text-slate-400">
                                             <path d="m6 9 6 6 6-6" />
                                         </svg>
-                                        <select value={definitionLanguage} aria-label="Display language"
-                                            onChange={(e) => setDefinitionLanguage(e.target.value)}
+                                        <select value={glossLanguage} aria-label="Display language"
+                                            onChange={(e) => setGlossLanguage(e.target.value)}
                                             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                                             {displayLanguageOptions}
                                         </select>
@@ -3467,15 +3542,15 @@
                                                     <div className="space-y-2 pl-1">
                                                         <div className="flex items-center gap-2">
                                                             <label className="text-sm text-slate-600 whitespace-nowrap">Display results in</label>
-                                                            <select value={definitionLanguage}
-                                                                onChange={(e) => setDefinitionLanguage(e.target.value)}
+                                                            <select value={glossLanguage}
+                                                                onChange={(e) => setGlossLanguage(e.target.value)}
                                                                 className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm flex-grow min-w-0 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                                                             >
                                                                 {displayLanguageOptions}
                                                             </select>
                                                         </div>
-                                                        {definitionLanguage !== 'en' && (
-                                                            <p className="text-xs text-slate-500 pl-1">Labels and definitions fall back to English if unavailable</p>
+                                                        {glossLanguage !== 'en' && (
+                                                            <p className="text-xs text-slate-500 pl-1">Labels and glosses fall back to English if unavailable</p>
                                                         )}
                                                         <label className="flex items-center gap-2 cursor-pointer">
                                                             <input type="checkbox" checked={showPronunciation}
@@ -3543,7 +3618,7 @@
                                                         </div>
                                                         <div>
                                                             <div className="flex items-center gap-2 mb-1">
-                                                                <span className="text-sm text-slate-600">Part of speech</span>
+                                                                <span className="text-sm text-slate-600">Class</span>
                                                                 {posFilter.size > 0 && (
                                                                     <button onClick={() => { setPosFilter(new Set()); if (currentSearch) performSearch(currentSearch, languageFilter, new Set(), senseFilter); }}
                                                                         className="text-xs text-indigo-600 hover:underline">clear</button>
@@ -3551,7 +3626,7 @@
                                                             </div>
                                                             <div className="flex flex-wrap gap-2">
                                                                 {allPosValues.map(pos => (
-                                                                    <label key={pos} className="flex items-center gap-1 cursor-pointer">
+                                                                    <label key={pos} className="flex items-center gap-1 cursor-pointer" data-class={pos}>
                                                                         <input type="checkbox" checked={posFilter.has(pos)}
                                                                             onChange={() => {
                                                                                 const nf = new Set(posFilter);
@@ -3560,7 +3635,7 @@
                                                                                 setSenseFilter(null);
                                                                                 if (currentSearch) performSearch(currentSearch, languageFilter, nf, null);
                                                                             }} className="cursor-pointer" />
-                                                                        <span className="text-xs">{getPosName(pos, true)}</span>
+                                                                        <span className="text-xs">{className(pos, true)}</span>
                                                                     </label>
                                                                 ))}
                                                             </div>
@@ -3642,15 +3717,15 @@
                                 )}
                                 {view === 'search' && dbReady && !currentSearch && !senseFilter && (
                                     <div className="max-w-lg mx-auto mt-16 text-slate-600 space-y-5">
-                                        <p className="text-base">Search for a word, definition, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Click any sense to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages.</p>
+                                        <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Click any sense to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages.</p>
                                         <div className="bg-slate-50 border border-slate-200 rounded p-4 space-y-1.5 text-sm">
                                             <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide mb-2">Search syntax</p>
                                             <div><span className="font-mono font-semibold text-slate-800">dog</span> — exact word match</div>
                                             <div><span className="font-mono font-semibold text-slate-800">dog*</span> or <span className="font-mono font-semibold text-slate-800">*ness</span> — wildcard (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one character)</div>
-                                            <div><span className="font-mono font-semibold text-slate-800">def:bright</span> — search inside definitions: those in the display language, or in the languages you filter to</div>
+                                            <div><span className="font-mono font-semibold text-slate-800">def:bright</span> — search inside glosses: those in the display language, or in the languages you filter to</div>
                                             <div><span className="font-mono font-semibold text-slate-800">i1234</span> or <span className="font-mono font-semibold text-slate-800">cili.i1234</span> — look up concept by ILI</div>
                                         </div>
-                                        <p className="text-sm">Use <strong>⚙ Settings</strong> to filter results by language or part of speech, and to choose the display language for definitions and synset labels. This guide is always available via the <InfoIcon className="w-3.5 h-3.5" /> button.</p>
+                                        <p className="text-sm">Use <strong>⚙ Settings</strong> to filter results by language or class, and to choose the display language for glosses and concept labels. This guide is always available via the <InfoIcon className="w-3.5 h-3.5" /> button.</p>
                                     </div>
                                 )}
                                 {view === 'search' && dbReady && (
@@ -3658,7 +3733,7 @@
                                         {idNote && (
                                             <div id="id-note" className="mb-4 text-sm text-slate-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                                                 {idNote.wordnet
-                                                    ? <span>The synset <span className="font-mono">{idNote.id}</span> of <span className="font-mono">{idNote.wordnet}</span> is not shown: it has no definition, and concepts without one are left out.</span>
+                                                    ? <span>The synset <span className="font-mono">{idNote.id}</span> of <span className="font-mono">{idNote.wordnet}</span> is not shown: it has no gloss, and concepts without one are left out.</span>
                                                     : <span>No synset has the id <span className="font-mono">{idNote.id}</span>.</span>}
                                             </div>
                                         )}
@@ -3692,18 +3767,18 @@
                                                     {searchNote.total.toLocaleString()} forms match; showing the first {searchNote.shown.toLocaleString()}.
                                                     Narrow the pattern, or filter by language in ⚙ Settings.
                                                 </span>}
-                                                {searchNote.kind === 'definitions' && <>
+                                                {searchNote.kind === 'glosses' && <>
                                                     {searchNote.languages.length === 0 && <span>
-                                                        There are no definitions in the languages searched.
+                                                        There are no glosses in the languages searched.
                                                     </span>}
                                                     {searchNote.languages.length > 0 && <span>
-                                                        Searched the definitions in {searchNote.languages.length <= 3
+                                                        Searched the glosses in {searchNote.languages.length <= 3
                                                             ? searchNote.languages.map(getLangName).join(', ')
                                                             : `${searchNote.languages.length} languages`}.
                                                         {searchNote.total > searchNote.shown && ` ${searchNote.total.toLocaleString()} concepts match; showing the first ${searchNote.shown.toLocaleString()}.`}
                                                     </span>}
                                                     {searchNote.others > 0 && (
-                                                        <button onClick={() => performSearch(currentSearch, languageFilter, posFilter, senseFilter, { allDefinitionLanguages: true })}
+                                                        <button onClick={() => performSearch(currentSearch, languageFilter, posFilter, senseFilter, { allGlossLanguages: true })}
                                                             className="px-2 py-0.5 rounded border border-indigo-300 bg-white hover:bg-indigo-100 text-indigo-700">
                                                             Search all {searchNote.languages.length + searchNote.others} languages ({Math.max(1, Math.round(searchNote.bytes / 1e6))} MB)
                                                         </button>
@@ -3727,7 +3802,7 @@
                                                 </span>
                                                 {showHint && (
                                                     <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
-                                                        Too many results? Use the Language or POS filters in ⚙ Settings to narrow down.
+                                                        Too many results? Use the Language or Class filters in ⚙ Settings to narrow down.
                                                     </span>
                                                 )}
                                             </div>
@@ -3744,16 +3819,13 @@
                                                         {!collapsedSections[`lang-${lang}`] && (
                                                             <div className="sr-lang-body px-4 pb-4 space-y-4">
                                                                 {Object.entries(posByLang)
-                                                                    .sort(([a], [b]) => {
-                                                                        const order = ['NOUN','VERB','ADJ','ADV','CONJ','ADP','NREF','UNK'];
-                                                                        return order.indexOf(a) - order.indexOf(b);
-                                                                    })
+                                                                    .sort(([a], [b]) => classOrder(a) - classOrder(b))
                                                                     .map(([pos, groups]) => (
                                                                     <div key={pos} className="pl-1">
                                                                         {!senseFilter && (
                                                                             <button onClick={() => toggleSection(`pos-${lang}-${pos}`)}
                                                                                 className="sr-pos-head w-full flex items-center justify-between py-2 hover:bg-slate-50">
-                                                                                <h4 className="font-semibold text-slate-700">{getPosName(pos, true)}</h4>
+                                                                                <h4 className="font-semibold text-slate-700">{className(pos, true)}</h4>
                                                                                 <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`pos-${lang}-${pos}`]} className="w-3.5 h-3.5" /></span>
                                                                             </button>
                                                                         )}
@@ -3775,8 +3847,8 @@
                                                                                                         }
                                                                                                     });
                                                                                                 }
-                                                                                                const [definition, defLang] = selectDef(concept?.d, definitionLanguage);
-                                                                                                const defIsFallback = defLang && defLang !== definitionLanguage;
+                                                                                                const [gloss, defLang] = selectDef(concept?.g, glossLanguage);
+                                                                                                const defIsFallback = defLang && defLang !== glossLanguage;
                                                                                                 const hasExtra = !!(sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
                                                                                                 const isExpanded = synonymsCollapsed[sense.id] === false;
                                                                                                 return (
@@ -3796,10 +3868,10 @@
                                                                                                                     style={{textDecoration:'none',color:'inherit'}}
                                                                                                                     className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer w-full min-w-0 sm:flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
                                                                                                                     <span className="sr-def text-base flex-1 break-words leading-6">
-                                                                                                                        {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), definitionLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={definitionLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
-                                                                                                                        {/* sr-pos: hidden in the compact view, but only under a POS heading */}
-                                                                                                                        <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{getPosName(pos)}</span>{' · '}</span>
-                                                                                                                        <span className="text-slate-700">{definition}</span>{<LangBadge lang={defLang} currentLang={definitionLanguage} />}
+                                                                                                                        {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
+                                                                                                                        {/* sr-pos: hidden in the compact view, but only under a class heading */}
+                                                                                                                        <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
+                                                                                                                        <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
                                                                                                                     </span>
                                                                                                                     {(() => {
                                                                                                                         const { ids, isIndirect } = getArasaacFallback(concept);
@@ -3849,17 +3921,13 @@
                                                                                                                     </div>
                                                                                                                 )}
                                                                                                                 {sense.sr && sense.sr.length > 0 && (() => {
-                                                                                                                    const srByType = sense.sr.reduce((acc, rel) => {
-                                                                                                                        if (!acc[rel.t]) acc[rel.t] = [];
-                                                                                                                        acc[rel.t].push(rel);
-                                                                                                                        return acc;
-                                                                                                                    }, {});
-                                                                                                                    return Object.entries(srByType).map(([relType, rels]) => {
+                                                                                                                    const srByType = groupRelations(sense.sr, 'sense').flatMap(group => group.links);
+                                                                                                                    return srByType.map(([relType, rels]) => {
                                                                                                                         const shown = rels.slice(0, 10);
                                                                                                                         const hidden = rels.length - 10;
                                                                                                                         return (
                                                                                                                             <div key={relType} className="text-sm text-slate-600 flex gap-2 flex-wrap items-baseline">
-                                                                                                                                <span className="font-medium">{getRelLabel(relType)}:</span>
+                                                                                                                                <span className="font-medium">{getRelLabel(relType, 'sense')}:</span>
                                                                                                                                 {shown.map((rel, i) => {
                                                                                                                                     const toId = rel.to.toString();
                                                                                                                                     if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
@@ -3926,25 +3994,25 @@
                                         });
                                     }
 
-                                    const [mainDef, shownLang] = selectDef(concept.d, definitionLanguage, '(No definition available)');
-                                    const mainDefIsFallback = shownLang && shownLang !== definitionLanguage;
-                                    const altDefs = concept.d ? Object.entries(concept.d).filter(([l]) => l !== shownLang) : [];
+                                    const [mainDef, shownLang] = selectDef(concept.g, glossLanguage, '(No gloss available)');
+                                    const mainDefIsFallback = shownLang && shownLang !== glossLanguage;
+                                    const altDefs = concept.g ? Object.entries(concept.g).filter(([l]) => l !== shownLang) : [];
 
                                     // Static mode: labels.json/sharded fallback resolution isn't wired
                                     // into this prototype slice yet -- derive a reasonable label
                                     // directly from the concept's own already-fetched senses instead
                                     // of an extra fetch (requested language, else English, else any).
                                     const conceptLabel = _db
-                                        ? (getConceptLabel(parseInt(selectedConcept), definitionLanguage)?.form || '')
+                                        ? (getConceptLabel(parseInt(selectedConcept), glossLanguage)?.form || '')
                                         : (() => {
                                             const senses = Object.values(concept.senses || {});
-                                            const pick = senses.find(s => s.lg === definitionLanguage)
+                                            const pick = senses.find(s => s.lg === glossLanguage)
                                                 || senses.find(s => s.lg === 'en') || senses[0];
                                             return pick?.l || '';
                                         })();
                                     const isCoreConcept = _db
                                         ? (_hasCoreTable && cachedExec(
-                                            'SELECT 1 FROM core_synsets WHERE synset_rowid = ?',
+                                            'SELECT 1 FROM core_concepts WHERE concept_rowid = ?',
                                             [parseInt(selectedConcept)]
                                         ).length > 0)
                                         : !!concept.core;
@@ -3954,17 +4022,22 @@
                                             <button onClick={handleBackToSearch} className="mb-4 text-indigo-600 hover:underline">← Back to search</button>
                                             <div className="mb-4 flex gap-4 items-start">
                                                 <div className="flex-1">
-                                                    <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1">Concept</p>
+                                                    <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1"
+                                                        title={isCoreConcept ? 'A widely-known concept: one of the 4,960 OMWN core concepts' : undefined}
+                                                        data-core={isCoreConcept ? 'true' : undefined}>
+                                                        {isCoreConcept ? 'Core concept' : 'Concept'}
+                                                    </p>
                                                     <p className="text-base">
-                                                        {conceptLabel && <><span className="font-medium">{conceptLabel}</span>{' · '}</>}<span className="text-slate-600 italic">{getPosName(concept.oc)}</span>{isCoreConcept && <span title="widely-known concept (one of 4960 OMWN core concepts)" className="ml-1 cursor-help">✪</span>}{' · '}
-                                                        {concept.da ? renderDefinitionWithLinks(mainDef, concept.da) : mainDef}
-                                                        {<LangBadge lang={shownLang} currentLang={definitionLanguage} />}
-                                                        {<TranslatedBadge fromLang={concept.dtf?.[shownLang]} />}
-                                                        {concept.dr?.[shownLang] && renderProvenance('definitions', concept.dr[shownLang])}
+                                                        {conceptLabel && <><span className="font-medium">{conceptLabel}</span>{' · '}</>}<span className="text-slate-600 italic">{className(concept.class)}</span>{' · '}
+                                                        {concept.ga && shownLang === 'en' ? renderGlossWithLinks(mainDef, concept.ga) : mainDef}
+                                                        {<TruncatedNote concept={concept} lang={shownLang} />}
+                                                        {<LangBadge lang={shownLang} currentLang={glossLanguage} />}
+                                                        {<TranslatedBadge fromLang={concept.gtf?.[shownLang]} />}
+                                                        {concept.gr?.[shownLang] && renderProvenance('glosses', concept.gr[shownLang])}
                                                         {concept.ili && <span className="text-sm ml-2">⟪{concept.ili}⟫</span>}
                                                     </p>
                                                     {(() => {
-                                                        const exLang = concept.s?.[definitionLanguage] ? definitionLanguage : 'en';
+                                                        const exLang = concept.s?.[glossLanguage] ? glossLanguage : 'en';
                                                         const enExamples = (concept.s?.[exLang] || []).flatMap(sid => loadedSenses[sid.toString()]?.ex || []);
                                                         return enExamples.length > 0 && (
                                                             <p className="text-sm italic mt-1">
@@ -3999,21 +4072,19 @@
                                             {(() => {
                                                 // Sense relations: collect from all senses in this concept
                                                 const allSenseIds = concept.s ? Object.values(concept.s).flat().map(s => s.toString()) : [];
-                                                const senseRelsByType = {};
+                                                const senseRels = [];
                                                 allSenseIds.forEach(sid => {
                                                     const sd = loadedSenses[sid];
                                                     if (!sd?.sr) return;
                                                     sd.sr.forEach(rel => {
-                                                        const toId = rel.to.toString();
-                                                        if (!senseRelsByType[rel.t]) senseRelsByType[rel.t] = [];
-                                                        senseRelsByType[rel.t].push({
-                                                            fromLemma: sd.l, toSenseId: toId, rid: rel.rid,
+                                                        senseRels.push({
+                                                            t: rel.t, fromLemma: sd.l, toSenseId: rel.to.toString(),
                                                             toForm: rel.toForm, toConcept: rel.toConcept,
                                                             subtype: rel.subtype, subtypeLabel: rel.subtypeLabel,
                                                         });
                                                     });
                                                 });
-                                                const hasSenseRels = Object.keys(senseRelsByType).length > 0;
+                                                const hasSenseRels = senseRels.length > 0;
 
                                                 if (!relationsMap && !hasSenseRels) return null;
                                                 if (!hasRelationsToDisplay && !hasSenseRels) return null;
@@ -4036,9 +4107,8 @@
                                                         <div id="concept-graph" style={{ width: '100%', height: '500px' }} />
                                                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-2">
                                                             <span className="text-slate-500 italic flex-shrink-0">Hover a node to expand its relations.</span>
-                                                            {concept.cr && [...new Set(concept.cr.map(r => r.t))].map(type => {
-                                                                const short = RELATION_TO_SHORT[type];
-                                                                const color = _relColors[short] || _relColors[type] || '#999';
+                                                            {concept.cr && [...new Set(concept.cr.map(r => r.t))].sort(byRelOrder('concept')).map(type => {
+                                                                const color = relColour(type);
                                                                 return (
                                                                     <span key={type} className="flex items-center gap-1 whitespace-nowrap">
                                                                         <svg width="10" height="10" className="flex-shrink-0"><circle cx="5" cy="5" r="4" fill={color} /></svg>
@@ -4065,7 +4135,7 @@
                                                                             <button key={category} onClick={() => handleCategorySelect(hoveredNode, category)}
                                                                                 className={`block w-full text-left px-2 py-1 rounded flex items-center gap-2 ${isSelected ? 'bg-indigo-100 text-indigo-700' : 'hover:bg-slate-100'}`}>
                                                                                 <span className="w-4">{isSelected ? '☑' : '☐'}</span>
-                                                                                <span>{category.charAt(0).toUpperCase() + category.slice(1)}</span>
+                                                                                <span>{categoryLabel(category)}</span>
                                                                             </button>
                                                                         );
                                                                     })}
@@ -4076,43 +4146,17 @@
                                                             </div>
                                                         )}
                                                     </div>}
-                                                    {relationsView === 'text' && (
-                                                        <div className="space-y-1.5 text-sm ml-1">
-                                                            {concept.cr && Object.entries(
-                                                                concept.cr.reduce((acc, rel) => {
-                                                                    if (!acc[rel.t]) acc[rel.t] = [];
-                                                                    acc[rel.t].push(rel);
-                                                                    return acc;
-                                                                }, {})
-                                                            ).map(([relType, rels]) => {
-                                                                const groupKey = `cr-${relType}`;
-                                                                const isExpanded = expandedRelGroups.has(groupKey);
-                                                                const shown = isExpanded ? rels : rels.slice(0, 10);
-                                                                const hidden = rels.length - 10;
-                                                                return (
-                                                                <div key={relType} className="flex gap-2 flex-wrap items-baseline">
-                                                                    <span className="text-slate-500 italic flex-shrink-0">{getRelLabel(relType)}:</span>
-                                                                    {shown.map(rel => {
-                                                                        const li = getConceptLabelDual(parseInt(rel.to), definitionLanguage);
-                                                                        return (
-                                                                            <span key={rel.to} className="inline-flex items-baseline gap-0.5">
-                                                                                <a href={conceptHref(rel.to)}
-                                                                                    onClick={e => onConceptLinkClick(e, rel.to)}
-                                                                                    onMouseEnter={e => showTooltip(rel.to, e)}
-                                                                                    onMouseLeave={hideTooltip}
-                                                                                    className="text-indigo-600 hover:underline">
-                                                                                    {li?.form || `#${rel.to}`}
-                                                                                    {<LangBadge lang={li?.lang} currentLang={definitionLanguage} ml="ml-0.5" />}
-                                                                                </a>
-                                                                                {rel.subtypeLabel && (
-                                                                                    <span className="text-slate-400 text-xs italic" title={rel.subtype || ''}>
-                                                                                        ({rel.subtypeLabel})
-                                                                                    </span>
-                                                                                )}
-                                                                                {renderCompactProvenance('synsets', rel.to)}
-                                                                            </span>
-                                                                        );
-                                                                    })}
+                                                    {relationsView === 'text' && (() => {
+                                                        // One row of links of one relation, read one way.
+                                                        const renderRow = (keyPrefix, link, rels, kind, renderTarget) => {
+                                                            const groupKey = `${keyPrefix}-${link}`;
+                                                            const isExpanded = expandedRelGroups.has(groupKey);
+                                                            const shown = isExpanded ? rels : rels.slice(0, 10);
+                                                            const hidden = rels.length - 10;
+                                                            return (
+                                                                <div key={groupKey} className="flex gap-2 flex-wrap items-baseline" data-relation={link}>
+                                                                    <span className="text-slate-500 italic flex-shrink-0">{getRelLabel(link, kind)}:</span>
+                                                                    {shown.map(renderTarget)}
                                                                     {!isExpanded && hidden > 0 && (
                                                                         <button onClick={() => setExpandedRelGroups(prev => new Set([...prev, groupKey]))}
                                                                             className="text-slate-500 hover:text-slate-600 text-xs italic">
@@ -4120,63 +4164,88 @@
                                                                         </button>
                                                                     )}
                                                                 </div>
-                                                                );
-                                                            })}
-                                                            {hasSenseRels && <>
-                                                                <div className="text-xs text-slate-500 italic mt-1 mb-0.5">Related through senses:</div>
-                                                                {Object.entries(senseRelsByType).map(([relType, rels]) => {
-                                                                const groupKey = `sr-${relType}`;
-                                                                const isExpanded = expandedRelGroups.has(groupKey);
-                                                                const shown = isExpanded ? rels : rels.slice(0, 10);
-                                                                const hidden = rels.length - 10;
-                                                                return (
-                                                                <div key={`sr-${relType}`} className="flex gap-2 flex-wrap items-baseline">
-                                                                    <span className="text-slate-500 italic flex-shrink-0">{getRelLabel(relType)}:</span>
-                                                                    {shown.map(({ fromLemma, toSenseId, rid, toForm, toConcept, subtype, subtypeLabel }, i) => {
-                                                                        // toForm/toConcept are precomputed on the relation itself
-                                                                        // (mirroring write_wordnet_summaries()'s src_form/tgt_form) so
-                                                                        // the target label never waits on a separate sense fetch --
-                                                                        // still kick one off for the richer fields (provenance, etc).
-                                                                        if (loadedSenses[toSenseId] === undefined) loadSenseData(toSenseId, toConcept);
-                                                                        const toSense = loadedSenses[toSenseId] || (_db ? querySense(parseInt(toSenseId)) : null);
-                                                                        const cid = (toSense?.c ?? toConcept)?.toString();
-                                                                        const li = cid ? getConceptLabelDual(parseInt(cid), definitionLanguage) : null;
-                                                                        const conceptLabel = li?.form;
-                                                                        const targetLabel = toSense?.l || toForm || '…';
-                                                                        return (
-                                                                            <span key={i} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
-                                                                                <button onClick={() => targetLabel !== '…' && handleWordformClickWithSense(targetLabel, toSenseId)}
-                                                                                    className="text-indigo-600 hover:underline">
-                                                                                    {targetLabel}
-                                                                                </button>
-                                                                                {conceptLabel && conceptLabel !== targetLabel && (
-                                                                                    <span className="text-slate-500">
-                                                                                        ({conceptLabel}{<LangBadge lang={li.lang} currentLang={definitionLanguage} ml="ml-0.5" />})
-                                                                                    </span>
-                                                                                )}
-                                                                                {li?.lang && li.lang !== definitionLanguage && conceptLabel === targetLabel && (
-                                                                                    <LangBadge lang={li.lang} currentLang={definitionLanguage} ml="" />
-                                                                                )}
-                                                                                {subtypeLabel && (
-                                                                                    <span className="text-slate-400 text-xs italic" title={subtype || ''}>
-                                                                                        ({subtypeLabel})
-                                                                                    </span>
-                                                                                )}
-                                                                                {renderCompactProvenance('senses', parseInt(toSenseId))}
-                                                                            </span>
-                                                                        );
-                                                                    })}
-                                                                    {!isExpanded && hidden > 0 && (
-                                                                        <button onClick={() => setExpandedRelGroups(prev => new Set([...prev, groupKey]))}
-                                                                            className="text-slate-500 hover:text-slate-600 text-xs italic">
-                                                                            …{hidden} more
-                                                                        </button>
+                                                            );
+                                                        };
+                                                        // The rows of the relations that come under one
+                                                        // top-level relation, under a heading if there are several.
+                                                        const renderGroups = (keyPrefix, rels, kind, renderTarget) =>
+                                                            groupRelations(rels, kind).map(group => (
+                                                                <div key={`${keyPrefix}-group-${group.top}`} data-relation-group={group.top}
+                                                                    className={group.links.length > 1 ? 'space-y-0.5' : ''}>
+                                                                    {group.links.length > 1 && (
+                                                                        <div className="text-xs font-semibold text-slate-600">
+                                                                            {(group.category || getRelLabel(group.top, kind)).replace(/^./, c => c.toUpperCase())}
+                                                                        </div>
                                                                     )}
+                                                                    <div className={group.links.length > 1 ? 'ml-3 space-y-0.5' : ''}>
+                                                                        {group.links.map(([link, linkRels]) => renderRow(keyPrefix, link, linkRels, kind, renderTarget))}
+                                                                    </div>
                                                                 </div>
-                                                                );
-                                                            })}</>}
-                                                        </div>
-                                                    )}
+                                                            ));
+                                                        const renderConceptTarget = (rel) => {
+                                                            const li = getConceptLabelDual(parseInt(rel.to), glossLanguage);
+                                                            return (
+                                                                <span key={rel.to} className="inline-flex items-baseline gap-0.5">
+                                                                    <a href={conceptHref(rel.to)}
+                                                                        onClick={e => onConceptLinkClick(e, rel.to)}
+                                                                        onMouseEnter={e => showTooltip(rel.to, e)}
+                                                                        onMouseLeave={hideTooltip}
+                                                                        className="text-indigo-600 hover:underline">
+                                                                        {li?.form || `#${rel.to}`}
+                                                                        {<LangBadge lang={li?.lang} currentLang={glossLanguage} ml="ml-0.5" />}
+                                                                    </a>
+                                                                    {rel.subtypeLabel && (
+                                                                        <span className="text-slate-400 text-xs italic" title={rel.subtype || ''}>
+                                                                            ({rel.subtypeLabel})
+                                                                        </span>
+                                                                    )}
+                                                                    {renderCompactProvenance('concepts', rel.to)}
+                                                                </span>
+                                                            );
+                                                        };
+                                                        const renderSenseTarget = ({ toSenseId, toForm, toConcept, subtype, subtypeLabel }, i) => {
+                                                            // toForm/toConcept are precomputed on the relation itself
+                                                            // so the target label never waits on a separate sense
+                                                            // fetch -- still kick one off for the richer fields.
+                                                            if (loadedSenses[toSenseId] === undefined) loadSenseData(toSenseId, toConcept);
+                                                            const toSense = loadedSenses[toSenseId] || (_db ? querySense(parseInt(toSenseId)) : null);
+                                                            const cid = (toSense?.c ?? toConcept)?.toString();
+                                                            const li = cid ? getConceptLabelDual(parseInt(cid), glossLanguage) : null;
+                                                            const conceptLabel = li?.form;
+                                                            const targetLabel = toSense?.l || toForm || '…';
+                                                            return (
+                                                                <span key={i} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                                                                    <button onClick={() => targetLabel !== '…' && handleWordformClickWithSense(targetLabel, toSenseId)}
+                                                                        className="text-indigo-600 hover:underline">
+                                                                        {targetLabel}
+                                                                    </button>
+                                                                    {conceptLabel && conceptLabel !== targetLabel && (
+                                                                        <span className="text-slate-500">
+                                                                            ({conceptLabel}{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />})
+                                                                        </span>
+                                                                    )}
+                                                                    {li?.lang && li.lang !== glossLanguage && conceptLabel === targetLabel && (
+                                                                        <LangBadge lang={li.lang} currentLang={glossLanguage} ml="" />
+                                                                    )}
+                                                                    {subtypeLabel && (
+                                                                        <span className="text-slate-400 text-xs italic" title={subtype || ''}>
+                                                                            ({subtypeLabel})
+                                                                        </span>
+                                                                    )}
+                                                                    {renderCompactProvenance('senses', parseInt(toSenseId))}
+                                                                </span>
+                                                            );
+                                                        };
+                                                        return (
+                                                            <div className="space-y-1.5 text-sm ml-1">
+                                                                {concept.cr && renderGroups('cr', concept.cr, 'concept', renderConceptTarget)}
+                                                                {hasSenseRels && <>
+                                                                    <div className="text-xs text-slate-500 italic mt-1 mb-0.5">Related through senses:</div>
+                                                                    {renderGroups('sr', senseRels, 'sense', renderSenseTarget)}
+                                                                </>}
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </div>
                                                 );
                                             })()}
@@ -4202,29 +4271,29 @@
                                                 // one of the concepts a word is a form of.
                                                 const findTargets = (q) => {
                                                     const norm = q.replace(/^cili\./, '');
-                                                    const lang = definitionLanguage || 'en';
+                                                    const lang = glossLanguage || 'en';
                                                     const isIli = /^i\d+$/.test(norm);
                                                     if (_db) {
                                                         if (isIli) {
-                                                            const rows = cachedExec('SELECT rowid FROM synsets WHERE ili = ?', [norm]);
+                                                            const rows = cachedExec('SELECT rowid FROM concepts WHERE ili = ?', [norm]);
                                                             setPathTargetRowid(rows[0]?.rowid || null);
                                                             return;
                                                         }
                                                         setPathTargetRowid(null);
                                                         setPathWordSuggestions(cachedExec(
-                                                            `SELECT DISTINCT syn.rowid, f.form, syn.pos,
-                                                                    (SELECT d.definition FROM definitions d
-                                                                     JOIN languages l ON l.rowid = d.language_rowid
-                                                                     WHERE d.synset_rowid = syn.rowid AND l.code = ?
-                                                                     LIMIT 1) AS def
-                                                             FROM forms f
-                                                             JOIN entries e ON e.rowid = f.entry_rowid
-                                                             JOIN senses s ON s.entry_rowid = e.rowid
-                                                             JOIN synsets syn ON syn.rowid = s.synset_rowid
+                                                            `SELECT DISTINCT c.rowid, f.form, c.class AS cls,
+                                                                    (SELECT g.gloss FROM glosses g
+                                                                     JOIN languages l ON l.rowid = g.language_rowid
+                                                                     WHERE g.concept_rowid = c.rowid AND l.code = ?
+                                                                     LIMIT 1) AS gloss
+                                                             FROM wordforms f
+                                                             JOIN lexemes x ON x.rowid = f.lexeme_rowid
+                                                             JOIN senses s ON s.lexeme_rowid = x.rowid
+                                                             JOIN concepts c ON c.rowid = s.concept_rowid
                                                              WHERE f.normalized_form = lower(?)
-                                                             ORDER BY syn.pos, syn.rowid LIMIT 8`,
+                                                             ORDER BY c.rowid LIMIT 8`,
                                                             [lang, q]
-                                                        ));
+                                                        ).sort((a, b) => classOrder(a.cls) - classOrder(b.cls) || a.rowid - b.rowid));
                                                         return;
                                                     }
                                                     // Static data answers later: keep only the answer
@@ -4240,7 +4309,7 @@
                                                             .catch(reportPackError);
                                                     }
                                                 };
-                                                const targetLabel = pathTargetRowid ? getConceptLabelDual(pathTargetRowid, definitionLanguage) : null;
+                                                const targetLabel = pathTargetRowid ? getConceptLabelDual(pathTargetRowid, glossLanguage) : null;
                                                 return (
                                                 <div className="mb-4">
                                                     <h3 className="font-semibold mb-2 text-base">Path to concept</h3>
@@ -4285,14 +4354,14 @@
                                                                                 setPathWordSuggestions([]);
                                                                             }}>
                                                                             <span className="font-medium text-slate-800">{s.form}</span>
-                                                                            <span className="text-slate-500 italic text-xs">{getPosName(s.pos)}</span>
-                                                                            {s.def && <span className="text-slate-500 truncate text-xs">{s.def.length > 60 ? s.def.slice(0,60)+'…' : s.def}</span>}
+                                                                            <span className="text-slate-500 italic text-xs">{className(s.cls)}</span>
+                                                                            {s.gloss && <span className="text-slate-500 truncate text-xs">{s.gloss.length > 60 ? s.gloss.slice(0,60)+'…' : s.gloss}</span>}
                                                                         </button>
                                                                     ))}
                                                                 </div>
                                                             )}
                                                         </div>
-                                                        {targetLabel && <span className="text-sm text-slate-600">{targetLabel.form}{<LangBadge lang={targetLabel.lang} currentLang={definitionLanguage} />}</span>}
+                                                        {targetLabel && <span className="text-sm text-slate-600">{targetLabel.form}{<LangBadge lang={targetLabel.lang} currentLang={glossLanguage} />}</span>}
                                                         {pathTargetIli && !pathTargetRowid && pathWordSuggestions.length === 0 && <span className="text-xs text-slate-500 italic">not found</span>}
                                                         <button
                                                             onClick={() => pathTargetRowid && runPath(pathTargetRowid)}
@@ -4306,12 +4375,12 @@
                                                     {pathResult && (
                                                         <div className="flex flex-wrap items-center gap-1 text-sm">
                                                             {pathResult.map((step, i) => {
-                                                                const li = getConceptLabelDual(step.node, definitionLanguage);
+                                                                const li = getConceptLabelDual(step.node, glossLanguage);
                                                                 return (
                                                                     <React.Fragment key={i}>
                                                                         {i > 0 && step.rel && (
                                                                             <span className="text-slate-500 text-xs italic whitespace-nowrap">
-                                                                                {step.back ? `←${getRelLabel(step.rel)}—` : `—${getRelLabel(step.rel)}→`}
+                                                                                {`—${getRelLabel(step.back ? '-' + step.rel : step.rel)}→`}
                                                                             </span>
                                                                         )}
                                                                         <a href={conceptHref(step.node)}
@@ -4320,7 +4389,7 @@
                                                                             onMouseLeave={hideTooltip}
                                                                             className={`px-1.5 py-0.5 rounded text-xs border ${step.node === parseInt(selectedConcept) ? 'bg-indigo-100 border-indigo-400 text-indigo-800 font-semibold' : 'bg-white border-slate-300 text-indigo-600 hover:border-indigo-400'}`}>
                                                                             {li?.form || `#${step.node}`}
-                                                                            {<LangBadge lang={li?.lang} currentLang={definitionLanguage} ml="ml-0.5" />}
+                                                                            {<LangBadge lang={li?.lang} currentLang={glossLanguage} ml="ml-0.5" />}
                                                                         </a>
                                                                     </React.Fragment>
                                                                 );
@@ -4333,13 +4402,14 @@
 
                                             {altDefs.length > 0 && (
                                                 <div className="mb-4">
-                                                    <h3 className="font-semibold mb-2 text-base">Other definitions:</h3>
+                                                    <h3 className="font-semibold mb-2 text-base">Other glosses:</h3>
                                                     <div className="space-y-1 ml-2">
                                                         {altDefs.map(([lang, def]) => (
                                                             <div key={lang} className="text-sm">
                                                                 <span className="font-semibold text-slate-700" title={getLangFullName(lang)}>{getLangName(lang)}:</span> {def}
-                                                                {<TranslatedBadge fromLang={concept.dtf?.[lang]} />}
-                                                                {concept.dr?.[lang] && renderProvenance('definitions', concept.dr[lang])}
+                                                                {<TruncatedNote concept={concept} lang={lang} />}
+                                                                {<TranslatedBadge fromLang={concept.gtf?.[lang]} />}
+                                                                {concept.gr?.[lang] && renderProvenance('glosses', concept.gr[lang])}
                                                             </div>
                                                         ))}
                                                     </div>
@@ -4425,9 +4495,9 @@
                                                 <h3 className="font-semibold mb-2">Concept:</h3>
                                                 {(() => {
                                                     const cid = sense.c?.toString();
-                                                    const li = cid ? getConceptLabelDual(parseInt(cid), definitionLanguage) : null;
+                                                    const li = cid ? getConceptLabelDual(parseInt(cid), glossLanguage) : null;
                                                     const cd = cid ? (getConceptData(cid) || loadConcept(cid)) : null;
-                                                    const [def] = cd ? selectDef(cd.d, definitionLanguage, '') : [''];
+                                                    const [def] = cd ? selectDef(cd.g, glossLanguage, '') : [''];
                                                     return (
                                                         <a href={conceptHref(sense.c)}
                                                             onClick={e => onConceptLinkClick(e, sense.c)}
@@ -4435,7 +4505,7 @@
                                                             onMouseLeave={hideTooltip}
                                                             className="text-indigo-600 hover:underline">
                                                             {li?.form || sense.c}
-                                                            {li && <span className="text-slate-500 font-normal"> · <span className="italic">{getPosName(cd?.oc)}</span>{def ? ' · ' + (def.length > 100 ? def.slice(0,100)+'…' : def) : ''}</span>}
+                                                            {li && <span className="text-slate-500 font-normal"> · <span className="italic">{className(cd?.class)}</span>{def ? ' · ' + (def.length > 100 ? def.slice(0,100)+'…' : def) : ''}</span>}
                                                         </a>
                                                     );
                                                 })()}
@@ -4452,15 +4522,15 @@
                                             )}
                                             {sense.sr && sense.sr.length > 0 && (
                                                 <div className="mb-4">
-                                                    <h3 className="font-semibold mb-2">Sense Relations:</h3>
+                                                    <h3 className="font-semibold mb-2">Sense relations:</h3>
                                                     <div className="ml-2 space-y-1 text-sm">
-                                                        {sense.sr.map((rel, i) => {
+                                                        {[...sense.sr].sort((a, b) => relOrder(a.t, 'sense') - relOrder(b.t, 'sense')).map((rel, i) => {
                                                             const toId = rel.to.toString();
                                                             if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
                                                             const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
                                                             return (
                                                                 <div key={i}>
-                                                                    <span className="text-slate-600">{getRelLabel(rel.t)}:</span>{' '}
+                                                                    <span className="text-slate-600">{getRelLabel(rel.t, 'sense')}:</span>{' '}
                                                                     <a href={senseHref(rel.to)}
                                                                         onClick={e => onSenseLinkClick(e, rel.to)}
                                                                         className="text-indigo-600 hover:underline">
@@ -4493,8 +4563,8 @@
                                             {[
                                                 ['Wordnets',  dbStats.wordnets],
                                                 ['Languages', dbStats.languages],
-                                                ['Concepts',  dbStats.synsets],
-                                                ['Entries',   dbStats.entries],
+                                                ['Concepts',  dbStats.concepts],
+                                                ['Lexemes',   dbStats.lexemes],
                                                 ['Senses',    dbStats.senses],
                                             ].map(([label, n]) => (
                                                 <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm">
@@ -4535,8 +4605,8 @@
                                                                     ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{r.label || r.code}</a>
                                                                     : (r.label || r.code)}
                                                             </td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{r.synset_count != null ? r.synset_count.toLocaleString() : '—'}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{r.sense_count != null ? r.sense_count.toLocaleString() : '—'}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -4720,22 +4790,18 @@
                                 const r = allResources.find(res => res.code === selectedWordnet);
                                 if (!r) return <p className="text-slate-600">Wordnet not found.</p>;
                                 const summary = wordnetSummary;
-                                const extra = (() => { try { return r.extra ? JSON.parse(r.extra) : null; } catch(e) { return null; } })();
                                 const metaRows = [
                                     ['ID',         r.code],
                                     ['Version',    r.version],
                                     ['URL',        r.url],
-                                    ['Licence',    r.licence, licenceUrl(r.licence)],
+                                    ['Licence',    resourceLicence(r), resourceLicenceUrl(r)],
                                     ['Email',      r.email],
-                                    ['Status',     r.status],
-                                    ['Confidence', r.confidence_score != null ? r.confidence_score : null],
                                     ['Citation',   r.citation],
-                                    ...(extra ? Object.entries(extra).map(([k, v]) => [k.replace(/^.*[/:}]/, ''), v]) : []),
                                 ].filter(([, v]) => v != null && v !== '');
-                                const byPos = {};
+                                const byClass = {};
                                 (summary?.examples || []).forEach(e => {
-                                    if (!byPos[e.pos]) byPos[e.pos] = [];
-                                    byPos[e.pos].push(e);
+                                    if (!byClass[e.class]) byClass[e.class] = [];
+                                    byClass[e.class].push(e);
                                 });
                                 return (
                                 <div data-testid="wordnet-summary">
@@ -4793,12 +4859,12 @@
                                         <h3 className="text-base font-semibold text-slate-900 mb-3">Coverage</h3>
                                         <div className={`grid gap-3 mb-4 ${summary ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2'}`}>
                                             {[
-                                                ['Concepts',    r.synset_count],
-                                                ['Senses',      r.sense_count],
+                                                ['Concepts',    r.conceptCount],
+                                                ['Senses',      r.senseCount],
                                                 ...(summary ? [
                                                     ['ILI %',       summary.iliPct != null ? `${summary.iliPct}%` : null],
-                                                    ['Definitions', summary.defCount],
-                                                    ['Examples',    summary.exCount],
+                                                    ['Glosses',     summary.glossCount],
+                                                    ['Examples',    summary.exampleCount],
                                                 ] : []),
                                             ].filter(([, n]) => n != null).map(([label, n]) => (
                                                 <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm">
@@ -4809,33 +4875,33 @@
                                         </div>
                                         {summary === false && (
                                             <p className="text-sm text-slate-600" data-testid="wordnet-no-summary">
-                                                This build has no further details for this wordnet (its parts of speech, relations and example words).
+                                                This build has no further details for this wordnet (its classes, relations and example words).
                                             </p>
                                         )}
-                                        {summary?.posStats && (
+                                        {summary?.classStats && (
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                                             <table className="w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
-                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Part of speech</th>
+                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Class</th>
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">Concepts</th>
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">With ILI</th>
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Examples</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {summary.posStats.map((row, i) => (
-                                                        <tr key={row.pos} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{posToHumanReadable[row.pos] || row.pos}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.cnt.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.withIli.toLocaleString()}</td>
+                                                    {summary.classStats.map((row, i) => (
+                                                        <tr key={row.class} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
+                                                            <td className="px-3 py-2">{className(row.class, true)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{row.iliCount.toLocaleString()}</td>
                                                             <td className="px-3 py-2">
                                                                 <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-                                                                    {(byPos[row.pos] || []).map((item, j) => (
+                                                                    {(byClass[row.class] || []).map((item, j) => (
                                                                         <a key={j}
-                                                                            href={conceptHref(item.synset_rowid)}
-                                                                            onClick={e => { onConceptLinkClick(e, item.synset_rowid); setActiveTab('browser'); }}
-                                                                            onMouseEnter={e => showTooltip(item.synset_rowid, e)}
+                                                                            href={conceptHref(item.concept)}
+                                                                            onClick={e => { onConceptLinkClick(e, item.concept); setActiveTab('browser'); }}
+                                                                            onMouseEnter={e => showTooltip(item.concept, e)}
                                                                             onMouseLeave={hideTooltip}
                                                                             className="text-indigo-600 hover:underline">
                                                                             {item.form}
@@ -4851,9 +4917,9 @@
                                         )}
                                     </div>
 
-                                    {summary && summary.relDist.length > 0 && (
+                                    {summary?.conceptRelations?.length > 0 && (
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                            <h3 className="text-base font-semibold text-slate-900 mb-3">Semantic relations</h3>
+                                            <h3 className="text-base font-semibold text-slate-900 mb-3">Concept relations</h3>
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                                             <table className="w-full text-sm">
                                                 <thead>
@@ -4864,19 +4930,19 @@
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {summary.relDist.map((row, i) => {
-                                                        const srcLabel = row.ex_src_rowid ? getConceptLabelDual(row.ex_src_rowid, r.language)?.form : null;
-                                                        const tgtLabel = row.ex_tgt_rowid ? getConceptLabelDual(row.ex_tgt_rowid, r.language)?.form : null;
+                                                    {summary.conceptRelations.map((row, i) => {
+                                                        const srcLabel = row.source ? getConceptLabelDual(row.source, r.language)?.form : null;
+                                                        const tgtLabel = row.target ? getConceptLabelDual(row.target, r.language)?.form : null;
                                                         return (
                                                         <tr key={row.type} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
                                                             <td className="px-3 py-2">{getRelLabel(row.type)}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.cnt.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
                                                             <td className="px-3 py-2 text-xs">
                                                                 {srcLabel && tgtLabel ? (
                                                                     <>
-                                                                        <a href={conceptHref(row.ex_src_rowid)} onClick={e => { onConceptLinkClick(e, row.ex_src_rowid); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.ex_src_rowid, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{srcLabel}</a>
+                                                                        <a href={conceptHref(row.source)} onClick={e => { onConceptLinkClick(e, row.source); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.source, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{srcLabel}</a>
                                                                         {' → '}
-                                                                        <a href={conceptHref(row.ex_tgt_rowid)} onClick={e => { onConceptLinkClick(e, row.ex_tgt_rowid); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.ex_tgt_rowid, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{tgtLabel}</a>
+                                                                        <a href={conceptHref(row.target)} onClick={e => { onConceptLinkClick(e, row.target); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.target, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{tgtLabel}</a>
                                                                     </>
                                                                 ) : <span className="text-slate-500">—</span>}
                                                             </td>
@@ -4889,7 +4955,7 @@
                                         </div>
                                     )}
 
-                                    {summary && summary.senseRelDist.length > 0 && (
+                                    {summary?.senseRelations?.length > 0 && (
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                             <h3 className="text-base font-semibold text-slate-900 mb-3">Sense relations</h3>
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -4902,16 +4968,16 @@
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {summary.senseRelDist.map((row, i) => (
+                                                    {summary.senseRelations.map((row, i) => (
                                                         <tr key={row.type} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{getRelLabel(row.type)}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.cnt.toLocaleString()}</td>
+                                                            <td className="px-3 py-2">{getRelLabel(row.type, 'sense')}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
                                                             <td className="px-3 py-2 text-xs">
-                                                                {row.src_form && row.tgt_form ? (
+                                                                {row.sourceForm && row.targetForm ? (
                                                                     <>
-                                                                        <a href={senseHref(row.ex_src_rowid)} onClick={e => { onSenseLinkClick(e, row.ex_src_rowid); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.src_form}</a>
+                                                                        <a href={senseHref(row.source)} onClick={e => { onSenseLinkClick(e, row.source); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.sourceForm}</a>
                                                                         {' → '}
-                                                                        <a href={senseHref(row.ex_tgt_rowid)} onClick={e => { onSenseLinkClick(e, row.ex_tgt_rowid); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.tgt_form}</a>
+                                                                        <a href={senseHref(row.target)} onClick={e => { onSenseLinkClick(e, row.target); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.targetForm}</a>
                                                                     </>
                                                                 ) : <span className="text-slate-500">—</span>}
                                                             </td>
@@ -4923,15 +4989,15 @@
                                         </div>
                                     )}
 
-                                    {summary?.leftOut && (summary.leftOut.synsets > 0 || cleaningLosses(summary.leftOut).length > 0) && (
+                                    {summary?.leftOut && (summary.leftOut.concepts > 0 || cleaningLosses(summary.leftOut).length > 0) && (
                                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 sm:p-6 shadow-sm" data-testid="wordnet-left-out">
                                             <h3 className="text-base font-semibold text-slate-900 mb-1">Not included</h3>
                                             <div className="text-sm text-slate-800 space-y-2">
-                                                {summary.leftOut.synsets > 0 && (
+                                                {summary.leftOut.concepts > 0 && (
                                                     <p>
-                                                        {summary.leftOut.synsets.toLocaleString()} of this wordnet's {summary.leftOut.ofSynsets.toLocaleString()} synsets
-                                                        are not in {siteName || 'Cygnet'}: they have no definition in any language (and no ILI
-                                                        link to take one from), and concepts without a definition are left
+                                                        {summary.leftOut.concepts.toLocaleString()} of this wordnet's {summary.leftOut.ofConcepts.toLocaleString()} concepts
+                                                        are not in {siteName || 'Cygnet'}: they have no gloss in any language (and no ILI
+                                                        link to take one from), and concepts without a gloss are left
                                                         out.{leftOutLosses(summary.leftOut)}
                                                     </p>
                                                 )}
@@ -4981,7 +5047,7 @@
                             const sortResources = (col) => setWnSort(s => ({ col, asc: s.col === col ? !s.asc : true }));
                             const sortedResources = (() => {
                                 if (!wnSort.col) return allResources;
-                                const key = { Language: r => getLangFullName(r.language) || '', Name: r => r.label || r.code || '', Concepts: r => r.synset_count ?? -1, Senses: r => r.sense_count ?? -1, Version: r => r.version || '', Licence: r => shortLicence(r.licence) || '' }[wnSort.col];
+                                const key = { Language: r => getLangFullName(r.language) || '', Name: r => r.label || r.code || '', Concepts: r => r.conceptCount ?? -1, Senses: r => r.senseCount ?? -1, Version: r => r.version || '', Licence: r => shortLicence(resourceLicence(r)) || '' }[wnSort.col];
                                 return [...allResources].sort((a, b) => {
                                     const av = key(a), bv = key(b);
                                     const cmp = typeof av === 'number' ? av - bv : av.localeCompare(bv);
@@ -5044,15 +5110,15 @@
                                                             <div className="absolute right-0 top-full mt-1 hidden group-hover/wni:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-40 w-56 space-y-1">
                                                                 {r.version && <div><span className="text-slate-500">Version:</span> {r.version}</div>}
                                                                 {r.language && <div><span className="text-slate-500">Language:</span> {getLangFullName(r.language)}</div>}
-                                                                {r.licence && <div><span className="text-slate-500">Licence:</span> {licenceUrl(r.licence) ? <a href={licenceUrl(r.licence)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a> : shortLicence(r.licence)}</div>}
-                                                                {r.synset_count != null && <div><span className="text-slate-500">Concepts:</span> {r.synset_count.toLocaleString()}</div>}
-                                                                {r.sense_count != null && <div><span className="text-slate-500">Senses:</span> {r.sense_count.toLocaleString()}</div>}
+                                                                {resourceLicence(r) && <div><span className="text-slate-500">Licence:</span> {resourceLicenceUrl(r) ? <a href={resourceLicenceUrl(r)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(resourceLicence(r))}</a> : shortLicence(resourceLicence(r))}</div>}
+                                                                {r.conceptCount != null && <div><span className="text-slate-500">Concepts:</span> {r.conceptCount.toLocaleString()}</div>}
+                                                                {r.senseCount != null && <div><span className="text-slate-500">Senses:</span> {r.senseCount.toLocaleString()}</div>}
                                                                 <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for full summary (may be slow)</div>
                                                             </div>
                                                         </span>
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{r.synset_count != null ? r.synset_count.toLocaleString() : '—'}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{r.sense_count != null ? r.sense_count.toLocaleString() : '—'}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
                                                     <td className="px-3 py-2 whitespace-nowrap">{r.version || '—'}</td>
                                                     <td className="px-3 py-2">
                                                         {r.citation
@@ -5060,10 +5126,10 @@
                                                             : '—'}
                                                     </td>
                                                     <td className="px-3 py-2 whitespace-nowrap">
-                                                        {!r.licence ? '—'
-                                                            : licenceUrl(r.licence)
-                                                            ? <a href={licenceUrl(r.licence)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(r.licence)}</a>
-                                                            : shortLicence(r.licence)}
+                                                        {!resourceLicence(r) ? '—'
+                                                            : resourceLicenceUrl(r)
+                                                            ? <a href={resourceLicenceUrl(r)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(resourceLicence(r))}</a>
+                                                            : shortLicence(resourceLicence(r))}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -5104,8 +5170,8 @@
                     const ct = conceptTooltip;
                     const concept = getConceptData(ct.id.toString());
                     if (!concept) return null;
-                    const [def] = selectDef(concept.d, definitionLanguage, '');
-                    const li = getConceptLabelDual(ct.id, definitionLanguage);
+                    const [def] = selectDef(concept.g, glossLanguage, '');
+                    const li = getConceptLabelDual(ct.id, glossLanguage);
                     const allSenseIds = concept.s ? Object.values(concept.s).flat().map(s => s.toString()) : [];
                     const firstEx = allSenseIds.map(sid => loadedSenses[sid]?.ex?.[0]).find(Boolean);
                     // Clamp both axes -- the pointer-relative offset alone can place the
@@ -5120,7 +5186,7 @@
                         <div style={{ position: 'fixed', left, top, zIndex: 9999, maxWidth: TOOLTIP_W, pointerEvents: 'none' }}
                              className="bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 px-3 py-2 text-sm animate-[tooltip-in_0.1s_ease-out]">
                             {li && <div className="font-semibold text-slate-800">{li.form}</div>}
-                            <div className="text-slate-500 italic text-xs">{getPosName(concept.oc)}</div>
+                            <div className="text-slate-500 italic text-xs">{className(concept.class)}</div>
                             {def && <div className="text-slate-700 mt-1">{def.length > 160 ? def.slice(0, 160) + '…' : def}</div>}
                             {firstEx && <div className="text-slate-500 italic mt-0.5 text-xs">"{renderExample(firstEx)}"</div>}
                         </div>

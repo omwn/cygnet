@@ -22,8 +22,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cygnet_build.format import cyg
-from cygnet_build.lmf import LEXICON_TAGS, iter_lmf, parse_note, pos_label, relation_type
-from cygnet_build.merge import INVERSE_CONCEPT_RELATIONS, INVERSE_SENSE_RELATIONS, root_tag
+from cygnet_build.lmf import (
+    INVERSE_CONCEPT_RELATIONS,
+    INVERSE_SENSE_RELATIONS,
+    LEXICON_TAGS,
+    iter_lmf,
+    parse_note,
+    pos_label,
+    relation_type,
+)
+from cygnet_build.merge import root_tag
 from cygnet_build.presynth import log_path
 from cygnet_build.relations import registry
 
@@ -37,7 +45,7 @@ _REGISTRY = registry()
 HYPERNYM_TYPES = frozenset({"hypernym", "instance_hypernym"}) | frozenset(
     _REGISTRY.subtree("concept", "hyponym_of"))
 
-# cygnet_build.merge.INVERSE_CONCEPT_RELATIONS / INVERSE_SENSE_RELATIONS are the
+# cygnet_build.lmf.INVERSE_CONCEPT_RELATIONS / INVERSE_SENSE_RELATIONS are the
 # single source of truth for which relation types Cygnet actually handles
 # (both the forward name and its auto-generated inverse) — merge.py's
 # _do_concept_relation()/_do_sense_relation() accept ANY relation_type

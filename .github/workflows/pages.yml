@@ -67,7 +67,7 @@ jobs:
 
       - name: Download the databases the page still needs
         # The page loads a database only for what the static data lacks:
-        # the main one without the form list, the definitions and the
+        # the main one without the form list, the glosses and the
         # relation graph; the provenance one without the sources and ids
         # packs.  Both stay release downloads (the About tab links there).
         env:
@@ -79,7 +79,7 @@ jobs:
           main=$(jq -r '.databases.main.filename // "cygnet.db.gz"' web/local.json)
           provenance=$(jq -r '.databases.provenance.filename // "provenance.db.gz"' web/local.json)
           needed=()
-          has '.packs and .graph and .forms and .definitions' || needed+=("$main")
+          has '.format == 2 and .packs and .graph and .forms and .glosses' || needed+=("$main")
           has '.packs.sources and .packs.ids' || needed+=("$provenance")
           for file in "${needed[@]}"; do
             echo "::warning::The static data of $TAG is incomplete; deploying $file"

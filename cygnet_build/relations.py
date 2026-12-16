@@ -11,11 +11,15 @@ used when a source gives no subtype.
 
 Use :func:`registry` for the loaded registry and :meth:`Registry.map_lmf` to
 map a WN-LMF relType (or a legacy alias) onto a Cygnet relation.
+:func:`web_relations` is the registry as the web page reads it
+(``web/relations.json``, written by the build with
+:func:`write_web_relations`).
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +44,11 @@ class Relation:
         source_class: For a relation sources store both ways, the class
             its source should have (see relations.toml).
         target_class: Likewise, the class of its target.
+        category: The group of a relation without a parent (taxonomy,
+            parts, ...); None on a subtype, which is in its parent's.
+        colour: The colour the page draws it in, or None for its parent's.
+        labels: ``label`` in other languages, by language code.
+        inverse_labels: ``inverse_label`` in other languages.
     """
 
     name: str
@@ -52,6 +61,10 @@ class Relation:
     lmf_inverse: tuple[str, ...] = ()
     source_class: str | None = None
     target_class: str | None = None
+    category: str | None = None
+    colour: str | None = None
+    labels: tuple[tuple[str, str], ...] = ()
+    inverse_labels: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -125,6 +138,11 @@ class Registry:
             parent = self.relations[kind][parent].parent
         return out
 
+    def top(self, kind: str, name: str) -> str:
+        """The relation without a parent that *name* is (a subtype of)."""
+        ancestors = self.ancestors(kind, name)
+        return ancestors[-1] if ancestors else name
+
     def subtree(self, kind: str, name: str) -> list[str]:
         """A relation and all its subtypes, in registry order: what a query
         for *name* covers."""
@@ -152,7 +170,10 @@ def load_registry(path: Path = REGISTRY_FILE) -> Registry:
                 label=spec.get('label', name.replace('_', ' ')),
                 inverse_label=spec.get('inverse_label', name.replace('_', ' ')),
                 lmf=tuple(spec.get('lmf', ())), lmf_inverse=tuple(spec.get('lmf_inverse', ())),
-                source_class=spec.get('source_class'), target_class=spec.get('target_class'))
+                source_class=spec.get('source_class'), target_class=spec.get('target_class'),
+                category=spec.get('category'), colour=spec.get('colour'),
+                labels=tuple(sorted(spec.get('labels', {}).items())),
+                inverse_labels=tuple(sorted(spec.get('inverse_labels', {}).items())))
     dropped = {kind: frozenset(data.get('dropped', {}).get(kind, ())) for kind in KINDS}
     return Registry(relations, dropped)
 
@@ -161,3 +182,53 @@ def load_registry(path: Path = REGISTRY_FILE) -> Registry:
 def registry() -> Registry:
     """The registry of cygnet_build/relations.toml, read once."""
     return load_registry()
+
+
+# web/relations.json's own format: a page refuses a file of another.
+WEB_RELATIONS_FORMAT = 1
+
+
+def web_relations(reg: Registry | None = None) -> dict:
+    """The registry as the web page reads it (``web/relations.json``).
+
+    Args:
+        reg: The registry; the default one if None.
+
+    Returns:
+        ``{"format": 1, "concept": {name: entry}, "sense": {name: entry}}``,
+        the relations in registry order (parents first).  An entry has
+        ``parent`` (or null), ``top`` (the relation without a parent it
+        comes under: the page groups relations by it), ``symmetric``,
+        ``label``, ``inverse_label``, ``category`` and ``colour`` (both
+        taken from the parent where the relation has none of its own),
+        and, where the registry has labels in other languages, ``labels``
+        and ``inverse_labels`` by language code.
+    """
+    reg = reg or registry()
+    out: dict = {'format': WEB_RELATIONS_FORMAT}
+    for kind in KINDS:
+        entries: dict[str, dict] = {}
+        for name, rel in reg.relations[kind].items():
+            lineage = [rel, *(reg.get(kind, p) for p in reg.ancestors(kind, name))]
+            entry = {
+                'parent': rel.parent,
+                'top': lineage[-1].name,
+                'symmetric': rel.symmetric,
+                'label': rel.label,
+                'inverse_label': rel.inverse_label,
+                'category': lineage[-1].category,
+                'colour': next((r.colour for r in lineage if r.colour), None),
+            }
+            if rel.labels:
+                entry['labels'] = dict(rel.labels)
+            if rel.inverse_labels:
+                entry['inverse_labels'] = dict(rel.inverse_labels)
+            entries[name] = entry
+        out[kind] = entries
+    return out
+
+
+def write_web_relations(path: Path, reg: Registry | None = None) -> None:
+    """Write :func:`web_relations` as JSON to *path* (``web/relations.json``)."""
+    text = json.dumps(web_relations(reg), ensure_ascii=False, indent=1) + '\n'
+    Path(path).write_text(text, encoding='utf-8')

@@ -3,13 +3,13 @@
 Uses a small purpose-built test database (built by conftest.py) with known
 contents, so every assertion can be exact.
 
-Test DB contents (see conftest._UI_TEST_WORDNET):
-  Synsets:  entity (i1), animal (i2), dog (i3), brightness (i4), dogfish (i5),
+Test DB contents (tests/wordnets/wn-en.cyg and wn-fr.cyg):
+  Concepts: entity (i1), animal (i2), dog (i3), brightness (i4), dogfish (i5),
             mouse (i9)
   Senses:   en:entity, en:animal, en:dog, en:brightness, en:dogfish, en:mouse,
             fr:chien
   Variants: en:dog has variant form "doggo"
-  Relations: dog→animal (hypernym), animal→entity (hypernym)
+  Relations: dog→animal (class_hyponym_of), animal→entity (class_hyponym_of)
   Translation: en:mouse's gloss is tagged translated_from="fr"
   Examples: en:dog has 2 examples — one plain, one with a literal
             "<script>"/"<img onerror>" payload outside the annotated token
@@ -40,9 +40,6 @@ from cygnet_build.pack import load_index, read_pack
 
 _DB_LOAD_TIMEOUT = 60_000   # ms — allow extra time on slower/loaded machines
 
-# The page's database mode (no static data: it queries cygnet.db and
-# provenance.db itself) reads schema 1; Phase 2b moves the page to schema 2.
-_SCHEMA_2_DB_MODE = pytest.mark.skip(reason='Phase 2b: the page reads schema v2')
 _SEARCH_TIMEOUT = 15_000    # ms
 
 
@@ -207,7 +204,7 @@ class TestDatabaseErrorHandling:
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _search(page, 'dog')
         assert _result_count(page) == 1
-        # Definition search once needed the database; it reads static data too.
+        # Gloss search once needed the database; it reads static data too.
         _search(page, 'def:animal')
         assert _result_count(page) == 3
         expect(page.locator('text=no such table')).not_to_be_visible()
@@ -223,8 +220,9 @@ class TestDatabaseErrorHandling:
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(http_server_with_broken_relations_json)
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        label = page.evaluate("() => window._relTestHook.getLabel('hypernym')")
-        assert label == 'hypernym'
+        label = page.evaluate("() => window._relTestHook.getLabel('class_hyponym_of')")
+        assert label == 'class hyponym of'
+        assert page.evaluate("() => window._relTestHook.getLabel('-part_meronym_of')") == 'part meronym of'
         assert errors == []
 
 
@@ -246,7 +244,7 @@ class TestLazyMainDbLoad:
         _search(page_ready, 'i3')
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
 
-    def test_definition_search_does_not_load_main_db(self, page_ready: Page):
+    def test_gloss_search_does_not_load_main_db(self, page_ready: Page):
         _search(page_ready, 'def:animal')
         assert _result_count(page_ready) == 3
         assert page_ready.evaluate('window._dbTestHook.isLoaded()') is False
@@ -509,14 +507,13 @@ class TestConceptNavigation:
 # Stable links by original synset id
 # ---------------------------------------------------------------------------
 
-@_SCHEMA_2_DB_MODE
 class TestProvenanceDbCache:
     """Without a sources and an ids pack (data from an older build), the
     page loads the provenance database, and caches it in IndexedDB. Provenance rows
     point at rowids that change with every build, so a cached copy from
     before a redeploy must be dropped once the server's file changes, or
     every item is labelled with another build's sources (2026-11-09: the
-    definitions of 'dog' attributed to wordnets of other languages)."""
+    glosses of 'dog' attributed to wordnets of other languages)."""
 
     def _open_with_provenance(self, page: Page, url: str) -> list:
         """Open the oewn-dog-n id link in a freshly loaded page (so nothing
@@ -595,7 +592,7 @@ class TestOriginalIdLink:
             "WHERE t.name IN ('concepts', 'concept_ids')").fetchall()
 
         found = page_ready.evaluate(
-            "ids => Promise.all(ids.map(([id, wn]) => findSynsetByOriginalIdStatic(id, wn)))",
+            "ids => Promise.all(ids.map(([id, wn]) => findConceptByOriginalIdStatic(id, wn)))",
             [[original, code] for original, code, _rowid in recorded])
 
         assert found == [{'wordnet': code, 'rowid': rowid} for _original, code, rowid in recorded]
@@ -622,21 +619,21 @@ class TestOriginalIdLink:
         assert page_ready.evaluate("conceptOfOriginalId({}, 'dog', null)") is None
 
     def test_an_unknown_wordnet_or_id(self, page_ready: Page):
-        dog = page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'wn-en')")
+        dog = page_ready.evaluate("findConceptByOriginalIdStatic('oewn-dog-n', 'wn-en')")
 
         assert dog['wordnet'] == 'wn-en' and dog['rowid'] > 0
-        assert page_ready.evaluate("findSynsetByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
-        assert page_ready.evaluate("findSynsetByOriginalIdStatic('no-such-synset', null)") is None
+        assert page_ready.evaluate("findConceptByOriginalIdStatic('oewn-dog-n', 'not-a-wordnet')") == dog
+        assert page_ready.evaluate("findConceptByOriginalIdStatic('no-such-synset', null)") is None
         # The rest of an id is not an id: 'sans-definition-n' is only wn-fr's with its prefix.
-        assert page_ready.evaluate("findSynsetByOriginalIdStatic('sans-definition-n', null)") is None
+        assert page_ready.evaluate("findConceptByOriginalIdStatic('sans-definition-n', null)") is None
 
     def test_a_synset_that_was_left_out_says_why(self, page: Page, http_server):
-        """wn-fr-sans-definition-n has no definition, so its concept is not in the build."""
+        """wn-fr-sans-definition-n has no gloss, so its concept is not in the build."""
         page.goto(http_server + '#/search?id=wn-fr-sans-definition-n')
 
         note = page.locator('#id-note')
         expect(note).to_contain_text('wn-fr-sans-definition-n', timeout=_DB_LOAD_TIMEOUT)
-        expect(note).to_contain_text('of wn-fr is not shown: it has no definition')
+        expect(note).to_contain_text('of wn-fr is not shown: it has no gloss')
         expect(page.locator('text=All forms expressing this concept')).not_to_be_visible()
 
     def test_unknown_id_stays_on_search(self, page: Page, http_server):
@@ -657,7 +654,6 @@ class TestOriginalIdLink:
         expect(page.locator('#id-note')).to_have_count(0)
 
 
-@_SCHEMA_2_DB_MODE
 class TestOriginalIdLinkFromTheDatabase:
     """The same links where the static data has no ids pack."""
 
@@ -961,9 +957,9 @@ class TestArasaac:
         assert style['border'] == '0px' or style['borderStyle'] == 'none'
 
     @pytest.mark.parametrize('word, via', [
-        ('animal', 'hypernym entity'),
-        ('gleaming', 'eq_synonym dog'),
-        ('glowing', 'similar dog'),
+        ('animal', 'class_hyponym_of entity'),
+        ('gleaming', 'similar bright'),
+        ('glowing', 'similar bright'),
     ])
     def test_borrowed_image_is_greyscale(self, page_ready: Page, word, via):
         """A concept with no pictogram of its own borrows one, shown in greyscale."""
@@ -1152,7 +1148,6 @@ class TestAboutDatabases:
         expect(cache).to_contain_text('from an earlier visit', timeout=5_000)
         expect(cache.locator('button', has_text='Clear cached database')).to_be_visible()
 
-    @_SCHEMA_2_DB_MODE
     def test_a_site_that_loads_its_database_says_it_is_cached(
             self, page: Page, http_server_unpacked_manifest):
         self._about(page, http_server_unpacked_manifest)
@@ -1173,40 +1168,46 @@ class TestRelationNames:
             timeout=5_000,
         )
 
-    def test_english_hypernym_label(self, page_ready: Page):
-        """getRelLabel returns English display name from relations.json."""
-        self._wait_for_rel_config(page_ready)
-        label = page_ready.evaluate(
-            "() => window._relTestHook.getLabel('hypernym')"
-        )
-        assert label == 'class hypernym'
+    def _label(self, page: Page, link: str, kind: str = 'concept') -> str:
+        self._wait_for_rel_config(page)
+        return page.evaluate('([link, kind]) => window._relTestHook.getLabel(link, kind)', [link, kind])
 
-    def test_english_hyponym_label(self, page_ready: Page):
-        """getRelLabel resolves label by short code too."""
-        self._wait_for_rel_config(page_ready)
-        # '-hyp' is the short code for hyponym
-        label = page_ready.evaluate(
-            "() => window._relTestHook.getLabel('-hyp')"
-        )
-        assert label == 'class hyponym'
+    def test_a_relation_is_labelled_from_relations_json(self, page_ready: Page):
+        """The registry's label, for a relation read from its source."""
+        assert self._label(page_ready, 'class_hyponym_of') == 'class hyponym of'
+        assert self._label(page_ready, 'part_meronym_of') == 'part of'
+        assert self._label(page_ready, 'meronym_of') == 'part or member of'
 
-    def test_japanese_hypernym_label(self, page_ready: Page):
+    def test_an_incoming_relation_has_the_inverse_label(self, page_ready: Page):
+        """'-' marks a relation read from its target."""
+        assert self._label(page_ready, '-class_hyponym_of') == 'class hypernym of'
+        assert self._label(page_ready, '-part_meronym_of') == 'has part'
+
+    def test_a_sense_relation_is_labelled_as_one(self, page_ready: Page):
+        """see_also is a concept and a sense relation; antonym only a sense one."""
+        assert self._label(page_ready, 'antonym', 'sense') == 'antonym of'
+        assert self._label(page_ready, 'antonym') == 'antonym of'
+
+    def test_japanese_labels(self, page_ready: Page):
         """getRelLabel returns Japanese when display language is 'ja'."""
         self._wait_for_rel_config(page_ready)
-        label = page_ready.evaluate(
-            "() => { window._relTestHook.setLang('ja'); "
-            "return window._relTestHook.getLabel('hypernym'); }"
-        )
-        assert label == '上位語'
+        page_ready.evaluate("() => window._relTestHook.setLang('ja')")
+        assert self._label(page_ready, 'class_hyponym_of') == '下位語'
+        assert self._label(page_ready, '-class_hyponym_of') == '上位語'
+        # No Japanese label: the English one.
+        assert self._label(page_ready, 'part_meronym_of') == 'part of'
 
-    def test_japanese_hyponym_label(self, page_ready: Page):
-        """getRelLabel returns Japanese hyponym label."""
+    def test_links_are_grouped_by_their_top_level_relation(self, page_ready: Page):
+        """A part and an untyped meronym come under meronym_of, in
+        registry order, each relation's outgoing link before its incoming one."""
         self._wait_for_rel_config(page_ready)
-        label = page_ready.evaluate(
-            "() => { window._relTestHook.setLang('ja'); "
-            "return window._relTestHook.getLabel('hyponym'); }"
-        )
-        assert label == '下位語'
+        groups = page_ready.evaluate("""() => window._relTestHook.group(
+            ['similar', '-part_meronym_of', 'meronym_of', 'part_meronym_of', '-class_hyponym_of'])""")
+        assert groups == [
+            {'top': 'hyponym_of', 'links': ['-class_hyponym_of']},
+            {'top': 'meronym_of', 'links': ['meronym_of', 'part_meronym_of', '-part_meronym_of']},
+            {'top': 'similar', 'links': ['similar']},
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -1527,7 +1528,6 @@ def _open_concept_text_view(page: Page, term: str) -> None:
     page.locator('button', has_text='Text').click()
 
 
-@_SCHEMA_2_DB_MODE
 class TestDatabaseBeforeSubtypes:
     """A newer page over a database built before relation subtypes were
     stored (a site that updates the page and not its data)."""
@@ -1540,10 +1540,10 @@ class TestDatabaseBeforeSubtypes:
         page.goto(http_server_with_database_before_subtypes)
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _open_concept_text_view(page, 'gleaming')
-        expect(page.locator('span.italic', has_text='opposite')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(page.locator('span.italic', has_text='antonym of')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         page.go_back()
         _open_concept_text_view(page, 'dog')
-        expect(page.locator('text=class hypernym').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(page.locator('text=class hyponym of').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         assert not [e for e in errors if 'SQL error' in e]
 
 
@@ -1551,16 +1551,16 @@ class TestSenseRelations:
     """Sense-level relations (antonym gleaming ↔ glowing) appear in the UI."""
 
     def test_concept_text_view_shows_sense_relation_type(self, page_ready: Page):
-        """Gleaming concept text view lists 'opposite' from the antonym sense relation."""
+        """Gleaming concept text view lists 'antonym of' from the antonym sense relation."""
         _open_concept_text_view(page_ready, 'gleaming')
         expect(
-            page_ready.locator('span.italic', has_text='opposite')
+            page_ready.locator('span.italic', has_text='antonym of')
         ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
 
     def test_concept_text_view_shows_subheader_and_target(self, page_ready: Page):
         """Gleaming concept text view has 'Related through senses' header and shows target."""
         _open_concept_text_view(page_ready, 'gleaming')
-        page_ready.wait_for_selector('span.italic:has-text("opposite")', timeout=_TEXT_VIEW_TIMEOUT)
+        page_ready.wait_for_selector('span.italic:has-text("antonym of")', timeout=_TEXT_VIEW_TIMEOUT)
         expect(
             page_ready.locator('text=Related through senses')
         ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
@@ -1570,7 +1570,7 @@ class TestSenseRelations:
     def test_concept_text_view_antonym_link_navigates(self, page_ready: Page):
         """Clicking the antonym 'glowing' link in gleaming's concept view navigates to glowing."""
         _open_concept_text_view(page_ready, 'gleaming')
-        page_ready.wait_for_selector('span.italic:has-text("opposite")', timeout=_TEXT_VIEW_TIMEOUT)
+        page_ready.wait_for_selector('span.italic:has-text("antonym of")', timeout=_TEXT_VIEW_TIMEOUT)
         # Click the 'glowing' button in the sense relations section
         page_ready.locator('button', has_text='glowing').first.click()
         # App switches back to search view — wait for results summary
@@ -1631,7 +1631,7 @@ class TestViewTypeLabels:
             '[data-testid="wordnet-summary"] div:has-text("ILI %")', timeout=30_000,
         )
         summary = page_ready.locator('[data-testid="wordnet-summary"]')
-        row = summary.locator('tr', has_text='opposite').first
+        row = summary.locator('tr', has_text='antonym of').first
         row.locator('a').first.click()
         expect(page_ready.locator('p.uppercase', has_text='Sense')).to_be_visible(timeout=10_000)
 
@@ -1648,13 +1648,13 @@ class TestViewTypeLabels:
         """Expanded gleaming sense card shows the antonym relation to glowing."""
         self._expand_gleaming_card(page_ready)
         expect(
-            page_ready.locator('.sense-box span.font-medium', has_text='opposite')
+            page_ready.locator('.sense-box span.font-medium', has_text='antonym of')
         ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
 
     def test_search_sense_card_relation_target_clickable(self, page_ready: Page):
         """Antonym link in expanded gleaming sense card navigates to glowing."""
         self._expand_gleaming_card(page_ready)
-        page_ready.wait_for_selector('.sense-box span.font-medium:has-text("opposite")', timeout=_TEXT_VIEW_TIMEOUT)
+        page_ready.wait_for_selector('.sense-box span.font-medium:has-text("antonym of")', timeout=_TEXT_VIEW_TIMEOUT)
         # Target sense loads async; locator retries until the '…' resolves to 'glowing'
         page_ready.locator('.sense-box button', has_text='glowing').first.click(timeout=_TEXT_VIEW_TIMEOUT * 2)
         # App switches to search view with glowing results
@@ -1864,9 +1864,9 @@ class TestLicenceLinks:
             manifest = route.fetch().json()
             for resource in manifest['resources']:
                 if resource['code'] == 'wn-fr':
-                    resource['licence'] = 'wordnet'
+                    resource['licence'], resource['licenceUrl'] = 'wordnet', None
                 elif resource['code'] == 'wn-en':
-                    resource['licence'] = 'GPL-3'
+                    resource['licence'], resource['licenceUrl'] = 'GPL-3', None
             route.fulfill(json=manifest)
         page.route('**/data/manifest.json*', with_named_licences)
         page.goto(http_server)
@@ -1889,20 +1889,20 @@ class TestLicenceLinks:
 class TestWordnetSummaryLeftOut:
     """A wordnet's page says what the build left out of it."""
 
-    def test_a_wordnet_with_an_undefined_synset_says_so(self, page: Page, http_server):
-        """wn-fr has two synsets; wn-fr-sans-definition-n has no definition."""
+    def test_a_wordnet_with_a_concept_without_a_gloss_says_so(self, page: Page, http_server):
+        """wn-fr has two concepts; wn-fr-sans-definition-n has no gloss."""
         page.goto(http_server + '#/wordnet/wn-fr')
 
         note = page.locator('[data-testid="wordnet-left-out"]')
-        expect(note).to_contain_text("1 of this wordnet's 2 synsets are not in", timeout=_DB_LOAD_TIMEOUT)
-        expect(note).to_contain_text('they have no definition in any language')
+        expect(note).to_contain_text("1 of this wordnet's 2 concepts are not in", timeout=_DB_LOAD_TIMEOUT)
+        expect(note).to_contain_text('they have no gloss in any language')
         expect(note).not_to_contain_text('With them go')
 
     def test_a_wordnet_that_lost_nothing_has_no_note(self, page: Page, http_server):
         page.goto(http_server + '#/wordnet/wn-en')
 
         expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
-            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+            'Concept relations', timeout=_DB_LOAD_TIMEOUT)
         expect(page.locator('[data-testid="wordnet-left-out"]')).to_have_count(0)
 
     def test_a_wordnet_without_a_summary_says_there_are_no_details(self, page: Page, http_server):
@@ -1913,55 +1913,55 @@ class TestWordnetSummaryLeftOut:
         summary = page.locator('[data-testid="wordnet-summary"]')
         expect(summary.locator('[data-testid="wordnet-no-summary"]')).to_contain_text(
             'no further details for this wordnet', timeout=_DB_LOAD_TIMEOUT)
-        expect(summary).not_to_contain_text('Semantic relations')
+        expect(summary).not_to_contain_text('Concept relations')
 
     def test_a_wordnet_with_a_summary_does_not_say_so(self, page: Page, http_server):
         page.goto(http_server + '#/wordnet/wn-en')
 
         expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
-            'Semantic relations', timeout=_DB_LOAD_TIMEOUT)
+            'Concept relations', timeout=_DB_LOAD_TIMEOUT)
         expect(page.locator('[data-testid="wordnet-no-summary"]')).to_have_count(0)
 
-    def test_what_went_with_the_synsets_is_one_sentence(self, page_ready: Page):
+    def test_what_went_with_the_concepts_is_one_sentence(self, page_ready: Page):
         said = page_ready.evaluate("""() => [
-            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 1234, ofSenses: 5000, relations: 77 }),
-            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 3 }),
-            leftOutLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+            leftOutLosses({ concepts: 5, ofConcepts: 9, senses: 1234, ofSenses: 5000, relations: 77 }),
+            leftOutLosses({ concepts: 5, ofConcepts: 9, senses: 0, ofSenses: 12, relations: 3 }),
+            leftOutLosses({ concepts: 5, ofConcepts: 9, senses: 0, ofSenses: 12, relations: 0 }),
         ]""")
 
         assert said == [
-            ' With them go 1,234 of its 5,000 senses and 77 of the synset relations it states.',
-            ' With them go 3 of the synset relations it states.',
+            ' With them go 1,234 of its 5,000 senses and 77 of the concept relations it states.',
+            ' With them go 3 of the concept relations it states.',
             '',
         ]
 
     def test_what_the_cleaning_left_out_is_a_sentence_each(self, page_ready: Page):
         said = page_ready.evaluate("""() => [
-            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 65858, ofSynsets: 92492,
-                                              sensesOfSynsets: 94974, senses: 0, ofSenses: 149045,
-                                              definitions: 0, relations: 0 } }),
-            cleaningLosses({ lowConfidence: { threshold: 0.6, synsets: 0, ofSynsets: 67509,
-                                              sensesOfSynsets: 0, senses: 196, ofSenses: 148771,
-                                              definitions: 1, relations: 566 },
+            cleaningLosses({ lowConfidence: { threshold: 0.6, concepts: 65858, ofConcepts: 92492,
+                                              sensesOfConcepts: 94974, senses: 0, ofSenses: 149045,
+                                              glosses: 0, relations: 0 } }),
+            cleaningLosses({ lowConfidence: { threshold: 0.6, concepts: 0, ofConcepts: 67509,
+                                              sensesOfConcepts: 0, senses: 196, ofSenses: 148771,
+                                              glosses: 1, relations: 566 },
                              examples: 17313, ofExamples: 35359 }),
             cleaningLosses({ examples: 1, ofExamples: 1 }),
-            cleaningLosses({ synsets: 5, ofSynsets: 9, senses: 0, ofSenses: 12, relations: 0 }),
+            cleaningLosses({ concepts: 5, ofConcepts: 9, senses: 0, ofSenses: 12, relations: 0 }),
         ]""")
 
         low = 'Left out because the source gives them a confidence score below 0.6: '
         assert said == [
-            [low + '65,858 of its 92,492 synsets (with 94,974 senses).'],
-            [low + '196 of its 148,771 senses, 1 definition and 566 relations.',
-             ("17,313 of the source's 35,359 examples are not shown: they are given for a synset, "
-              "and none of the synset's words could be found in them.")],
-            [("1 of the source's 1 example is not shown: it is given for a synset, "
-              "and none of the synset's words could be found in it.")],
+            [low + '65,858 of its 92,492 concepts (with 94,974 senses).'],
+            [low + '196 of its 148,771 senses, 1 gloss and 566 relations.',
+             ("17,313 of the source's 35,359 examples are not shown: they are given for a concept, "
+              "and none of the concept's words could be found in them.")],
+            [("1 of the source's 1 example is not shown: it is given for a concept, "
+              "and none of the concept's words could be found in it.")],
             [],
         ]
 
     def test_a_wordnet_that_lost_only_examples_says_so(self, page: Page, http_server):
-        """wn-en has every synset in the build; here its summary also says
-        that the cleaning left examples on their synsets."""
+        """wn-en has every concept in the build; here its summary also says
+        that the cleaning left examples on their concepts."""
         def with_examples_left_out(route):
             summary = route.fetch().json()
             summary['leftOut'] = {'examples': 3, 'ofExamples': 7}
@@ -1973,11 +1973,11 @@ class TestWordnetSummaryLeftOut:
         note = page.locator('[data-testid="wordnet-left-out"]')
         expect(note).to_contain_text("3 of the source's 7 examples are not shown", timeout=_DB_LOAD_TIMEOUT)
         expect(note).to_contain_text('The counts above are of what is included.')
-        expect(note).not_to_contain_text('they have no definition')
+        expect(note).not_to_contain_text('they have no gloss')
 
 
 class TestWordnetSummaryDetailedStats:
-    """Wordnet summary page — detailed stats (pos/ILI coverage, example
+    """Wordnet summary page — detailed stats (class/ILI coverage, example
     lemmas, relation-type distributions).
 
     These come from a precomputed per-resource JSON file (see
@@ -1999,20 +1999,20 @@ class TestWordnetSummaryDetailedStats:
             timeout=30_000,
         )
 
-    def test_pos_table_shown(self, page_prov: Page):
-        """The summary shows a POS breakdown table."""
+    def test_class_table_shown(self, page_prov: Page):
+        """The summary shows a class breakdown table."""
         self._open_summary(page_prov)
         summary = page_prov.locator('[data-testid="wordnet-summary"]')
-        expect(summary.locator('th', has_text='Part of speech')).to_be_visible()
+        expect(summary.locator('th', has_text='Class')).to_be_visible()
 
-    def test_pos_table_contains_noun_row(self, page_prov: Page):
-        """POS table includes a Noun row (wn-en has NOUN synsets)."""
+    def test_class_table_contains_noun_row(self, page_prov: Page):
+        """The class table includes a Noun row (wn-en has noun concepts)."""
         self._open_summary(page_prov)
         summary = page_prov.locator('[data-testid="wordnet-summary"]')
         expect(summary.locator('td', has_text='Noun').first).to_be_visible()
 
     def test_examples_column_shown(self, page_prov: Page):
-        """The POS table includes an Examples column."""
+        """The class table includes an Examples column."""
         self._open_summary(page_prov)
         summary = page_prov.locator('[data-testid="wordnet-summary"]')
         expect(summary.locator('th', has_text='Examples')).to_be_visible()
@@ -2025,10 +2025,10 @@ class TestWordnetSummaryDetailedStats:
         assert any(w in content for w in ('entity', 'animal', 'dog', 'brightness', 'dogfish'))
 
     def test_relations_section_shown(self, page_prov: Page):
-        """The summary shows a Semantic relations table."""
+        """The summary shows a Concept relations table."""
         self._open_summary(page_prov)
         summary = page_prov.locator('[data-testid="wordnet-summary"]')
-        expect(summary.locator('text=Semantic relations')).to_be_visible()
+        expect(summary.locator('text=Concept relations')).to_be_visible()
 
     def test_sense_relations_section_shown(self, page_prov: Page):
         """The summary shows a Sense relations table (wn-en has antonyms)."""
@@ -2037,11 +2037,10 @@ class TestWordnetSummaryDetailedStats:
         expect(summary.locator('text=Sense relations')).to_be_visible()
 
     def test_sense_relations_antonym_row(self, page_prov: Page):
-        """The Sense relations table includes an antonym row (rendered as 'opposite')."""
+        """The Sense relations table includes an antonym row, labelled from relations.json."""
         self._open_summary(page_prov)
         summary = page_prov.locator('[data-testid="wordnet-summary"]')
-        # 'antonym' maps to display label 'opposite' via relations.json
-        expect(summary.locator('td', has_text='opposite').first).to_be_visible()
+        expect(summary.locator('td', has_text='antonym of').first).to_be_visible()
 
     def test_ili_pct_shown(self, page_prov: Page):
         """ILI % card is shown in the coverage section."""
@@ -2257,7 +2256,6 @@ def variant_server(tmp_path_factory):
     server.shutdown()
 
 
-@_SCHEMA_2_DB_MODE
 class TestProvenanceDedup:
     def test_merged_sense_shows_source_once(self, page: Page, variant_server):
         """The merged 'chien' sense has two wn-fr rows but lists wn-fr once."""
@@ -2292,7 +2290,7 @@ class TestCompactResults:
         page_ready.locator('label', has_text='Compact results').locator('input').check()
         expect(page_ready.locator('.compact-view')).to_have_count(1)
         assert self._row_height(page_ready) < normal
-        # The part of speech is on the group's heading, so not on each row
+        # The class is on the group's heading, so not on each row
         expect(page_ready.locator('.sense-box .sr-pos').first).not_to_be_visible()
         expect(page_ready.locator('.sr-pos-head').first).to_be_visible()
         assert page_ready.evaluate("localStorage.getItem('compactView')") == 'true'
@@ -2452,7 +2450,6 @@ class TestPackedConcepts:
         assert page.evaluate('typeof DecompressionStream') == 'undefined'
         assert any('fflate' in u for u in urls)
 
-    @_SCHEMA_2_DB_MODE
     def test_a_manifest_without_packs_means_the_whole_database(
             self, page: Page, http_server_unpacked_manifest):
         """Data from a build before the packs is not read: the page works
@@ -2531,7 +2528,7 @@ class TestPackedSearch:
 
         asked = page_ready.evaluate("window._packTestHook.asked('concepts')")
         results = page_ready.evaluate(
-            "term => window._packTestHook.get('search', term).then(rows => rows.map(row => row.syn))", term)
+            "term => window._packTestHook.get('search', term).then(rows => rows.map(row => row.c))", term)
         assert results and set(asked) == set(results)
 
     def test_result_details_are_read_when_their_rows_near_the_viewport(self, page: Page, http_server):
@@ -2553,7 +2550,7 @@ class TestPackedSearch:
         expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
         results = page.evaluate(
             "window._packTestHook.range('search', 'dog', key => key.startsWith('dog'), 100)"
-            ".then(forms => forms.flatMap(([, rows]) => rows.map(row => row.syn)))")
+            ".then(forms => forms.flatMap(([, rows]) => rows.map(row => row.c)))")
         page.wait_for_load_state('networkidle')
         assert set(page.evaluate("window._packTestHook.asked('concepts')")) == set(results)
 
@@ -2717,33 +2714,33 @@ class TestGlobsWithoutTheDatabase:
         expect(note).to_contain_text(f'{matching} forms match; showing the first 2.')
 
 
-class TestDefinitionSearchWithoutTheDatabase:
-    """``def:`` reads the definitions of the languages searched, then the
+class TestGlossSearchWithoutTheDatabase:
+    """``def:`` reads the glosses of the languages searched, then the
     concepts found."""
 
-    def test_it_reads_the_display_languages_definitions(self, page_ready: Page):
+    def test_it_reads_the_display_languages_glosses(self, page_ready: Page):
         requests = []
         page_ready.on('request', lambda request: requests.append(request.url))
 
         _search(page_ready, 'def:animal')
 
-        files = [u.split('/data/definitions/')[1].split('?')[0] for u in requests if '/data/definitions/' in u]
+        files = [u.split('/data/glosses/')[1].split('?')[0] for u in requests if '/data/glosses/' in u]
         assert files == ['en.json']
         assert _result_count(page_ready) == 3
-        expect(page_ready.locator('#search-note')).to_contain_text('Searched the definitions in English.')
+        expect(page_ready.locator('#search-note')).to_contain_text('Searched the glosses in English.')
         expect(page_ready.locator('#search-note button')).to_have_count(0)   # English is all there is
 
     def test_letter_case_is_ignored(self, page_ready: Page):
         found = page_ready.evaluate("""Promise.all(['animal', 'ANIMAL', 'AniMal'].map(
-            term => searchDefinitionStatic(term, ['en']).then(r => r.rows.map(row => row.sense_id).sort())))""")
+            term => searchGlossStatic(term, ['en']).then(r => r.rows.map(row => row.sense_id).sort())))""")
 
         assert found[0] and found[0] == found[1] == found[2]
 
     def test_nothing_matches_an_empty_term(self, page_ready: Page):
-        assert page_ready.evaluate("searchDefinitionStatic('', ['en'])") == {'rows': [], 'shown': 0, 'total': 0}
+        assert page_ready.evaluate("searchGlossStatic('', ['en'])") == {'rows': [], 'shown': 0, 'total': 0}
 
     def test_a_capped_search_says_how_many_concepts_matched(self, page_ready: Page):
-        page_ready.evaluate('window._packTestHook.limits.definitionConcepts = 1')
+        page_ready.evaluate('window._packTestHook.limits.glossConcepts = 1')
 
         _search(page_ready, 'def:a')
 
@@ -2751,17 +2748,17 @@ class TestDefinitionSearchWithoutTheDatabase:
             re.compile(r'[2-9] concepts match; showing the first 1\.'))
 
     def test_other_languages_are_read_only_when_asked_for(self, page: Page, http_server, test_db_dir):
-        """A second language's definitions, served by the test: the page
+        """A second language's glosses, served by the test: the page
         offers them, with their size, and reads them on request."""
         manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
-        dog = next(row['syn'] for row in _search_pack(test_db_dir)['dog'])
-        manifest['definitions']['fr'] = 2_400_000
+        dog = next(row['c'] for row in _search_pack(test_db_dir)['dog'])
+        manifest['glosses']['fr'] = 2_400_000
         page.route('**/data/manifest.json', lambda route: route.fulfill(json=manifest))
         french = []
         def serve_french(route):
             french.append(route.request.url)
             route.fulfill(json={str(dog): 'un animal domestique'})
-        page.route('**/data/definitions/fr.json*', serve_french)
+        page.route('**/data/glosses/fr.json*', serve_french)
         _open(page, http_server)
 
         _search(page, 'def:domestique')
@@ -2775,11 +2772,11 @@ class TestDefinitionSearchWithoutTheDatabase:
 
         expect(page.locator('.sense-box strong', has_text='chien')).to_be_visible(timeout=_SEARCH_TIMEOUT)
         assert len(french) == 1
-        expect(page.locator('#search-note')).to_contain_text('Searched the definitions in English, French.')
+        expect(page.locator('#search-note')).to_contain_text('Searched the glosses in English, French.')
         expect(page.locator('#search-note button')).to_have_count(0)
 
-    def test_the_language_filter_chooses_the_definitions(self, page: Page, http_server_with_config):
-        """Search language French, which has no definitions here: nothing
+    def test_the_language_filter_chooses_the_glosses(self, page: Page, http_server_with_config):
+        """Search language French, which has no glosses here: nothing
         is read, and nothing found."""
         requests = []
         page.on('request', lambda request: requests.append(request.url))
@@ -2788,8 +2785,8 @@ class TestDefinitionSearchWithoutTheDatabase:
         _search(page, 'def:animal')
 
         expect(page.locator('text=No results found')).to_be_visible()
-        expect(page.locator('#search-note')).to_have_text('There are no definitions in the languages searched.')
-        assert not any('/data/definitions/' in u for u in requests)
+        expect(page.locator('#search-note')).to_have_text('There are no glosses in the languages searched.')
+        assert not any('/data/glosses/' in u for u in requests)
 
 
 class TestPathFinderWithoutTheDatabase:
@@ -2891,16 +2888,16 @@ class TestSourcesWithoutTheDatabase:
         assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
 
     def test_every_source_is_the_databases(self, page_ready: Page, test_db_dir, tmp_path):
-        """Each concept's own sources, its senses', its definitions' and
-        its relation targets', against the provenance database."""
+        """Each concept's own sources, its senses', its glosses' and
+        its relations' other ends', against the provenance database."""
         prov = _provenance(test_db_dir, tmp_path)
         manifest = json.loads((test_db_dir / 'data' / 'manifest.json').read_text())
         records = dict(read_pack(test_db_dir / 'data', load_index(test_db_dir / 'data', 'sources', manifest['version'])))
         asked = []
-        for synset, record in records.items():
-            asked.append(['synsets', synset, synset])
-            for key, table in (('n', 'senses'), ('d', 'definitions'), ('r', 'synsets'), ('t', 'senses')):
-                asked.extend([table, int(item), synset] for item in record.get(key, {}))
+        for concept, record in records.items():
+            asked.append(['concepts', concept, concept])
+            for key, table in (('n', 'senses'), ('g', 'glosses'), ('r', 'concepts'), ('t', 'senses')):
+                asked.extend([table, int(item), concept] for item in record.get(key, {}))
 
         found = page_ready.evaluate("""async asked => {
             for (const [, , owner] of asked) fetchSources(owner);
@@ -2909,14 +2906,12 @@ class TestSourcesWithoutTheDatabase:
         }""", asked)
 
         assert len(asked) > 20
-        # The page's part names, and the provenance tables of schema 2
-        prov_table = {'synsets': 'concepts', 'definitions': 'glosses', 'senses': 'senses'}
         for (table, item, _owner), sources in zip(asked, found, strict=True):
             expected = prov.execute(
                 'SELECT DISTINCT pr.code, p.version FROM provenance p '
                 'JOIN prov_tables pt ON p.table_rowid = pt.rowid '
                 'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
-                'WHERE pt.name = ? AND p.item_rowid = ?', (prov_table[table], item)).fetchall()
+                'WHERE pt.name = ? AND p.item_rowid = ?', (table, item)).fetchall()
             assert sorted(map(tuple, sources)) == sorted(expected) and expected, (table, item)
 
     def test_turning_sources_on_reads_only_the_open_concept(self, page_ready: Page):
@@ -2943,3 +2938,120 @@ class TestSourcesWithoutTheDatabase:
         page.wait_for_timeout(1000)
         assert len([u for u in requests if re.search(r'/data/sources-\d+-\d+\.gz$', u)]) == 1
         expect(page.locator('text=All forms expressing this concept')).to_be_visible()
+
+
+# ---------------------------------------------------------------------------
+# Schema 2: relations grouped by their top-level relation, incoming ones
+# with the inverse label, truncated glosses, the new classes
+# (tests/wordnets/wn-parts.cyg), from static data and from the database.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(params=['static data', 'database'])
+def parts_page(request, page: Page) -> Page:
+    """The wn-parts build, read from its static data or from its database."""
+    url = request.getfixturevalue(
+        'http_server_with_parts' if request.param == 'static data' else 'http_server_with_parts_database')
+    return _open(page, url)
+
+
+class TestRelationGroups:
+    def test_a_part_and_an_untyped_meronym_come_under_one_relation(self, parts_page: Page):
+        """tail is part of dog and part or member of mouse: two rows, each
+        labelled by its own relation, under meronym_of's heading."""
+        _open_concept_text_view(parts_page, 'tail')
+        group = parts_page.locator('[data-relation-group="meronym_of"]')
+        expect(group).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(group).to_contain_text('Parts')
+        part = group.locator('[data-relation="part_meronym_of"]')
+        untyped = group.locator('[data-relation="meronym_of"]')
+        expect(part).to_contain_text('part of:')
+        expect(part).to_contain_text('dog')
+        expect(untyped).to_contain_text('part or member of:')
+        expect(untyped).to_contain_text('mouse')
+        # The relation itself first, then its subtypes, in registry order
+        assert group.locator('[data-relation]').evaluate_all(
+            'rows => rows.map(r => r.dataset.relation)') == ['meronym_of', 'part_meronym_of']
+
+    def test_an_incoming_relation_has_the_inverse_label(self, parts_page: Page):
+        """dog is the target of tail's part_meronym_of and the source of its
+        own class_hyponym_of: one row each, in two groups."""
+        _open_concept_text_view(parts_page, 'dog')
+        incoming = parts_page.locator('[data-relation="-part_meronym_of"]')
+        expect(incoming).to_contain_text('has part:', timeout=_TEXT_VIEW_TIMEOUT)
+        expect(incoming).to_contain_text('tail')
+        outgoing = parts_page.locator('[data-relation-group="hyponym_of"] [data-relation="class_hyponym_of"]')
+        expect(outgoing).to_contain_text('class hyponym of:')
+        expect(outgoing).to_contain_text('animal')
+
+    def test_a_relation_is_incoming_at_its_target(self, parts_page: Page):
+        _open_concept_text_view(parts_page, 'animal')
+        row = parts_page.locator('[data-relation="-class_hyponym_of"]')
+        expect(row).to_contain_text('class hypernym of:', timeout=_TEXT_VIEW_TIMEOUT)
+        expect(row).to_contain_text('dog')
+
+    def test_a_symmetric_relation_reads_the_same_from_both_ends(self, parts_page: Page):
+        """bright similar gleaming is stored once, from bright."""
+        _open_concept_text_view(parts_page, 'gleaming')
+        row = parts_page.locator('[data-relation="similar"]')
+        expect(row).to_contain_text('bright', timeout=_TEXT_VIEW_TIMEOUT)
+        expect(parts_page.locator('[data-relation="-similar"]')).to_have_count(0)
+
+
+class TestTruncatedGlosses:
+    _OWN = 'The source gives only the start of this gloss'
+    _TRANSLATION = 'The source gives only the start of the gloss this translates'
+
+    def test_a_truncated_gloss_and_its_translation_are_marked(self, parts_page: Page):
+        """tail's French gloss is truncated; its English gloss, shown first,
+        is a machine translation of it."""
+        _search(parts_page, 'tail')
+        parts_page.locator('.concept-inner').first.click()
+        parts_page.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        marks = parts_page.locator('[data-truncated]')
+        expect(marks).to_have_count(2)
+        expect(marks.first).to_have_text('(truncated)')
+        expect(marks.first).to_have_attribute('title', self._TRANSLATION)
+        french = parts_page.locator('div.text-sm', has_text='la partie postérieure')
+        expect(french.locator('[data-truncated]')).to_have_attribute('title', self._OWN)
+
+    def test_the_search_result_is_marked(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        expect(parts_page.locator('.sense-box [data-truncated]')).to_have_text(
+            '(truncated)', timeout=_SEARCH_TIMEOUT)
+
+    def test_a_whole_gloss_is_not_marked(self, parts_page: Page):
+        _search(parts_page, 'seven')
+        expect(parts_page.locator('.sense-box').first).to_contain_text(
+            'the cardinal number', timeout=_SEARCH_TIMEOUT)
+        expect(parts_page.locator('[data-truncated]')).to_have_count(0)
+
+
+class TestClasses:
+    def test_a_result_is_under_its_class(self, parts_page: Page):
+        _search(parts_page, 'seven')
+        expect(parts_page.locator('.sr-pos-head', has_text='Numeral')).to_be_visible()
+
+    def test_the_class_filter_has_the_new_classes(self, parts_page: Page):
+        _search(parts_page, 'seven')
+        parts_page.locator('button[title="Settings"]').click()
+        for cls, name in (('num', 'Numeral'), ('propn', 'Proper noun'), ('cconj', 'Coordinating conjunction'),
+                          ('sconj', 'Subordinating conjunction'), ('det', 'Determiner'), ('aux', 'Auxiliary'),
+                          ('pron', 'Pronoun'), ('part', 'Particle'), ('punct', 'Punctuation'),
+                          ('sym', 'Symbol'), ('phrase', 'Phrase')):
+            expect(parts_page.locator(f'label[data-class="{cls}"]')).to_have_text(name)
+
+        parts_page.locator('label[data-class="noun"] input').check()
+        _wait_for_results(parts_page)
+        expect(parts_page.locator('text=No results found')).to_be_visible()
+
+        parts_page.locator('label[data-class="num"] input').check()
+        _wait_for_results(parts_page)
+        assert _result_count(parts_page) == 1
+        assert 'pos=noun%2Cnum' in parts_page.url or 'pos=noun,num' in parts_page.url
+
+    def test_an_old_class_filter_link_still_filters(self, page: Page, http_server):
+        """Links from before the classes were renamed say pos=NOUN."""
+        page.goto(http_server + '#/search?q=bright*&pos=NOUN')
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _wait_for_results(page)
+        assert _result_count(page) == 1      # brightness, not bright

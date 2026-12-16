@@ -292,11 +292,11 @@ class TestMulRelease:
     def test_the_concepts_file_has_a_summary(self, mul_db):
         db_file = Path(mul_db.execute('PRAGMA database_list').fetchone()[2])
         summary = json.loads((db_file.parent / 'summaries' / 'kin.json').read_text(encoding='utf-8'))
-        assert summary['posStats'] == [{'pos': 'NOUN', 'cnt': 2, 'withIli': 0}]
-        # a symmetric relation is stored once; the web data has it both ways
-        assert [(r['type'], r['cnt']) for r in summary['relDist']] == [('antonym', 2)]
-        assert summary['examples'] == [] and summary['exCount'] == 0
-        assert summary['defCount'] == 2
+        assert summary['classStats'] == [{'class': 'noun', 'count': 2, 'iliCount': 0}]
+        # a symmetric relation is stored once, and counted once
+        assert [(r['type'], r['count']) for r in summary['conceptRelations']] == [('opposite', 1)]
+        assert summary['examples'] == [] and summary['exampleCount'] == 0
+        assert summary['glossCount'] == 2
 
 
 # A release that holds the concepts alone: 'Pa' has an ILI, the others none.

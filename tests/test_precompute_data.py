@@ -5,10 +5,9 @@ write_sense_index, write_ili_index, write_manifest).
 These replace the browser's synchronous queryConcept()/querySense()/
 searchWordform() SQL (web/index.html) with build-time precomputed JSON, so
 the dominant search-and-browse path never needs the full database loaded.
-Field names and behavioral quirks (raw relation types, no inverse
-suppression, definition-overwrite-on-collision, etc.) are asserted exactly
-against what those live functions do -- see the architecture plan at
-~/.claude/plans/optimized-wondering-lighthouse.md for the full rationale.
+Field names (docs/WEB_UI.md: registry relation names, outgoing and
+incoming relations kept apart, gloss-overwrite-on-collision, etc.) are
+asserted exactly against what those live functions read.
 Search rows, concepts and the sense index are written to packs (cygnet_build.pack);
 the packs' own tests are in test_pack.py.
 """
@@ -20,8 +19,9 @@ from pathlib import Path
 import pytest
 from conftest import wn_xml
 
+from cygnet_build.graph import REVERSED as GRAPH_REVERSED
 from cygnet_build.graph import read_relation_graph, shortest_path
-from cygnet_build.merge import CONCEPT_IDS, _pictograms_via
+from cygnet_build.merge import CONCEPT_IDS, WEB_DATA_FORMAT, _pictograms_via
 from cygnet_build.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
@@ -106,7 +106,7 @@ VERSION = '20260101000000'
 
 
 def _concept_files(data_dir: Path) -> dict[str, dict]:
-    """Every concept in the concepts pack, by synset rowid as a string."""
+    """Every concept in the concepts pack, by concept rowid as a string."""
     index = load_index(data_dir, 'concepts', VERSION)
     return {str(key): concept for key, concept in read_pack(data_dir, index)}
 
@@ -134,12 +134,12 @@ class TestWriteSearchIndex:
         builder_precompute.write_search_index(tmp_path, VERSION)
 
         row, = _pack(tmp_path, 'search')['dog']
-        assert set(row.keys()) == {'sid', 'syn', 'lg', 'pos', 'ind', 'l', 'rk'}
+        assert set(row.keys()) == {'sid', 'c', 'lg', 'cl', 'ind', 'l', 'rk'}
         assert row['l'] == 'dog'
         assert row['lg'] == 'en'
-        assert row['pos'] == 'NOUN'
+        assert row['cl'] == 'noun'
         assert row['rk'] == 0
-        assert row['syn'] == builder_precompute.dog_rowid
+        assert row['c'] == builder_precompute.dog_rowid
 
     def test_a_form_is_found_through_the_index(self, builder_precompute, tmp_path):
         builder_precompute.write_search_index(tmp_path, VERSION, PackLayout(max_records=1))
@@ -191,37 +191,54 @@ class TestWriteConceptDetails:
     def test_basic_fields(self, builder_precompute, tmp_path):
         builder_precompute.write_concept_details(tmp_path, VERSION)
         dog = _concept(tmp_path, builder_precompute.dog_rowid)
-        assert dog['oc'] == 'NOUN'
+        assert dog['class'] == 'noun'
         assert dog['ili'] == 'dog'
-        assert dog['d'] == {'en': 'a domesticated canine'}
-        assert 'en' in dog['dr']
+        assert dog['g'] == {'en': 'a domesticated canine'}
+        assert 'en' in dog['gr']
         assert dog['core'] is False
+        assert 'truncated' not in dog
+
+    def test_a_truncated_gloss_is_marked(self, builder_precompute, tmp_path):
+        builder_precompute.cur.execute(
+            'UPDATE glosses SET truncated = 1 WHERE concept_rowid = ?', (builder_precompute.dog_rowid,))
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        assert _concept(tmp_path, builder_precompute.dog_rowid)['truncated'] == {'en': True}
+        assert 'truncated' not in _concept(tmp_path, builder_precompute.animal_rowid)
 
     def test_core_flag(self, builder_precompute, tmp_path):
         builder_precompute.write_concept_details(tmp_path, VERSION)
         animal = _concept(tmp_path, builder_precompute.animal_rowid)
         assert animal['core'] is True
 
-    def test_concept_relation_raw_type_and_rid(self, builder_precompute, tmp_path):
-        """cr entries store the raw relation_types.type, not a short code,
-        and must carry rid (needed for provenance display)."""
+    def test_an_outgoing_relation_has_its_registry_name(self, builder_precompute, tmp_path):
+        """cr is what the concept is the source of: {type, to}."""
         builder_precompute.write_concept_details(tmp_path, VERSION)
         dog = _concept(tmp_path, builder_precompute.dog_rowid)
-        assert len(dog['cr']) == 1
-        rel = dog['cr'][0]
-        assert rel['type'] == 'hypernym'
-        assert rel['to'] == builder_precompute.animal_rowid
-        assert isinstance(rel['rid'], int)
+        assert dog['cr'] == [{'type': 'class_hyponym_of', 'to': builder_precompute.animal_rowid}]
+        assert dog['ci'] is None
 
-    def test_inverse_relations_not_suppressed(self, builder_precompute, tmp_path):
-        """Unlike write_wordnet_summaries(), queryConcept() returns every
-        stored relation live -- the precompute must match that, not filter
-        out the inverse direction."""
+    def test_an_incoming_relation_is_listed_at_its_target(self, builder_precompute, tmp_path):
+        """A relation is stored once; its target lists it in ci, with
+        the same name and the source as the other end."""
         builder_precompute.write_concept_details(tmp_path, VERSION)
         animal = _concept(tmp_path, builder_precompute.animal_rowid)
-        # hyponym is hypernym's auto-generated inverse, stored on "animal".
-        assert animal['cr'] is not None
-        assert any(r['type'] == 'hyponym' for r in animal['cr'])
+        assert animal['cr'] is None
+        assert animal['ci'] == [{'type': 'class_hyponym_of', 'to': builder_precompute.dog_rowid}]
+
+    def test_a_symmetric_relation_is_outgoing_at_both_ends(self, builder_precompute, tmp_path):
+        builder = builder_precompute
+        similar = builder.cur.execute("SELECT rowid FROM relation_types WHERE type = 'similar'").fetchone()
+        if similar is None:
+            builder.cur.execute("INSERT INTO relation_types (type, symmetric) VALUES ('similar', 1)")
+            similar = (builder.cur.lastrowid,)
+        builder.cur.execute(
+            'INSERT INTO concept_relations (source_rowid, target_rowid, type_rowid) VALUES (?, ?, ?)',
+            (min(builder.dog_rowid, builder.animal_rowid), max(builder.dog_rowid, builder.animal_rowid), similar[0]))
+        builder.write_concept_details(tmp_path, VERSION)
+        dog, animal = _concept(tmp_path, builder.dog_rowid), _concept(tmp_path, builder.animal_rowid)
+        assert {'type': 'similar', 'to': builder.animal_rowid} in dog['cr']
+        assert {'type': 'similar', 'to': builder.dog_rowid} in animal['cr']
+        assert not any(r['type'] == 'similar' for r in (dog['ci'] or []) + (animal['ci'] or []))
 
     def test_sense_relation_embeds_target_form_and_concept(self, builder_precompute, tmp_path):
         builder_precompute.write_concept_details(tmp_path, VERSION)
@@ -232,7 +249,14 @@ class TestWriteConceptDetails:
         assert rel['type'] == 'antonym'
         assert rel['toForm'] == 'animal'
         assert rel['toConcept'] == builder_precompute.animal_rowid
-        assert isinstance(rel['rid'], int)
+
+    def test_a_sense_relation_is_listed_at_both_senses(self, builder_precompute, tmp_path):
+        """antonym is symmetric: outgoing (sr) from both senses, never in si."""
+        builder_precompute.write_concept_details(tmp_path, VERSION)
+        animal = _concept(tmp_path, builder_precompute.animal_rowid)
+        animal_sense, = animal['senses'].values()
+        assert [(r['type'], r['toForm']) for r in animal_sense['sr']] == [('antonym', 'dog')]
+        assert animal_sense['si'] is None
 
     def test_senses_grouped_by_language(self, builder_precompute, tmp_path):
         builder_precompute.write_concept_details(tmp_path, VERSION)
@@ -249,7 +273,7 @@ class TestWriteConceptDetails:
         bold_texts = [seg['text'] for seg in segments if seg['bold']]
         assert bold_texts == ['dog']
 
-    def test_sense_id_is_string_synset_is_int(self, builder_precompute, tmp_path):
+    def test_sense_id_is_string_concept_is_int(self, builder_precompute, tmp_path):
         """querySense() returns id as a string (r.id.toString()) and c as
         a number -- the precomputed shape must match exactly."""
         builder_precompute.write_concept_details(tmp_path, VERSION)
@@ -305,11 +329,10 @@ class TestBorrowedPictograms:
         assert 'arv' not in _concept(tmp_path, builder_precompute.dog_rowid)
 
     @pytest.mark.parametrize(('relations', 'expected'), [
-        ([('similar', 3), ('eq_synonym', 2), ('hypernym', 1)], [10]),      # a hypernym first,
-        ([('similar', 3), ('eq_synonym', 2), ('hypernym', 9)], [20]),      # then an equivalent,
-        ([('similar', 3), ('eq_synonym', 9), ('hyponym', 1)], [30]),       # then a similar concept
-        ([('hypernym', 9), ('instance_hypernym', 2), ('hypernym', 1)], [20]),  # in the order given
-        ([('hyponym', 1), ('mero_part', 2)], None),
+        ([('similar', 3), ('class_hyponym_of', 1)], [10]),                # a hypernym first,
+        ([('similar', 3), ('class_hyponym_of', 9)], [30]),                # then a similar concept
+        ([('class_hyponym_of', 9), ('instance_hyponym_of', 2), ('hyponym_of', 1)], [20]),  # in the order given
+        ([('part_meronym_of', 1), ('causes', 2)], None),
         ([], None),
     ])
     def test_which_related_concept_is_borrowed_from(self, relations, expected):
@@ -438,17 +461,19 @@ class TestWriteRelationGraph:
         assert list(graph.ids) == sorted([builder_precompute.animal_rowid, builder_precompute.dog_rowid])
         assert entry['nodes'] == 2 and entry['links'] == len(graph.targets)
 
-    def test_a_relation_links_both_concepts_by_its_two_names(self, builder_precompute, tmp_path):
+    def test_a_relation_links_both_concepts_by_its_name(self, builder_precompute, tmp_path):
         """A relation is stored once; the graph has it from each end under
-        the page's name for that direction."""
+        its registry name, marked REVERSED from its target."""
         self._only_dog_to_animal(builder_precompute)
 
         entry, graph = self._graph(builder_precompute, tmp_path)
 
         dog = list(graph.ids).index(builder_precompute.dog_rowid)
         animal = list(graph.ids).index(builder_precompute.animal_rowid)
-        assert graph.links(dog) == [(animal, entry['types'].index('hypernym'))]
-        assert graph.links(animal) == [(dog, entry['types'].index('hyponym'))]
+        hyponym_of = entry['types'].index('class_hyponym_of')
+        assert entry['types'] == ['class_hyponym_of']
+        assert graph.links(dog) == [(animal, hyponym_of)]
+        assert graph.links(animal) == [(dog, hyponym_of | GRAPH_REVERSED)]
 
     def test_a_symmetric_relation_has_one_name_both_ways(self, builder_precompute, tmp_path):
         builder_precompute.cur.execute('DELETE FROM concept_relations')
@@ -469,9 +494,9 @@ class TestWriteRelationGraph:
 
         entry, graph = self._graph(builder_precompute, tmp_path)
 
-        hypernym, hyponym = entry['types'].index('hypernym'), entry['types'].index('hyponym')
-        assert shortest_path(graph, dog, animal) == [(dog, None), (animal, hypernym)]
-        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hyponym)]
+        hyponym_of = entry['types'].index('class_hyponym_of')
+        assert shortest_path(graph, dog, animal) == [(dog, None), (animal, hyponym_of)]
+        assert shortest_path(graph, animal, dog) == [(animal, None), (dog, hyponym_of | GRAPH_REVERSED)]
         assert shortest_path(graph, dog, dog) == [(dog, None)]
         assert shortest_path(graph, dog, 987654) is None
 
@@ -537,11 +562,11 @@ class TestWriteFormsList:
         assert [p.name for p in tmp_path.glob('forms-*')] == [f'forms-{VERSION}.txt.gz']
 
 
-class TestWriteDefinitions:
+class TestWriteGlosses:
     def test_one_file_per_language(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'definitions'
+        out_dir = tmp_path / 'glosses'
 
-        sizes = builder_precompute.write_definitions(out_dir)
+        sizes = builder_precompute.write_glosses(out_dir)
 
         assert list(sizes) == ['en'] and sizes['en'] > 0
         assert json.loads((out_dir / 'en.json').read_text()) == {
@@ -549,7 +574,7 @@ class TestWriteDefinitions:
             str(builder_precompute.dog_rowid): 'a domesticated canine',
         }
 
-    def test_several_definitions_of_a_concept_are_joined(self, builder_precompute, tmp_path):
+    def test_several_glosses_of_a_concept_are_joined(self, builder_precompute, tmp_path):
         cur = builder_precompute.cur
         english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
         french = cur.execute("SELECT rowid FROM languages WHERE code = 'fr'").fetchone()[0]
@@ -558,28 +583,28 @@ class TestWriteDefinitions:
             [(builder_precompute.dog_rowid, english, 'a pet that barks'),
              (builder_precompute.dog_rowid, french, 'un animal domestique')])
 
-        sizes = builder_precompute.write_definitions(tmp_path / 'definitions')
+        sizes = builder_precompute.write_glosses(tmp_path / 'glosses')
 
         dog = str(builder_precompute.dog_rowid)
         assert sorted(sizes) == ['en', 'fr']
-        assert json.loads((tmp_path / 'definitions' / 'en.json').read_text())[dog] == (
+        assert json.loads((tmp_path / 'glosses' / 'en.json').read_text())[dog] == (
             'a domesticated canine\na pet that barks')
-        assert json.loads((tmp_path / 'definitions' / 'fr.json').read_text()) == {dog: 'un animal domestique'}
+        assert json.loads((tmp_path / 'glosses' / 'fr.json').read_text()) == {dog: 'un animal domestique'}
 
     def test_replaces_the_files_of_earlier_builds(self, builder_precompute, tmp_path):
-        out_dir = tmp_path / 'definitions'
+        out_dir = tmp_path / 'glosses'
         out_dir.mkdir()
         (out_dir / 'de.json').write_text('{}')
 
-        builder_precompute.write_definitions(out_dir)
+        builder_precompute.write_glosses(out_dir)
 
         assert [p.name for p in out_dir.iterdir()] == ['en.json']
 
     def test_a_language_code_that_cannot_name_a_file_is_refused(self, builder_precompute, tmp_path):
         builder_precompute.cur.execute("UPDATE languages SET code = '../en' WHERE code = 'en'")
 
-        with pytest.raises(ValueError, match='cannot name a definitions file'):
-            builder_precompute.write_definitions(tmp_path / 'definitions')
+        with pytest.raises(ValueError, match='cannot name a glosses file'):
+            builder_precompute.write_glosses(tmp_path / 'glosses')
 
 
 class TestWriteSources:
@@ -596,7 +621,7 @@ class TestWriteSources:
                                      "WHERE f.form = 'chien'")
         animal_sense = self._rowid(b, "SELECT s.rowid FROM senses s JOIN wordforms f ON f.lexeme_rowid = s.lexeme_rowid "
                                       "WHERE f.form = 'animal'")
-        dog_definition = self._rowid(b, f'SELECT rowid FROM glosses WHERE concept_rowid = {b.dog_rowid}')
+        dog_gloss = self._rowid(b, f'SELECT rowid FROM glosses WHERE concept_rowid = {b.dog_rowid}')
 
         entry = b.write_sources(tmp_path, VERSION)
 
@@ -607,7 +632,7 @@ class TestWriteSources:
         assert _pack(tmp_path, 'sources')[b.dog_rowid] == {
             's': [a],
             'n': {str(dog_sense): [a], str(chien_sense): [fr]},
-            'd': {str(dog_definition): [a]},
+            'g': {str(dog_gloss): [a]},
             'r': {str(b.animal_rowid): [a]},
             't': {str(animal_sense): [a]},
         }
@@ -618,7 +643,7 @@ class TestWriteSources:
 
         builder_precompute.write_sources(tmp_path, VERSION)
 
-        assert sorted(_pack(tmp_path, 'sources')[builder_precompute.animal_rowid]) == ['d', 'n', 's']
+        assert sorted(_pack(tmp_path, 'sources')[builder_precompute.animal_rowid]) == ['g', 'n', 's']
 
     def test_an_item_of_two_wordnets_lists_both_once(self, builder_precompute, tmp_path):
         b = builder_precompute
@@ -734,7 +759,7 @@ class TestWriteOriginalIds:
 
 
 class TestWriteIliIndex:
-    def test_ili_maps_to_synset_rowid(self, builder_precompute, tmp_path):
+    def test_ili_maps_to_concept_rowid(self, builder_precompute, tmp_path):
         out_dir = tmp_path / 'ili'
         n = builder_precompute.write_ili_index(out_dir)
         assert n == 2
@@ -748,14 +773,16 @@ class TestWriteManifest:
         out_dir = tmp_path / 'manifest_dir'
         builder_precompute.write_manifest(out_dir, '20260101000000')
         manifest = json.loads((out_dir / 'manifest.json').read_text())
+        assert manifest['format'] == WEB_DATA_FORMAT == 2
         assert manifest['version'] == '20260101000000'
-        assert manifest['hasCoreTable'] is True
-        assert manifest['hasTranslatedFrom'] is True
-        assert manifest['stats']['synsets'] == 2
+        assert manifest['stats'] == {
+            'concepts': 2, 'lexemes': 3, 'senses': 3, 'glosses': 2, 'languages': 2, 'wordnets': 2}
         codes = {lang['code'] for lang in manifest['languages']}
         assert {'en', 'fr'} <= codes
-        resource_codes = {r['code'] for r in manifest['resources']}
-        assert 'wn-a' in resource_codes
+        resource = next(r for r in manifest['resources'] if r['code'] == 'wn-a')
+        assert set(resource) == {
+            'code', 'version', 'label', 'language', 'url', 'citation',
+            'licence', 'licenceUrl', 'email', 'conceptCount', 'senseCount'}
         assert 'packs' not in manifest and 'labels' not in manifest
 
     def test_manifest_lists_the_packs(self, builder_precompute, tmp_path):
@@ -769,12 +796,12 @@ class TestWriteManifest:
         files = {
             'graph': builder_precompute.write_relation_graph(tmp_path, VERSION),
             'forms': builder_precompute.write_forms_list(tmp_path, VERSION),
-            'definitions': builder_precompute.write_definitions(tmp_path / 'definitions'),
+            'glosses': builder_precompute.write_glosses(tmp_path / 'glosses'),
         }
         builder_precompute.write_manifest(tmp_path, VERSION, files=files)
         manifest = json.loads((tmp_path / 'manifest.json').read_text())
         assert {key: manifest[key] for key in files} == files
-        assert 'hypernym' in manifest['graph']['types']
+        assert 'class_hyponym_of' in manifest['graph']['types']
 
     def test_manifest_lists_the_label_languages(self, builder_precompute, tmp_path):
         languages = builder_precompute.write_labels_index(tmp_path / 'labels')
@@ -881,7 +908,7 @@ class TestConceptDetailsSubtype:
         entry with null subtype/subtypeLabel fields."""
         builder_precompute.write_concept_details(tmp_path, VERSION)
         dog = _concept(tmp_path, builder_precompute.dog_rowid)
-        rel = next(r for r in dog['cr'] if r['type'] == 'hypernym')
+        rel = next(r for r in dog['cr'] if r['type'] == 'class_hyponym_of')
         assert 'subtype' not in rel
         assert 'subtypeLabel' not in rel
 

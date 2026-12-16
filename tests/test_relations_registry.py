@@ -1,5 +1,8 @@
 """Tests for the relation registry (cygnet_build/relations.toml, relations.py)."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from cygnet_build.lmf import (
@@ -8,7 +11,15 @@ from cygnet_build.lmf import (
     DTD_SYNSET_RELATION_TYPES,
     SENSE_REVERSE_RELATIONS,
 )
-from cygnet_build.relations import KINDS, Mapping, load_registry, registry
+from cygnet_build.relations import (
+    KINDS,
+    WEB_RELATIONS_FORMAT,
+    Mapping,
+    load_registry,
+    registry,
+    web_relations,
+    write_web_relations,
+)
 
 # Table 5 of the WN-LMF 2026 paper, in lowercase.
 TABLE5_CONCEPT = {
@@ -186,3 +197,54 @@ def test_every_relation_has_labels():
         for name in reg.names(kind):
             rel = reg.get(kind, name)
             assert rel.label and rel.inverse_label
+
+
+# ---------------------------------------------------------------------------
+# web/relations.json, the registry as the page reads it.
+
+WEB_RELATIONS = Path(__file__).resolve().parent.parent / 'web' / 'relations.json'
+
+
+class TestWebRelations:
+    def test_every_relation_is_there_in_registry_order(self):
+        web, reg = web_relations(), registry()
+        assert web['format'] == WEB_RELATIONS_FORMAT
+        for kind in KINDS:
+            assert list(web[kind]) == reg.names(kind)
+
+    def test_an_entry_has_its_parent_top_and_labels(self):
+        part = web_relations()['concept']['part_meronym_of']
+        assert part['parent'] == 'meronym_of' and part['top'] == 'meronym_of'
+        assert (part['label'], part['inverse_label']) == ('part of', 'has part')
+        assert part['symmetric'] is False
+
+    def test_a_top_level_relation_is_its_own_top(self):
+        meronym = web_relations()['concept']['meronym_of']
+        assert meronym['parent'] is None and meronym['top'] == 'meronym_of'
+        assert meronym['label'] == 'part or member of'
+
+    def test_category_and_colour_come_from_the_parent_if_not_given(self):
+        web = web_relations()['concept']
+        assert web['part_meronym_of']['category'] == web['meronym_of']['category'] == 'parts'
+        assert all(entry['colour'] for entry in web.values())
+        assert all(entry['category'] for entry in web.values())
+
+    def test_labels_in_other_languages(self):
+        hyponym = web_relations()['concept']['class_hyponym_of']
+        assert hyponym['labels'] == {'ja': '下位語'} and hyponym['inverse_labels'] == {'ja': '上位語'}
+        assert 'labels' not in web_relations()['concept']['part_meronym_of']
+
+    def test_a_symmetric_relation_is_marked(self):
+        web = web_relations()
+        assert web['concept']['similar']['symmetric'] is True
+        assert web['sense']['antonym']['symmetric'] is True
+
+    def test_written_as_json(self, tmp_path):
+        write_web_relations(tmp_path / 'relations.json')
+        assert json.loads((tmp_path / 'relations.json').read_text(encoding='utf-8')) == web_relations()
+
+    def test_the_checked_in_file_is_up_to_date(self):
+        """web/relations.json is written by the build (Step 5); the copy in
+        the repository must match the registry, or the page shows stale
+        labels.  Regenerate it with write_web_relations()."""
+        assert json.loads(WEB_RELATIONS.read_text(encoding='utf-8')) == web_relations()

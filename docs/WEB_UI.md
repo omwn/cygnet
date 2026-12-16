@@ -8,9 +8,9 @@ At runtime the browser fetches two gzipped databases from the same directory as 
 
 | File | Contents |
 |---|---|
-| `cygnet.db.gz` | Main lexical data (synsets, senses, forms, relations, …) |
+| `cygnet.db.gz` | Main lexical data, schema 2 (`docs/SCHEMA.md`: concepts, lexemes, wordforms, senses, glosses, relations, …) |
 | `provenance.db.gz` | Per-row source attribution |
-| `relations.json` | Relation display names and colours (see below) |
+| `relations.json` | The relation registry as the page reads it: names, hierarchy, labels, colours (see below) |
 
 For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `scripts/serve.py`: Python's HTTP server with byte ranges added, which the packed data below needs.
 
@@ -20,53 +20,68 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 
 | File | Contents | Read |
 |---|---|---|
-| `manifest.json` | The build version, languages, resources, counts, and the names of the files below (`packs`, `labels`) | first, on every visit |
+| `manifest.json` | The web-data `format` (2), the build version, languages, resources, counts, and the names of the files below (`packs`, `labels`, `graph`, `forms`, `glosses`) | first, on every visit |
 | `search-<version>-NN.gz` + `.idx.json` | The **search** pack: normalized form → its matches | one group per exact search; the run of groups a prefix crosses for `prefix*` |
-| `concepts-<version>-NN.gz` + `.idx.json` | The **concepts** pack: synset rowid → everything the concept view shows | one group per concept shown |
-| `senses-<version>-NN.gz` + `.idx.json` | The **senses** pack: sense rowid → synset rowid | only for a `#/search?sense=<id>` link |
-| `labels/<language>.json` | synset rowid → the concept's label in that language | the display language's and English's, whole, on first use |
-| `labels/fallback.json` | synset rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
-| `ili-index.json` | ILI → synset rowid | whole, on the first ILI search |
+| `concepts-<version>-NN.gz` + `.idx.json` | The **concepts** pack: concept rowid → everything the concept view shows | one group per concept shown |
+| `senses-<version>-NN.gz` + `.idx.json` | The **senses** pack: sense rowid → concept rowid | only for a `#/search?sense=<id>` link |
+| `labels/<language>.json` | concept rowid → the concept's label in that language | the display language's and English's, whole, on first use |
+| `labels/fallback.json` | concept rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
+| `ili-index.json` | ILI → concept rowid | whole, on the first ILI search |
 | `forms-<version>.txt.gz` | Every normalized form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
-| `definitions/<language>.json` | synset rowid → the concept's definition in that language (several joined by a newline) | whole, for each language a `def:` search looks in |
+| `glosses/<language>.json` | concept rowid → the concept's gloss in that language (several joined by a newline) | whole, for each language a `def:` search looks in |
 | `graph-<version>.bin.gz` | Every concept and its relations, as flat arrays (`cygnet_build/graph.py` describes them) | whole (about 4 MB), the first time a path is asked for |
-| `sources-<version>-NN.gz` + `.idx.json` | The **sources** pack: synset rowid → the wordnets the concept, its senses, its definitions and its relations' targets come from | one group per concept opened, only with *Show sources* on |
-| `ids-<version>-NN.gz` + `.idx.json` | The **ids** pack: a source wordnet's synset id → `{resource: synset rowid}` | one group for a `#/search?id=<original id>` link |
+| `sources-<version>-NN.gz` + `.idx.json` | The **sources** pack: concept rowid → the wordnets the concept, its senses, its glosses and the other ends of its relations come from | one group per concept opened, only with *Show sources* on |
+| `ids-<version>-NN.gz` + `.idx.json` | The **ids** pack: a source wordnet's synset id → `{resource: concept rowid}` | one group for a `#/search?id=<original id>` link |
+| `../summaries/<wordnet>.json` | One wordnet's summary (below) | when its page is opened |
 
 The page has two modes:
 
 | `data/manifest.json` | Mode |
 |---|---|
-| lists the three packs, in a format the page reads | **static**: everything the page shows is read from `data/`, and no database is loaded |
-| missing, or without them (written by an older build) | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
+| has `format` 2 and lists the three packs | **static**: everything the page shows is read from `data/`, and no database is loaded |
+| missing, of an older format, or without them | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
+| of a later format than the page's | the page asks for a reload (it is out of date) and reads the database meanwhile |
 
 `local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
 
-In static mode the page reads as little as it can.  A result row's concept is read when the row comes within two screens of the viewport (`NearViewport`), not for every result of the search.  A concept record carries what would otherwise need other concepts: the pictogram it borrows from a hypernym (`arv`), and the lemma and concept of each sense relation's target.  A link inside a definition reads its target when it is followed.
+In static mode the page reads as little as it can.  A result row's concept is read when the row comes within two screens of the viewport (`NearViewport`), not for every result of the search.  A concept record carries what would otherwise need other concepts: the pictogram it borrows from a hypernym (`arv`), and the lemma and concept of the sense at the other end of each sense relation.  A link inside a gloss reads its target when it is followed.
+
+#### Records (web-data format 2)
+
+The writers are in `cygnet_build/merge.py` (`write_*`); their docstrings give every field.
+
+- **Search row**: `{sid, c, lg, cl, ind, l, rk}`: sense, concept, language, the concept's class, sense index, lemma, rank of the matched form.
+- **Concept**: `{class, ili, g, gr, gtf, ga, truncated, s, senses, cr, ci, ara, arv, core}`.  `g` is the gloss by language, `gr` its rowid (for *Show sources*), `gtf` the language a machine-translated gloss was translated from, `ga` the annotations of the English gloss, `truncated` (only when there is one) the languages whose gloss the source cut short.  `s` lists the senses by language and `senses` has them: `{id, l, v, p, lg, c, ind, ex, sr, si, class}`.
+- **Relations** are stored once (docs/SCHEMA.md).  A record lists those its concept or sense is the source of as **outgoing** (`cr`, `sr`) and those it is the target of as **incoming** (`ci`, `si`), each `{type, to}`: `type` is the registry name (`class_hyponym_of`, `part_meronym_of`, …), `to` the item at the other end (plus `subtype`/`subtypeLabel`; a sense relation also `toForm` and `toConcept`).  A symmetric relation (`similar`, `antonym`, …) is outgoing at both ends.
+- **Sources**: `{s, n, g, r, t}`: the concept's own sources, its senses', its glosses', the concepts at the other end of its relations, and the senses at the other end of its senses' relations.
+- **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets`; a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.
+- **Summary** (`summaries/<wordnet>.json`): `classStats` (`class`, `count`, `iliCount`), `iliPct`, `glossCount`, `exampleCount`, `examples` (`class`, `form`, `concept`), `conceptRelations` and `senseRelations` (`type`, `count`, an example `source` and `target`, for senses `sourceForm` and `targetForm`; each relation counted once, in its stored direction), `directionSwaps`, `leftOut` (`concepts` of `ofConcepts`, `senses` of `ofSenses`, `relations`; `lowConfidence`; `examples` of `ofExamples`), `sourceUrl`, `lmfFile`.
+
+Inside the page a relation is a **link** `{t, to, …}`: `t` is the registry name for an outgoing or symmetric relation and `-` + the name for an incoming one, so `-part_meronym_of` reads "has part".  The database mode builds the same links from `source_rowid`/`target_rowid` (`queryRelations()`).
 
 #### Searches a sorted index cannot answer
 
 The search pack answers an exact form and a `prefix*`, which is a run of its keys.  The rest read a file of their own, whole, the first time:
 
 - **Other globs** (`searchGlobFormsStatic()`).  The form list is scanned with one regular expression, built by `globLineRegExp()` so that a glob of many `*`s cannot make the scan slow: each piece between two `*`s is matched at the first place it fits and never moved again.  The language filter is applied to the list's language column, before anything else is read.  The matches of the first 300 forms are then read from the search pack; if more forms match, the page says how many.
-- **`def:`** (`searchDefinitionStatic()`).  The page reads the definitions of the languages in the language filter; with no filter, those of the display language, and offers a button to search every language, with the size of the download (about 30 MB for all 52).  Matching ignores letter case.  The first 100 concepts found are read from the concepts pack; if more match, the page says how many.
-- **Paths** (`loadGraph()`, `findPathInGraph()`).  A breadth-first search of the relation graph, at most 12 steps, over relations taken in either direction.  A step that goes against the stored direction of its relation is drawn with the arrow reversed.  `cygnet_build/graph.py` has the same search in Python (`shortest_path()`), which the tests compare the page with.
+- **`def:`** (`searchGlossStatic()`).  The page reads the glosses of the languages in the language filter; with no filter, those of the display language, and offers a button to search every language, with the size of the download (about 30 MB for all 52).  Matching ignores letter case.  The first 100 concepts found are read from the concepts pack; if more match, the page says how many.
+- **Paths** (`loadGraph()`, `findPathInGraph()`).  A breadth-first search of the relation graph, at most 12 steps, over relations taken in either direction.  A step that goes against the stored direction of its relation (marked `REVERSED` in the graph) is labelled with the relation's inverse label.  `cygnet_build/graph.py` has the same search in Python (`shortest_path()`), which the tests compare the page with.
 
-A manifest from a build before these files has no `forms`, `definitions` or `graph` entry; the page then loads the main database for that feature, as it did.
+A manifest without a `forms`, `glosses` or `graph` entry makes the page load the main database for that feature.
 
 #### Sources and original ids
 
 *Show sources* names the wordnets an item comes from.  A sources record has all of them for one open concept (`write_sources()` in `cygnet_build/merge.py` gives its layout), so opening a concept costs one more read, and none when *Show sources* is off.  A source is a number: its place in `packs.sources.names` in the manifest, a list of `[resource, version]` pairs.  A read that fails is reported and tried again no sooner than 10 seconds later.
 
-A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findSynsetByOriginalIdStatic()`), which has the id every wordnet gave each of its synsets.  Most ids begin with their wordnet's id, and many wordnets share the rest (`omw-fr-00001740-a`, `wnja-00001740-a`), so the key is the id without `<wordnet>-`, or the whole id if it does not begin so.  A record has one item per concept: `[synset rowid, [wordnets whose id is <wordnet>-<key>], [wordnets whose id is the key itself]]`, a wordnet being its place in `packs.ids.names` and the last list left out when empty.  The page reads the record of the whole id and that of the rest after each wordnet id the link begins with, and takes the resource named by `wn`, else the one the id begins with, else the first.
+A `#/search?id=<original id>[&wn=<resource>]` link is resolved from the ids pack (`findConceptByOriginalIdStatic()`), which has the id every wordnet gave each of its synsets.  Most ids begin with their wordnet's id, and many wordnets share the rest (`omw-fr-00001740-a`, `wnja-00001740-a`), so the key is the id without `<wordnet>-`, or the whole id if it does not begin so.  A record has one item per concept: `[concept rowid, [wordnets whose id is <wordnet>-<key>], [wordnets whose id is the key itself]]`, a wordnet being its place in `packs.ids.names` and the last list left out when empty.  The page reads the record of the whole id and that of the rest after each wordnet id the link begins with, and takes the resource named by `wn`, else the one the id begins with, else the first.
 
-A synset rowid of 0 means the build left the concept out: it has no definition in any language (`cascade_delete()`).  The page then says so, naming the wordnet, and it says when no wordnet has the id.
+A concept rowid of 0 means the build left the concept out: it has no gloss in any language (`cascade_delete()`).  The page then says so, naming the wordnet, and it says when no wordnet has the id.
 
 Without these two packs (an older build) the page loads the provenance database, as it did.
 
 #### Releasing and deploying
 
-`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, then downloads a database only if the manifest shows the page would need it: `cygnet.db.gz` without the form list, the definitions and the relation graph; `provenance.db.gz` without the sources and ids packs.  With all of them the site has no database (both stay release downloads).  It refuses to deploy a site over 900 MB.
+`scripts/data_files.py web/data` lists the files above from the manifest.  The release workflow archives them as `data.tar` (about 100 files; the packs are already compressed, so the archive is not), attaches it to the release, and starts the Pages workflow with the release's tag.  The Pages workflow unpacks that release's `data.tar`, then downloads a database only if the manifest shows the page would need it: `cygnet.db.gz` without the form list, the glosses and the relation graph; `provenance.db.gz` without the sources and ids packs.  With all of them the site has no database (both stay release downloads).  It refuses to deploy a site over 900 MB.
 
 #### When the total nears 1 GB
 
@@ -106,15 +121,16 @@ All code lives in the single `<script type="text/babel">` block.
 | Symbol | Purpose |
 |---|---|
 | `DB_BASE` | Empty string on localhost; GitHub release URL otherwise |
-| `_relConfig`, `_relLang` | Relation config loaded from `relations.json`; current display language |
-| `RELATION_TO_SHORT` | Map DB relation name → short code, rebuilt by `_buildRelLookups()` |
-| `_relColors` | Map short code → hex colour, rebuilt by `_buildRelLookups()` |
-| `getRelLabel(s)` | Returns display label for a DB name or short code in `_relLang`, falling back to `en` |
-| `window._relTestHook` | Playwright test hook: `setLang(l)`, `getLabel(s)`, `getConfig()` |
+| `_relConfig`, `_relLang` | `relations.json`; current display language |
+| `getRelLabel(link, kind)` | A link's label: the relation's label, or its inverse label for `-name`, in `_relLang` where the registry has one |
+| `relTop`, `relColour`, `relOrder` | A link's top-level relation, colour, and place in registry order |
+| `groupRelations(links, kind)` | Links grouped for display: by top-level relation, then by link, in registry order |
+| `window._relTestHook` | Playwright test hook: `setLang(l)`, `getLabel(link, kind)`, `getConfig()`, `group(links, kind)` |
+| `CLASS_NAMES`, `className(cls)` | The classes, in the order the page lists them, and their names ("noun", "numeral", …) |
+| `glossTruncation(concept, lang)` | The note for a truncated gloss, or a machine translation of one |
 | `querySense(rowid)` | Runs SQL; returns sense data object |
-| `queryConcept(rowid)` | Runs SQL; returns synset data including `cr` (concept relations) |
-| `queryResources()` | Returns all wordnet resources for the Wordnets tab |
-| `queryWordnetSummary(code, langCode)` | Returns per-wordnet statistics (POS breakdown, ILI coverage, example lemmas, relation distribution) for the summary page; results are session-cached in `_summaryCache` |
+| `queryConcept(rowid)` | Runs SQL; returns the concept record, with `cr` its relations as links (`queryRelations()`) |
+| `queryResources()` | Returns all wordnet resources for the Wordnets tab, with the manifest's keys |
 | `queryStats()` | Returns aggregate counts for the About tab |
 | `queryProvenance(table, rowid)` | Returns provenance rows for a given item |
 | `detectSearchMode(term)` | Classifies a search string as `exact`, `glob`, `ili`, or `def` |
@@ -131,45 +147,56 @@ The whole UI is a single `App` component.  Important state:
 | `activeTab` | `'browser'` | Top-level tab: `browser`, `about`, `publications`, `wordnets` |
 | `view` | `'search'` | Within the browser tab: `search`, `concept`, or `sense` |
 | `relationsView` | `localStorage` / `'graph'` | How concept relations are displayed: `graph`, `text`, `none` |
-| `selectedConcept` | `null` | Synset rowid of currently open concept |
+| `selectedConcept` | `null` | Concept rowid of currently open concept |
 | `selectedSense` | `null` | Sense rowid of currently open sense |
 | `languageFilter` | `new Set()` | Active search language filter (BCP 47 codes); seeded from `local.json` `searchLanguage` |
-| `definitionLanguage` | `localStorage` / `'en'` | Display language for definitions and synset labels; seeded from `local.json` `displayLanguage` if no localStorage value |
+| `glossLanguage` | `localStorage` (`definitionLanguage`) / `'en'` | Display language for glosses, concept labels and relation labels; seeded from `local.json` `displayLanguage` if no localStorage value |
 | `synonymsCollapsed` | `{}` | Per-sense expansion state: `false` = expanded, `true` = explicitly collapsed, absent = default |
 
 Key `useEffect` hooks (in order):
-1. **`relations.json` fetch** — runs on mount; populates `_relConfig`, calls `_buildRelLookups()`, sets `relConfigLoaded`
+1. **`relations.json` fetch** — runs on mount; populates `_relConfig` (a file of another format is ignored, and names are shown as they are), sets `relConfigLoaded`
 2. **`local.json` / site config** — runs on mount; awaits `_configPromise`, sets `siteConfig` and applies `searchLanguage`/`displayLanguage` defaults
 3. **DB init** — runs on mount; awaits `_configPromise`, loads sql.js, fetches/decompresses the DB (with IndexedDB caching keyed by filename + mtime), sets up the DB
 4. **Provenance DB** — loads provenance DB on demand when user clicks "Load provenance data"
 5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters
-6. **Original-id links** — `#/search?id=<synset id>` finds the synset whose source wordnet gave it that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. The ids pack answers with one read (above); without it the whole provenance DB is loaded. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
+6. **Original-id links** — `#/search?id=<synset id>` finds the concept whose source wordnet gave its synset that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. The ids pack answers with one read (above); without it the whole provenance DB is loaded. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
 
 ---
 
-## Relation display names (`web/relations.json`)
+## Relations (`web/relations.json`)
 
-Each entry maps a **DB relation name** to its display metadata:
+The relation registry, `cygnet_build/relations.toml`, is the one source of relation names, hierarchy, labels and colours.  The build writes it for the page (`write_web_relations()` in `cygnet_build/relations.py`, Step 5); the copy in `web/` is checked in, and a test keeps it equal to the registry.
 
 ```json
 {
-  "hypernym": { "short": "hyp", "color": "#3b82f6", "en": "class hypernym", "ja": "上位語" },
+ "format": 1,
+ "concept": {
+  "meronym_of": {"parent": null, "top": "meronym_of", "symmetric": false,
+                 "label": "part or member of", "inverse_label": "has part or member",
+                 "category": "parts", "colour": "#c084fc"},
+  "part_meronym_of": {"parent": "meronym_of", "top": "meronym_of", ...,
+                      "label": "part of", "inverse_label": "has part", ...},
   ...
+ },
+ "sense": {...}
 }
 ```
 
 | Field | Purpose |
 |---|---|
-| `short` | Short code used internally (stored in `synset_relations.t`); also used for graph edge labels |
-| `color` | Hex colour for graph edges and UI badges |
-| `en` | English display label |
-| `ja` | Japanese display label (add more ISO 639-1 codes as needed) |
+| `parent` | The relation this one is a subtype of (`relation_types.parent_rowid`) |
+| `top` | The relation without a parent it comes under: the page groups by it |
+| `symmetric` | Stored once and read the same from both ends |
+| `label`, `inverse_label` | How the relation reads from its source, and from its target |
+| `labels`, `inverse_labels` | The same in other languages, by code (`{"ja": "下位語"}`), where the registry has them |
+| `category` | The group heading (the top-level relation's) |
+| `colour` | Graph edges and legend (the nearest ancestor's where the relation has none) |
 
-**To add a new relation**: add an entry in `relations.json` matching the DB relation name exactly.
+The concept view groups relations by their top-level relation, in registry order, and labels each row by its own relation: "part of" for `part_meronym_of`, "part or member of" for an untyped `meronym_of`, "has part" for an incoming `part_meronym_of`.  A group with more than one row has its category as a heading.  The graph's menu has one entry per top-level relation and direction ("Hyponym of", "Hypernym of", "Part or member of", …), and opens with the concept's hypernyms.
 
-**To add a new display language**: add a field with the ISO 639-1 code to each entry that has a translation, then set `_relLang` to that code.  The `getRelLabel()` function falls back to `en` when a translation is missing.
+**To add a relation or change a label**: edit `cygnet_build/relations.toml` and regenerate `web/relations.json` (`uv run python -c "from cygnet_build.relations import write_web_relations; write_web_relations('web/relations.json')"`).
 
-**To change a display name without changing DB data**: edit only `relations.json` — no Python or DB changes needed.
+**To add a display language**: add `labels`/`inverse_labels` with its code to the registry entries that have a translation.  `getRelLabel()` falls back to the English label.
 
 ### Relation subtypes (`subtype`/`subtypeLabel`)
 
@@ -201,26 +228,28 @@ results) surfaces it yet.
 Clicking the ⓘ button on any row of the Wordnets table sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
 
 The summary page shows:
-- **Metadata** — version, URL, licence, citation, and any extra fields from the resource's `extra` JSON column
-- **Coverage** — concept/sense counts (from `resources` table) plus, when the provenance DB is loaded, ILI %, definition count, example count, and a POS breakdown table with up to 5 example lemmas per part of speech (ordered: core synsets first, then lower-cased/non-ASCII forms, then by sense index)
-- **Semantic relations** — canonical relations only (inverse short codes starting with `-` are excluded), with count and a clickable example pair (`src → tgt`); example selection prefers core synsets and pairs where the target has a lemma in the wordnet's language
+- **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation
+- **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count, and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense index)
+- **Concept relations** and **Sense relations** — each relation type once, in its stored direction, labelled from `relations.json`, with count and a clickable example pair (`source → target`); example selection prefers core concepts and pairs where the target has a lemma in the wordnet's language
 
-Data is computed by `queryWordnetSummary(code, langCode)` and cached for the session in `_summaryCache`.  The function queries the provenance DB for sense rowids belonging to the resource, bulk-inserts them into a temp table `_wnsum_senses` in the main DB, then runs the aggregate queries cross-DB.
+The data is the wordnet's summary file (`summaries/<code>.json`, written by `write_wordnet_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
 
-### Core synsets (`core_synsets` table)
+### Core concepts (`core_concepts` table)
 
-The DB schema includes a `core_synsets` table populated from `cygnet_build/data/wn-core-ili.tab` (4 960 ILI codes from the OMWN core set).  It is used in two places:
+The `core_concepts` table is populated from `cygnet_build/data/wn-core-ili.tab` (4 960 ILI codes from the OMWN core set).  It is used in two places:
 
-1. **Summary page** — core synsets are preferred when selecting example lemmas and relation pairs
-2. **Concept view** — if the open concept is a core synset, a ✪ symbol is shown after the POS label with the tooltip "one of the 4960 core concepts"
+1. **Summary page** — core concepts are preferred when selecting example lemmas and relation pairs
+2. **Concept view** — the heading of a core concept says "Core concept", with the tooltip "A widely-known concept: one of the 4,960 OMWN core concepts"
 
-Both usages fall back gracefully if the table is absent (older DBs built before this table was added).
+### Truncated glosses
+
+A gloss the source gives only the start of (`glosses.truncated`) is followed by "(truncated)", with the tooltip "The source gives only the start of this gloss".  A machine translation of such a gloss is marked too ("… the start of the gloss this translates").
 
 ---
 
 ## ARASAAC images
 
-The `arasaac` table in `cygnet.db` maps synset rowids to ARASAAC pictogram IDs.  The UI looks up the ILI of the current concept, then checks `arasaac` for a direct match; if none is found it walks up the hypernym chain looking for a fallback image (shown with a dashed border).
+The `arasaac` table in `cygnet.db` maps concept rowids to ARASAAC pictogram IDs.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.
 
 Image URL pattern: `https://static.arasaac.org/pictograms/{id}/{id}_500.png`
 Attribution link: `https://arasaac.org/en/pictograms/{id}/`
@@ -231,7 +260,7 @@ Attribution link: `https://arasaac.org/en/pictograms/{id}/`
 
 UI tests live in `tests/test_ui.py` and use Playwright (Chromium).  The test fixture in `tests/conftest.py`:
 
-1. Builds a small in-memory DB from `tests/wordnets/wn-en.xml` + `wn-fr.xml`
+1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral)
 2. Gzips both DBs
 3. Copies `web/index.html`, `web/relations.json`, and the gzipped DBs into a temp directory
 4. Starts a local HTTP server on port 9877 serving that directory
@@ -255,13 +284,13 @@ uv run pytest tests/test_ui.py -v
 
 ### Add a new relation type
 
-1. Run the pipeline with the new relation present in source XMLs — it will appear in the DB automatically.
-2. Add an entry to `web/relations.json` with `short`, `color`, `en` (and any language codes needed).
+1. Add it to `cygnet_build/relations.toml` (name, parent, labels, colour, and the WN-LMF names that map to it).
+2. Regenerate `web/relations.json` (above).
 
-### Change how a DB name maps to its label
+### Change a relation's label
 
-Edit `web/relations.json`.  No code changes needed.
+Edit `cygnet_build/relations.toml` and regenerate `web/relations.json`.
 
 ### Add a new language's relation labels
 
-Add the ISO 639-1 key to each relevant entry in `web/relations.json`, then set `_relLang = 'xx'` wherever language selection is handled.
+Add `labels = { xx = "…" }` and `inverse_labels = { xx = "…" }` to the registry entries, and regenerate `web/relations.json`.  The display language picks them.

@@ -13,6 +13,7 @@ report is written there.
 
 import argparse
 import logging
+import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
 from cygnet_build.mtg import MTG_CYG_NAME
 from cygnet_build.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest
+from cygnet_build.relations import write_web_relations
 
 # {ILI: {lemma: [ARASAAC pictogram ids]}}, committed; 08_arasaac.py makes it.
 ARASAAC_MAPPING_PATH = Path('data/araasac-ili.json')
@@ -87,6 +89,14 @@ def merge_order(files: list[Path]) -> list[Path]:
         return (3, 0)
 
     return sorted(files, key=group)  # stable: keeps name order in a group
+
+
+def _remove_stale_definitions(data_dir: Path) -> None:
+    """Remove data/definitions/, which builds before web-data format 2
+    wrote (the glosses are now in data/glosses/)."""
+    old = data_dir / 'definitions'
+    if old.is_dir():
+        shutil.rmtree(old)
 
 
 def main() -> None:
@@ -253,15 +263,16 @@ def main() -> None:
     print(f'  labels in {len(files["labels"])} language(s); senses: '
           f'{written(packs["senses"])}; {n_ilis:,} ILI(s) indexed')
 
-    print('\nPhase 11b: Writing the relation graph, form list and definitions...')
+    print('\nPhase 11b: Writing the relation graph, form list and glosses...')
     files['graph'] = builder.write_relation_graph(data_dir, build_version)
     files['forms'] = builder.write_forms_list(data_dir, build_version)
-    files['definitions'] = builder.write_definitions(data_dir / 'definitions')
+    files['glosses'] = builder.write_glosses(data_dir / 'glosses')
+    _remove_stale_definitions(data_dir)
     print(f'  graph: {files["graph"]["nodes"]:,} concept(s), {files["graph"]["links"]:,} link(s), '
           f'{files["graph"]["bytes"] / 1e6:.1f} MB; {files["forms"]["forms"]:,} form(s), '
-          f'{files["forms"]["bytes"] / 1e6:.1f} MB; definitions in '
-          f'{len(files["definitions"])} language(s), '
-          f'{sum(files["definitions"].values()) / 1e6:.1f} MB compressed')
+          f'{files["forms"]["bytes"] / 1e6:.1f} MB; glosses in '
+          f'{len(files["glosses"])} language(s), '
+          f'{sum(files["glosses"].values()) / 1e6:.1f} MB compressed')
 
     print('\nPhase 11c: Writing the sources and original-id packs...')
     packs['sources'] = builder.write_sources(data_dir, build_version)
@@ -271,8 +282,9 @@ def main() -> None:
           f'wordnet(s); original ids of {len(packs["ids"]["names"])} wordnet(s) under '
           f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
 
-    print('\nPhase 12: Writing build manifest...')
+    print('\nPhase 12: Writing build manifest and relations.json...')
     builder.write_manifest(data_dir, build_version, packs, files)
+    write_web_relations(args.web_dir / 'relations.json')
     print(f'  build version {build_version}')
 
     print('\nFinalising...')
