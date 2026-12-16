@@ -989,3 +989,19 @@ off on touch.  `prefers-reduced-motion` cuts animations and transitions.
 Tests: `TestPhone` (fixture `phone_page`, 375 × 812, touch, mobile; every
 main view checked for overflow against 375 px, tap sizes, a note opened by a
 tap) and `TestReducedMotion`.
+
+## Phase 5d: the graph simulated again; class links; counts (2026-12-16)
+
+The concept and sense graphs (`RelationGraph`) are a continuous force
+simulation again, hand-written (`GraphSim`, no D3): every relation type is
+drawn, each node labelled with its role ("Hypernym (class)", "Holonym
+(part)", "Meronym" for an untyped one; `relRole()`), at most 36 nodes (16 on
+a phone), + adds what fits and − removes a node, the simulation cools and
+stops and does not run out of view; drag with mouse or finger.  The layout
+of Phase 5b (`relationGraphLayout()`) is gone; `docs/WEB_UI.md` describes the
+new one.  The class filter's URL parameter is `class=` (no `pos=`, no old
+class names).  `merge.NOT_WORDNETS` (CILI, PWN, the translations' `mtg`)
+is the one list of resources not counted as wordnets; the Wordnets table
+leaves out `mtg`.  Data of an older web-data format and a database of
+another schema are refused with a message.  `pages.yml` no longer checks the
+manifest's format.  Screenshots: `notes/screenshots/`.
