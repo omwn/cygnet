@@ -13,7 +13,7 @@ from conftest import build_test_db
 from cygnet_build.cili import write_cili_cyg
 from cygnet_build.format import cyg
 from cygnet_build.merge import MergeBuilder, root_tag, shared_concept_ids
-from cygnet_build.mtg import Inventory, SourceGloss, Translation, write_translations
+from cygnet_build.mtg import SourceGloss, Translation, select_translations, write_translations
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -409,10 +409,9 @@ class TestCiliAndMtg:
         d = tmp_path_factory.mktemp('cili_mtg')
         (d / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
         write_cili_cyg(d / 'cili.tsv', d / 'cili.cyg', {'i3': [[12, 20, 'xx-koira-n-1']]})
-        inventory = Inventory('lmf-xx', 'L', [SourceGloss(c, 'fi', t) for c, t, _e in _MTG])
-        mtg = d / 'lmf-xx.cyg.gz'
-        write_translations(mtg, inventory, {('fi', c, t): Translation(e, False, 'm')
-                                            for c, t, e in _MTG}, inventory.glosses, 'm')
+        mtg = d / 'translations.cyg.gz'
+        write_translations(mtg, [SourceGloss(c, 'fi', t) for c, t, _e in _MTG],
+                           {('fi', c, t): Translation(e, 'm') for c, t, e in _MTG}, 'm')
         build_test_db(d / 'c.db', d / 'p.db',
                       [d / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml', mtg])
         conn = sqlite3.connect(str(d / 'c.db'))
@@ -500,6 +499,28 @@ class TestCiliAndMtg:
         assert [(ili, text, src) for ili, text, src in rows if ili is None] == [
             (None, 'a local concept', 'fi')]
         assert any(ili == 'i3' for ili, _t, _s in rows)
+
+
+def test_the_merge_reads_the_one_translation_file(tmp_path):
+    """Of translations.cyg.gz, the merge takes only the translations of the
+    build's glosses as they are now: not one of a gloss whose text has
+    changed, nor one of a wordnet not in the build."""
+    d = tmp_path / 'cyg'
+    d.mkdir()
+    cyg.write_cyg(d / 'fw-1.cyg', cyg.Header('fw', 'F', '1', 'fi'), [
+        cyg.Concept('fw.c1', 'noun'), cyg.Concept('fw.c2', 'noun'),
+        cyg.Gloss('fw.c1', 'fi', 'koira'), cyg.Gloss('fw.c2', 'fi', 'uusi teksti')])
+    old = [SourceGloss('fw.c1', 'fi', 'koira'), SourceGloss('fw.c2', 'fi', 'vanha teksti'),
+           SourceGloss('gone.c9', 'fi', 'kissa')]
+    write_translations(d / 'translations.cyg.gz', old,
+                       {g.key: Translation(f'EN {g.text}', 'm') for g in old}, 'm')
+    selected = select_translations(d, tmp_path / 'selected.cyg.gz', log=lambda _m: None)
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [d / 'fw-1.cyg', *selected])
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    rows = conn.execute('''SELECT g.gloss, l2.code FROM glosses g
+        JOIN languages l ON l.rowid = g.language_rowid AND l.code = 'en'
+        JOIN languages l2 ON l2.rowid = g.translated_from_rowid''').fetchall()
+    assert rows == [('EN koira', 'fi')]
 
 
 _PWN = _MUL_HEADER + """<Lexicon id="pwn" label="PWN" language="en" email="e" license="l" version="3.0" url="u">

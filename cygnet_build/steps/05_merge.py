@@ -4,8 +4,10 @@ Step 5: stream the .cyg files of bin/cyg into SQLite (cygnet_build.merge).
 
 The files are the ones Step 1 planned (its manifest in bin/cyg), CILI's
 (cili.cyg, written by Step 1 and annotated by Step 3) and the
-machine-translated glosses of those wordnets (translations/<wordnet>.cyg.gz,
-Step 4).  Each is merged and freed
+machine-translated glosses of those wordnets' glosses (from
+translations.cyg.gz, Step 4, the translations whose source gloss is still
+in the build, written to bin/cygnets_presynth/translations-selected.cyg.gz).
+Each is merged and freed
 before the next, so peak memory is one file at a time plus the id maps,
 not the merged dataset.  The cleaning logs, sources.json and the direction
 swaps are read from bin/cygnets_presynth, and the cross-class hyponymy
@@ -23,7 +25,12 @@ from cygnet_build.cili import CILI_CYG_NAME
 from cygnet_build.format import cyg
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
-from cygnet_build.mtg import MT_RESOURCE, TRANSLATIONS_DIR, select_translations
+from cygnet_build.mtg import (
+    MT_RESOURCE,
+    SELECTED_NAME,
+    TRANSLATIONS_NAME,
+    select_translations,
+)
 from cygnet_build.presynth import (
     CLASS_REPORT_NAME,
     MANIFEST_NAME,
@@ -36,32 +43,36 @@ from cygnet_build.relations import write_web_relations
 ARASAAC_MAPPING_PATH = Path('data/araasac-ili.json')
 
 
-def select_files(cyg_dir: Path) -> list[Path]:
+def select_files(cyg_dir: Path, selection_dir: Path | None = None) -> list[Path]:
     """The .cyg files to merge: CILI's, this build's Step 1 outputs, and
-    the machine-translated glosses of those wordnets (Step 4, in
-    translations/).
+    the machine-translated glosses of their glosses (Step 4).
 
     Step 1 lists the files it planned in the directory's manifest; any
-    other .cyg file there is left over from an earlier build and ignored,
-    as is the translation file of a wordnet not in the build.  Without a
-    manifest (Step 1 not run), every file is used.
+    other .cyg file there is left over from an earlier build and ignored.
+    Without a manifest (Step 1 not run), every file is used.  Of the
+    translation file (translations.cyg.gz), only the translations of
+    glosses of these wordnets, with the text they have now, are used: they
+    are written to *selection_dir* (mtg.select_translations()).
 
     Args:
         cyg_dir: The .cyg directory (bin/cyg).
+        selection_dir: Where the translations to merge are written
+            (default: the parent of *cyg_dir*).
 
     Returns:
         Files to merge: those of the directory sorted by name, then the
-        translation files sorted by name.
+        selected translations.
     """
-    all_files = sorted(f for f in cyg_dir.iterdir() if f.is_file() and cyg.is_cyg(f))
+    selection = Path(selection_dir or cyg_dir.parent) / SELECTED_NAME
+    all_files = sorted(f for f in cyg_dir.iterdir()
+                       if f.is_file() and cyg.is_cyg(f) and f.name != TRANSLATIONS_NAME
+                       and not f.name.startswith('.'))
     manifest = read_manifest(cyg_dir)
     if manifest is None:
         print(f'  Warning: no {MANIFEST_NAME}; merging every file in {cyg_dir}')
-        return all_files + select_translations(cyg_dir / TRANSLATIONS_DIR, None)
+        return all_files + select_translations(cyg_dir, selection)
     planned = set(manifest) | {CILI_CYG_NAME}
     keep = [f for f in all_files if f.name in planned]
-    wordnets = {cyg.read_header(f).id for f in keep if f.name != CILI_CYG_NAME}
-    keep += select_translations(cyg_dir / TRANSLATIONS_DIR, wordnets)
     ignored = [f.name for f in all_files if f.name not in planned]
     if ignored:
         print(f'  Ignoring {len(ignored)} file(s) not planned by Step 1: '
@@ -69,7 +80,7 @@ def select_files(cyg_dir: Path) -> list[Path]:
     missing = set(manifest) - {f.name for f in all_files}
     if missing:
         print(f'  Warning: planned but missing: {" ".join(sorted(missing))}')
-    return keep
+    return keep + select_translations(cyg_dir, selection)
 
 
 def merge_order(files: list[Path]) -> list[Path]:
@@ -135,7 +146,7 @@ def main() -> None:
 
     db_path.parent.mkdir(exist_ok=True)
 
-    files = merge_order(select_files(args.cyg_dir))
+    files = merge_order(select_files(args.cyg_dir, input_dir))
     print(f'Found {len(files)} .cyg files to merge')
 
     builder = MergeBuilder(db_path, prov_db_path)

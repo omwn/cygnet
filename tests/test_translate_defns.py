@@ -6,6 +6,7 @@ to translate.
 """
 
 import importlib.util
+import json
 import sys
 import types
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 from test_mtg import write_source
 
 from cygnet_build.format import cyg
+from cygnet_build.mtg import read_translations, update_translations
 
 _script = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '04_translate.py'
 _spec = importlib.util.spec_from_file_location('translate_defns', _script)
@@ -109,31 +111,67 @@ class TestMain:
     def test_translate(self, argos, tmp_path):
         d = _cyg_dir(tmp_path)
         assert _mod.main(['--cyg-dir', str(d), '--translate',
-                          '--cache', str(tmp_path / 'cache.jsonl')]) == 0
-        glosses = [r for r in cyg.iter_records(d / 'translations' / 'dn.cyg.gz')
+                          '--journal', str(tmp_path / 'journal.jsonl')]) == 0
+        glosses = [r for r in cyg.iter_records(d / 'translations.cyg.gz')
                    if isinstance(r, cyg.Gloss)]
         assert [(g.text, g.truncated) for g in glosses] == [
             ('[da] en hund', False), ('[da] en kat…', True)]
-        assert (d / 'translations' / 'status.json').exists()
-        assert (tmp_path / 'cache.jsonl').read_text(encoding='utf-8').count('\n') == 2
+        status = json.loads((d / 'translations-status.json').read_text())
+        assert status['complete'] is True and status['translated'] == 2
+        assert (tmp_path / 'journal.jsonl').read_text(encoding='utf-8').count('\n') == 2
 
     def test_a_failing_language_does_not_stop_the_rest(self, argos, tmp_path, capsys):
         d = _cyg_dir(tmp_path)
         write_source(d, [('sw.s1', 'sv', 'en hund')], 'sw', 'sv')
-        assert _mod.main(['--cyg-dir', str(d), '--translate', '--cache',
-                          str(tmp_path / 'c.jsonl')]) == 0
-        assert (d / 'translations' / 'dn.cyg.gz').exists()
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--journal',
+                          str(tmp_path / 'j.jsonl')]) == 0
+        assert len(read_translations(d / 'translations.cyg.gz')) == 2
         out = capsys.readouterr().out
-        assert 'no translator for sv' in out and 'not yet translated: sw' in out
+        assert 'no translator for sv' in out and '1 gloss(es) without a current translation' in out
 
-    def test_without_argostranslate_stale_files_are_reported(self, no_argos, tmp_path, capsys):
+    def test_retranslate_all(self, argos, tmp_path):
+        d = _cyg_dir(tmp_path)
+        journal = tmp_path / 'j.jsonl'
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--journal', str(journal)]) == 0
+        assert _mod.main(['--cyg-dir', str(d), '--retranslate-all',
+                          '--journal', str(journal)]) == 0
+        status = json.loads((d / 'translations-status.json').read_text())
+        assert (status['translated'], status['reused']) == (2, 0)
+        assert (tmp_path / 'j.jsonl.bak').exists()
+
+    def test_retranslate_all_is_not_for_some_wordnets(self, argos, tmp_path):
+        with pytest.raises(SystemExit):
+            _mod.main(['--cyg-dir', str(_cyg_dir(tmp_path)), '--retranslate-all',
+                       '--wordnet', 'dn'])
+
+    def test_time_budget(self, argos, tmp_path, monkeypatch, capsys):
+        d = _cyg_dir(tmp_path)
+        seen = {}
+
+        def update(*args, **kwargs):
+            seen.update(kwargs)
+            return update_translations(*args, **{**kwargs, 'budget': 0.5,
+                                                 'clock': iter(range(100)).__next__})
+        monkeypatch.setattr(_mod, 'update_translations', update)
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--time-budget', '90',
+                          '--journal', str(tmp_path / 'j.jsonl')]) == 0
+        assert seen['budget'] == 90 * 60
+        out = capsys.readouterr().out
+        assert 'Time budget: 90 minutes' in out
+        assert 'The time budget (90 min) ran out: 2 gloss(es) are left for the next run' in out
+        status = json.loads((d / 'translations-status.json').read_text())
+        assert status['out_of_time'] is True and status['complete'] is False
+
+    def test_without_argostranslate_missing_translations_are_reported(self, no_argos, tmp_path,
+                                                                       capsys):
         d = _cyg_dir(tmp_path)
         assert _mod.main(['--cyg-dir', str(d), '--translate']) == 0
         out = capsys.readouterr().out
         assert 'argostranslate is not installed' in out
-        assert 'not yet translated: dn' in out
+        assert '2 gloss(es) without a current translation' in out
+        assert not (d / 'translations.cyg.gz').exists()
 
-    def test_require_current_makes_a_stale_file_an_error(self, no_argos, tmp_path):
+    def test_require_current_makes_a_missing_translation_an_error(self, no_argos, tmp_path):
         d = _cyg_dir(tmp_path)
         assert _mod.main(['--cyg-dir', str(d), '--require-current']) == 1
 

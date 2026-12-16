@@ -76,7 +76,7 @@ def lmf_pos(cls: str | None, source_pos: str | None = None) -> str:
 LAYERS = ('ConceptLayer', 'LexemeLayer', 'SenseLayer', 'GlossLayer', 'ExampleLayer',
           'SenseRelationLayer', 'ConceptRelationLayer')
 _HEADER_ATTRS = ('id', 'label', 'version', 'language', 'licence', 'licence_url', 'url',
-                 'citation', 'email', 'built_by', 'translates', 'inventory')
+                 'citation', 'email', 'built_by')
 
 
 def is_cyg(name: str | Path) -> bool:
@@ -111,8 +111,6 @@ class Header:
     citation: str | None = None
     email: str | None = None
     built_by: str | None = None
-    translates: str | None = None   # a translation file: the wordnet it translates
-    inventory: str | None = None    # ... and the hash of the glosses it covers
 
 
 @dataclass

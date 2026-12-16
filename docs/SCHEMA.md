@@ -454,11 +454,11 @@ files only (`docs/CYG_FORMAT.md`), all from `bin/cyg/`:
 | `<lexicon id>-<version>.cyg` | Step 1 | One source lexicon, cleaned (`cygnet_build/clean.py`); a source given as `.cyg` is validated and copied as it is |
 | `manifest.txt` | Step 1 | The files this build planned, after a line naming the cleaner version; Step 5 ignores any other `.cyg` file there |
 | `cili.cyg` | Step 1; Step 3 (`--with-glosstag`) adds the annotations | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to PWN 3.0, with the GlossTag sense annotations of the glosses |
-| `translations/<wordnet id>.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 checks it, and rebuilds it with `--with-translate` | One file per wordnet whose concepts lack an English gloss (resource `mtg`): English machine translations of those glosses, each with `translated_from`, `source_text` and `truncated` (`cygnet_build/mtg.py`).  Its root names the wordnet (`translates`), the hash of the source glosses it covers (`inventory`) and the MT model (`version`); the file of a wordnet not in the build is not merged |
-| `translations/status.json` | Step 4 | Each wordnet's translation file: current, rebuilt, stale (not up to date), pruned, missing or removed, with counts |
+| `translations.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 compares it with the glosses, and brings it up to date with `--with-translate` | The machine-translated glosses of every wordnet (resource `mtg`): English translations of the glosses of concepts without an English gloss, each with `translated_from`, `source_text` and `truncated`, and the MT model in its `Provenance` (`cygnet_build/mtg.py`).  The merge reads only the translations whose source gloss (concept, language, text) is in this build, which Step 5 writes to `bin/cygnets_presynth/translations-selected.cyg.gz` |
+| `translations-status.json` | Step 4 | How many glosses have a translation, were translated or reused, are left for a later run (`pending`), or are in a language the model cannot translate, in all and per wordnet |
 
 The merge order: `cili.cyg`, OEWN, the `mul` concepts files, the other
-wordnets, the low-trust ones, then the translation files.
+wordnets, the low-trust ones, then the translations.
 
 A machine translation of a truncated gloss is itself marked truncated
 (`glosses.truncated = 1`), and its `translated_from_rowid` names the

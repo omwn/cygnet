@@ -214,26 +214,30 @@ def test_unusable_languages_are_skipped(tmp_path, capsys):
     assert "private use language code 'qgu'" in capsys.readouterr().out
 
 
-def _translation(path: Path, wordnet: str) -> Path:
-    """A translation file (Step 4) with only its header."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return _write(path, f'<CygnetResource id="mtg" label="t" version="m" language="en" '
-                        f'translates="{wordnet}" inventory="0"/>')
-
-
 def test_synthesise_merges_only_planned_files(tmp_path, capsys):
-    for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "kin-0.1.cyg", "mtg.cyg"):
+    from cygnet_build.format import cyg
+    from cygnet_build.mtg import SourceGloss, Translation, write_translations
+
+    for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "mtg.cyg"):
         _cyg(tmp_path / name, name.split("-")[0].removesuffix(".cyg"))
+    cyg.write_cyg(tmp_path / "kin-0.1.cyg", cyg.Header("kin", "K", "0.1", "da"),
+                  [cyg.Concept("kin.s1", "noun"), cyg.Gloss("kin.s1", "da", "en far")])
     _write(tmp_path / "manifest.txt", "oewn-2025+.cyg\nkin-0.1.cyg\n")
-    _translation(tmp_path / "translations" / "kin.cyg", "kin")
-    _translation(tmp_path / "translations" / "gone.cyg", "gone")
-    names = [f.name for f in synth.select_files(tmp_path)]
-    # CILI is always merged, and the translations of the planned wordnets;
-    # the stale base edition, an old mtg.cyg and a translation of a
-    # wordnet not in the build are not
-    assert names == ["cili.cyg", "kin-0.1.cyg", "oewn-2025+.cyg", "kin.cyg"]
+    # one translation file, with a translation of a gloss of a wordnet
+    # not in the build (gone)
+    glosses = [SourceGloss("kin.s1", "da", "en far"), SourceGloss("gone.s1", "da", "en mor")]
+    write_translations(tmp_path / "translations.cyg.gz", glosses,
+                       {g.key: Translation(g.text.upper(), "m") for g in glosses}, "m")
+    files = synth.select_files(tmp_path, tmp_path / "sel")
+    # CILI is always merged, and the translations of the planned wordnets'
+    # glosses; the stale base edition and an old mtg.cyg are not
+    assert [f.name for f in files] == ["cili.cyg", "kin-0.1.cyg", "oewn-2025+.cyg",
+                                       "translations-selected.cyg.gz"]
+    assert files[-1].parent == tmp_path / "sel"
+    assert [r.definiendum for r in cyg.iter_records(files[-1])] == ["kin.s1"]
     out = capsys.readouterr().out
     assert "oewn-2025.cyg" in out and "mtg.cyg" in out
+    assert "translations.cyg.gz" not in out.split("Ignoring")[1].splitlines()[0]
 
 
 def test_synthesise_without_manifest_merges_everything(tmp_path):

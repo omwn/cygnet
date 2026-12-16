@@ -50,12 +50,6 @@
       <xs:attribute name="email" type="xs:string" use="optional"/>
       <!-- What wrote the file, e.g. "cygnet-clean 1a2b3c4d5e6f7a8b". -->
       <xs:attribute name="built_by" type="xs:string" use="optional"/>
-      <!-- A file of machine-translated glosses (Step 4) names the wordnet
-           whose glosses it translates (that wordnet's id) and the
-           inventory hash of the source glosses it covers
-           (cygnet_build/mtg.py). -->
-      <xs:attribute name="translates" type="NonEmpty" use="optional"/>
-      <xs:attribute name="inventory" type="NonEmpty" use="optional"/>
     </xs:complexType>
 
     <xs:key name="ConceptKey">

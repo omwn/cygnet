@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-Step 4: the machine-translated glosses, one translation .cyg file per
-wordnet (cygnet_build.mtg): bin/cyg/translations/<wordnet id>.cyg.gz.
+Step 4: the machine-translated glosses, one translation .cyg file for the
+whole build (cygnet_build.mtg): bin/cyg/translations.cyg.gz.
 
-Every build runs this step.  A wordnet's file is current when the hash of
-the glosses it covers and its MT model match the wordnet's glosses now;
-it is then used as it is.  Without --translate a stale file is only pruned
-of translations of glosses that have gone or changed, and reported.  With
---translate (build.sh --with-translate, which needs argostranslate, the
-"translate" extra) the stale ones are rebuilt, translating only what the
-old file and the per-gloss cache (bin/translated_glosses.jsonl) do not
-have.  --require-current makes a file still stale at the end an error.
+Every build runs this step.  Without --translate it only compares the file
+with the wordnets' glosses and reports how many lack a current
+translation; the file is left as it is (the merge uses the translations
+whose source gloss is unchanged).  With --translate (build.sh
+--with-translate, which needs argostranslate, the "translate" extra) each
+gloss without a translation of its exact text by the current model is
+translated, the translations of glosses that have gone are dropped, and
+the file is written if anything changed.  The journal
+(bin/translated_glosses.jsonl) records each translation as it is made, so
+an interrupted run resumes where it stopped.
+
+--retranslate-all reuses nothing: the file and the journal are set aside
+(<name>.bak) and every gloss is translated again.  --time-budget stops
+translating after so many minutes and writes what there is; the rest is
+left for the next run.  --require-current makes a gloss still without a
+current translation at the end an error.
 """
 
 import argparse
@@ -19,10 +27,10 @@ import time
 from pathlib import Path
 
 from cygnet_build.mtg import (
-    CACHE_FILE,
+    JOURNAL_FILE,
     MT_MODEL,
     STATUS_NAME,
-    TRANSLATIONS_DIR,
+    TRANSLATIONS_NAME,
     Translator,
     update_translations,
     write_status,
@@ -103,45 +111,75 @@ def load_translator() -> Translator | None:
 
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description='The translation .cyg file of each wordnet.')
+    parser = argparse.ArgumentParser(description='The translation .cyg file of the build.')
     parser.add_argument('--cyg-dir', type=Path, default=Path('bin/cyg'),
                         help='the .cyg files of the build (bin/cyg)')
-    parser.add_argument('--translations-dir', type=Path, default=None,
-                        help=f'where the translation files are (default <cyg-dir>/{TRANSLATIONS_DIR})')
+    parser.add_argument('--translations', type=Path, default=None,
+                        help=f'the translation file (default <cyg-dir>/{TRANSLATIONS_NAME})')
     parser.add_argument('--translate', action='store_true',
-                        help='rebuild the stale files (needs argostranslate)')
+                        help='translate the glosses without a current translation '
+                             '(needs argostranslate)')
+    parser.add_argument('--retranslate-all', action='store_true',
+                        help='ignore the file and the journal and translate every gloss '
+                             'again (implies --translate)')
+    parser.add_argument('--time-budget', type=float, default=None, metavar='MINUTES',
+                        help='stop translating after this many minutes and keep what is '
+                             'done; the rest is left for the next run (default: no limit)')
     parser.add_argument('--require-current', action='store_true',
-                        help='fail if a file is still stale or missing at the end')
+                        help='fail if a gloss is still without a current translation at the end')
     parser.add_argument('--wordnet', action='append', default=None, metavar='ID',
-                        help='only this wordnet (may be repeated)')
-    parser.add_argument('--cache', type=Path, default=CACHE_FILE,
-                        help='the per-gloss cache (default %(default)s)')
+                        help='translate only the glosses of this wordnet (may be repeated); '
+                             'the translations of the others are kept')
+    parser.add_argument('--journal', type=Path, default=JOURNAL_FILE,
+                        help='the journal of translated glosses (default %(default)s)')
     args = parser.parse_args(argv)
+    if args.retranslate_all and args.wordnet:
+        parser.error('--retranslate-all translates every gloss; it cannot be given --wordnet')
+    if args.time_budget is not None and args.time_budget <= 0:
+        args.time_budget = None
 
-    translations_dir = args.translations_dir or args.cyg_dir / TRANSLATIONS_DIR
+    path = args.translations or args.cyg_dir / TRANSLATIONS_NAME
     translator = None
-    if args.translate:
+    if args.translate or args.retranslate_all:
         translator = load_translator()
         if translator is None:
             print('  Warning: argostranslate is not installed (uv sync --extra translate); '
-                  'stale translation files are reported, not rebuilt')
+                  'the glosses without a translation are reported, not translated')
     print(f'MT model: {MT_MODEL}')
-    outcomes = update_translations(args.cyg_dir, translations_dir, translator,
-                                   cache=args.cache if translator else None,
-                                   only=args.wordnet)
-    translations_dir.mkdir(parents=True, exist_ok=True)
-    write_status(translations_dir / STATUS_NAME, outcomes)
+    if translator is not None and args.time_budget:
+        print(f'  Time budget: {args.time_budget:g} minutes')
+    report = update_translations(
+        args.cyg_dir, path, translator,
+        journal=args.journal if translator else None, only=args.wordnet,
+        retranslate_all=args.retranslate_all,
+        budget=args.time_budget * 60 if args.time_budget else None)
+    write_status(path.with_name(STATUS_NAME), report)
 
-    width = max((len(o.wordnet) for o in outcomes), default=0)
-    for o in outcomes:
-        print(f'  {o.wordnet:<{width}}  {o.status:<8} {o.written:>7,} of {o.glosses:>7,} glosses'
-              + (f'  ({o.translated:,} translated, {o.reused:,} reused)' if o.translated else ''))
-    stale = [o.wordnet for o in outcomes if o.needs_translation]
-    if stale:
-        print(f'\n  {len(stale)} wordnet(s) with glosses not yet translated: {" ".join(stale)}')
-        print('  Run scripts/upload_translations.sh (or build.sh --with-translate) to translate them.')
-        if args.require_current:
-            return 1
+    width = max((len(w) for w in report.wordnets), default=0)
+    for wid, counts in report.wordnets.items():
+        if counts['glosses']:
+            print(f'  {wid:<{width}}  {counts["translated"]:>7,} of {counts["glosses"]:>7,} '
+                  f'glosses translated')
+    print(f'\n  {report.written:,} of {report.glosses:,} glosses have a translation in '
+          f'{path.name}' + (' (written)' if report.changed else ''))
+    if translator is not None:
+        print(f'  {report.translated:,} translated now, {report.reused:,} reused, '
+              f'{report.dropped:,} dropped (their gloss has gone or changed)')
+    if report.no_model:
+        print(f'  {report.no_model:,} in languages the model cannot translate')
+    if report.out_of_time:
+        print(f'  The time budget ({args.time_budget:g} min) ran out: '
+              f'{report.pending:,} gloss(es) are left for the next run, and the build '
+              f'goes on with the translations it has')
+    elif report.pending:
+        print(f'  {report.pending:,} gloss(es) without a current translation'
+              + ('' if translator else '; run build.sh --with-translate (or '
+                 'scripts/upload_translations.sh) to translate them'))
+    if report.outdated:
+        print(f'  ({report.outdated:,} of them keep a translation by an older model until '
+              f'translated again)')
+    if report.pending and args.require_current:
+        return 1
     return 0
 
 
