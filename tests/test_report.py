@@ -963,6 +963,31 @@ class TestIssuesFromConflictsLog:
         assert any("cili.i1" in item for item in issue.items)
 
 
+class TestTransitiveIssue:
+    def test_only_the_wordnets_own_redundancies_are_listed(self, tmp_path, monkeypatch):
+        log = tmp_path / "conflicts.json"
+        log.write_text(_json.dumps({"transitive": [
+            {"resource_id": "wn", "src": "cili.i1", "rel": "class_hyponym_of",
+             "tgt": "cili.i3", "chain": ["cili.i1", "cili.i2", "cili.i3"],
+             "within_resource": True},
+            {"resource_id": "wn", "src": "cili.i4", "rel": "class_hyponym_of",
+             "tgt": "cili.i6", "chain": ["cili.i4", "cili.i5", "cili.i6"],
+             "within_resource": False},
+            {"resource_id": "other", "src": "cili.i7", "rel": "class_hyponym_of",
+             "tgt": "cili.i9", "chain": ["cili.i7", "cili.i8", "cili.i9"],
+             "within_resource": True},
+        ]}))
+        monkeypatch.setattr(_mod, "CONFLICTS_JSON", log)
+        issue = _mod.transitive_issue("wn", _mod.WordnetData())
+        assert (issue.severity, issue.total) == ("INFO", 1)
+        assert "cili.i1" in issue.items[0] and "cili.i2" in issue.items[0]
+        assert _mod.transitive_issue("none", _mod.WordnetData()) is None
+
+    def test_no_log_no_issue(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(_mod, "CONFLICTS_JSON", tmp_path / "none.json")
+        assert _mod.transitive_issue("wn", _mod.WordnetData()) is None
+
+
 # ---------------------------------------------------------------------------
 # label_concept
 # ---------------------------------------------------------------------------

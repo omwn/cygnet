@@ -72,6 +72,9 @@ def _seed_build(tmp_path: Path) -> dict:
         "reversed_relations": [{"resource_id": "x"}, {"resource_id": "x"},
                                {"resource_id": "y"}],
         "cycles": [{"xml_stem": "z-1.0"}],
+        "transitive": [{"resource_id": "x", "within_resource": True},
+                       {"resource_id": "y", "within_resource": False},
+                       {"resource_id": "y", "within_resource": False}],
     }))
     toml = tmp_path / "wordnets.toml"
     toml.write_text(
@@ -151,7 +154,8 @@ def test_schema_1_baseline_is_read_under_its_own_table_names(tmp_path):
 def test_relations_count_rows_and_resources(tmp_path):
     facts = build_facts(**_seed_build(tmp_path))
     assert facts["relations"] == {"reversed": 3, "reversed-wordnets": 2,
-                                  "loops": 1, "loop-wordnets": 1}
+                                  "loops": 1, "loop-wordnets": 1, "transitive": 3,
+                                  "transitive-within": 1, "transitive-across": 2}
 
 
 def test_converted_counts_converter_urls_plus_kenet():

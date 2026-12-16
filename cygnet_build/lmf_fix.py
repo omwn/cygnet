@@ -16,11 +16,18 @@ them under each source's own synset ids:
   before has the reverse (``reversed_relations``), with ``src_ids`` and
   ``tgt_ids`` in the source that stated them.
 
+The merge also removes the transitive hyponymy relations of the combined
+graph (``transitive`` in ``relation_conflicts.json``).  A cleaned file
+follows the same rule over its own relations: once the relations above are
+out, a hyponymy relation whose two synsets a longer hyponymy path of the
+file itself joins is left out too (LmfFixer._reduce()).  A relation
+redundant only through another wordnet's relations stays in the file.
+
 :func:`fix_lmf` leaves those relations out of a cleaned file: a
 ``SynsetRelation`` whose type the relation registry maps into
 ``hyponym_of`` (``hypernym``, ``instance_hypernym``, their inverses ...)
-between two such synsets.  Nothing else changes: no relation type is
-renamed or dropped, and no synset or entry takes the class the merge gave
+between two such synsets, and the file's own transitive ones.  Nothing
+else changes: no relation type is renamed or dropped, and no synset or entry takes the class the merge gave
 its concept (the source's partOfSpeech letters stay).  A file this changes
 gets the ``.cyg-lmf`` version suffix if Step 1 did not give it one, and a
 member's ``Requires`` follows its concepts lexicon's version.  What was
@@ -33,7 +40,7 @@ import filecmp
 import json
 import shutil
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from lxml import etree
@@ -107,6 +114,21 @@ def hyponymy_pair(synset: str, rel: etree._Element) -> tuple[str, str] | None:
     return (target, synset) if mapping.flip else (synset, target)
 
 
+def has_longer_path(hypernyms: Mapping[str, Collection[str]], src: str, tgt: str) -> bool:
+    """Whether *tgt* is reachable from *src* by two or more edges."""
+    stack = [up for up in hypernyms.get(src, ()) if up != tgt]
+    seen = set(stack)
+    while stack:
+        here = stack.pop()
+        for up in hypernyms.get(here, ()):
+            if up == tgt:
+                return True
+            if up not in seen:
+                seen.add(up)
+                stack.append(up)
+    return False
+
+
 class LmfFixer:
     """Leaves the merge's removed hyponymy relations out of one cleaned
     WN-LMF file; see the module docstring."""
@@ -129,7 +151,8 @@ class LmfFixer:
         self.removed: dict[tuple[str, str], str] = {}
         self.drop: dict[tuple[str, str, str], str] = {}   # (synset, relType, target) -> why
         self.requires_changed = False
-        self.log: dict = {'hyponymy_removed': {'cross_class': 0, 'cycle': 0, 'reversed': 0},
+        self.log: dict = {'hyponymy_removed': {'cross_class': 0, 'cycle': 0, 'reversed': 0,
+                                               'transitive': 0},
                           'removed': []}
 
     @property
@@ -145,6 +168,7 @@ class LmfFixer:
                     if ns in root.nsmap.values():
                         self.dc_ns = ns
                 break
+        kept: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
         for event, elem in iter_lmf(self.source, (*LEXICON_TAGS, 'Requires', 'Synset')):
             if event == 'start':
                 if elem.tag in LEXICON_TAGS:
@@ -160,17 +184,50 @@ class LmfFixer:
             sid = elem.get('id') or ''
             for rel in elem.iterchildren('SynsetRelation'):
                 pair = hyponymy_pair(sid, rel)
-                why = self.removed.get(pair) if pair is not None else None
-                if why is None:
+                if pair is None:
                     continue
                 key = (sid, rel.get('relType') or '', rel.get('target') or '')
-                if key in self.drop:
-                    continue
-                self.drop[key] = why
-                self.log['hyponymy_removed'][why] += 1
-                if len(self.log['removed']) < LOG_LIMIT:
-                    self.log['removed'].append({'synset': key[0], 'relType': key[1],
-                                                'target': key[2], 'why': why})
+                why = self.removed.get(pair)
+                if why is None:
+                    kept.setdefault(pair, []).append(key)
+                elif key not in self.drop:
+                    self._drop(key, why)
+        self._reduce(kept)
+
+    def _drop(self, key: tuple[str, str, str], why: str) -> None:
+        """Leave out one SynsetRelation, and log it."""
+        self.drop[key] = why
+        self.log['hyponymy_removed'][why] += 1
+        if len(self.log['removed']) < LOG_LIMIT:
+            self.log['removed'].append({'synset': key[0], 'relType': key[1],
+                                        'target': key[2], 'why': why})
+
+    def _reduce(self, kept: Mapping[tuple[str, str], list[tuple[str, str, str]]]) -> None:
+        """Leave out the file's transitive hyponymy relations: those whose
+        two synsets a longer path of the file's own remaining hyponymy
+        relations (of any type of the family) also joins.
+
+        The merge reduces the combined graph of every wordnet
+        (MergeBuilder.remove_transitive_hyponymy()); a cleaned file follows
+        the same rule over its own relations only, once the merge's other
+        removals are out, so a relation redundant only through another
+        wordnet stays.  The relations are taken one at a time, each against
+        the graph less those already removed, so nothing the file's
+        hierarchy connects is disconnected, even if it has a cycle.
+
+        Args:
+            kept: {(hyponym, hypernym): the SynsetRelations stating it} for
+                every hyponymy relation not otherwise removed.
+        """
+        hypernyms: dict[str, set[str]] = defaultdict(set)
+        for src, tgt in kept:
+            hypernyms[src].add(tgt)
+        for src in sorted(hypernyms):
+            for tgt in sorted(hypernyms[src]):
+                if len(hypernyms[src]) > 1 and has_longer_path(hypernyms, src, tgt):
+                    hypernyms[src].discard(tgt)
+                    for key in kept[(src, tgt)]:
+                        self._drop(key, 'transitive')
 
     def _lexicon_start(self, elem: etree._Element) -> str:
         header = etree.Element(elem.tag, nsmap={'dc': self.dc_ns})

@@ -672,8 +672,62 @@ class TestLexemes:
         b = self._two_wordnets(tmp_path, ['dog'])
         b.create_indexes()
         with pytest.raises(sqlite3.IntegrityError):
-            b.cur.execute('INSERT INTO senses (lexeme_rowid, concept_rowid) '
-                          'SELECT lexeme_rowid, concept_rowid FROM senses LIMIT 1')
+            b.cur.execute("INSERT INTO senses (id, lexeme_rowid, concept_rowid) "
+                          "SELECT 'another', lexeme_rowid, concept_rowid FROM senses LIMIT 1")
+
+
+class TestWalk:
+    """Rowan's example: a lexeme is its language and wordforms, whatever
+    the classes of its senses."""
+
+    @staticmethod
+    def _build(tmp_path: Path, noun_forms: list[str], verb_forms: list[str]) -> MergeBuilder:
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'), cyg.Concept('wn-a.v', 'verb'),
+            cyg.Lexeme('walk-n', 'en', [cyg.Wordform(f) for f in noun_forms]),
+            cyg.Lexeme('walk-v', 'en', [cyg.Wordform(f) for f in verb_forms]),
+            cyg.Sense('walk-n-1', 'walk-n', 'cili.i1'), cyg.Sense('walk-v-1', 'walk-v', 'wn-a.v'),
+        ]))
+        b.remove_orphans()
+        b.finish_lexemes()
+        return b
+
+    @staticmethod
+    def _senses(b: MergeBuilder) -> list[tuple[str, str, str]]:
+        return b.cur.execute("""SELECT s.id, x.id, c.class FROM senses s
+                                JOIN lexemes x ON x.rowid = s.lexeme_rowid
+                                JOIN concepts c ON c.rowid = s.concept_rowid
+                                ORDER BY s.rowid""").fetchall()
+
+    def test_walk_with_other_variants_is_two_lexemes(self, tmp_path):
+        """walk (noun) with walks, and walk (verb) with walking: two lexemes,
+        each indexed by a hash of its variants, the same in a second build."""
+        b = self._build(tmp_path, ['walk', 'walks'], ['walk', 'walking'])
+        noun, verb = f'en:walk~{_hash("walks")}', f'en:walk~{_hash("walking")}'
+        assert noun != verb
+        assert [lid for (lid,) in b.cur.execute('SELECT id FROM lexemes ORDER BY rowid')] == [
+            noun, verb]
+        assert self._senses(b) == [(f'{noun}::cili.i1', noun, 'noun'),
+                                   (f'{verb}::wn-a.v', verb, 'verb')]
+        (tmp_path / 'again').mkdir()
+        again = self._build(tmp_path / 'again', ['walk', 'walks'], ['walk', 'walking'])
+        assert self._senses(again) == self._senses(b)
+
+    def test_walk_without_variants_is_one_lexeme_with_both_senses(self, tmp_path):
+        b = self._build(tmp_path, ['walk'], ['walk'])
+        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:walk',)]
+        assert self._senses(b) == [('en:walk::cili.i1', 'en:walk', 'noun'),
+                                   ('en:walk::wn-a.v', 'en:walk', 'verb')]
+        (tmp_path / 'again').mkdir()
+        assert self._senses(self._build(tmp_path / 'again', ['walk'], ['walk'])) == self._senses(b)
+
+    def test_a_sense_index_splits_at_its_last_separator(self, tmp_path):
+        """The lemma may hold '::'; a concept id never does."""
+        b = self._build(tmp_path, ['a::b'], ['walk'])
+        (index, _lexeme, _cls), _verb = self._senses(b)
+        assert index == 'en:a::b::cili.i1'
+        assert index.rpartition('::')[::2] == ('en:a::b', 'cili.i1')
 
 
 def _hash(variants: str) -> str:

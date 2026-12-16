@@ -46,8 +46,9 @@ def many(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cygnet]:
                     (lexeme, f"thing{i}", f"thing{i}"),
                 )
                 conn.execute(
-                    "INSERT INTO senses (lexeme_rowid, concept_rowid) VALUES (?, ?)",
-                    (lexeme, concept),
+                    "INSERT INTO senses (id, lexeme_rowid, concept_rowid)"
+                    " SELECT ? || '::' || id, ?, rowid FROM concepts WHERE rowid = ?",
+                    (f"{lang}:thing{i}", lexeme, concept),
                 )
             # an antonym between this thing's two senses
             conn.execute(

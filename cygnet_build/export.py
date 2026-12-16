@@ -6,7 +6,7 @@ Two exports, each of the whole database:
 docs/CYG_FORMAT.md), valid against docs/cygnet.xsd: every concept (by
 its Cygnet index, ``concepts.id``: ``cili.<ili>``, or the id it had in its
 .cyg file), lexeme (by its index, ``lexemes.id``: ``en:dog``), sense
-(``cygnet.s<rowid>``), gloss, example
+(by its index, ``senses.id``: ``en:dog::cili.i46360``), gloss, example
 and relation, each relation once in the registry's direction (a symmetric
 one from the lower of its two ids, as in every .cyg file), with its
 provenance from provenance.db.  The records are read in rowid order and
@@ -17,7 +17,10 @@ kind Cygnet itself merges.  A concepts lexicon ``cygnet`` (language
 ``mul``) holds every concept once, with its glosses in every language and
 its relations, and one lexicon ``cygnet-<lang>`` per language holds that
 language's lexemes (as LexicalEntry) and senses, with a Synset per concept
-the language lexicalises.  The synsets of a concept share its ILI (if it
+the language lexicalises.  WN-LMF ids must be XML names, so entries and
+senses keep ids made from their rowids (``cygnet-en-e12``,
+``cygnet-s34``), with their Cygnet indexes (``lexemes.id``, ``senses.id``)
+in ``dc:identifier``.  The synsets of a concept share its ILI (if it
 has one) and its Cygnet index (``concepts.id``), in
 ``dc:identifier``; each language lexicon ``Requires`` the concepts lexicon.
 Each relation is written once, as stored, under its WN-LMF name from the
@@ -289,7 +292,7 @@ class LmfExporter:
         the language lexicalises, with that language's definitions."""
         entries = self.conn.execute("""
             SELECT x.rowid, (SELECT c.class FROM senses s JOIN concepts c ON c.rowid = s.concept_rowid
-                             WHERE s.lexeme_rowid = x.rowid LIMIT 1)
+                             WHERE s.lexeme_rowid = x.rowid LIMIT 1), x.id
             FROM lexemes x WHERE x.language_rowid = ? ORDER BY x.rowid""", (lang_rowid,)).fetchall()
         if not entries:
             return 0, 0
@@ -306,11 +309,11 @@ class LmfExporter:
             JOIN wordforms f ON f.rowid = p.wordform_rowid JOIN lexemes x ON x.rowid = f.lexeme_rowid
             WHERE x.language_rowid = ? ORDER BY p.rowid""", (lang_rowid,)))
         senses = _grouped(self.conn.execute("""
-            SELECT s.lexeme_rowid, s.rowid, s.concept_rowid FROM senses s
+            SELECT s.lexeme_rowid, s.rowid, s.concept_rowid, s.id FROM senses s
             JOIN lexemes x ON x.rowid = s.lexeme_rowid
             WHERE x.language_rowid = ? ORDER BY s.rowid""", (lang_rowid,)))
         sense_ids = {rowid: f'{CONCEPTS_ID}-s{rowid}'
-                     for rows in senses.values() for rowid, _concept in rows}
+                     for rows in senses.values() for rowid, _concept, _index in rows}
         # A relation into another language's sense cannot be written: each
         # lexicon is validated on its own (09_export.validate()).
         relations = _grouped(
@@ -332,7 +335,7 @@ class LmfExporter:
             FROM example_annotations a
             JOIN senses s ON s.rowid = a.sense_rowid JOIN lexemes x ON x.rowid = s.lexeme_rowid
             WHERE x.language_rowid = ? ORDER BY a.start_offset""", (lang_rowid,)))
-        entry_sources = self._sources('lexemes', (r for r, _p in entries))
+        entry_sources = self._sources('lexemes', (r for r, *_ in entries))
         sense_sources = self._sources('senses', sense_ids)
         relation_sources = self._sources('sense_relations',
                                          (r for rows in relations.values() for r, *_ in rows))
@@ -341,11 +344,12 @@ class LmfExporter:
 
         n_senses = 0
         concepts_used: set[int] = set()
-        for lexeme_rowid, cls in entries:
+        for lexeme_rowid, cls, lexeme_index in entries:
             entry_forms = forms.get(lexeme_rowid)
             if not entry_forms:
                 continue
             entry = etree.Element('LexicalEntry', id=f'{CONCEPTS_ID}-{lang}-e{lexeme_rowid}', nsmap=NSMAP)
+            entry.set(f'{DC}identifier', lexeme_index)
             if lexeme_rowid in entry_sources:
                 entry.set(_SOURCE, entry_sources[lexeme_rowid])
             for i, (wordform_rowid, written) in enumerate(entry_forms):
@@ -360,10 +364,11 @@ class LmfExporter:
                         pron.set('variety', variety)
                     if audio:
                         pron.set('audio', audio)
-            for sense_rowid, concept_rowid in senses.get(lexeme_rowid, ()):
+            for sense_rowid, concept_rowid, sense_index in senses.get(lexeme_rowid, ()):
                 concepts_used.add(concept_rowid)
                 sense = etree.SubElement(entry, 'Sense', id=sense_ids[sense_rowid],
                                          synset=language_synset_id(lang, concept_rowid))
+                sense.set(f'{DC}identifier', sense_index)
                 if sense_rowid in sense_sources:
                     sense.set(_SOURCE, sense_sources[sense_rowid])
                 for rel_rowid, target, rel_type, subtype, label in relations.get(sense_rowid, ()):
@@ -424,11 +429,6 @@ class _ProvenanceReader:
                 out.append(cyg.Provenance(code, version or None, original or None))
             self._next = next(self._rows, None)
         return out
-
-
-def sense_cyg_id(rowid: int) -> str:
-    """A sense's id in the merged .cyg file."""
-    return f'{CONCEPTS_ID}.s{rowid}'
 
 
 class CygExporter:
@@ -502,17 +502,20 @@ class CygExporter:
                 cyg.Wordform(form, pronunciations=self._pronunciations(wordform_rowid))
                 for wordform_rowid, form in wordforms], provenance)
 
+        # A sense by its index, senses.id (en:dog::cili.i46360)
         prov = self._prov('senses')
-        for rowid, lexeme, concept in conn.execute(
-                'SELECT rowid, lexeme_rowid, concept_rowid FROM senses ORDER BY rowid'):
-            yield cyg.Sense(sense_cyg_id(rowid), self.lexeme_ids[lexeme], self.concept_ids[concept],
+        sense_ids: dict[int, str] = {}
+        for rowid, sid, lexeme, concept in conn.execute(
+                'SELECT rowid, id, lexeme_rowid, concept_rowid FROM senses ORDER BY rowid'):
+            sense_ids[rowid] = sid
+            yield cyg.Sense(sid, self.lexeme_ids[lexeme], self.concept_ids[concept],
                             prov.get(rowid))
 
         prov = self._prov('glosses')
         for rowid, concept, language, text, source, truncated in conn.execute("""
                 SELECT rowid, concept_rowid, language_rowid, gloss, translated_from_rowid, truncated
                 FROM glosses ORDER BY rowid"""):
-            spans = [(start, end, sense_cyg_id(sense)) for start, end, sense in conn.execute(
+            spans = [(start, end, sense_ids[sense]) for start, end, sense in conn.execute(
                 'SELECT start_offset, end_offset, sense_rowid FROM gloss_annotations '
                 'WHERE gloss_rowid = ? ORDER BY start_offset', (rowid,))]
             yield cyg.Gloss(self.concept_ids[concept], self.languages[language], text, spans,
@@ -526,10 +529,10 @@ class CygExporter:
                 FROM examples e JOIN example_annotations a ON a.example_rowid = e.rowid
                 ORDER BY e.rowid"""), key=lambda row: row[0]):
             rows = list(rows)
-            spans = [(start, end, sense_cyg_id(sense)) for _r, _t, start, end, sense in rows]
+            spans = [(start, end, sense_ids[sense]) for _r, _t, start, end, sense in rows]
             yield from cyg.examples_of(rows[0][1], spans, prov.get(rowid))
 
-        for kind, table, ids in (('sense', 'sense_relations', sense_cyg_id),
+        for kind, table, ids in (('sense', 'sense_relations', sense_ids.__getitem__),
                                  ('concept', 'concept_relations', self.concept_ids.__getitem__)):
             prov = self._prov(table)
             for rowid, source, target, name, symmetric, subtype, label in conn.execute(f"""

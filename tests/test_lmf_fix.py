@@ -82,7 +82,8 @@ def test_only_the_merges_hyponymy_removals_go(fixed):
     root, done, _out = fixed
     assert _relations(root) == {('x-d', 'similar', 'x-c'), ('x-e', 'domain_topic', 'x-a'),
                                 ('x-g', 'hyponym', 'x-a'), ('x-g', 'instance_hypernym', 'x-a')}
-    assert done['hyponymy_removed'] == {'cross_class': 2, 'cycle': 1, 'reversed': 0}
+    assert done['hyponymy_removed'] == {'cross_class': 2, 'cycle': 1, 'reversed': 0,
+                                        'transitive': 0}
     assert {(r['synset'], r['why']) for r in done['removed']} == {
         ('x-b', 'cross_class'), ('x-c', 'cross_class'), ('x-e', 'cycle')}
 
@@ -196,6 +197,75 @@ def test_the_merges_records_name_each_sources_synsets(tmp_path):
     assert fixes['wn-b'][('b-2', 'b-1')] == 'cross_class'   # its copy goes too
     assert fixes['wn-b'][('b-1', 'b-q')] == 'reversed'
     assert fixes['wn-b'][('b-1', 'b-r')] == 'cycle'
+
+
+def _lexicon(path: Path, lexicon: str, synsets: str) -> Path:
+    path.write_text(
+        _HEAD + f'<Lexicon id="{lexicon}" label="L" language="en" email="e" '
+        f'license="https://l" version="1">\n'
+        + _entry(f'{lexicon}-w', 'w', 'n', [(f'{lexicon}-w-1', f'{lexicon}-a')])
+        + synsets + '</Lexicon>\n</LexicalResource>\n', encoding='utf-8')
+    return path
+
+
+def test_a_files_own_transitive_hyponymy_goes(tmp_path):
+    """a under b under c, and a directly under c (stated both ways, once as
+    an instance): a's relations to c go, whatever their type; a diamond
+    (d under b and e, both under c) loses nothing; a long chain's shortcut
+    (f under a, and under c) goes."""
+    src = _lexicon(tmp_path / 't.xml', 't',
+                   _synset('t-a', 'n', [('hypernym', 't-b'), ('instance_hypernym', 't-c')])
+                   + _synset('t-b', 'n', [('hypernym', 't-c')])
+                   + _synset('t-c', 'n', [('hyponym', 't-a')])
+                   + _synset('t-e', 'n', [('hypernym', 't-c')])
+                   + _synset('t-d', 'n', [('hypernym', 't-b'), ('hypernym', 't-e')])
+                   + _synset('t-f', 'n', [('hypernym', 't-a'), ('hypernym', 't-c')]))
+    out = tmp_path / 'out.xml'
+    done = fix_lmf(src, out, {})
+    assert done['hyponymy_removed']['transitive'] == 3
+    assert _relations(etree.parse(str(out)).getroot()) == {
+        ('t-a', 'hypernym', 't-b'), ('t-b', 'hypernym', 't-c'), ('t-e', 'hypernym', 't-c'),
+        ('t-d', 'hypernym', 't-b'), ('t-d', 'hypernym', 't-e'), ('t-f', 'hypernym', 't-a')}
+    assert validate_lmf(out)[0] == []
+
+
+def test_a_relation_redundant_only_through_another_wordnet_stays_in_its_file(tmp_path):
+    """X has a under c; Y has a under b under c.  The merged database
+    loses X's a under c, but X's file keeps it: X alone has no longer path."""
+    x = cyg.write_cyg(tmp_path / 'x.cyg', cyg.Header('x', 'X', '1', 'en'), [
+        cyg.Concept('cili.i1', 'noun', 'i1', provenance=_prov('x', 'x-a')),
+        cyg.Concept('cili.i3', 'noun', 'i3', provenance=_prov('x', 'x-c')),
+        cyg.Relation('concept', 'class_hyponym_of', 'cili.i1', 'cili.i3',
+                     provenance=_prov('x', None)),
+    ])
+    y = cyg.write_cyg(tmp_path / 'y.cyg', cyg.Header('y', 'Y', '1', 'en'), [
+        cyg.Concept('cili.i1', 'noun', 'i1', provenance=_prov('y', 'y-a')),
+        cyg.Concept('cili.i2', 'noun', 'i2', provenance=_prov('y', 'y-b')),
+        cyg.Concept('cili.i3', 'noun', 'i3', provenance=_prov('y', 'y-c')),
+        cyg.Relation('concept', 'class_hyponym_of', 'cili.i1', 'cili.i2',
+                     provenance=_prov('y', None)),
+        cyg.Relation('concept', 'class_hyponym_of', 'cili.i2', 'cili.i3',
+                     provenance=_prov('y', None)),
+    ])
+    builder = _merge(tmp_path, [x, y])
+    assert builder.remove_transitive_hyponymy() == 1
+    pairs = set(builder.cur.execute(
+        'SELECT s.id, t.id FROM concept_relations r JOIN concepts s ON s.rowid = r.source_rowid '
+        'JOIN concepts t ON t.rowid = r.target_rowid'))
+    assert pairs == {('cili.i1', 'cili.i2'), ('cili.i2', 'cili.i3')}
+    conflicts = tmp_path / 'conflicts.json'
+    builder.write_conflicts_json(conflicts)
+    record, = json.loads(conflicts.read_text())['transitive']
+    assert record == {'resource_id': 'x', 'src': 'cili.i1', 'rel': 'class_hyponym_of',
+                      'tgt': 'cili.i3', 'chain': ['cili.i1', 'cili.i2', 'cili.i3'],
+                      'within_resource': False, 'src_ids': ['x-a'], 'tgt_ids': ['x-c']}
+
+    x_file = _lexicon(tmp_path / 'x.xml', 'x',
+                      _synset('x-a', 'n', [('hypernym', 'x-c')]) + _synset('x-c', 'n'))
+    done = fix_lmf(x_file, tmp_path / 'x-out.xml', read_merge_fixes(None, conflicts))
+    assert done['changed'] is False
+    assert _relations(etree.parse(str(tmp_path / 'x-out.xml')).getroot()) == {
+        ('x-a', 'hypernym', 'x-c')}
 
 
 def test_missing_records_give_no_fixes(tmp_path):

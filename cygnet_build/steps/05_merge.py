@@ -204,9 +204,6 @@ def main() -> None:
         sys.exit(1)
     print('  OK — no cycles.')
 
-    print(f'\nWriting conflict log to {conflicts_path}...')
-    builder.write_conflicts_json(conflicts_path)
-
     print('\nPhase 1c: Removing cross-class hyponymy...')
     class_counts = builder.remove_cross_class_hyponymy()
     class_report = input_dir / CLASS_REPORT_NAME
@@ -227,6 +224,19 @@ def main() -> None:
     for name, n in counts.items():
         if n:
             print(f'  Removed {n:,} {name}')
+
+    # After the cross-class fix and the cascade, so that no path through a
+    # relation or concept removed there justifies removing a direct one.
+    print('\nPhase 3b: Removing transitive hyponymy (transitive reduction)...')
+    n_transitive = builder.remove_transitive_hyponymy()
+    records = builder._conflicts['transitive']
+    within = sum(rec['within_resource'] for rec in records)
+    print(f'  {n_transitive:,} hyponymy relation(s) removed that a longer path implies: '
+          f'{within:,} of {len(records):,} redundant within the wordnet that stated them, '
+          f'{len(records) - within:,} only with other wordnets\' relations')
+
+    print(f'\nWriting conflict log to {conflicts_path}...')
+    builder.write_conflicts_json(conflicts_path)
 
     print('\nPhase 4: Removing orphaned lexemes...')
     n_orphans = builder.remove_orphans()

@@ -22,13 +22,13 @@
 <path d="M258.0,246.0 L246.0,240.0 M258.0,246.0 L246.0,246.0 M258.0,246.0 L246.0,252.0"/>
 <circle cx="262.0" cy="246.0" r="3" fill="white"/>
 <path d="M254.0,60.0 L254.0,72.0"/>
-<path d="M675.0,86.0 C620.0,86.0 620.0,66.0 565.0,66.0"/>
-<path d="M663.0,86.0 L675.0,80.0 M663.0,86.0 L675.0,86.0 M663.0,86.0 L675.0,92.0"/>
-<circle cx="659.0" cy="86.0" r="3" fill="white"/>
+<path d="M675.0,106.0 C620.0,106.0 620.0,66.0 565.0,66.0"/>
+<path d="M663.0,106.0 L675.0,100.0 M663.0,106.0 L675.0,106.0 M663.0,106.0 L675.0,112.0"/>
+<circle cx="659.0" cy="106.0" r="3" fill="white"/>
 <path d="M573.0,60.0 L573.0,72.0"/>
-<path d="M877.0,106.0 C1116.0,106.0 1116.0,66.0 1355.0,66.0"/>
-<path d="M889.0,106.0 L877.0,100.0 M889.0,106.0 L877.0,106.0 M889.0,106.0 L877.0,112.0"/>
-<circle cx="893.0" cy="106.0" r="3" fill="white"/>
+<path d="M877.0,126.0 C1116.0,126.0 1116.0,66.0 1355.0,66.0"/>
+<path d="M889.0,126.0 L877.0,120.0 M889.0,126.0 L877.0,126.0 M889.0,126.0 L877.0,132.0"/>
+<circle cx="893.0" cy="126.0" r="3" fill="white"/>
 <path d="M1347.0,60.0 L1347.0,72.0"/>
 <path d="M1245.0,86.0 C1300.0,86.0 1300.0,66.0 1355.0,66.0"/>
 <path d="M1257.0,86.0 L1245.0,80.0 M1257.0,86.0 L1245.0,86.0 M1257.0,86.0 L1245.0,92.0"/>
@@ -42,13 +42,13 @@
 <path d="M1634.0,106.0 L1646.0,100.0 M1634.0,106.0 L1646.0,106.0 M1634.0,106.0 L1646.0,112.0"/>
 <circle cx="1630.0" cy="106.0" r="3" fill="white"/>
 <path d="M1544.0,60.0 L1544.0,72.0"/>
-<path d="M877.0,226.0 C895.0,226.0 895.0,66.0 877.0,66.0"/>
-<path d="M889.0,226.0 L877.0,220.0 M889.0,226.0 L877.0,226.0 M889.0,226.0 L877.0,232.0"/>
-<circle cx="893.0" cy="226.0" r="3" fill="white"/>
-<path d="M885.0,60.0 L885.0,72.0"/>
-<path d="M877.0,246.0 C904.0,246.0 904.0,66.0 877.0,66.0"/>
+<path d="M877.0,246.0 C895.0,246.0 895.0,66.0 877.0,66.0"/>
 <path d="M889.0,246.0 L877.0,240.0 M889.0,246.0 L877.0,246.0 M889.0,246.0 L877.0,252.0"/>
 <circle cx="893.0" cy="246.0" r="3" fill="white"/>
+<path d="M885.0,60.0 L885.0,72.0"/>
+<path d="M877.0,266.0 C904.0,266.0 904.0,66.0 877.0,66.0"/>
+<path d="M889.0,266.0 L877.0,260.0 M889.0,266.0 L877.0,266.0 M889.0,266.0 L877.0,272.0"/>
+<circle cx="893.0" cy="266.0" r="3" fill="white"/>
 <path d="M885.0,60.0 L885.0,72.0"/>
 <path d="M987.0,586.0 C932.0,586.0 932.0,66.0 877.0,66.0"/>
 <path d="M975.0,586.0 L987.0,580.0 M975.0,586.0 L987.0,586.0 M975.0,586.0 L987.0,592.0"/>
@@ -70,9 +70,9 @@
 <path d="M1860.0,126.0 L1848.0,120.0 M1860.0,126.0 L1848.0,126.0 M1860.0,126.0 L1848.0,132.0"/>
 <circle cx="1864.0" cy="126.0" r="3" fill="white"/>
 <path d="M1856.0,240.0 L1856.0,252.0"/>
-<path d="M877.0,266.0 C1261.5,266.0 1261.5,246.0 1646.0,246.0"/>
-<path d="M889.0,266.0 L877.0,260.0 M889.0,266.0 L877.0,266.0 M889.0,266.0 L877.0,272.0"/>
-<circle cx="893.0" cy="266.0" r="3" fill="white"/>
+<path d="M877.0,286.0 C1261.5,286.0 1261.5,246.0 1646.0,246.0"/>
+<path d="M889.0,286.0 L877.0,280.0 M889.0,286.0 L877.0,286.0 M889.0,286.0 L877.0,292.0"/>
+<circle cx="893.0" cy="286.0" r="3" fill="white"/>
 <path d="M1638.0,240.0 L1638.0,252.0"/>
 <path d="M1848.0,286.0 C1875.0,286.0 1875.0,246.0 1848.0,246.0"/>
 <path d="M1860.0,286.0 L1848.0,280.0 M1860.0,286.0 L1848.0,286.0 M1860.0,286.0 L1848.0,292.0"/>
@@ -198,24 +198,27 @@
 <text x="66.0" y="80" fill="#222">name</text>
 </g>
 <g transform="translate(675.0,30)">
-<rect width="202.0" height="106" rx="3" fill="#f4f2ff" stroke="#7a6fb0"/>
+<rect width="202.0" height="126" rx="3" fill="#f4f2ff" stroke="#7a6fb0"/>
 <rect width="202.0" height="26" rx="3" fill="#dcd6f7" stroke="#7a6fb0"/>
 <text x="101.0" y="17" text-anchor="middle" font-weight="bold" font-size="13" fill="#222">senses</text>
 <text x="10" y="40" fill="#666">INTEGER</text>
 <text x="66.0" y="40" fill="#222">rowid</text>
 <text x="164.0" y="40" fill="#7a3fb0" font-weight="bold">PK</text>
 <rect x="1" y="46" width="200.0" height="20" fill="#ebe8fb"/>
-<text x="10" y="60" fill="#666">INTEGER</text>
-<text x="66.0" y="60" fill="#222">lexeme_rowid</text>
-<text x="164.0" y="60" fill="#7a3fb0" font-weight="bold">FK</text>
+<text x="10" y="60" fill="#666">TEXT</text>
+<text x="66.0" y="60" fill="#222">id</text>
+<text x="164.0" y="60" fill="#7a3fb0" font-weight="bold">UK</text>
 <text x="10" y="80" fill="#666">INTEGER</text>
-<text x="66.0" y="80" fill="#222">concept_rowid</text>
+<text x="66.0" y="80" fill="#222">lexeme_rowid</text>
 <text x="164.0" y="80" fill="#7a3fb0" font-weight="bold">FK</text>
 <rect x="1" y="86" width="200.0" height="20" fill="#ebe8fb"/>
 <text x="10" y="100" fill="#666">INTEGER</text>
-<text x="66.0" y="100" fill="#222">sense_number</text>
+<text x="66.0" y="100" fill="#222">concept_rowid</text>
+<text x="164.0" y="100" fill="#7a3fb0" font-weight="bold">FK</text>
+<text x="10" y="120" fill="#666">INTEGER</text>
+<text x="66.0" y="120" fill="#222">sense_number</text>
 </g>
-<g transform="translate(675.0,170)">
+<g transform="translate(675.0,190)">
 <rect width="202.0" height="146" rx="3" fill="#f4f2ff" stroke="#7a6fb0"/>
 <rect width="202.0" height="26" rx="3" fill="#dcd6f7" stroke="#7a6fb0"/>
 <text x="101.0" y="17" text-anchor="middle" font-weight="bold" font-size="13" fill="#222">sense_relations</text>

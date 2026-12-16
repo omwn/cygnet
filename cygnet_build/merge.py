@@ -126,6 +126,11 @@ CREATE TABLE pronunciations (
 );
 CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
+    -- The sense's Cygnet index, '<lexeme id>::<concept id>'
+    -- (en:dog::cili.i46360): a sense is one lexeme with one concept, so it
+    -- is unique, and as stable as the lexeme's index (finish_lexemes()).
+    -- Split it at the last '::'.
+    id            TEXT NOT NULL UNIQUE,
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
     sense_number  INTEGER DEFAULT 1
@@ -589,6 +594,14 @@ def lexeme_index(language: str, forms: Sequence[str]) -> str:
     return index
 
 
+def sense_index(lexeme: str, concept: str) -> str:
+    """A sense's Cygnet index: its lexeme's index and its concept's, joined
+    by '::' (``en:dog::cili.i46360``, ``en:walk~1a2b3c4d::omw-ja.123-n``).
+    A concept id never contains '::', so the index splits at the last one."""
+    assert '::' not in concept, f'a concept id with "::": {concept}'
+    return f'{lexeme}::{concept}'
+
+
 def concept_of(concept: 'cyg.Concept', shared: Mapping[str, str]) -> str:
     """The id of the merged concept a .cyg concept is: its own, or the
     shared concept its identifier names when it has no ILI."""
@@ -779,6 +792,7 @@ class MergeBuilder:
         self._conflicts: dict[str, list] = {
             'reversed_relations': [],
             'cycles': [],
+            'transitive': [],
         }
         # What remove_cross_class_hyponymy() did, by resource
         self.class_report: dict[str, dict[str, list]] = {}
@@ -1070,12 +1084,13 @@ class MergeBuilder:
         self._sense_keys.add(key)
         sense_rowid = self._next_sense_id
         self._next_sense_id += 1
-        self._senses_buf.append((sense_rowid, lexeme_rowid, concept_rowid))
+        # A provisional id: finish_lexemes() gives the sense its index.
+        self._senses_buf.append((sense_rowid, f'#{sense_rowid}', lexeme_rowid, concept_rowid))
         self.sense_id_to_rowid[sid] = sense_rowid
-        # For log messages: 'en:dog|cili.i3' (a sense id is the lexeme's key
+        # For log messages: 'en:dog::cili.i3' (a sense id is the lexeme's key
         # and the concept's id, see _cyg_sense())
         parts = sid.split('\x1f')
-        self._sense_rowid_to_id[sense_rowid] = f'{parts[0]}:{parts[1]}|{parts[-1]}' if len(parts) > 2 else sid
+        self._sense_rowid_to_id[sense_rowid] = f'{parts[0]}:{parts[1]}::{parts[-1]}' if len(parts) > 2 else sid
         self.n_prov += self._insert_prov('senses', sense_rowid, prov)
         self.n_senses += 1
         if len(self._senses_buf) >= BATCH_SIZE:
@@ -1319,7 +1334,7 @@ class MergeBuilder:
     def _flush_senses(self) -> None:
         if self._senses_buf:
             self.cur.executemany(
-                'INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (?, ?, ?)',
+                'INSERT INTO senses (rowid, id, lexeme_rowid, concept_rowid) VALUES (?, ?, ?, ?)',
                 self._senses_buf,
             )
             self._senses_buf.clear()
@@ -2081,14 +2096,16 @@ class MergeBuilder:
         rowid): their senses join (a sense for the same concept is merged,
         see _merge_sense_into()), and their pronunciations and provenance
         are kept.  Then every lexeme gets its index (lexeme_index()): the
-        language and lemma, with a hash of the variants if it has any.  Run
-        after remove_orphans().
+        language and lemma, with a hash of the variants if it has any; and
+        every sense its index, '<lexeme index>::<concept index>'
+        (sense_index()).  Run after remove_orphans().
 
         Returns:
             The number of lexemes merged into another.
 
         Raises:
-            AssertionError: If two lexemes still hold the same data.
+            AssertionError: If two lexemes still hold the same data, or two
+                senses have the same index.
         """
         self._flush_all()
         languages = dict(self.cur.execute('SELECT rowid, code FROM languages'))
@@ -2115,6 +2132,13 @@ class MergeBuilder:
         indexes = [index for index, _rowid in rows]
         assert len(set(indexes)) == len(indexes), 'two lexemes have the same index'
         self.cur.executemany('UPDATE lexemes SET id = ? WHERE rowid = ?', rows)
+        # A sense is one lexeme with one concept (UNIQUE), so its index is too.
+        senses = [(sense_index(lexeme, concept), rowid) for rowid, lexeme, concept in self.cur.execute(
+            'SELECT s.rowid, x.id, c.id FROM senses s JOIN lexemes x ON x.rowid = s.lexeme_rowid '
+            'JOIN concepts c ON c.rowid = s.concept_rowid')]
+        assert len({index for index, _rowid in senses}) == len(senses), \
+            'two senses have the same index'
+        self.cur.executemany('UPDATE senses SET id = ? WHERE rowid = ?', senses)
         self.n_lexemes -= merged
         return merged
 
@@ -2248,6 +2272,82 @@ class MergeBuilder:
         return cyclic_sccs
 
     @staticmethod
+    def _transitive_edges(
+        hypernyms: Mapping[int, Collection[int]],
+    ) -> list[tuple[int, int, list[int]]]:
+        """The edges of an acyclic hyponymy graph that a longer path implies.
+
+        An edge A -> C (A a hyponym of C) is redundant when C is also
+        reachable from A by a path of two or more edges, A -> B -> ... -> C.
+        Only a concept with two or more hypernyms can have one, so the
+        search starts from those alone: a depth-first walk up from its
+        hypernyms, and a hypernym the walk reaches is redundant.
+
+        The walk is kept short by a topological order: every concept is
+        given its depth (the longest path down to it from a root), and a
+        hypernym is shallower than its hyponyms.  A concept no deeper than
+        the shallowest of the starting concept's hypernyms cannot lead up
+        to any of them, so the walk does not go past it.  Each search thus
+        covers only the part of the concept's ancestors between it and its
+        hypernyms.  In a DAG, removing every edge found at once keeps the
+        same reachability (the transitive reduction is unique).
+
+        Args:
+            hypernyms: {concept: its hypernyms}; must be acyclic (a
+                concept on a cycle is left alone).
+
+        Returns:
+            (hyponym, hypernym, path) for each redundant edge, where path
+            is one longer path from the hyponym to the hypernym, both ends
+            included; sorted.
+        """
+        # Depth by Kahn's algorithm, from the roots down.
+        hyponyms: dict[int, list[int]] = defaultdict(list)
+        waiting: dict[int, int] = {}
+        for node, ups in hypernyms.items():
+            waiting[node] = len(ups)
+            for up in ups:
+                hyponyms[up].append(node)
+                waiting.setdefault(up, len(hypernyms.get(up, ())))
+        depth = dict.fromkeys((n for n, k in waiting.items() if k == 0), 0)
+        queue = deque(depth)
+        while queue:
+            node = queue.popleft()
+            for child in hyponyms.get(node, ()):
+                depth[child] = max(depth.get(child, 0), depth[node] + 1)
+                waiting[child] -= 1
+                if waiting[child] == 0:
+                    queue.append(child)
+
+        found: list[tuple[int, int, list[int]]] = []
+        for node in sorted(hypernyms):
+            direct = hypernyms[node]
+            if len(direct) < 2 or node not in depth or any(d not in depth for d in direct):
+                continue
+            floor = min(depth[d] for d in direct)
+            # via[x]: the concept x was reached from, walking up
+            via: dict[int, int] = {}
+            stack: list[int] = []
+            for start in direct:
+                for up in hypernyms.get(start, ()):
+                    if up not in via and depth[up] >= floor:
+                        via[up] = start
+                        stack.append(up)
+            while stack:
+                here = stack.pop()
+                for up in hypernyms.get(here, ()):
+                    if up not in via and depth[up] >= floor:
+                        via[up] = here
+                        stack.append(up)
+            for target in sorted(set(direct) & via.keys()):
+                path = [target]
+                while path[-1] in via:
+                    path.append(via[path[-1]])
+                path.append(node)
+                found.append((node, target, path[::-1]))
+        return found
+
+    @staticmethod
     def _bfs_path(
         start: int,
         end: int,
@@ -2362,8 +2462,9 @@ class MergeBuilder:
     def write_conflicts_json(self, path: Path) -> None:
         """Write all collected conflict records to a structured JSON file.
 
-        A removed cycle-closing relation, and a skipped reversed hyponymy
-        relation, also get ``src_ids`` and ``tgt_ids``: the ids its
+        A removed cycle-closing relation, a skipped reversed hyponymy
+        relation, and a relation removed as transitive
+        (remove_transitive_hyponymy()) also get ``src_ids`` and ``tgt_ids``: the ids its
         concepts have in the resource that stated it (its source's synset
         ids), so that Step 6 can leave it out of that source's cleaned
         WN-LMF file (cygnet_build.lmf_fix).
@@ -2374,6 +2475,7 @@ class MergeBuilder:
         records = [(rec, rec['xml_stem']) for rec in self._conflicts['cycles']]
         records += [(rec, rec['resource_id']) for rec in self._conflicts['reversed_relations']
                     if rec['kind'] == 'concept' and rec['rel'] in HYPONYM_TYPES]
+        records += [(rec, rec['resource_id']) for rec in self._conflicts['transitive']]
         rowid = self.concept_id_to_rowid.get
         ids = self._source_ids([r for rec, _code in records
                                 for r in (rowid(rec['src']), rowid(rec['tgt'])) if r])
@@ -2414,6 +2516,122 @@ class MergeBuilder:
             logger.warning('Cyclic SCC remaining after cleanup (%d nodes): %s',
                            len(scc), nodes_str)
         return len(cyclic_sccs)
+
+    def remove_transitive_hyponymy(self) -> int:
+        """Remove the hyponymy relations a longer hyponymy path implies.
+
+        The Cygnet paper (§4, "Merging Ontologies"): "if concept A is
+        connected to B, and B is connected to C, then if an edge exists
+        directly from A to C we remove it."  Run once the graph is a DAG
+        (check_and_remove_new_cycles(), detect_cycles()), the cross-class
+        relations are gone (remove_cross_class_hyponymy()) and the concepts
+        without a gloss have been left out (cascade_delete()), so that no
+        path through a relation or concept removed later justifies the
+        removal of a direct one.
+
+        The hyponymy family (hyponym_of and its subtypes class_hyponym_of
+        and instance_hyponym_of, relations.toml) is reduced as one graph:
+        an edge of any of the three types goes when a longer path of edges
+        of any of the three types joins its two concepts.  So A
+        instance_hyponym_of B, B class_hyponym_of C makes a direct
+        A class_hyponym_of C (or instance_hyponym_of C) redundant.  Every
+        row joining the pair goes (a pair can have a row of each type).
+
+        Each removal is logged and recorded in the conflicts (``transitive``
+        in relation_conflicts.json, see write_conflicts_json()) under the
+        resource that stated it, with ``chain``, the longer path, and
+        ``within_resource``: whether that resource's own hyponymy relations
+        give a longer path (otherwise the relation is redundant only with
+        another wordnet's relations).  As the merge keeps the provenance of
+        a relation stated by several wordnets only for the first,
+        ``within_resource`` can be False where another wordnet's relations
+        would have made it True.
+
+        Returns:
+            The number of relations (rows) removed.
+        """
+        self._flush_all()
+        family = [self._rel_type_cache[name] for name in HYPONYM_TYPES]
+        marks = ','.join('?' * len(family))
+        edges = self.cur.execute(
+            f'SELECT rowid, source_rowid, target_rowid, type_rowid FROM concept_relations '
+            f'WHERE type_rowid IN ({marks}) ORDER BY rowid', family).fetchall()
+        hypernyms: dict[int, list[int]] = defaultdict(list)
+        rows: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        for rowid, src, tgt, type_rowid in edges:
+            if (src, tgt) not in rows:
+                hypernyms[src].append(tgt)
+            rows[(src, tgt)].append((rowid, type_rowid))
+        redundant = self._transitive_edges(hypernyms)
+        if not redundant:
+            return 0
+        removed = [(rowid, src, tgt, type_rowid, path)
+                   for src, tgt, path in redundant for rowid, type_rowid in rows[(src, tgt)]]
+        self.cur.executemany('DELETE FROM concept_relations WHERE rowid = ?',
+                             [(rowid,) for rowid, *_ in removed])
+        for rowid, src, tgt, type_rowid, _path in removed:
+            self._concept_rel_keys.pop((src, tgt, type_rowid), None)
+            pair = self._hyp_pair_rows.get((src, tgt))
+            if pair and (rowid, type_rowid) in pair:
+                pair.remove((rowid, type_rowid))
+                if not pair:
+                    del self._hyp_pair_rows[(src, tgt)]
+                    self._hyp_children[src].remove(tgt)
+        self.n_concept_rels -= len(removed)
+        self._report_transitive(removed, edges)
+        return len(removed)
+
+    def _report_transitive(self, removed: list[tuple[int, int, int, int, list[int]]],
+                           edges: list[tuple[int, int, int, int]]) -> None:
+        """Log and record what remove_transitive_hyponymy() removed: one
+        record per relation and resource that stated it, with
+        ``within_resource`` (see there).
+
+        Args:
+            removed: (rowid, hyponym, hypernym, type rowid, longer path).
+            edges: Every hyponymy row before the removal: (rowid, hyponym,
+                hypernym, type rowid).
+        """
+        names = {rowid: name for name, rowid in self._rel_type_cache.items()}
+        stated = self._resources_of('concept_relations', [r[0] for r in removed])
+        codes = {code for found in stated.values() for code in found}
+        # Each such resource's own hyponymy graph, before the removal.
+        mine: dict[str, dict[int, set[int]]] = {code: defaultdict(set) for code in codes}
+        everyone = self._resources_of('concept_relations', [r[0] for r in edges])
+        for rowid, src, tgt, _type in edges:
+            for code in everyone.get(rowid, ()):
+                if code in mine:
+                    mine[code][src].add(tgt)
+        cid = self._concept_rowid_to_id.get
+        for rowid, src, tgt, type_rowid, path in removed:
+            for code in stated.get(rowid) or ['']:
+                within = code in mine and self._longer_path(mine[code], src, tgt)
+                self._conflicts['transitive'].append({
+                    'resource_id': code,
+                    'src': cid(src, f'#{src}'),
+                    'rel': names[type_rowid],
+                    'tgt': cid(tgt, f'#{tgt}'),
+                    'chain': [cid(n, f'#{n}') for n in path],
+                    'within_resource': within,
+                })
+                logger.info('Transitive hyponymy removed [%s]: %s %s %s (via %s)',
+                            code, cid(src, f'#{src}'), names[type_rowid], cid(tgt, f'#{tgt}'),
+                            ' → '.join(cid(n, f'#{n}') for n in path))
+
+    @staticmethod
+    def _longer_path(hypernyms: Mapping[int, Collection[int]], src: int, tgt: int) -> bool:
+        """Whether *tgt* is reachable from *src* by two or more edges."""
+        stack = [up for up in hypernyms.get(src, ()) if up != tgt]
+        seen = set(stack)
+        while stack:
+            here = stack.pop()
+            for up in hypernyms.get(here, ()):
+                if up == tgt:
+                    return True
+                if up not in seen:
+                    seen.add(up)
+                    stack.append(up)
+        return False
 
     def insert_resources(self) -> None:
         """Write the resources: one per .cyg file merged (its header), plus

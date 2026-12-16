@@ -1115,6 +1115,41 @@ def issues_from_conflicts_log(
     return issues
 
 
+def transitive_issue(resource_id: str, data: WordnetData) -> Issue | None:
+    """The hypernym relations of this wordnet that its own longer hypernym
+    paths imply (``transitive`` records with ``within_resource`` in the
+    conflict log).  Those redundant only with another wordnet's relations
+    are not this wordnet's to fix, and are not listed."""
+    if not CONFLICTS_JSON.exists():
+        return None
+    with open(CONFLICTS_JSON, encoding='utf-8') as fh:
+        records = [r for r in json.load(fh).get('transitive', [])
+                   if r.get('resource_id') == resource_id and r.get('within_resource')]
+    if not records:
+        return None
+    items = [f"{label_concept(r['src'], data)} {r['rel']} {label_concept(r['tgt'], data)}"
+             f"  (also via: {' → '.join(label_concept(n, data) for n in r.get('chain', []))})"
+             for r in records[:MAX_EXAMPLES]]
+    return Issue(
+        severity="INFO",
+        title="Redundant hypernym relations",
+        total=len(records),
+        explanation=(
+            f"{len(records):,} hypernym relation(s) of this wordnet join two concepts "
+            "that a longer hypernym path of its own also joins (A under B under C, "
+            "and A directly under C).  Cygnet removes such shortcuts (a transitive "
+            "reduction of the hierarchy), from the merged database and from this "
+            "wordnet's cleaned WN-LMF file."
+        ),
+        recommendation=(
+            "Check whether the direct relation is meant: if the longer path is "
+            "right, the direct relation adds nothing and can go."
+        ),
+        items=items,
+        source_hint=f"{CONFLICTS_JSON.name} (transitive, resource_id={resource_id})",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Runner and formatter
 # ---------------------------------------------------------------------------
@@ -1229,6 +1264,9 @@ def collect_issues(path: Path) -> tuple[WordnetData, list[Issue], dict] | None:
     issues.extend(issues_from_conflicts_log(
         reversed_rels, cycles, data, xml_stem=path.stem
     ))
+    transitive = transitive_issue(data.resource_id, data)
+    if transitive is not None:
+        issues.append(transitive)
 
     return data, issues, json_log
 
@@ -1263,6 +1301,7 @@ _DENOMINATOR_KEY_FOR_TITLE = {
     # concepts rather than creating new ones (e.g. odwn-nl).
     "Hypernym loops (cycles in the is-a hierarchy)": "relation_graph_nodes",
     "Hypernym cycles spanning multiple wordnets": "relations",
+    "Redundant hypernym relations": "relations",
     "Relations reversed relative to another wordnet": "relations",
     "Contradictory relation directions within this file": "relations",
     "Self-referential relations": "relations",

@@ -353,8 +353,8 @@ class TestWriteLabelsIndex:
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'chat', 'chat', 0)", (entry,))
-        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) "
-                    "VALUES (?, ?, 1)", (entry, synset))
+        cur.execute("INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number) "
+                    "VALUES ('fr:chat::t.chat', ?, ?, 1)", (entry, synset))
         return synset
 
     def test_one_file_per_language(self, builder_precompute, tmp_path):
@@ -385,8 +385,8 @@ class TestWriteLabelsIndex:
         entry = cur.lastrowid
         cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
                     "VALUES (?, 'hound', 'hound', 0)", (entry,))
-        cur.execute("INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) "
-                    "VALUES (?, ?, 7)", (entry, builder_precompute.dog_rowid))
+        cur.execute("INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number) "
+                    "VALUES ('en:hound::dog', ?, ?, 7)", (entry, builder_precompute.dog_rowid))
 
         builder_precompute.write_labels_index(tmp_path / 'labels')
 

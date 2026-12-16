@@ -76,6 +76,7 @@ CREATE TABLE pronunciations (
 );
 CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
+    id            TEXT NOT NULL UNIQUE,
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
     sense_number  INTEGER DEFAULT 1
@@ -294,14 +295,20 @@ SENSE_RELATIONS = [
 ]
 
 
-def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) -> Path:
-    """Write the fixture database to ``path``."""
+SENSE_ID_COLUMN = "    id            TEXT NOT NULL UNIQUE,\n    lexeme_rowid"
+
+
+def make_db(
+    path: Path, *, schema_version: object = 2, build_info: bool = True, sense_ids: bool = True
+) -> Path:
+    """Write the fixture database to ``path``; with ``sense_ids=False``, one
+    without ``senses.id`` (a database built before the column)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.unlink()
     conn = sqlite3.connect(str(path))
     cur = conn.cursor()
-    cur.executescript(SCHEMA)
+    cur.executescript(SCHEMA if sense_ids else SCHEMA.replace(SENSE_ID_COLUMN, "    lexeme_rowid"))
     cur.executescript(INDEXES)
     if not build_info:
         cur.execute("DROP TABLE build_info")
@@ -344,9 +351,14 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
         for name in concepts:
             key = (code, forms[0], CONCEPTS[name][1])
             index[key] = index.get(key, 0) + 1
+            row = {"lexeme_rowid": lexeme, "concept_rowid": concept[name], "sense_number": index[key]}
+            if sense_ids:
+                ili = CONCEPTS[name][0]
+                concept_id = f"cili.{ili}" if ili else f"test.{name}"
+                row["id"] = f"{_lexeme_index(code, forms)}::{concept_id}"
             cur.execute(
-                "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number) VALUES (?, ?, ?)",
-                (lexeme, concept[name], index[key]),
+                f"INSERT INTO senses ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                tuple(row.values()),
             )
             sense[(code, forms[0])] = int(cur.lastrowid or 0)
 

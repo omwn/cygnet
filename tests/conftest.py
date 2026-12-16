@@ -199,6 +199,7 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.remove_cross_class_hyponymy()
     b.merge_case_variants()
     b.cascade_delete()
+    b.remove_transitive_hyponymy()
     b.remove_orphans()
     b.finish_lexemes()
     b.compute_sense_numbers()

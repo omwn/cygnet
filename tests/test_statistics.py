@@ -37,7 +37,7 @@ def _seed_minimal(con: sqlite3.Connection) -> None:
     con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (1, 'x1', 1)")
     con.execute("INSERT INTO wordforms (rowid, lexeme_rowid, form) VALUES (1, 1, 'dog')")
     con.execute(
-        "INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (1, 1, 1)"
+        "INSERT INTO senses (rowid, id, lexeme_rowid, concept_rowid) VALUES (1, 's1', 1, 1)"
     )
     con.execute("INSERT INTO glosses (rowid, concept_rowid, language_rowid, gloss) VALUES (1, 1, 1, 'a dog')")
     con.execute("INSERT INTO examples (rowid, example) VALUES (1, 'the dog barked')")
@@ -140,9 +140,9 @@ class TestFetchSensesByLanguage:
         con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (1, 'x1', 1)")
         con.execute("INSERT INTO lexemes (rowid, id, language_rowid) VALUES (2, 'x2', 2)")
         con.execute("INSERT INTO concepts (rowid, id, ili, class) VALUES (1, 'cili.i1', 'i1', 'noun')")
-        con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (1, 1, 1)")
-        con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (2, 2, 1)")
-        con.execute("INSERT INTO senses (rowid, lexeme_rowid, concept_rowid) VALUES (3, 2, 1)")
+        con.execute("INSERT INTO senses (rowid, id, lexeme_rowid, concept_rowid) VALUES (1, 's1', 1, 1)")
+        con.execute("INSERT INTO senses (rowid, id, lexeme_rowid, concept_rowid) VALUES (2, 's2', 2, 1)")
+        con.execute("INSERT INTO senses (rowid, id, lexeme_rowid, concept_rowid) VALUES (3, 's3', 2, 1)")
         con.commit()
         rows = fetch_senses_by_language(con.cursor())
         assert rows[0] == ("fr", "French", 2)

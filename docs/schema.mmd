@@ -38,6 +38,7 @@ erDiagram
 
     senses {
         INTEGER rowid PK
+        TEXT id UK "Cygnet index, e.g. en:dog::cili.i46360"
         INTEGER lexeme_rowid FK
         INTEGER concept_rowid FK
         INTEGER sense_number "bank 1, bank 2, ..."

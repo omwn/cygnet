@@ -47,9 +47,11 @@ The short version for readers of the format is in `docs/CYG_FORMAT.md`,
 Paper claims that the build no longer does, or does differently:
 
 * **Transitive relations.**  §5.1 says the merge removes a relation A→C
-  when A→B→C exists.  Nothing in `cygnet_build` does this now (no code
-  mentions it).  Either restore it (for hyponymy only) or change the
-  paper's description in the next version.
+  when A→B→C exists.  Restored for hyponymy (later the same day):
+  `MergeBuilder.remove_transitive_hyponymy()`, over the three hyponymy
+  types as one graph; recorded under `transitive` in
+  `relation_conflicts.json`.  A cleaned WN-LMF file loses only the
+  relations redundant within it.
 * **Missing inverses** are "recovered" in the paper; now a relation is
   stored once in the registry's direction, and an inverse-named one is
   turned round.  Equivalent in effect.
@@ -86,9 +88,10 @@ One line each, with a recommendation.
   variants>` for every lexeme that has variants.  It is a function of the
   lexeme's own data, so no other wordnet's arrival changes it.
 * **Senses**: (`lexemes.id`, `concepts.id`) is unique (UNIQUE index on
-  the rowid pair), so `<lexeme id>|<concept id>` (e.g.
-  `en:dog|cili.i46360`) is a stable sense index, as stable as the lexeme's.
-  Not stored; a column would be cheap to add in `finish_lexemes()`.
+  the rowid pair), so `<lexeme id>::<concept id>` (e.g.
+  `en:dog::cili.i46360`) is a stable sense index, as stable as the
+  lexeme's.  Stored as `senses.id` (UNIQUE), set in `finish_lexemes()`;
+  split it at the last `::`.
 * **Web links**: the page links concepts as `#/search?concept=<rowid>`.
   Switching to `concepts.id` needs an id → rowid lookup in the static data
   (`ili-index.json` covers `cili.*`; the rest need a new pack or the

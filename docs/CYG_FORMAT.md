@@ -256,7 +256,7 @@ there is an `audio`.
 
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
-| `id` | NonEmpty | yes | The sense's id, a key: the source's Sense id, or `cygnet.s<n>` in the export |
+| `id` | NonEmpty | yes | The sense's id, a key: the source's Sense id, or its Cygnet index (`en:dog::cili.i46360`) in the export |
 | `signifier` | NonEmpty | yes | The lexeme: a `Lexeme@id` of this file (keyref) |
 | `signified` | NonEmpty | yes | The concept: a `Concept@id` of this file (keyref) |
 
@@ -504,7 +504,7 @@ glosses) defines concepts of other files and names senses of other files.
 | concept of a multi-lexicon release (`dc:identifier`, no ILI) | `<concepts lexicon id>.<identifier>`, the identifier encoded with `multilex.encode_for_xml_id()` (ASCII letters and digits kept, any other character `xHHHH`) | the same | global |
 | other concept | `<lexicon id>.<source synset id>` | the same | global |
 | lexeme | the source's LexicalEntry id | its Cygnet index: `<language>:<lemma>` (`en:dog`), with `~` and 8 hex digits of the SHA-256 of its variants if it has any | the file only; the index is global |
-| sense | the source's Sense id | `cygnet.s<n>` | the file only |
+| sense | the source's Sense id | its Cygnet index: its lexeme's index and its concept's, joined by `::` (`en:dog::cili.i46360`); split at the last `::` | the file only; the index is global |
 
 The merge joins concepts by id across files.  A `cili.i46360` in two
 wordnets is one concept, and the `<resource>.` prefix keeps the other
@@ -729,12 +729,12 @@ schema.  It is the same format, with these differences:
 | root | `id="cygnet" label="Cygnet" language="mul"`, `version` the build version, `licence="CC BY 4.0"` with its URL, Cygnet's `url`, `citation` and `email`, `built_by="cygnet_build.export"` |
 | concept ids | the concept's Cygnet index (`concepts.id`): `cili.<ili>`, or the id it had in its .cyg file |
 | lexeme ids | the lexeme's Cygnet index (`lexemes.id`): `en:dog`, `en:colour~1a2b3c4d` ([Id formats](#id-formats-and-scope)) |
-| sense ids | `cygnet.s<n>` (*n* is the database rowid) |
+| sense ids | the sense's Cygnet index (`senses.id`): `en:dog::cili.i46360` |
 | lexemes | one per language and wordforms: the lemma, then the variants in code-point order.  A lexeme without wordforms is left out. |
 | senses | one per (lexeme, concept); a lexeme's senses may signify concepts of several classes |
-| glosses | at most one per (concept, language).  Annotations name `cygnet.s<n>` senses of the file.  `source_text` is not written. |
+| glosses | at most one per (concept, language).  Annotations name senses of the file by their index.  `source_text` is not written. |
 | examples | each sentence once, with a token per sense it illustrates (a second `Example` of the same text where two senses' tokens overlap) |
-| relations | rules 17–22 hold; no hyponymy joins two classes and none forms a cycle |
+| relations | rules 17–22 hold; no hyponymy joins two classes, none forms a cycle, and none is implied by a longer hyponymy path (the transitive reduction) |
 | provenance | every element carries the `Provenance` of every source that contributed it, from `provenance.db` (none if the build has no provenance database) |
 | not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`.  The merge does not keep them. |
 

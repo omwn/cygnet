@@ -139,9 +139,9 @@ def big(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cygnet]:
                 (form, form),
             )
             conn.execute(
-                "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number)"
-                " SELECT lexeme_rowid, 1 + rowid % 20, 1 FROM wordforms WHERE rowid ="
-                " last_insert_rowid()"
+                "INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number)"
+                " SELECT 'en:' || form || '::' || (1 + rowid % 20), lexeme_rowid, 1 + rowid % 20, 1"
+                " FROM wordforms WHERE rowid = last_insert_rowid()"
             )
         conn.execute("ANALYZE")
     conn.close()

@@ -308,15 +308,24 @@ def relation_facts(conflicts: dict) -> dict:
     Returns:
         reversed / reversed-wordnets: relations skipped because an earlier
         resource has the reverse; loops / loop-wordnets: hypernym relations
-        removed because they would close a loop.
+        removed because they would close a loop; transitive: hyponymy
+        relations removed because a longer hyponymy path implies them (the
+        transitive reduction), of which transitive-within are implied by
+        the stating wordnet's own relations and transitive-across only with
+        another wordnet's.
     """
     reversed_ = conflicts.get("reversed_relations", [])
     cycles = conflicts.get("cycles", [])
+    transitive = conflicts.get("transitive", [])
+    within = sum(bool(t.get("within_resource")) for t in transitive)
     return {
         "reversed": len(reversed_),
         "reversed-wordnets": len({r["resource_id"] for r in reversed_}),
         "loops": len(cycles),
         "loop-wordnets": len({c["xml_stem"] for c in cycles}),
+        "transitive": len(transitive),
+        "transitive-within": within,
+        "transitive-across": len(transitive) - within,
     }
 
 

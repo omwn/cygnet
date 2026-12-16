@@ -117,8 +117,8 @@ def test_lexeme_of_several_classes(tmp_path: Path) -> None:
     with sqlite3.connect(str(path)) as conn:
         # "run" (en, the noun's lexeme) gets a sense of the verb concept too
         conn.execute(
-            "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number)"
-            " SELECT x.rowid, c.rowid, 2 FROM lexemes x, concepts c"
+            "INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number)"
+            " SELECT x.id || '::' || c.id, x.rowid, c.rowid, 2 FROM lexemes x, concepts c"
             " WHERE x.id = 'en:run~' || ? AND c.ili = 'i18'",
             (hashlib.sha256(b"runs").hexdigest()[:8],),
         )
@@ -655,13 +655,7 @@ def test_sense_index_stored(tmp_path: Path) -> None:
     """A database with senses.id: Sense.index and db.sense() read it."""
     path = make_db(tmp_path / "cygnet.db")
     with sqlite3.connect(str(path)) as conn:
-        conn.execute("ALTER TABLE senses ADD COLUMN id TEXT")
-        conn.execute(
-            "UPDATE senses SET id = (SELECT x.id FROM lexemes x WHERE x.rowid = lexeme_rowid)"
-            " || '::' || (SELECT c.id FROM concepts c WHERE c.rowid = concept_rowid)"
-        )
         conn.execute("UPDATE senses SET id = 'stored' WHERE rowid = 1")
-        conn.execute("CREATE UNIQUE INDEX idx_senses_id ON senses(id)")
     conn.close()
     with Cygnet(db_path=str(path), download=False) as other:
         assert other._sense_index_stored
@@ -686,7 +680,10 @@ def test_sense_index_with_colons_in_the_lemma(tmp_path: Path) -> None:
             " VALUES (?, 'a::b', 'a::b', 0)",
             (lexeme,),
         )
-        conn.execute("INSERT INTO senses (lexeme_rowid, concept_rowid) VALUES (?, 1)", (lexeme,))
+        conn.execute(
+            "INSERT INTO senses (id, lexeme_rowid, concept_rowid) VALUES ('en:a::b::cili.i1', ?, 1)",
+            (lexeme,),
+        )
     conn.close()
     with Cygnet(db_path=str(path), download=False) as other:
         (sense,) = other.senses(form="a::b")
@@ -694,9 +691,15 @@ def test_sense_index_with_colons_in_the_lemma(tmp_path: Path) -> None:
         assert other.sense("en:a::b::cili.i1") == sense
 
 
-def test_sense_index_computed(db: Cygnet) -> None:
-    assert not db._sense_index_stored
-    assert only_sense(db, "cold", "en").index == "en:cold::cili.i11"
+def test_sense_index_computed(tmp_path: Path) -> None:
+    """A database built before senses.id: the index is computed."""
+    path = make_db(tmp_path / "cygnet.db", sense_ids=False)
+    with Cygnet(db_path=str(path), download=False) as old:
+        assert not old._sense_index_stored
+        assert only_sense(old, "cold", "en").index == "en:cold::cili.i11"
+        for sense in old.senses():
+            assert old.sense(sense.index) == sense
+        assert old.sense("en:cold") is None  # no separator
 
 
 # ---------------------------------------------------------------------------

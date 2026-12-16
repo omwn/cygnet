@@ -127,6 +127,10 @@ class TestStructure:
         assert koira.find('Lemma/Pronunciation').text == 'ˈkoi̯rɑ'
         sense = koira.find('Sense')
         assert sense.get('synset').startswith('cygnet-fi-')
+        # the Cygnet indexes, in dc:identifier (WN-LMF ids must be XML names)
+        dc = '{https://globalwordnet.github.io/schemas/dc/}identifier'
+        assert koira.get(dc).startswith('fi:koira~')
+        assert sense.get(dc) == f'{koira.get(dc)}::cili.i3'
         examples = {e.text: e.get('note') for e in sense.findall('Example')}
         assert examples['Koira haukkuu.'] == 'offsets=0,5'
         assert 'Se on eläin.' not in examples  # the sense's word is not in it
@@ -216,6 +220,7 @@ class TestMergedCyg:
         assert koira.language == 'fi' and [w.form for w in koira.wordforms] == ['koira', 'koirat']
         assert koira.wordforms[0].pronunciations[0].text == 'ˈkoi̯rɑ'
         sense = next(s for s in senses.values() if s.signifier == koira.id)
+        assert sense.id == f'{koira.id}::cili.i3'   # the sense's index
         example = next(r for r in records if isinstance(r, cyg.Example) and r.text == 'Koira haukkuu.')
         assert example.annotations == [(0, 5, sense.id)]
         glosses = [r for r in records if isinstance(r, cyg.Gloss) and r.definiendum == 'cili.i3']

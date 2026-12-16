@@ -20,9 +20,9 @@ file.
 
 The schema is kept small: language codes in a lookup table, and only the
 indexes the build and the page need.  Rows join by integer rowids, which
-change from build to build; concepts and lexemes also have a stable text
-index (`concepts.id`, `lexemes.id`), and provenance.db keeps the source
-ids.
+change from build to build; concepts, lexemes and senses also have a
+stable text index (`concepts.id`, `lexemes.id`, `senses.id`), and
+provenance.db keeps the source ids.
 
 ![ER diagram](schema.svg)
 
@@ -151,6 +151,7 @@ at most one sense per (lexeme, concept), and a unique index enforces it.
 ```sql
 CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
+    id            TEXT NOT NULL UNIQUE,  -- en:dog::cili.i46360
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
     sense_number  INTEGER DEFAULT 1   -- bank_1 vs bank_2
@@ -159,8 +160,12 @@ CREATE TABLE senses (
 
 `sense_number` is computed per (language, lemma, class) group, so English
 "bank" as a noun has numbers 1 to 18 while German "Bank" has 1 to 3.  A
-sense has no stored index of its own: the pair (`lexemes.id`,
-`concepts.id`) identifies it across builds.
+sense's index, `senses.id`, is its lexeme's index and its concept's,
+joined by `::`: `en:dog::cili.i46360`, `en:walk~1a2b3c4d::omw-ja.123-n`.
+A sense is one lexeme with one concept, so the index is unique, and it is
+as stable across builds as the lexeme's.  A concept id never contains
+`::`, so split it at the last `::` (a lemma may contain one).  The merge
+sets it in `finish_lexemes()`, once no lexeme changes any more.
 
 ### glosses
 
@@ -338,6 +343,36 @@ resource that has both its concepts, the ids they have there (its source's
 synset ids), so that Step 6 can remove each source's copy of the relation
 from its cleaned WN-LMF file.
 
+
+## No transitive hyponymy
+
+The hierarchy is then reduced, as the Cygnet paper says (section 4): "if
+concept A is connected to B, and B is connected to C, then if an edge
+exists directly from A to C we remove it"
+(`MergeBuilder.remove_transitive_hyponymy()`).  It runs after the cycles
+are broken, the cross-class relations removed and the concepts without a
+gloss left out, so that no path through something removed later justifies
+removing a direct relation.
+
+The hyponymy family (`hyponym_of`, `class_hyponym_of`,
+`instance_hyponym_of`) is reduced as one graph: a relation of any of the
+three types goes when a longer path of relations of any of the three types
+joins its two concepts (A `instance_hyponym_of` B, B `class_hyponym_of` C
+makes a direct A–C relation of either type redundant), and every row
+joining the pair goes.  In a DAG the transitive reduction is unique and
+keeps every concept's ancestors.  The search starts only from concepts
+with two or more hypernyms, walking up from them, and goes no higher than
+the depth (longest path from a root) of their shallowest hypernym.
+
+Each removal is logged and recorded in `bin/relation_conflicts.json`
+under `transitive`: `{"resource_id", "src", "rel", "tgt", "chain",
+"within_resource", "src_ids", "tgt_ids"}`, where `chain` is the longer
+path, and `within_resource` says whether the stating wordnet's own
+hyponymy relations give a longer path (otherwise the relation is
+redundant only with another wordnet's).  The merge keeps the provenance
+of a relation stated by several wordnets only for the first, so this is a
+lower bound.
+
 ## Indexes
 
 | Index | Column(s) | Purpose |
@@ -345,7 +380,7 @@ from its cleaned WN-LMF file.
 | `idx_wordforms_normalized` | `wordforms.normalized_form` | Word search |
 | `idx_wordforms_lexeme` | `wordforms.lexeme_rowid` | Wordforms of a lexeme |
 | `idx_wordforms_lower` | `LOWER(form), rank, lexeme_rowid` | Build only (case variants, sense numbers): dropped before the database is written |
-| (automatic) | `concepts.id`, `lexemes.id` | The UNIQUE indexes: a concept or lexeme by its Cygnet index |
+| (automatic) | `concepts.id`, `lexemes.id`, `senses.id` | The UNIQUE indexes: a concept, lexeme or sense by its Cygnet index |
 | `idx_senses_lexeme_concept` | `senses.lexeme_rowid, concept_rowid` | UNIQUE: one sense per lexeme and concept; senses of a lexeme |
 | `idx_senses_concept` | `senses.concept_rowid` | Senses of a concept |
 | `idx_glosses_concept` | `glosses.concept_rowid` | Glosses of a concept |
@@ -505,8 +540,9 @@ language of the gloss it translates.
 | `cross_class_hyponymy.json` | Step 5 | The relabellings and removals of "No cross-class hyponymy", by resource; Step 6 reads the removals |
 
 `bin/relation_conflicts.json` (Step 5) lists the relations skipped as
-reversed duplicates and the edges removed to break cycles.  A removed
-cycle-closing relation, and a skipped reversed hyponymy relation, carry
+reversed duplicates, the edges removed to break cycles, and those removed
+as transitive (`transitive`, see "No transitive hyponymy").  A removed
+cycle-closing or transitive relation, and a skipped reversed hyponymy relation, carry
 `src_ids` and `tgt_ids`: the synset ids its concepts have in the source
 that stated it, for Step 6.
 
@@ -525,7 +561,8 @@ The merge then does only the cross-wordnet work: lexemes are unified by
 (concept, language) wins; cross-file duplicates are dropped, a relation
 that contradicts one already merged is recorded in
 `relation_conflicts.json` and skipped, an edge that would close a
-hyponymy cycle is removed, and cross-class hyponymy is removed as above.
+hyponymy cycle is removed, cross-class hyponymy is removed as above, and
+then transitive hyponymy.
 Provenance takes the resource and version from the `.cyg` header and the
 original id from each record's `Provenance`.
 
@@ -596,7 +633,12 @@ whose type the relation registry maps into `hyponym_of`: `hypernym`,
   loses its copy);
 - those closing a cycle, and those skipped as the reverse of an earlier
   wordnet's (`src_ids`/`tgt_ids` in `bin/relation_conflicts.json`, from the
-  source that stated them).
+  source that stated them);
+- then the file's own transitive ones: a hyponymy relation whose two
+  synsets a longer hyponymy path of the file itself also joins, once the
+  relations above are out.  The merge reduces the combined graph of every
+  wordnet, but a file loses only what is redundant within it: a relation
+  redundant only through another wordnet's relations stays in the file.
 
 Nothing else changes: no relation type is renamed or dropped, and synsets
 and entries keep their part of speech.  A file this changes gets the
@@ -630,8 +672,8 @@ writes the merged database back out:
 
 - `--with-cyg-xml`: `cygnet.cyg`, the whole database as one `.cyg` file,
   validated against `docs/cygnet.xsd`.  Concepts and lexemes are written
-  under their Cygnet index (`concepts.id`, `lexemes.id`), senses as
-  `cygnet.s<rowid>`; each relation is written once,
+  under their Cygnet index (`concepts.id`, `lexemes.id`, `senses.id`);
+  each relation is written once,
   as stored, and every record carries its provenance.
 - `--with-lmf-xml`: WN-LMF 1.4, `cygnet.xml` with every contributing
   source in `dc:source` as space-separated `resource:version:original_id`
@@ -641,7 +683,9 @@ writes the merged database back out:
   glosses in every language and its relations, and one lexicon
   `cygnet-<lang>` per language, which `Requires` it, holds that language's
   lexemes and senses.  Every concept's synsets carry its Cygnet index
-  (`concepts.id`) in `dc:identifier`.  Each relation is written once, as
+  (`concepts.id`) in `dc:identifier`, and every entry and sense its
+  own (`lexemes.id`, `senses.id`); their WN-LMF ids, which must be XML
+  names, are made from rowids.  Each relation is written once, as
   stored, under the first of its registry `lmf` names (`class_hyponym_of`
   as `hypernym`, `part_meronym_of` as `holo_part`); one with none
   (`hyponym_of`, `specialization_of`, ...) as `relType="other"` with its
