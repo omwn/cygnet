@@ -24,3 +24,5 @@ __pycache__/
 .pytest_cache/
 web/lmf/
 .coverage
+lib/dist/
+lib/build/

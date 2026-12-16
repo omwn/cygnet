@@ -8,7 +8,7 @@ The file, ``graph-<version>.bin.gz``, is one gzip member of little-endian
 arrays::
 
     uint32  magic ("CYGR"), format (1), nodes, links
-    uint32  ids[nodes]          synset rowids, increasing
+    uint32  ids[nodes]          concept rowids, increasing
     uint32  starts[nodes + 1]   where each node's links begin
     uint32  targets[links]      the neighbour, as an index into ids
     uint16  types[links]        index into the manifest's list of relation
@@ -36,7 +36,7 @@ class RelationGraph:
     """A relation graph read back from its file.
 
     Attributes:
-        ids: Synset rowids, increasing; a node is an index into this.
+        ids: Concept rowids, increasing; a node is an index into this.
         starts: Where each node's links begin; one more entry than ``ids``.
         targets: The neighbour of each link, as a node.
         types: The type code of each link (see the module docstring).
@@ -103,11 +103,11 @@ def shortest_path(graph: RelationGraph, source: int, target: int) -> list[tuple[
 
     Args:
         graph: The relation graph.
-        source: The synset rowid to start from.
-        target: The synset rowid to reach.
+        source: The concept rowid to start from.
+        target: The concept rowid to reach.
 
     Returns:
-        ``(synset rowid, type code)`` pairs from source to target, where
+        ``(concept rowid, type code)`` pairs from source to target, where
         the code is that of the link taken to reach the concept (``None``
         for the source); ``None`` if either concept is not in the graph or
         there is no path within ``MAX_DEPTH`` steps.

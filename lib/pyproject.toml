@@ -47,9 +47,12 @@ dev = [
 ]
 
 [project.urls]
-Repository = "https://github.com/omwn/cygnet/tree/main/lib"
+Homepage = "https://github.com/omwn/cygnet/tree/main/lib"
+Documentation = "https://github.com/omwn/cygnet/blob/main/lib/README.md"
+Repository = "https://github.com/omwn/cygnet"
+Issues = "https://github.com/omwn/cygnet/issues"
 Changelog = "https://github.com/omwn/cygnet/blob/main/lib/CHANGELOG.md"
-Cygnet-database = "https://github.com/omwn/cygnet"
+Cygnet-database = "https://github.com/omwn/cygnet/releases"
 Online-interface = "https://cygnet.maudslay.eu/"
 
 [tool.hatch.version]

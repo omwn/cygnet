@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   deploy:
+    # A cyg library release (tag cyg-v*, lib-release.yml) has no site.
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag || '', 'cyg-v') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -35,7 +37,13 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           if [[ -z "$TAG" ]]; then
+            # The latest release: lib-release.yml never marks a cyg-v*
+            # release as the latest one.
             TAG=$(gh release view --repo ${{ github.repository }} --json tagName --jq .tagName)
+          fi
+          if [[ "$TAG" == cyg-v* ]]; then
+            echo "::error::$TAG is a release of the cyg library, not of the database"
+            exit 1
           fi
           echo "Deploying release $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

@@ -71,7 +71,7 @@ The layers come in this order, each optional.  Ids are unique within a
 file: concept, lexeme and sense ids are keys, and senses, examples and
 relations must name ones in the same file.  A gloss's `definiendum` and an
 annotated token's `sense` are not checked, so a resource of glosses alone
-(translations, CILI's definitions) can name another resource's concepts.
+(translations, CILI's glosses) can name another resource's concepts.
 
 ### Header
 

@@ -1,0 +1,77 @@
+name: cyg library tests
+
+# The tests of the cyg library (lib/), on every Python it supports, with
+# its 100% coverage gate, plus ruff and mypy.  They run when lib/ changes,
+# or one of the two build files lib/tests/test_fixture.py checks the
+# fixture database against.  The main suite (tests.yml) never collects
+# lib/tests.  lib-release.yml calls this workflow before it builds.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'cygnet_build/merge.py'
+      - 'cygnet_build/relations.toml'
+      - '.github/workflows/lib-tests.yml'
+  pull_request:
+    paths:
+      - 'lib/**'
+      - 'cygnet_build/merge.py'
+      - 'cygnet_build/relations.toml'
+      - '.github/workflows/lib-tests.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: lib
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install cyg and the test tools
+        run: python -m pip install -e . pytest pytest-cov
+
+      # pyproject.toml's addopts give the coverage gate (100%).  On 3.9 and
+      # 3.10 the relation-registry check is skipped (no tomllib); the
+      # other versions run it.
+      - name: Tests
+        run: python -m pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the lint tools
+        run: python -m pip install -e . ruff mypy
+
+      - name: ruff check
+        run: ruff check src tests
+
+      - name: ruff format
+        run: ruff format --check src tests
+
+      - name: mypy
+        run: mypy

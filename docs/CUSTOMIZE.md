@@ -17,7 +17,7 @@ The end result is:
 - `docs/local.json` — your site config
 - `docs/relations.json` — the relation names and colours
 - `docs/data/` and `docs/summaries/` — the **static data** the page reads:
-  the search index, the concepts, the definitions, the relation graph and
+  the search index, the concepts, the glosses, the relation graph and
   one summary per wordnet, precomputed by the build
 - Two gzipped SQLite databases attached to a GitHub release, for people who
   want to query the data themselves (from Python, say):
@@ -30,9 +30,11 @@ GitHub release rather than committed, and the About tab links to them there.
 
 A site without `docs/data/` still works: the page then downloads the whole
 database from beside `index.html` before the first search, as it did before
-the static data existed.  A newer page reads a database built by an older
-Cygnet, so such a site can update the page alone.  Static data is tied more
-closely to the page: rebuild it with the Cygnet version the page comes from.
+the static data existed.  The page, its static data and its database must
+come from the same Cygnet: since December 2026 the page reads only schema-2
+databases and web-data format 2 (`docs/SCHEMA.md`), so a site that takes the
+new `index.html` must rebuild its data and databases with the same Cygnet
+version.
 
 ---
 
@@ -103,7 +105,7 @@ Two optional keys:
 | Key | Meaning |
 |---|---|
 | `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
-| `truncated_suffixes` | Endings that mark a definition the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
+| `truncated_suffixes` | Endings that mark a gloss the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
 
 Files may be `.xml`, `.xml.gz` or `.xml.xz`, and archives `.tar.gz` or
 `.tar.xz`; cygnet's downloader handles them all.  A `.cyg`, `.cyg.gz` or
@@ -146,7 +148,8 @@ Cygnet then:
   CILI concept if it has an ILI);
 - drops recorded lexical gaps (`lexicalized="false"` in a language lexicon);
 - by default keeps only languages that already have another wordnet in the
-  build, under that wordnet's language code (e.g. `ar` → `arb`).  Pass
+  build (codes compared after normalisation, so a member's `arb` matches a
+  wordnet's `ar`).  Pass
   `--all-languages` to `build.sh` to keep every language — for a site built
   just for the release.
 
@@ -155,8 +158,8 @@ language's own wordnet (e.g. omw-ntumc, whose concepts the Japanese, Chinese
 and Czech wordnets name).  Every other wordnet in the build is linked to the
 concepts of the multi-lexicon releases: a synset whose `dc:identifier` is that of a
 concept joins it, so its words appear on the shared concept and it needs no
-definition of its own.  If the synset has an ILI, the ILI decides instead; a
-definition the wordnet gives itself is kept.
+gloss of its own.  If the synset has an ILI, the ILI decides instead; a
+gloss the wordnet gives itself is kept.
 
 ### Machine-translated glosses
 
@@ -194,7 +197,7 @@ All fields are optional — omit anything you don't need to override.
     "main": {
       "filename":    "mywn.db.gz",
       "url":         "https://github.com/yourorg/yourproject/releases/latest/download/mywn.db.gz",
-      "description": "Main lexical database — synsets, senses, forms, definitions, examples."
+      "description": "Main lexical database — concepts, lexemes, wordforms, senses, glosses, examples."
     },
     "provenance": {
       "filename":    "mywn-provenance.db.gz",
@@ -223,7 +226,7 @@ All fields are optional — omit anything you don't need to override.
   "about": {
     "intro": "<p>My Wordnet covers Language X.</p><p>Developed by Jane Doe. Source code on <a href='https://github.com/yourorg/yourproject' style='text-decoration:underline'>GitHub</a>.</p>",
     "citation": "If you use My Wordnet, please cite Doe (2025).",
-    "languageData": "My Wordnet is a standalone resource covering Language X, linked to English via the Princeton WordNet synset hierarchy."
+    "languageData": "My Wordnet is a standalone resource covering Language X, linked to English through the concepts of the Collaborative Interlingual Index."
   },
 
   "searchLanguage": "kaw",
@@ -283,15 +286,15 @@ The header has two sides that are independently customisable:
 | `about.languageData` | — | HTML replacing the Language Data paragraph |
 | `publications` | — | HTML strings prepended to the Publications tab list |
 | `searchLanguage` | — | Language code (or array of codes) to pre-select in the search language filter on load; URL params override this. Use the code the lexicon itself gives (see below) |
-| `displayLanguage` | `"en"` | Language code for the default display language (definitions and synset labels); overridden by `localStorage` if the user has previously changed it manually. Use the code the lexicon itself gives (see below) |
+| `displayLanguage` | `"en"` | Language code for the default display language (glosses and concept labels); overridden by `localStorage` if the user has previously changed it manually. Use the code the lexicon itself gives (see below) |
 
 **Language codes.**  `searchLanguage` and `displayLanguage` take the language
-code the lexicon gives in its `language` attribute, which is what the build
-stores.  That need not be the key the wordnet has in `wordnets.toml`: the
-Chinese Open Wordnet is listed under `cmn`, but its lexicon says `cmn-Hans`,
-so its site needs `"cmn-Hans"`.  `languages` in the built `data/manifest.json`
-lists the codes.  A code the data does not have gives no error: searches in
-that language just find nothing.
+code the build stores, which is the lexicon's `language` attribute written
+canonically (see Step 2): the Chinese Open Wordnet's lexicon says
+`cmn-Hans`, which the build stores as `zh`, so its site needs `"zh"`.
+`languages` in the built `data/manifest.json` lists the codes.  A code the
+data does not have gives no error: searches in that language just find
+nothing.
 
 A full template is at [`notes/local.json.example`](../notes/local.json.example).
 
@@ -397,11 +400,11 @@ relative path is relative to the work directory.
 started from.
 
 The last two lines copy the **static data** (`web/data/`): the search index,
-the concepts, the labels, the definitions and the relation graph, precomputed
+the concepts, the labels, the glosses and the relation graph, precomputed
 so that the page can search, show concepts and find paths without downloading
 the database.  It is a few dozen files, named for the build.  Their size
 follows the wordnets in the build, and the English base is most of it: OEWN
-with one wordnet of 67,000 synsets gives 65 MB in a few dozen files (the packs are cut into parts of at most 4 MB).
+with one wordnet of 67,000 concepts gives 65 MB in a few dozen files (the packs are cut into parts of at most 4 MB).
 See Step 6 for whether to commit it.  It is optional: without
 `docs/data/` the page loads the whole database before the first search, as it
 always did.  With it, the page loads no database: `mywn.db.gz` and
@@ -416,15 +419,17 @@ intermediate files instead of cygnet's own `bin/` and `web/`.  Cygnet also
 seeds the work directory's `wordnets.toml` from the provided one and skips
 running the test suite (tests are cygnet-internal).
 
-The pipeline's first product is a cleaned WN-LMF copy of your wordnet,
-`$CYGNET_WORK/bin/cygnets_presynth/mywn-VERSION.xml`, with
-`mywn-VERSION_log.json` beside it listing what was changed or dropped.  The
-cleaned file loads in the `wn` library and validates against the WN-LMF
-1.4 DTD, and `uv run python scripts/report.py --md <file>` (run in the
-cygnet directory) turns its log into a report of the issues found,
-phrased for the wordnet's maintainers — see `REPORT.md`.  With
-`build.sh --with-clmf` (off by default), the pipeline's `06_package_lmf.py` packages
-each cleaned file with that log, the release's `citation.bib`, `README` and
+The pipeline's first product is your wordnet cleaned into the Cygnet
+format, `$CYGNET_WORK/bin/cyg/mywn-VERSION.cyg` (`CYG_FORMAT.md`), with
+`$CYGNET_WORK/bin/cygnets_presynth/mywn-VERSION_log.json` listing what was
+changed or dropped; the merge reads the `.cyg` files only.
+`uv run python scripts/report.py --md <file>` (run in the cygnet
+directory) turns the log into a report of the issues found, phrased for
+the wordnet's maintainers — see `REPORT.md`.  With `build.sh --with-clmf`
+(off by default), Step 1 also writes a cleaned WN-LMF copy,
+`bin/cygnets_presynth/mywn-VERSION.xml` (version suffixed `.clmf`), which
+loads in the `wn` library and validates against the WN-LMF 1.4 DTD, and
+the pipeline's `06_package_lmf.py` packages each cleaned file with that log, the release's `citation.bib`, `README` and
 `LICENSE` (a `citation.bib` is made from the header when the release has
 none) as `$CYGNET_WORK/web/lmf/mywn-VERSION.tar.gz`, which the wordnet's
 summary page in the UI then offers for download beside the original release
@@ -443,8 +448,7 @@ With the static data (`docs/data/`, above) the link is resolved from the
 data's ids pack with one or two small reads.  If several wordnets use the same
 id, the one the id begins with is taken (LMF ids begin with their lexicon's
 id); name another with `&wn=<resource code>`.  A synset that is not in the
-build, because its concept has no definition in any language, gives a message
-that says so.  Without the static data the page loads the whole provenance
+build (one the cleaner left out) gives a message that says so.  Without the static data the page loads the whole provenance
 database to resolve the link.
 
 ---
@@ -594,8 +598,8 @@ changes.  You can also force a reset via
 
 ## ARASAAC pictogram images
 
-Cygnet displays [ARASAAC](https://arasaac.org) pictograms alongside synsets
-when a matching image exists.  The mapping from synset ILIs to pictogram IDs
+Cygnet displays [ARASAAC](https://arasaac.org) pictograms alongside concepts
+when a matching image exists.  The mapping from ILIs to pictogram IDs
 is pre-built and committed to the cygnet repo at `data/araasac-ili.json`.
 
 When you build with `--work-dir`, cygnet automatically copies this file into
@@ -629,9 +633,17 @@ When a new version of cygnet is released:
 
 1. Pull the latest cygnet code: `git -C ../cygnet pull`
 2. Re-run `bash build.sh` in your project directory to regenerate `docs/` with
-   the updated `index.html`, `relations.json`, and databases.
+   the updated `index.html`, `relations.json`, static data and databases.
+   Never update the page alone across a change of the schema or of the
+   web-data format (December 2026: schema 2, format 2).
 3. Commit the updated `docs/` static files and publish a new release with the
    new databases attached.
+
+A `wordnets.toml` in the older by-language format still builds, with a
+warning; convert it to the `[[wordnet]]` list (Step 2).  A site whose
+Pages workflow compiles the page with Cygnet's `scripts/compile_page.py`
+at a pinned Cygnet commit should check that path when it moves the pin
+(the script was briefly in `tools/` during the December 2026 refactor).
 
 ---
 

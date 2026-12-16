@@ -45,19 +45,14 @@ _REGISTRY = registry()
 HYPERNYM_TYPES = frozenset({"hypernym", "instance_hypernym"}) | frozenset(
     _REGISTRY.subtree("concept", "hyponym_of"))
 
-# cygnet_build.lmf.INVERSE_CONCEPT_RELATIONS / INVERSE_SENSE_RELATIONS are the
-# single source of truth for which relation types Cygnet actually handles
-# (both the forward name and its auto-generated inverse) — merge.py's
-# _do_concept_relation()/_do_sense_relation() accept ANY relation_type
-# generically, so every name below IS correctly converted, merged and
-# stored regardless of whether it's listed here. This "standard" set is
-# used only by check_non_standard_relations()'s INFO-level note below.
-# It's unioned with a hand-picked baseline for relations merge.py doesn't
-# need special inverse-handling for (e.g. 'pertainym', which has no
-# auto-generated inverse) — a hand-picked list alone previously missed
-# real GWA relations that merge.py fully supports (e.g. 'agent', 'meronym',
-# 'subevent'), wrongly flagging them as "non-standard" in every wordnet
-# that used them.
+# The relation types of the GWA standard (WN-LMF), plus the registry's
+# names (cygnet_build/relations.toml, as in the .cyg files).  Used only by
+# check_non_standard_relations()'s INFO-level note: whether Cygnet *keeps*
+# a relation is decided by the registry alone (the cleaner drops the rest
+# and counts them, reported as "Relations Cygnet does not keep").
+# cygnet_build.lmf.INVERSE_CONCEPT_RELATIONS / INVERSE_SENSE_RELATIONS give
+# the WN-LMF names with an inverse; a hand-picked baseline adds the others
+# (e.g. 'pertainym').
 STANDARD_CONCEPT_RELATIONS = frozenset({
     "other",
     "hypernym", "hyponym",
@@ -593,13 +588,13 @@ def check_non_standard_relations(data: WordnetData) -> Issue | None:
         title="Non-standard relation types",
         total=len(unknown),
         explanation=(
-            "These relation types are not in the standard Global WordNet Association (GWA) set. "
-            "Cygnet stores them as-is but they may not be understood by other tools "
-            "and will not appear in relation-type filters."
+            "These relation types are not in the standard Global WordNet Association (GWA) set, "
+            "so other tools may not understand them.  Cygnet keeps only the relations "
+            "of its registry (Table 5 of the WN-LMF 2026 paper) and drops the rest."
         ),
         recommendation=(
             "Where possible, map to standard GWA relation types "
-            "(hypernym, hyponym, mero_member, antonym, derivation, …). "
+            "(hypernym, mero_member, antonym, …). "
             "See https://globalwordnet.github.io/schemas/ for the full list."
         ),
         items=unknown[:MAX_EXAMPLES],
@@ -787,10 +782,11 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             title="POS mismatches: lexeme vs its concept",
             total=lc_mm["total_count"],
             explanation=(
-                "These word entries (lexemes) are tagged with a part-of-speech that "
-                "differs from the concept they sense. For example, a VERB entry linked "
-                "to a NOUN concept. Cygnet stores the entry as-is but the mismatch "
-                "may indicate an incorrect sense link."
+                "These word entries are tagged with a part-of-speech that differs "
+                "from the concept they sense. For example, a verb entry linked to a "
+                "noun concept. Cygnet keeps one class, on the concept: such a sense "
+                "joins the lexeme of the concept's class.  The mismatch may indicate "
+                "an incorrect sense link."
             ),
             recommendation=(
                 "Review entries whose POS does not match their concept. "
@@ -804,8 +800,8 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
         ))
 
     # POS codes with no mapping to a standard WN-LMF category. Each was
-    # silently coerced to UNK during conversion, so its real part of speech
-    # is lost. One Issue per distinct code (not lumped together) so the
+    # written as 'u' in a cleaned WN-LMF file, and the concept's class taken
+    # from elsewhere. One Issue per distinct code (not lumped together) so the
     # cross-wordnet --summary groups matching codes (e.g. two wordnets both
     # using an empty string) under the same title.
     invalid_pos = log.get("invalid_pos_values", {})
@@ -818,7 +814,9 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             explanation=(
                 f"{count:,} concept(s) used the part-of-speech code {label}, which "
                 "Cygnet does not recognise (valid codes: n, v, a, r, s, c, p, x, u). "
-                "Each was silently coerced to UNK, so its real part of speech is lost."
+                "Cygnet takes the class of such a concept from CILI, its lemmas or its "
+                "hyponymy neighbours, and leaves the concept out, with its senses, if "
+                "none gives one."
             ),
             recommendation=(
                 f"Check your source data for the {label} code and either map it to a "
@@ -827,6 +825,52 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             ),
             items=[],
             source_hint=f"{log_path.name} (invalid_pos_values)" if log_path else "",
+        ))
+
+    # Concepts left out because no class could be decided for them, and the
+    # relations outside the registry (both from the .cyg writer's log)
+    cyg_log = log.get("cyg", {})
+    without = cyg_log.get("without_class", {})
+    if without.get("concepts", 0):
+        _add(Issue(
+            severity="CRITICAL",
+            title="Concepts with no class",
+            total=without["concepts"],
+            explanation=(
+                f"{without['concepts']:,} concept(s) have no usable class: none from CILI, "
+                "their part of speech, their lemmas or their hyponymy neighbours.  Cygnet "
+                f"leaves them out, with {without.get('senses', 0):,} sense(s)."
+            ),
+            recommendation=(
+                "Give these synsets (or their entries) a valid partOfSpeech, or link "
+                "them to CILI."
+            ),
+            items=[],
+            source_hint=f"{log_path.name} (cyg.without_class)" if log_path else "",
+        ))
+    dropped = cyg_log.get("relations_dropped", {})
+    dropped_items = [
+        f"{kind} relation '{rel}': {count:,}"
+        for kind in ("concept", "sense")
+        for rel, count in sorted(dropped.get(kind, {}).items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    if dropped_items:
+        _add(Issue(
+            severity="INFO",
+            title="Relations Cygnet does not keep",
+            total=sum(sum(d.values()) for d in dropped.values()),
+            explanation=(
+                "Cygnet keeps only the relations of its registry (Table 5 of the "
+                "WN-LMF 2026 paper: hyponymy, meronymy, opposition, antonymy, causes, "
+                "entails, ...).  These relations of the file are not in it and were "
+                "dropped."
+            ),
+            recommendation=(
+                "No action required: the relations stay in your wordnet, and other "
+                "tools can use them."
+            ),
+            items=dropped_items[:MAX_EXAMPLES],
+            source_hint=f"{log_path.name} (cyg.relations_dropped)" if log_path else "",
         ))
 
     # Relations dropped because the same relation was already established by another wordnet

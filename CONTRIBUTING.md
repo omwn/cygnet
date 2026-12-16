@@ -21,6 +21,12 @@ either:
 
 `.zip` archives are **not** supported.
 
+A wordnet already in the Cygnet format, a `.cyg` file
+([`docs/CYG_FORMAT.md`](docs/CYG_FORMAT.md), validated against
+`docs/cygnet.xsd`), is accepted too: the build validates it and merges it
+as it is.  A WN-LMF file is cleaned into a `.cyg` file first; the merge
+reads `.cyg` files only.
+
 The XML must declare **DTD version 1.1 or later**:
 
 ```xml
@@ -51,7 +57,7 @@ The XML must declare **DTD version 1.1 or later**:
 |---|---|
 | `id` | Short identifier for the lexicon (see note below) |
 | `label` | Full human-readable name, e.g. `Princeton WordNet` |
-| `language` | [BCP 47](https://tools.ietf.org/html/bcp47) language tag — two-letter if available, else three-letter (e.g. `en`, `id`, `zsm`). Use [this tool](https://r12a.github.io/apps/subtags/) to look up tags. |
+| `language` | [BCP 47](https://tools.ietf.org/html/bcp47) language tag — two-letter if available, else three-letter (e.g. `en`, `id`, `ms`).  The cleaner normalises the code (an individual language becomes its macrolanguage where that is the usual name, so `zsm` becomes `ms`); a code it cannot make valid stops the cleaning of the file. Use [this tool](https://r12a.github.io/apps/subtags/) to look up tags. |
 | `email` | Contact email address |
 | `license` | License URL (see [Open license](#open-license)) |
 | `version` | Version string (see note below) |
@@ -69,10 +75,18 @@ The XML must declare **DTD version 1.1 or later**:
 
 `confidenceScore` is also honoured on individual `Synset`, `Sense`,
 `SynsetRelation`, `SenseRelation` and `Definition` elements, not just on the
-`Lexicon` itself: any one below 0.6 is dropped during conversion (a hard
+`Lexicon` itself: any one below 0.6 is dropped by the cleaner (a hard
 cutoff, not currently configurable per resource). A `Definition` below
 threshold is dropped even if it's the synset's only one — the synset itself
 is kept, just without that gloss.
+
+**Relations.**  Cygnet keeps the relations of its registry
+(`cygnet_build/relations.toml`, Table 5 of the WN-LMF 2026 paper:
+hyponymy, meronymy, opposition, antonymy, `similar`, `see_also`, causes,
+entails, ...), mapped from their WN-LMF names (`hypernym` becomes
+`class_hyponym_of`, `holo_part` becomes `part_meronym_of`).  Other
+relations (`domain_topic`, `derivation`, `pertainym`, the semantic roles,
+...) are dropped, and counted per type in the cleaning log.
 
 **`id`** — A short, 3–7 character lowercase ASCII identifier for the lexicon
 (e.g. `pwn`, `bhsind`). Lexicon IDs are persistent across versions and
@@ -176,4 +190,6 @@ Open an issue or pull request on
 2. The BCP 47 language code for the wordnet.
 3. A brief note on what it covers and where it came from.
 
-We will add the URL to `wordnets.toml` and include it in the next build.
+We will add a `[[wordnet]]` entry with the URL to `wordnets.toml` and
+include it in the next build.  You can see what the cleaner would change
+or drop in your file with `scripts/report.py` ([`docs/REPORT.md`](docs/REPORT.md)).

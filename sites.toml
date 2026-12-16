@@ -34,6 +34,12 @@ text = """
   and give it a default in `index.html`, so sites that have not updated
   their config keep working.
 * Run `scripts/sites.py status` to see which sites are out of date.
+* A page reads only the static data and databases of its own schema and
+  web-data format.  Across a change of either (December 2026: schema 2,
+  format 2), copying the shared files is not enough: the site must also be
+  rebuilt with the same Cygnet, its `data/`, `summaries/` and databases
+  replaced together, and its `local.json` language codes made canonical
+  (`cmn-Hans` becomes `zh`, `zsm` becomes `ms`: `docs/CUSTOMIZE.md`).
 """
 
 [[site]]

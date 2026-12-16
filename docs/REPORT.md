@@ -58,7 +58,7 @@ This produces `reports/own-pt-1.0.0.md`, `reports/wordnet_lv-1.0.md`, etc. —
 one file per resource.
 
 Each `uv run` invocation re-resolves the environment, so looping like this
-over all ~78 wordnets takes a couple of minutes.
+over all ~200 wordnets takes several minutes.
 
 ---
 
@@ -116,8 +116,8 @@ The script combines three sources, using whichever are available:
 
 | Source | When available |
 |---|---|
-| The cleaned WN-LMF file itself | Always |
-| `bin/cygnets_presynth/{name}_log.json` | After Step 1 (`01_clean.py`), which writes it beside the file |
+| The cleaned file itself (`.cyg`, or a cleaned WN-LMF file) | Always |
+| `bin/cygnets_presynth/{name}_log.json` | After Step 1 (`01_clean.py`), which writes it there for each source |
 | `bin/relation_conflicts.json` | After running the full build (`build.sh`) |
 
 ---
@@ -132,7 +132,8 @@ The script combines three sources, using whichever are available:
 | **Hypernym cycles spanning multiple wordnets** | A relation from this file creates a cycle when combined with relations already merged from other wordnets, caught immediately after this file is merged | The offending relation is removed; the existing cross-wordnet chain is shown. Wordnets merged earlier win, so wordnets in `cygnet_build.merge.LOW_TRUST_RESOURCES` are merged last |
 | **Relations reversed relative to another wordnet** | This file asserts `A hypernym B` but another wordnet already established `B hypernym A` | The conflicting relation is skipped |
 | **Duplicate IDs** | A synset, entry, or sense ID appears more than once | Duplicate concepts crash the build; duplicate entries/senses are merged or skipped |
-| **Unrecognised part-of-speech code** | A `<Synset>` or `<Lemma>` uses a `partOfSpeech` value Cygnet doesn't recognise (valid: `n`, `v`, `a`, `r`, `s`, `c`, `p`, `x`, `u`) — including a missing/empty attribute | Written as `u` in the cleaned file and stored as `UNK`; the real part of speech is lost |
+| **Unrecognised part-of-speech code** | A `<Synset>` or `<Lemma>` uses a `partOfSpeech` value Cygnet doesn't recognise (valid: `n`, `v`, `a`, `r`, `s`, `c`, `p`, `x`, `u`) — including a missing/empty attribute | The concept's class is taken from CILI, its lemmas or its hyponymy neighbours instead (a cleaned WN-LMF file has `u`) |
+| **Concepts with no class** | No class from CILI, the synset's part of speech, its lemmas or its hyponymy neighbours | The concept is left out, with its senses |
 
 ### WARNING issues — possible errors
 
@@ -141,8 +142,8 @@ The script combines three sources, using whichever are available:
 | **Contradictory relations within this file** | Same directed relation asserted in both directions (e.g. `A hypernym B` and `B hypernym A`) | First accepted; second skipped. Concept IDs are shown with their wordforms (e.g. `dog hypernym animal`) |
 | **Example sentences with no matching sense annotations** | `<Example>` is still under its `<Synset>`: the cleaner found no sense's word in it to move it under | Not merged |
 | **Self-referential relations** | A `<SynsetRelation>` or `<SenseRelation>` targets the element it sits in | Dropped by the cleaner |
-| **POS mismatches: synset vs CILI concept** | Synset's declared POS differs from CILI's record for the same concept | CILI's POS is used; synset's is ignored |
-| **POS mismatches: lexeme vs its concept** | Lexeme's POS differs from its linked concept's POS | Stored as-is; may indicate a wrong sense link |
+| **POS mismatches: synset vs CILI concept** | Synset's declared POS differs from CILI's record for the same concept | CILI's class is used; the synset's POS is ignored |
+| **POS mismatches: lexeme vs its concept** | An entry's POS differs from the POS of a concept it senses | Cygnet keeps one class, on the concept: the sense joins the lexeme of the concept's class; may indicate a wrong sense link |
 | **Relations with incompatible POS categories** | Source and target have POS categories that are incompatible for the relation type | Relation skipped |
 | **Senses with unresolvable synset (cleaning time)** | `<Sense synset="…">` named a synset not in the source file | Sense absent from the cleaned file |
 | **Example sentences not matched to a sense (cleaning time)** | Two sub-cases: (1) the synset had no senses so no wordforms could be identified — marked `no senses/wordforms found`; (2) the target lemma could not be matched in the sentence after morphological analysis | Example left under its `<Synset>` in the cleaned file; not merged |
@@ -151,10 +152,11 @@ The script combines three sources, using whichever are available:
 
 | Issue | Cause | What Cygnet does |
 |---|---|---|
-| **Non-standard relation types** | Relation type is not in the GWA standard set | Stored as-is; may not be understood by other tools |
+| **Non-standard relation types** | Relation type is not in the GWA standard set | Not kept unless it is in Cygnet's registry; other tools may not understand it |
+| **Relations Cygnet does not keep** | Relation type is not in Cygnet's relation registry (`cygnet_build/relations.toml`, Table 5 of the WN-LMF 2026 paper): `domain_topic`, `derivation`, `pertainym`, the semantic roles, ... | Dropped by the cleaner and counted per type |
 | **Concept relations already covered by another wordnet** | Relation is a duplicate of one already loaded from another source | Silently ignored (stored once) |
-| **Synsets without a CILI mapping** | Synset has no ILI entry and is assigned a wordnet-local ID | Not interlinked with other wordnets |
-| **Defined concepts with no senses in this file** | Concept has a gloss but no word sense in this file links to it | Remains as a definition-only synset unless another wordnet provides senses |
+| **Synsets without a CILI mapping** | Synset has no ILI and becomes a concept of this wordnet only | Not interlinked with other wordnets |
+| **Defined concepts with no senses in this file** | Concept has a gloss but no word sense in this file links to it | Remains a concept with a gloss and no senses unless another wordnet provides senses |
 
 ---
 
@@ -183,18 +185,25 @@ Issue or a wiki page.
 
 ## Relation direction convention
 
-Cygnet follows the Global WordNet Association standard:
+In a WN-LMF source, Cygnet expects the Global WordNet Association's
+directions:
 
 | Relation | Direction |
 |---|---|
 | `hypernym` | more-specific → more-general (`dog hypernym animal`) |
-| `hyponym` | more-general → more-specific (auto-generated; do not assert explicitly) |
+| `hyponym` | more-general → more-specific (the inverse; need not be asserted) |
 | `mero_member` | whole → part (`forest mero_member tree`) |
-| `holo_member` | part → whole (auto-generated) |
+| `holo_member` | part → whole (the inverse) |
 | `causes` | cause → effect |
 | `entails` | entailing → entailed |
 
-Only assert one direction of each pair — Cygnet generates the inverse automatically.
+Asserting one direction of each pair is enough.  Cygnet stores each
+relation once, under the name of its registry (`cygnet_build/relations.toml`,
+Table 5 of the WN-LMF 2026 paper), in the direction the name reads:
+`dog class_hyponym_of animal`, `tree member_meronym_of forest`; a reader
+(the page, the `cyg` library) supplies the inverse.  A source whose
+relations run systematically the wrong way is found by Step 0 and swapped
+by the cleaner.
 
 See the [Global WordNet LMF schema](https://globalwordnet.github.io/schemas/)
-for the full relation type list.
+for the full WN-LMF relation type list.

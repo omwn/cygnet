@@ -739,6 +739,26 @@ class TestIssuesFromJsonLog:
         result = issues_from_json_log(log)
         assert any(i.title.startswith("POS mismatches: lexeme") for i in result)
 
+    def test_relations_cygnet_does_not_keep(self):
+        log = {"cyg": {"relations_dropped": {
+            "concept": {"domain_topic": 5, "agent": 7},
+            "sense": {"derivation": 3},
+        }}}
+        result = issues_from_json_log(log)
+        issue = next(i for i in result if i.title == "Relations Cygnet does not keep")
+        assert issue.severity == "INFO" and issue.total == 15
+        assert issue.items == ["concept relation 'agent': 7",
+                               "concept relation 'domain_topic': 5",
+                               "sense relation 'derivation': 3"]
+
+    def test_concepts_with_no_class(self):
+        log = {"cyg": {"without_class": {"concepts": 4, "senses": 9, "lexemes": 2},
+                       "relations_dropped": {"concept": {}, "sense": {}}}}
+        result = issues_from_json_log(log)
+        assert [i.title for i in result] == ["Concepts with no class"]
+        assert result[0].severity == "CRITICAL" and result[0].total == 4
+        assert "9 sense(s)" in result[0].explanation
+
     def test_skipped_existing_relations(self):
         log = {"relation_processing": {
             "skipped_existing_relations": {"concept_relations": {"count": 42}},

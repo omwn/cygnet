@@ -1,7 +1,7 @@
 erDiagram
     languages {
         INTEGER rowid PK
-        TEXT code UK "e.g. en, de, cmn-Hans"
+        TEXT code UK "BCP 47, e.g. en, zh, zh-Hant"
         TEXT name
     }
 
@@ -131,6 +131,7 @@ erDiagram
 
     languages ||--o{ lexemes : "language_rowid"
     languages ||--o{ glosses : "language_rowid"
+    languages ||--o{ glosses : "translated_from_rowid"
     lexemes ||--o{ wordforms : "lexeme_rowid"
     wordforms ||--o{ pronunciations : "wordform_rowid"
     lexemes ||--o{ senses : "lexeme_rowid"

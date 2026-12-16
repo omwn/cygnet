@@ -1,7 +1,6 @@
 # Cygnet
 
-Cygnet is a merged multilingual wordnet covering 30+ languages and ~121,000
-concepts.  It combines [Open English WordNet](https://en-word.net/),
+Cygnet is a merged multilingual wordnet covering 40+ languages.  It combines [Open English WordNet](https://en-word.net/),
 [OMW Data](https://github.com/omwn/omw-data), [TUFS](https://github.com/omwn/tufs),
 [OdeNet](https://github.com/hdaSprachtechnologie/odenet),
 [DanNet](https://github.com/kuhumcst/DanNet), and several other wordnets into a
@@ -11,12 +10,16 @@ single SQLite database, indexed by the
 | Metric | Count |
 |---|---|
 | Concepts | ~180,000 |
-| Lexemes (entries) | ~1,400,000 |
+| Lexemes | ~1,400,000 |
 | Senses | ~2,100,000 |
 | Languages | 40+ |
 
+(Approximate counts of the last full build; each release's summaries give
+the exact ones.)
+
 The database is browsable at  **[cygnet.maudslay.eu](http://cygnet.maudslay.eu)** or **[fcbond.github.io/cygnet](https://fcbond.github.io/cygnet)**
-and queryable directly as a SQLite file.
+and queryable directly as a SQLite file, or from Python with the
+[`cyg`](lib/README.md) library (`pip install cyg`).
 
 It is made and maintained by Rowan Hall Maudslay and Francis Bond.
 
@@ -74,6 +77,11 @@ re-running is fast if the sources haven't changed.
 | `--with-cyg-xml` | Also export the merged database as one `.cyg` file, `cygnet.cyg`, and validate it against `docs/cygnet.xsd` (Step 9) |
 | `--with-lmf-xml` | Also export the merged database as WN-LMF 1.4 and validate it: `cygnet.xml` with provenance in `dc:source` (~680 MB) and `cygnet_small.xml` without (Step 9) |
 | `--with-clmf` | Also write each source's cleaned WN-LMF file (Step 1) and package it for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default: the merge reads the `.cyg` files only, and the archives are not part of a Cygnet release |
+| `--translate-only` | Run only Steps 0, 1 and 4 with `--with-translate`, to bring the translation files up to date (used by `scripts/upload_translations.sh`) |
+| `--all-languages` | Keep every language of the multi-lexicon releases (OMW Kinship, ...), not only those that have another wordnet in the build; for local, per-project builds |
+| `--work-dir DIR` | Use `DIR` as the root for `bin/`, `web/` etc. (reads `DIR/wordnets.toml` if there is one); skips the tests |
+
+`bash build.sh --help` lists them all.
 
 ### Pipeline
 
@@ -126,26 +134,30 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 
 | Path | What it is |
 |---|---|
-| `build.sh`, `run.sh`, `wordnets.toml`, `sites.toml` | The build, the local server, the wordnets built, the sites that deploy the page |
-| `cygnet_build/` | The build package: cleaning, merging, the static data packs, the export |
+| `build.sh`, `run.sh`, `wordnets.toml`, `sites.toml` | The build, the local server, the wordnets built (a flat list of `[[wordnet]]` tables), the sites that deploy the page |
+| `cygnet_build/` | The build package: cleaning into `.cyg`, the relation registry (`relations.toml`), merging, the translation files, the static data packs, the exports |
 | `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
 | `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |
-| `scripts/` | Release and maintenance tools: the dev server, page compiler, release file list, Zenodo upload, reports, the pre-push hook |
-| `paper/` | Figures and tables for the papers |
-| `docs/` | Schema, customisation, report, sites and web UI documentation; `docs/history/` for finished plans |
+| `lib/` | The `cyg` Python library, published on PyPI ([`lib/README.md`](lib/README.md)) |
+| `scripts/` | Release and maintenance tools: the dev server, page compiler, release file list, translation upload, Zenodo upload, reports, the pre-push hook |
+| `paper/` | Figures, tables and `\fact` values for the papers |
+| `docs/` | The schema, the `.cyg` format, customisation, the cleaning report, sites, the web UI and publishing `cyg`; `docs/history/` for finished plans |
 | `notes/` | Working notes and plans |
-| `tests/` | The test suite |
+| `tests/` | The test suite (the library's own tests are in `lib/tests/`) |
+| `.github/workflows/` | Tests, the database release, the Pages deployment, the translation check, the Zenodo upload, and the library's tests and release |
 
 ### Outputs
 
 | File | Size | Description |
 |---|---|---|
-| `bin/cygnets_presynth/` | ~1 GB | One cleaned WN-LMF file per source wordnet, with its log |
+| `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, and the translation files in `translations/`: what the merge reads |
+| `bin/cygnets_presynth/` | | The cleaning logs (`<id>_log.json`), and with `--with-clmf` the cleaned WN-LMF files |
 | `web/lmf/` | ~200 MB | Only with `--with-clmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
 | `web/cygnet.db` | ~219 MB | Main SQLite database |
 | `web/cygnet.db.gz` | ~89 MB | Compressed (released asset) |
 | `web/provenance.db` | ~201 MB | Per-row source attribution |
 | `web/provenance.db.gz` | ~70 MB | Compressed (released asset) |
+| `web/data/`, `web/summaries/` | | The static data the page reads (packs, labels, glosses, the relation graph, the manifest) and the wordnets' summaries (released as `data.tar` and `summaries.tar.gz`) |
 
 ### Local web UI
 
@@ -155,7 +167,7 @@ bash run.sh
 
 Opens a local HTTP server at `http://localhost:8000` serving `web/index.html`.
 The page must be served over HTTP (not `file://`) because it uses `fetch()` to
-load the databases.
+load its data.
 
 ---
 
@@ -184,16 +196,42 @@ for form, idx, gloss in rows:
 ```
 
 For detailed schema documentation and more query examples see
-[`docs/SCHEMA.md`](docs/SCHEMA.md) and
-[`notes/api-demo.md`](notes/api-demo.md).
+[`docs/SCHEMA.md`](docs/SCHEMA.md).
+
+### From Python: the `cyg` library
+
+The [`cyg`](lib/README.md) library (in `lib/`, published on PyPI) queries
+the database in the same vocabulary, downloading the latest release the
+first time:
+
+```bash
+pip install cyg
+```
+
+```python
+from cyg import Cygnet
+
+db = Cygnet()
+dog = db.concepts(form="dog", langs="en", class_="noun")[0]
+print(dog.ili, dog.gloss("en").text())
+print([s.lemma() for s in dog.senses(["fr", "ja"])])
+print(dog.hypernyms())        # hyponym_of and its subtypes
+```
+
+See [`lib/README.md`](lib/README.md) for the API, and
+[`docs/PUBLISHING_CYG.md`](docs/PUBLISHING_CYG.md) for how a new version is
+released.
 
 ---
 
 ## Web UI
 
 The web interface (`web/index.html`) is a single-file React app that runs
-entirely in the browser using [sql.js](https://sql.js.org/) (SQLite compiled to
-WebAssembly).  No server-side component is needed after the initial file loads.
+entirely in the browser.  It reads the static data the build writes
+(`web/data/`: packed concept and search records, labels, glosses and the
+relation graph), fetching only the parts it needs, and loads a database
+with [sql.js](https://sql.js.org/) (SQLite compiled to WebAssembly) only
+for what that data lacks.  No server-side component is needed.
 
 The app is written in JSX, which Babel compiles in the browser, so editing
 `web/index.html` needs no build step.  The published site compiles it ahead
@@ -302,16 +340,19 @@ GitHub Actions (`.github/workflows/tests.yml`) runs the full suite on every
 push to `main` and every pull request, and before each release build.
 
 A pre-push hook in `scripts/hooks/` runs the core tests before each push,
-and the UI tests as well when the push changes `web/`, `cygnet_build/` or `tests/`
-(`CYGNET_UI_TESTS=1 git push` runs them anyway).  Install it
+and the UI tests as well when the push changes `web/`, `cygnet_build/`, `scripts/` or `tests/`
+(`CYGNET_UI_TESTS=1 git push` runs them anyway), and the `cyg` library's
+tests when it changes `lib/`.  Install it
 once per clone:
 
 ```bash
 git config core.hooksPath scripts/hooks
 ```
 
-(The hook used to live in `scripts/hooks/`; a clone set up before the move
-must run the command again.)
+The `cyg` library's tests are separate (`lib/tests/`, run in CI by
+`.github/workflows/lib-tests.yml`); the main suite does not collect them.
+To run them: `cd lib && uv run --isolated --with pytest --with pytest-cov
+--with-editable . pytest -q`.
 
 ---
 
@@ -342,17 +383,49 @@ Or go to *Actions → Build and release databases → Run workflow* in the GitHu
 
 ### What the release workflow does
 
-1. Checks out the repository.
+`.github/workflows/release.yml`:
+
+1. Runs the test suite (`tests.yml`).
 2. Restores cached wordnet source archives from GitHub's cache (keyed on
    `build.sh`); downloads any missing archives on a cache miss.
-3. Builds `web/cygnet.db` and `web/provenance.db` from scratch.
-4. Compresses both databases with gzip.
+3. Fetches the translation files (`<wordnet id>.cyg.gz`) from the rolling
+   `translated-glosses` release; none yet is not an error.
+4. Builds `web/cygnet.db` and `web/provenance.db` from scratch
+   (`build.sh --build-only --skip-tests`); Step 4 lists any stale
+   translation file in the log.
 5. Creates a GitHub release named `Cygnet <tag>`, attaching:
    - `cygnet.db.gz` (~89 MB)
    - `provenance.db.gz` (~70 MB)
+   - `summaries.tar.gz`, the wordnets' summary pages;
+   - `data.tar`, the static data the page reads.
+6. Starts the GitHub Pages deployment of that release (`pages.yml`).
 
-Tests are not run during a release build; they run separately via
-`.github/workflows/tests.yml`.
+No cleaned WN-LMF archives and no merged export are attached: those are
+local options (`--with-clmf`, `--with-cyg-xml`, `--with-lmf-xml`).
+
+### Machine-translated glosses
+
+Translation takes hours, so it never runs in CI.  Each wordnet whose
+concepts lack an English gloss has one translation file,
+`<wordnet id>.cyg.gz`, on the rolling `translated-glosses` GitHub release.
+Before a release, bring them up to date locally:
+
+```bash
+uv sync --extra translate
+./scripts/upload_translations.sh
+```
+
+It fetches the published files, rebuilds those whose source glosses or MT
+model changed (translating only new and changed glosses), and uploads the
+changed ones.  `.github/workflows/check-wordnets.yml` opens an issue each
+day while `wordnets.toml` names a wordnet that no translation run has seen.
+
+### The `cyg` library
+
+The library has its own tags, `cyg-vX.Y.Z`, and its own workflow
+(`lib-release.yml`), which publishes it to PyPI by Trusted Publishing; a
+`cyg-v` tag never starts a database build.  See
+[`docs/PUBLISHING_CYG.md`](docs/PUBLISHING_CYG.md).
 
 ### GitHub Pages
 

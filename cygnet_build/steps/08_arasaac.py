@@ -2,11 +2,11 @@
 """
 Populate the arasaac table in cygnet.db from the ARASAAC pictogram API.
 
-Downloads the ARASAAC English pictogram data, maps each entry's WordNet 3.1
-synset IDs to ILIs via omw-en31, caches the result as araasac-ili.json, then
-inserts one row per synset into cygnet.db.
+Downloads the ARASAAC English pictogram data, maps each pictogram's WordNet
+3.1 synset IDs to ILIs via omw-en31, caches the result as araasac-ili.json,
+then inserts one row per concept and pictogram into cygnet.db.
 
-The build itself gives the synsets their pictograms in Step 5
+The build itself gives the concepts their pictograms in Step 5
 (MergeBuilder.load_arasaac(), from the committed mapping), before it writes
 the concept files the web UI reads.  This script is for making the mapping
 again (--rebuild); the concept files only take a new mapping at the next

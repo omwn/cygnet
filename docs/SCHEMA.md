@@ -31,6 +31,10 @@ To regenerate the SVG after editing:
 npx @mermaid-js/mermaid-cli -i docs/schema.mmd -o docs/schema.svg -b white
 ```
 
+(The current `schema.svg`, for schema 2, was drawn from `schema.mmd` by a
+small stand-in script, as Node.js was not at hand; the command above
+replaces it with Mermaid's own layout.)
+
 ## Tables
 
 ### languages
@@ -41,7 +45,7 @@ resources.  `name` is filled in by Step 7.
 ```sql
 CREATE TABLE languages (
     rowid INTEGER PRIMARY KEY,
-    code  TEXT NOT NULL UNIQUE,   -- BCP 47: "en", "de", "cmn-Hans"
+    code  TEXT NOT NULL UNIQUE,   -- BCP 47, normalised by the cleaner: "en", "zh", "zh-Hant"
     name  TEXT
 );
 ```
@@ -308,6 +312,8 @@ Every relabelling and removal is logged, and written by resource to
 | Index | Column(s) | Purpose |
 |---|---|---|
 | `idx_wordforms_normalized` | `wordforms.normalized_form` | Word search |
+| `idx_wordforms_lexeme` | `wordforms.lexeme_rowid` | Wordforms of a lexeme |
+| `idx_wordforms_lower` | `LOWER(form), rank, lexeme_rowid` | Build only (case variants, sense indices): dropped before the database is written |
 | `idx_senses_lexeme` | `senses.lexeme_rowid` | Senses of a lexeme |
 | `idx_senses_concept` | `senses.concept_rowid` | Senses of a concept |
 | `idx_glosses_concept` | `glosses.concept_rowid` | Glosses of a concept |

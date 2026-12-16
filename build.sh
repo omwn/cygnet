@@ -16,7 +16,7 @@
 #                      wordnets.toml is read from DIR if present, otherwise
 #                      copied from the project directory. Tests are skipped
 #                      automatically when --work-dir is given.
-#   --with-glosstag    Add Princeton GlossTag sense annotations to definitions
+#   --with-glosstag    Add Princeton GlossTag sense annotations to the CILI glosses
 #                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
 #   --with-translate   Machine-translate the glosses of the wordnets whose
 #                      translation file (bin/cyg/translations/<id>.cyg.gz)

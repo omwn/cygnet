@@ -38,3 +38,10 @@ else
     echo "Running core tests before push (no UI changes; CI runs the UI tests)..."
     uv run pytest tests/ -q --ignore=tests/test_ui.py
 fi
+
+# The cyg library's own tests (lib-tests.yml in CI), when the push changes
+# the library or the build files its fixture is checked against
+if grep -Eq '^(lib/|cygnet_build/merge\.py|cygnet_build/relations\.toml)' <<< "$changed"; then
+    echo "Running the cyg library's tests before push..."
+    (cd lib && uv run --isolated --with pytest --with pytest-cov --with-editable . pytest -q)
+fi

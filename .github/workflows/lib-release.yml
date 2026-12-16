@@ -1,0 +1,157 @@
+name: Release the cyg library
+
+# Publishes the cyg library (lib/) to PyPI when a tag cyg-vX.Y.Z is pushed.
+# See docs/PUBLISHING_CYG.md.
+#
+# 1. the library's tests (lib-tests.yml);
+# 2. the tag must be cyg-v<the version in lib/src/cyg/__init__.py>, and
+#    lib/CHANGELOG.md must have a dated "## X.Y.Z" heading for it;
+# 3. sdist and wheel are built from lib/;
+# 4. they go to PyPI by Trusted Publishing (OpenID Connect, no API token)
+#    from the protected "pypi" environment, which must be registered as
+#    the publisher of the PyPI project "cyg";
+# 5. a GitHub release cyg-vX.Y.Z carries the same files.  It is never
+#    marked "latest", so the database releases stay the latest release
+#    (pages.yml deploys the latest release when run without a tag).
+#
+# release.yml (the database release) only runs on tags that start with a
+# digit, so a cyg-v tag never starts a database build.
+
+on:
+  push:
+    tags:
+      - 'cyg-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/lib-tests.yml
+
+  build:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    defaults:
+      run:
+        working-directory: lib
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check the tag against the version and the changelog
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python - <<'EOF'
+          import ast, pathlib
+          tree = ast.parse(pathlib.Path("src/cyg/__init__.py").read_text())
+          for node in tree.body:
+              if (isinstance(node, ast.Assign)
+                      and any(getattr(t, "id", None) == "__version__" for t in node.targets)):
+                  print(node.value.value)
+          EOF
+          )
+          if [[ -z "$version" ]]; then
+            echo "::error::No __version__ in lib/src/cyg/__init__.py"
+            exit 1
+          fi
+          if [[ "$TAG" != "cyg-v$version" ]]; then
+            echo "::error::Tag $TAG does not match the library's version $version (expected cyg-v$version)"
+            exit 1
+          fi
+          heading=$(grep -m1 -E "^## ${version//./\\.}( |$)" CHANGELOG.md || true)
+          if [[ -z "$heading" ]]; then
+            echo "::error::lib/CHANGELOG.md has no '## $version' heading"
+            exit 1
+          fi
+          if grep -qi unreleased <<< "$heading"; then
+            echo "::error::lib/CHANGELOG.md still says '$heading': give it the release date"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" =~ (a|b|rc|dev)[0-9]*$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the sdist and the wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          ls -l dist
+
+      - name: Write the release notes
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        # The changelog's section for this version, without its heading.
+        run: |
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > dist-notes.md
+          cat dist-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyg-dist
+          path: |
+            lib/dist/
+            lib/dist-notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cyg/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write   # Trusted Publishing; nothing else
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cyg-dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cyg-dist
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          flags=(--latest=false)
+          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* \
+            --repo "${{ github.repository }}" \
+            --verify-tag \
+            --title "cyg $VERSION (Python library)" \
+            --notes-file dist-notes.md \
+            "${flags[@]}"
