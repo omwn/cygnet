@@ -12,9 +12,10 @@ apart from what is listed here.
       and per relation type (what decision A dropped, what the class rules
       relabelled or left out, cross-class hyponymy removed).
 - [ ] **Translations**: run `./scripts/upload_translations.sh` once, so the
-      `translated-glosses` release has one `<wordnet id>.cyg.gz` per
-      wordnet (the old `mtg.tsv` is no longer read; without this the
-      release has no machine-translated glosses).
+      `translated-glosses` release has `translations.cyg.gz` (the old
+      `mtg.tsv` is no longer read).  A release would otherwise translate
+      everything itself, 4 hours at a time, over several releases.  The
+      script also deletes any per-wordnet `<id>.cyg.gz` there.
 - [ ] Merge `cygnet-v2` into `main`, tag the release (`YYYY.MM.DD`), check
       the site it deploys.
 - [ ] Release the `cyg` library 0.1.0 (date its `lib/CHANGELOG.md`
@@ -57,8 +58,13 @@ apart from what is listed here.
 - [ ] The page's `glossTruncation()` should check `gtf` before the gloss's
       own `truncated` flag, so a translation of a truncated gloss shows the
       "gloss this translates" note (Phases 3–4 note in the plan).
-- [ ] `check-wordnets.yml` still compares wordnets.toml URLs; it could
-      compare the translation files' inventories, as Step 4 does.
+- [ ] `check-wordnets.yml` still compares wordnets.toml URLs (and reads
+      the last run's `pending` count); Step 4 makes the exact, per-gloss
+      check in every build.
+- [ ] Installing the `translate` extra on the release runner pulls in
+      PyTorch with its CUDA libraries (argostranslate → stanza → torch);
+      a CPU-only torch index for Linux in `pyproject.toml` would make it
+      much smaller and faster.
 - [ ] `docs/schema.svg` was drawn by a stand-in script; regenerate it with
       mermaid-cli (`docs/SCHEMA.md`).
 

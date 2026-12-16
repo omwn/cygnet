@@ -18,11 +18,19 @@
 #                      automatically when --work-dir is given.
 #   --with-glosstag    Add Princeton GlossTag sense annotations to the CILI glosses
 #                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
-#   --with-translate   Machine-translate the glosses of the wordnets whose
-#                      translation file (bin/cyg/translations/<id>.cyg.gz)
-#                      is stale or missing (requires argostranslate, the
-#                      "translate" extra; slow).  Without it Step 4 only
-#                      checks the files there and reports the stale ones.
+#   --with-translate   Machine-translate the glosses that have no translation
+#                      of their current text in bin/cyg/translations.cyg.gz
+#                      (requires argostranslate, the "translate" extra; slow).
+#                      Without it Step 4 only compares the file with the
+#                      glosses and reports how many lack a translation.
+#   --retranslate-all  Ignore the translation file and the journal
+#                      (bin/translated_glosses.jsonl) and translate every
+#                      gloss again; implies --with-translate.  To resume an
+#                      interrupted run, run again without this option.
+#   --translate-budget MINUTES
+#                      Stop translating after MINUTES and build with the
+#                      translations there are; the rest is left for the
+#                      next run (default: no limit).
 #   --with-cyg-xml     Also export the merged database as cygnet.cyg, one
 #                      .cyg file, and validate it against docs/cygnet.xsd (Step 9)
 #   --with-lmf-xml     Also export and validate cygnet.xml and cygnet_small.xml
@@ -36,12 +44,10 @@
 #                      files only, and the archives are not part of a release.
 #   --download-only    Download data without running the build
 #   --build-only       Run the build without downloading (assumes data exists)
-#   --translate-only   Run only through Step 4 (translate glosses) and
-#                      stop — implies --with-translate. Used by
-#                      scripts/upload_translations.sh to bring the
-#                      translation files up to date for local, manual
-#                      publishing (translation takes hours, so it isn't run
-#                      in CI — see .github/workflows/check-wordnets.yml).
+#   --translate-only   Run only Steps 0, 1 and 4 (translate glosses) and
+#                      stop; implies --with-translate.  Used by the release
+#                      workflow and scripts/upload_translations.sh to bring
+#                      the translation file up to date before publishing it.
 #   --skip-tests       Skip the test suite
 #   --all-languages    Keep every language of the multi-lexicon releases
 #                      in wordnets.toml (OMW Kinship, ...).  By default only
@@ -57,6 +63,8 @@ CILI_PWN_MAP_URL="https://raw.githubusercontent.com/globalwordnet/cili/master/il
 # --- Parse arguments ---
 WITH_GLOSSTAG=false
 WITH_TRANSLATE=false
+RETRANSLATE_ALL=false
+TRANSLATE_BUDGET=""
 WITH_CYG_XML=false
 WITH_LMF_XML=false
 WITH_CLMF=false
@@ -80,6 +88,16 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with-glosstag)  WITH_GLOSSTAG=true;  shift ;;
         --with-translate) WITH_TRANSLATE=true; shift ;;
+        --retranslate-all) RETRANSLATE_ALL=true; WITH_TRANSLATE=true; shift ;;
+        --translate-budget)
+            if [[ $# -lt 2 || ! "${2:-}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                echo "Error: --translate-budget requires a number of minutes." >&2
+                echo "Run with --help for usage." >&2
+                exit 1
+            fi
+            TRANSLATE_BUDGET="$2"
+            shift 2
+            ;;
         --with-cyg-xml)   WITH_CYG_XML=true;    shift ;;
         --with-lmf-xml)   WITH_LMF_XML=true;    shift ;;
         --with-clmf)      WITH_CLMF=true;       shift ;;
@@ -533,13 +551,18 @@ if $DO_BUILD; then
         echo
     fi
 
-    # Every build checks the translation files (bin/cyg/translations/, from
-    # the translated-glosses release or an earlier run): a current one is
-    # used as it is, a stale one pruned and reported.  --with-translate
-    # rebuilds the stale ones.
+    # Every build checks the translation file (bin/cyg/translations.cyg.gz,
+    # from the translated-glosses release or an earlier run) against the
+    # glosses; the merge uses the translations whose source gloss is
+    # unchanged.  --with-translate translates the glosses that lack one.
     if $WITH_TRANSLATE; then
         echo "=== Step 4: Translate glosses ==="
-        run_pipeline 04_translate.py --translate
+        TRANSLATE_ARGS=(--translate)
+        if $RETRANSLATE_ALL; then TRANSLATE_ARGS+=(--retranslate-all); fi
+        if [[ -n "$TRANSLATE_BUDGET" ]]; then
+            TRANSLATE_ARGS+=(--time-budget "$TRANSLATE_BUDGET")
+        fi
+        run_pipeline 04_translate.py "${TRANSLATE_ARGS[@]}"
     else
         echo "=== Step 4: Check the translated glosses ==="
         run_pipeline 04_translate.py
@@ -548,7 +571,7 @@ if $DO_BUILD; then
 
     if $TRANSLATE_ONLY; then
         echo "=== Translate-only mode: stopping after Step 4 ==="
-        echo "Output: $DATA_DIR/bin/cyg/translations/"
+        echo "Output: $DATA_DIR/bin/cyg/translations.cyg.gz"
         exit 0
     fi
 

@@ -1,17 +1,18 @@
 name: Check for untranslated wordnets
 
 # Lightweight daily check: does wordnets.toml reference any resource URL
-# that hasn't been through a local translation run yet? If so, open (or
-# update) a tracking issue rather than attempting the multi-hour
-# translation itself in CI.
+# that no complete translation run has covered yet, or did the last run
+# leave glosses untranslated?  If so, open (or update) a tracking issue.
 #
-# Translation is done locally with scripts/upload_translations.sh, which
-# publishes one translation file per wordnet (<wordnet id>.cyg.gz) to the
-# rolling "translated-glosses" GitHub Release that release.yml reads from,
-# plus the list of URLs the run covered. This workflow never runs
-# translation itself — it only compares URL sets and notifies.  (The exact
-# check, by each file's inventory hash, is made by Step 4 of every build;
-# a release build lists the stale wordnets in its log.)
+# Every release translates the glosses that are new or changed since the
+# last one (release.yml), within a time budget, and publishes
+# translations.cyg.gz, the run's status (translations-status.json) and,
+# once every gloss has a translation, the list of URLs the run covered to
+# the rolling "translated-glosses" GitHub Release.
+# scripts/upload_translations.sh does the same locally, without a budget.
+# This workflow never translates: it only compares URL sets, reads the
+# status and notifies.  (The exact check, gloss by gloss, is made by Step 4
+# of every build.)
 #
 # Comparing URL *sets* (not "did wordnets.toml change") means removing a
 # wordnet never triggers a false "something new" alert — only a URL that's
@@ -43,7 +44,7 @@ jobs:
       - name: Compute current wordnet URLs
         run: uv run python scripts/wordnet_urls.py wordnets.toml > current_urls.txt
 
-      - name: Fetch last-translated baseline
+      - name: Fetch last-translated baseline and status
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -55,11 +56,16 @@ jobs:
             echo "No baseline found (first run?) — treating everything as new"
             touch baseline_urls.txt
           fi
+          gh release download translated-glosses \
+               --pattern translations-status.json --output status.json \
+            || echo '{}' > status.json
 
       - name: Diff and report
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # (The title is kept from when translation was only local, so the
+          # open issue is still found.)
           ISSUE_TITLE="New wordnet(s) need local translation"
           EXISTING=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" \
                        --json number --jq '.[0].number // empty')
@@ -69,19 +75,27 @@ jobs:
           # what generated both these files — force byte-order comparison to
           # match, or comm emits spurious "not in sorted order" warnings.
           NEW_URLS=$(LC_ALL=C comm -23 current_urls.txt baseline_urls.txt)
-          if [ -z "$NEW_URLS" ]; then
+          # Glosses the last translation run left for later (out of time,
+          # or a model that could not be downloaded).
+          PENDING=$(jq -r '.pending // 0' status.json)
+          if [ -z "$NEW_URLS" ] && [ "$PENDING" = 0 ]; then
             echo "Nothing new to translate."
             if [ -n "$EXISTING" ]; then
               gh issue close "$EXISTING" --comment \
-                "wordnets.toml no longer has untranslated resources — either they were removed, or a local translation run has since caught up."
+                "wordnets.toml no longer has untranslated resources — either they were removed, or a translation run has since caught up."
             fi
             exit 0
           fi
 
-          BODY=$(printf '%s\n\n%s\n\n%s' \
-            "The following resource URL(s) in wordnets.toml have not been through a local translation run yet:" \
-            "$(sed 's/^/- /' <<< "$NEW_URLS")" \
-            "Run \`./scripts/upload_translations.sh\` locally, then this issue will auto-close on the next daily check.")
+          BODY=""
+          if [ -n "$NEW_URLS" ]; then
+            BODY+="The following resource URL(s) in wordnets.toml have not been through a complete translation run yet:"
+            BODY+=$'\n\n'"$(sed 's/^/- /' <<< "$NEW_URLS")"$'\n\n'
+          fi
+          if [ "$PENDING" != 0 ]; then
+            BODY+="The last translation run left $PENDING gloss(es) without a translation (see translations-status.json on the translated-glosses release)."$'\n\n'
+          fi
+          BODY+="The next release translates them, within its time budget; or run \`./scripts/upload_translations.sh\` locally. This issue closes itself on the next daily check after that."
 
           if [ -n "$EXISTING" ]; then
             gh issue edit "$EXISTING" --body "$BODY"

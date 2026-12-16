@@ -73,11 +73,13 @@ re-running is fast if the sources haven't changed.
 | `--build-only` | Build from existing sources without downloading |
 | `--skip-tests` | Skip the test suite |
 | `--with-glosstag` | Add Princeton GlossTag sense annotations (requires WordNet 3.0 GlossTag corpus in `bin/WordNet-3.0/`) |
-| `--with-translate` | Machine-translate the glosses of the wordnets whose translation file is stale or missing (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 checks the translation files and reports the stale ones |
+| `--with-translate` | Machine-translate the glosses that have no translation of their current text by the current model in `bin/cyg/translations.cyg.gz` (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 only reports how many lack one |
+| `--retranslate-all` | Translate every gloss again, ignoring the translation file and the journal (implies `--with-translate`).  To resume an interrupted run, run again without it |
+| `--translate-budget MINUTES` | Stop translating after `MINUTES`, keep what is done, and build with that; the rest is left for the next run |
 | `--with-cyg-xml` | Also export the merged database as one `.cyg` file, `cygnet.cyg`, and validate it against `docs/cygnet.xsd` (Step 9) |
 | `--with-lmf-xml` | Also export the merged database as WN-LMF 1.4 and validate it: `cygnet.xml` with provenance in `dc:source` (~680 MB) and `cygnet_small.xml` without (Step 9) |
 | `--with-clmf` | Also write each source's cleaned WN-LMF file (Step 1) and package it for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default: the merge reads the `.cyg` files only, and the archives are not part of a Cygnet release |
-| `--translate-only` | Run only Steps 0, 1 and 4 with `--with-translate`, to bring the translation files up to date (used by `scripts/upload_translations.sh`) |
+| `--translate-only` | Run only Steps 0, 1 and 4 with `--with-translate`, to bring the translation file up to date (used by the release workflow and `scripts/upload_translations.sh`) |
 | `--all-languages` | Keep every language of the multi-lexicon releases (OMW Kinship, ...), not only those that have another wordnet in the build; for local, per-project builds |
 | `--work-dir DIR` | Use `DIR` as the root for `bin/`, `web/` etc. (reads `DIR/wordnets.toml` if there is one); skips the tests |
 
@@ -102,17 +104,15 @@ re-running is fast if the sources haven't changed.
    copied to `bin/cyg/` unchanged;
 3. optionally adds GlossTag sense annotations to `cili.cyg` (Steps 2–3);
 4. checks the machine-translated glosses (Step 4,
-   `cygnet_build/mtg.py`): one file per wordnet whose concepts lack an
-   English gloss, `bin/cyg/translations/<id>.cyg.gz`, holding English
-   translations of its glosses.  Its root records a hash of the source
-   glosses it covers and the MT model; a file whose hash and model match
-   the wordnet's glosses now is used as it is, a stale one is reported
-   (and pruned of translations of glosses that changed) or, with
-   `--with-translate`, rebuilt, translating only the new and changed
-   glosses.  A release takes the files from the rolling
-   `translated-glosses` GitHub release, which
-   `scripts/upload_translations.sh` brings up to date (translation never
-   runs in CI);
+   `cygnet_build/mtg.py`): one file, `bin/cyg/translations.cyg.gz`, holds
+   an English translation of each gloss of a concept that lacks an
+   English gloss, with the concept, language and exact text of the gloss
+   it translates.  Without `--with-translate` the step only reports how
+   many glosses lack a translation; with it, each gloss whose exact text
+   has no translation by the current model is translated, and the
+   translations of glosses that have gone are dropped.  A release brings
+   the file of the rolling `translated-glosses` GitHub release up to
+   date the same way, within a time budget;
 5. merges the `.cyg` files, and nothing else, into `web/cygnet.db` and
    `web/provenance.db` (Step 5, `cygnet_build/merge.py`; schema in
    `docs/SCHEMA.md`), optionally packages each cleaned WN-LMF file for
@@ -150,7 +150,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 
 | File | Size | Description |
 |---|---|---|
-| `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, and the translation files in `translations/`: what the merge reads |
+| `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, and the translation file `translations.cyg.gz`: what the merge reads |
 | `bin/cygnets_presynth/` | | The cleaning logs (`<id>_log.json`), and with `--with-clmf` the cleaned WN-LMF files |
 | `web/lmf/` | ~200 MB | Only with `--with-clmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
 | `web/cygnet.db` | ~219 MB | Main SQLite database |
@@ -380,6 +380,9 @@ gh workflow run release.yml -f tag=2026.03.14
 ```
 
 Or go to *Actions → Build and release databases → Run workflow* in the GitHub UI.
+A manual run also takes `translate_budget` (minutes to spend translating,
+default 240) and `retranslate_all` (translate every gloss again), e.g.
+`gh workflow run release.yml -f tag=2026.03.14 -f translate_budget=300`.
 
 ### What the release workflow does
 
@@ -388,37 +391,52 @@ Or go to *Actions → Build and release databases → Run workflow* in the GitHu
 1. Runs the test suite (`tests.yml`).
 2. Restores cached wordnet source archives from GitHub's cache (keyed on
    `build.sh`); downloads any missing archives on a cache miss.
-3. Fetches the translation files (`<wordnet id>.cyg.gz`) from the rolling
+3. Fetches the translation file (`translations.cyg.gz`) from the rolling
    `translated-glosses` release; none yet is not an error.
-4. Builds `web/cygnet.db` and `web/provenance.db` from scratch
-   (`build.sh --build-only --skip-tests`); Step 4 lists any stale
-   translation file in the log.
-5. Creates a GitHub release named `Cygnet <tag>`, attaching:
+4. Translates the glosses that are new or changed since it was made
+   (Steps 0, 1 and 4, `build.sh --translate-only`; every gloss with
+   `retranslate_all`), with the Argos models restored from GitHub's
+   cache, for at most `translate_budget` minutes (default 240, under
+   GitHub's 6-hour job limit).  What does not fit is left for the next
+   release, and the log says how many glosses that is.
+5. If the file changed, uploads it to the `translated-glosses` release,
+   with the run's status (`translations-status.json`).
+6. Builds `web/cygnet.db` and `web/provenance.db` from scratch
+   (`build.sh --build-only --skip-tests`), with the translations of the
+   glosses as they are now.
+7. Creates a GitHub release named `Cygnet <tag>`, attaching:
    - `cygnet.db.gz` (~89 MB)
    - `provenance.db.gz` (~70 MB)
    - `summaries.tar.gz`, the wordnets' summary pages;
    - `data.tar`, the static data the page reads.
-6. Starts the GitHub Pages deployment of that release (`pages.yml`).
+8. Starts the GitHub Pages deployment of that release (`pages.yml`).
 
 No cleaned WN-LMF archives and no merged export are attached: those are
 local options (`--with-clmf`, `--with-cyg-xml`, `--with-lmf-xml`).
 
 ### Machine-translated glosses
 
-Translation takes hours, so it never runs in CI.  Each wordnet whose
-concepts lack an English gloss has one translation file,
-`<wordnet id>.cyg.gz`, on the rolling `translated-glosses` GitHub release.
-Before a release, bring them up to date locally:
+All machine-translated glosses are in one file, `translations.cyg.gz`, on
+the rolling `translated-glosses` GitHub release.  Every release translates
+what is new or changed, within its time budget.  To translate without a
+budget, e.g. after adding a large wordnet or changing the MT model
+(`mtg.MT_MODEL`), run it locally and publish the file:
 
 ```bash
 uv sync --extra translate
-./scripts/upload_translations.sh
+./scripts/upload_translations.sh                    # new and changed glosses
+./scripts/upload_translations.sh --retranslate-all  # every gloss, reusing nothing
+./scripts/upload_translations.sh --resume           # go on after an interruption
 ```
 
-It fetches the published files, rebuilds those whose source glosses or MT
-model changed (translating only new and changed glosses), and uploads the
-changed ones.  `.github/workflows/check-wordnets.yml` opens an issue each
-day while `wordnets.toml` names a wordnet that no translation run has seen.
+It fetches the published file (not with `--retranslate-all` or
+`--resume`), runs `build.sh --translate-only`, and uploads the file if it
+changed.  The local journal `bin/translated_glosses.jsonl` records every
+gloss as it is translated, so an interrupted run resumes where it
+stopped; it is never published.  `.github/workflows/check-wordnets.yml`
+opens an issue each day while `wordnets.toml` names a wordnet that no
+complete translation run has seen, or the last run left glosses
+untranslated.
 
 ### The `cyg` library
 

@@ -164,19 +164,25 @@ gloss the wordnet gives itself is kept.
 ### Machine-translated glosses
 
 A concept that only has glosses in other languages can get an English one
-by machine translation (Step 4, `cygnet_build/mtg.py`).  The translations
-of each wordnet are kept in one file,
-`<work dir>/bin/cyg/translations/<wordnet id>.cyg.gz`, and every build
-checks it: a file whose recorded hash of the source glosses and MT model
-still match is used as it is, a stale one is reported.  To translate, pass
+by machine translation (Step 4, `cygnet_build/mtg.py`).  All the
+translations are kept in one file, `<work dir>/bin/cyg/translations.cyg.gz`,
+each with the concept, language and exact text of the gloss it
+translates.  Every build compares it with the glosses, and the merge uses
+the translations whose gloss is unchanged.  To translate, pass
 `--with-translate` to `build.sh` (it needs `argostranslate`, installed with
-`uv sync --extra translate`, and takes hours for a large wordnet); only the
-glosses that are new or changed since the last run are translated, so
-keep the `translations/` directory and `bin/translated_glosses.jsonl`
-between builds.  Without it the build goes on without the translations it
-lacks.  Cygnet's own release takes the files from its `translated-glosses`
-GitHub release (`python -m cygnet_build.mtg fetch` downloads them), which
-`scripts/upload_translations.sh` keeps up to date.
+`uv sync --extra translate`, which downloads a model per language and
+takes hours for a large wordnet): only the glosses without a translation
+of their current text are translated, and the translations of glosses
+that have gone are dropped, so keep `translations.cyg.gz` between builds.
+`bin/translated_glosses.jsonl` is a journal of every gloss translated: if
+a run is interrupted, the next one picks up where it stopped.
+`--translate-budget MINUTES` stops translating after so long and builds
+with what there is; `--retranslate-all` translates everything again.
+Without `--with-translate` the build goes on without the translations it
+lacks.  To start from Cygnet's own translations, download its file
+(`uv run python -m cygnet_build.mtg fetch <work dir>/bin/cyg/translations.cyg.gz`,
+from the `translated-glosses` GitHub release); a wordnet that is in
+Cygnet's build then needs only the glosses Cygnet's file lacks.
 
 ---
 

@@ -26,7 +26,7 @@ Contents: [Where .cyg files come from](#where-cyg-files-come-from) ·
 [Identifiers and cross-references](#identifiers-and-cross-references) ·
 [Text and annotations](#text-and-annotations) ·
 [Rules beyond the schema](#rules-beyond-the-schema) ·
-[Translation files](#translation-files) ·
+[The translation file](#the-translation-file) ·
 [The merged export](#the-merged-export-cygnetcyg) ·
 [Reading and writing in Python](#reading-and-writing-in-python)
 
@@ -37,7 +37,7 @@ Contents: [Where .cyg files come from](#where-cyg-files-come-from) ·
 | `bin/cyg/<lexicon id>-<version>.cyg` | Step 1, the cleaner (`cygnet_build/clean.py`): one file per source WN-LMF file | the source's (first) Lexicon id |
 | `bin/cyg/<name>.cyg[.gz\|.xz]` | a wordnet given to the build as a `.cyg` file (a `url` in `wordnets.toml` ending `.cyg`, `.cyg.gz` or `.cyg.xz`): validated against the schema and copied unchanged | its own |
 | `bin/cyg/cili.cyg` | Step 1, from `bin/cili.tsv` (`cygnet_build/cili.py`); Step 3 writes it again with its glosses sense-tagged (GlossTag) | `cili` |
-| `bin/cyg/translations/<wordnet id>.cyg.gz` | Step 4, machine-translated glosses (`cygnet_build/mtg.py`), see [Translation files](#translation-files) | `mtg` |
+| `bin/cyg/translations.cyg.gz` | Step 4, the machine-translated glosses of every wordnet (`cygnet_build/mtg.py`), see [The translation file](#the-translation-file) | `mtg` |
 | `cygnet.cyg` | Step 9, the whole merged database (`cygnet_build/export.py`, `build.sh --with-cyg-xml`), see [The merged export](#the-merged-export-cygnetcyg) | `cygnet` |
 
 The merge (Step 5, `cygnet_build/merge.py`) reads the `.cyg` files and
@@ -134,7 +134,7 @@ this order.  Attributes in **bold** are required.
 
 ```
 CygnetResource  @id @label @version @language
-                @licence @licence_url @url @citation @email @built_by @translates @inventory
+                @licence @licence_url @url @citation @email @built_by
 ├── ConceptLayer?
 │   └── Concept*                @id @class @ili @identifier
 │       └── Provenance*
@@ -184,9 +184,9 @@ its `resources` table, which the site shows on the wordnet's pages.
 
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
-| `id` | NonEmpty | yes | The resource's id.  For a cleaned source, its Lexicon id (the first Lexicon of a multi-lexicon file).  `cili` for CILI, `mtg` for every translation file, `cygnet` for the merged export.  Provenance names resources by this id. |
+| `id` | NonEmpty | yes | The resource's id.  For a cleaned source, its Lexicon id (the first Lexicon of a multi-lexicon file).  `cili` for CILI, `mtg` for the translation file, `cygnet` for the merged export.  Provenance names resources by this id. |
 | `label` | string | yes | Its name (the Lexicon's `label`, else its id) |
-| `version` | string | yes | Its version as the source publishes it, without the suffix Cygnet appends to the version of a cleaned WN-LMF file (`.cyg-lmf`).  For a translation file, the MT model (`argos-1`); for the export, the build version. |
+| `version` | string | yes | Its version as the source publishes it, without the suffix Cygnet appends to the version of a cleaned WN-LMF file (`.cyg-lmf`).  For the translation file, the MT model of the run that last wrote it (`argos-1`); for the export, the build version. |
 | `language` | LanguageCode | yes | Its language: the first Lexicon's, canonical.  `mul` for CILI, for a multi-lexicon release's concepts file and for the merged export. |
 | `licence` | string | no | The licence as a clean name from `cygnet_build/licences.py`: `CC BY 4.0`, `CC BY-SA 3.0`, `WordNet Licence`, `MIT`, `Apache 2.0`, `GPL 3.0`, `ODC-By`, `CeCILL-C`, `COW Licence`, ...  If the table does not know a source's value, the cleaner writes it as given, warns, and records it as `cyg.unknown_licence` in the cleaning log. |
 | `licence_url` | anyURI | no | The licence's URL.  It is absent when the licence is unknown. |
@@ -194,8 +194,6 @@ its `resources` table, which the site shows on the wordnet's pages.
 | `citation` | string | no | How to cite it (free text; sources often use reStructuredText markup) |
 | `email` | string | no | A contact address |
 | `built_by` | string | no | What wrote the file: `cygnet-clean <16 hex digits>` (the hash of the cleaner's code), `cygnet-mt argostranslate <version>` or `cygnet_build.export`.  CILI's file has none. |
-| `translates` | NonEmpty | no | Translation files only: the id of the wordnet whose glosses the file translates |
-| `inventory` | NonEmpty | no | Translation files only: the hash of the source glosses the file covers |
 
 ### `ConceptLayer` / `Concept`
 
@@ -472,7 +470,7 @@ files.  A sense, an example and a relation name only items of their own
 file.
 
 `Gloss@definiendum` and `AnnotatedToken@sense` are **not** keyrefs.  A
-file of glosses alone (a translation file, CILI's sense-tagged glosses)
+file of glosses alone (the translation file, CILI's sense-tagged glosses)
 defines concepts of other files and names senses of other files.
 
 ### Id formats and scope
@@ -535,15 +533,14 @@ as described.
 ### File and header
 
 1. **Layer order matters to readers.**  The merge and the
-   translation-inventory pass read a file's concepts, lexemes and senses
+   source-gloss pass of Step 4 read a file's concepts, lexemes and senses
    first, and stop at the first record of a later layer.  The schema's
    sequence guarantees the order.
 2. **One resource per `id`.**  Two wordnet files should not share a root
    `id`.  If they do, the merge keeps the first file's header as the
-   resource's description.  The translation files all share `mtg`, and
-   that is intended.
-3. `translates` and `inventory` are on translation files only.  A file
-   whose root `id` is `mtg` is a translation file.
+   resource's description.
+3. A file whose root `id` is `mtg` is a translation file.  The build has
+   one, `translations.cyg.gz`.
 
 ### Concepts and classes
 
@@ -557,7 +554,7 @@ as described.
    concept different classes, the first file merged decides.  The merge
    order is CILI, the English base wordnet, the multi-lexicon concepts
    files, the other wordnets, the low-trust ones, then the translation
-   files.
+   file.
 7. **Shared concepts by identifier.**  A concept with no `ili` whose
    `identifier` is the `identifier` of a concept in a `mul` file (a
    multi-lexicon release's concepts file) is that concept.  The merge and
@@ -597,9 +594,9 @@ as described.
     adds the provenance of later ones to it.  It drops a non-English
     gloss that only copies the concept's English one.
 16. `source_text` is set only on a machine translation, that is, beside
-    `translated_from`.  A translation file sets both on every gloss.
+    `translated_from`.  The translation file sets both on every gloss.
     Step 4 reuses a translation only if its `source_text` is still the
-    text of the source gloss.
+    text of the source gloss, and the merge uses only those.
 
 ### Relations
 
@@ -640,21 +637,20 @@ as described.
     build on any problem.  This matters most for `.cyg` sources, which
     are copied as they are.
 
-## Translation files
+## The translation file
 
-Step 4 (`cygnet_build/mtg.py`) keeps one file of machine-translated
-English glosses per wordnet whose concepts lack an English gloss.  It is
-`bin/cyg/translations/<wordnet id>.cyg.gz`, kept between builds in the
-rolling `translated-glosses` GitHub release.  It is an ordinary `.cyg`
-file with a `GlossLayer` only:
+Step 4 (`cygnet_build/mtg.py`) keeps every machine-translated English
+gloss of the build in one file, `bin/cyg/translations.cyg.gz`, kept
+between builds in the rolling `translated-glosses` GitHub release.  It is
+an ordinary `.cyg` file with a `GlossLayer` only:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <CygnetResource id="mtg" label="Machine-translated glosses" version="argos-1"
-                language="en" built_by="cygnet-mt argostranslate 1.9.6"
-                translates="dn" inventory="3f9c0a1b2c4d5e6f">
+                language="en" built_by="cygnet-mt argostranslate 1.11.0">
   <GlossLayer>
     <Gloss definiendum="dn.synset-16705" language="en" translated_from="da" source_text="(større) virksomhed hvor der på industriel vis fremstilles" truncated="true">(larger) company where industrially produced<Provenance resource="mtg" version="argos-1"/></Gloss>
+    <Gloss definiendum="omw-fi.fi-00012345-n" language="en" translated_from="fi" source_text="paikallinen käsite">a local concept<Provenance resource="mtg" version="argos-1"/></Gloss>
   </GlossLayer>
 </CygnetResource>
 ```
@@ -663,31 +659,32 @@ How it differs from a source file:
 
 | | Translation file |
 |---|---|
-| root `id` | `mtg`, in every translation file |
-| root `version` | the MT model (`mtg.MT_MODEL`, now `argos-1`) |
+| root `id` | `mtg` |
+| root `version` | the MT model of the run that last wrote it (`mtg.MT_MODEL`, now `argos-1`) |
 | root `language` | `en` |
-| root `translates` | the id of the wordnet translated |
-| root `inventory` | the hash of the source glosses covered (below) |
+| root `built_by` | the translator, `cygnet-mt argostranslate <version>` |
 | layers | `GlossLayer` only |
-| `Gloss@definiendum` | a concept of the translated wordnet, named as the merge names it (after rule 7), so it is a concept of another file |
+| `Gloss@definiendum` | a concept of a wordnet of the build, named as the merge names it (after rule 7), so a concept of another file |
 | `Gloss@language` | `en` |
 | `Gloss@translated_from` | the source gloss's language (always set) |
-| `Gloss@source_text` | the source gloss's text, whitespace collapsed (always set) |
+| `Gloss@source_text` | the source gloss's exact text, whitespace collapsed (always set) |
 | `Gloss@truncated` | carried over from the source gloss |
-| `Provenance` | `resource="mtg" version="<model>"` on every gloss |
+| `Provenance` | `resource="mtg" version="<model>"` on every gloss: the model that made that translation |
 
-The glosses that need translating are the wordnet's *inventory*: its
-non-English glosses that are not themselves translations, of concepts
-that are not CILI's and that no source glosses in English.  `inventory`
-is the first 16 hex digits of the SHA-256 of the sorted, distinct lines
-`language TAB concept TAB text TAB truncated` (text with its whitespace
-collapsed, truncated `0` or `1`) of the source glosses the file covers:
-those it translates and those the model has no translation for.
+The glosses that need translating (the *source glosses*) are the
+wordnets' non-English glosses that are not themselves translations, of
+concepts that are not CILI's and that no source glosses in English.  A
+gloss's (`definiendum`, `translated_from`, `source_text`) identifies its
+source gloss, and is unique in the file.
 
-A file whose `inventory` and `version` match the wordnet's inventory now
-and the current model is used as it is.  Any other file is rebuilt,
-reusing the translations whose `source_text` is unchanged.  The merge
-reads translation files last, after every wordnet.
+There is no file-level hash: the comparison is per gloss.  Step 4 reuses
+a translation when its source gloss is still there with the same text
+and its model is the current one; any other source gloss is translated
+afresh, and the translation of a gloss that has gone is dropped.  After
+a change of model, a gloss not yet translated again keeps its older
+translation (its `Provenance` names the older model) until it is.  The
+merge reads the translation file last, after every wordnet, and uses only
+the translations of the build's source glosses as they are now.
 
 ## The merged export (`cygnet.cyg`)
 
@@ -706,7 +703,7 @@ schema.  It is the same format, with these differences:
 | examples | only examples of a sense, never of a concept.  An example the merge shares between several senses is written once per sense, with the same text and annotations. |
 | relations | rules 17–22 hold; no hyponymy joins two classes and none forms a cycle |
 | provenance | every element carries the `Provenance` of every source that contributed it, from `provenance.db` (none if the build has no provenance database) |
-| not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`, `Example@language`, `translates`, `inventory`.  The merge does not keep them. |
+| not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`, `Example@language`.  The merge does not keep them. |
 
 ## Reading and writing in Python
 
