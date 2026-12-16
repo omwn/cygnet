@@ -15,7 +15,7 @@ Basic usage::
         print(concept.ili, concept.class_, concept.gloss("en"))
         print(concept.hypernyms(), concept.holonyms())
         for sense in concept.senses("en"):
-            print(sense.lemma(), sense.sense_index)
+            print(sense.lemma, sense.sense_index)
 
 .. _Cygnet: https://github.com/omwn/cygnet
 """
@@ -45,7 +45,7 @@ from .storage import (
     releases,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "SCHEMA_VERSION",

@@ -160,7 +160,7 @@ def test_cache_root_linux(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
 def test_open_explicit_path(db_file: Path) -> None:
     with Storage(db_path=str(db_file), download=False) as store:
         assert store.path == db_file
-        assert store.current_release() is None
+        assert store.release is None
         assert repr(store) == f"Storage({str(db_file)!r})"
         assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 20
         assert store.execute("SELECT ? + ?", (1, 2)).fetchone()[0] == 3
@@ -314,7 +314,7 @@ def test_download_latest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset:
     )
     with Storage(db_path=str(target)) as store:
         assert target.exists()
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
         assert Path(str(target) + RELEASE_TAG_SUFFIX).read_text() == "2026.12.20\n"
     assert web.calls == [api_page(1), asset_url("2026.12.20")]
     assert not list(target.parent.glob("cyg-*"))  # temporary directory removed
@@ -326,7 +326,7 @@ def test_download_specific_version(
     target = tmp_path / "cygnet.db"
     web = FakeWeb(monkeypatch, {asset_url("2026.03.01"): asset})
     with Cygnet(db_path=str(target), version="2026.03.01") as db:
-        assert db.release() == "2026.03.01"
+        assert db.release == "2026.03.01"
         assert db.concept("i3") is not None
     assert web.calls == [asset_url("2026.03.01")]
 
@@ -336,9 +336,9 @@ def test_existing_file_is_not_downloaded(tmp_path: Path, monkeypatch: pytest.Mon
     Path(str(target) + RELEASE_TAG_SUFFIX).write_text("2026.05.12\n")
     web = FakeWeb(monkeypatch, {})
     with Storage(db_path=str(target), version="2026.12.20") as store:
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
     with Storage(db_path=str(target)) as store:
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
     assert web.calls == []
 
 
@@ -431,7 +431,7 @@ def test_cache_empty_downloads_latest(
     FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20"), asset_url("2026.12.20"): asset})
     with Storage() as store:
         assert store.path == cache / "2026.12.20" / "cygnet.db"
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
 
 
 def test_cache_newest_local_without_download(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -439,7 +439,7 @@ def test_cache_newest_local_without_download(cache: Path, monkeypatch: pytest.Mo
     put_release(cache, "2026.12.20")
     web = FakeWeb(monkeypatch, {})
     with Storage(download=False) as store:
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
     assert web.calls == []
 
 
@@ -447,7 +447,7 @@ def test_cache_up_to_date(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     put_release(cache, "2026.12.20")
     web = FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20")})
     with Storage() as store:
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
     assert web.calls == [api_page(1)]
 
 
@@ -455,7 +455,7 @@ def test_cache_auto_upgrade(cache: Path, monkeypatch: pytest.MonkeyPatch, asset:
     put_release(cache, "2026.05.12")
     FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20"), asset_url("2026.12.20"): asset})
     with Storage() as store:
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
         assert store.path == cache / "2026.12.20" / "cygnet.db"
     assert (cache / "2026.05.12" / "cygnet.db").exists()  # the old release is kept
 
@@ -466,7 +466,7 @@ def test_cache_auto_upgrade_offline(
     put_release(cache, "2026.05.12")
     FakeWeb(monkeypatch, {api_page(1): urllib.error.URLError("offline")})
     with caplog.at_level(logging.WARNING, logger="cyg.storage"), Storage() as store:
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
     assert "Could not move to the newest Cygnet release" in caplog.text
 
 
@@ -478,7 +478,7 @@ def test_cache_auto_upgrade_to_unreadable_schema(
         monkeypatch, {api_page(1): releases_json("2027.01.01"), asset_url("2027.01.01"): old_asset}
     )
     with Storage() as store:
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
     assert not (cache / "2027.01.01").exists()
 
 
@@ -487,7 +487,7 @@ def test_cache_skips_unreadable_release(cache: Path, monkeypatch: pytest.MonkeyP
     put_release(cache, "2027.01.01", schema_version=3)
     web = FakeWeb(monkeypatch, {api_page(1): releases_json("2027.01.01")})
     with Storage() as store:
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
     assert web.calls == [api_page(1)]  # the release directory exists: nothing downloaded
 
 
@@ -496,20 +496,20 @@ def test_cache_legacy_layout(cache: Path, monkeypatch: pytest.MonkeyPatch) -> No
     FakeWeb(monkeypatch, {})
     with Storage(download=False) as store:
         assert store.path == legacy
-        assert store.current_release() is None
+        assert store.release is None
     Path(str(legacy) + RELEASE_TAG_SUFFIX).write_text("\n")
     with Storage(download=False) as store:
-        assert store.current_release() is None
+        assert store.release is None
     Path(str(legacy) + RELEASE_TAG_SUFFIX).write_text("2026.01.01\n")
     with Storage(download=False) as store:
-        assert store.current_release() == "2026.01.01"
+        assert store.release == "2026.01.01"
 
 
 def test_cache_specific_version(cache: Path, monkeypatch: pytest.MonkeyPatch, asset: bytes) -> None:
     put_release(cache, "2026.05.12")
     web = FakeWeb(monkeypatch, {asset_url("2026.12.20"): asset})
     with Storage(version="2026.05.12") as store:
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
     assert web.calls == []
     with Storage(version="2026.12.20") as store:
         assert store.path == cache / "2026.12.20" / "cygnet.db"
@@ -551,7 +551,7 @@ def test_upgrade_versioned_unreadable_keeps_old(
     with Storage(version="2026.05.12") as store:
         with pytest.raises(DatabaseError, match="schema 3"):
             store.upgrade("2027.01.01")
-        assert store.current_release() == "2026.05.12"
+        assert store.release == "2026.05.12"
         assert store.execute("SELECT 1").fetchone()[0] == 1
 
 
@@ -563,7 +563,7 @@ def test_upgrade_explicit_path_in_place(
     with Storage(db_path=str(target)) as store:
         assert store.upgrade() == "2026.12.20"
         assert store.path == target
-        assert store.current_release() == "2026.12.20"
+        assert store.release == "2026.12.20"
         assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 20
 
 
@@ -576,7 +576,7 @@ def test_upgrade_explicit_path_failure_keeps_old(
     with Storage(db_path=str(target)) as store:
         with pytest.raises(DatabaseError, match="schema 1"):
             store.upgrade("2026.03.14")
-        assert store.current_release() is None
+        assert store.release is None
         assert store.execute("SELECT 1").fetchone()[0] == 1
     assert target.read_bytes() == before
 
@@ -592,7 +592,7 @@ def test_cygnet_upgrade_resets_caches(
         assert db._lang_codes is not None and db._rel_types is not None
         assert db.upgrade("2026.12.20") == "2026.12.20"
         assert db._lang_codes is None and db._rel_types is None
-        assert db.release() == "2026.12.20"
+        assert db.release == "2026.12.20"
         assert len(db.relation_types()) == 33
 
 

@@ -1,6 +1,38 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+cyg is a beta: its API may change between minor versions, without a
+deprecation period.  Every breaking change is listed here.
+
+## 0.2.0 (unreleased)
+
+A breaking release: one rule now decides whether a member is a property
+or a method (README, "API conventions").  **Properties** are single values
+about the item that take no arguments; **methods** return other items or
+collections, or take arguments.  There are no compatibility aliases.
+
+- These methods are now properties (drop the parentheses):
+  - `Concept.index()`, `Concept.is_core()` → `concept.index`, `concept.is_core`
+  - `Sense.index()`, `Sense.lang()`, `Sense.lemma()` → `sense.index`,
+    `sense.lang`, `sense.lemma`
+  - `Lexeme.index()`, `Lexeme.lang()`, `Lexeme.lemma()` → `lexeme.index`,
+    `lexeme.lang`, `lexeme.lemma`
+  - `AnnotatedString.text()`, `AnnotatedString.lang()` (so also on `Gloss`
+    and examples) → `.text`, `.lang`
+  - `Cygnet.release()` → `db.release`
+  - `Storage.current_release()` → `Storage.release`
+- Unchanged: the members that were properties already (`id`, `ili`,
+  `class_`, `sense_index`, `truncated`, `translated_from`, `form`,
+  `normalized_form`, `rank`, `is_lemma`, `db_path`, `build_version`,
+  `schema_version`) and every method that returns items or collections or
+  takes arguments.
+- The README and the changelog say that cyg is a beta.
+- The package ships a `py.typed` marker, so type checkers use its annotations.
+
+0.1.0 was never published to PyPI, so 0.2.0 is the first release on PyPI
+that reads schema-2 databases: coming from 0.0.1b1, see also the changes
+of 0.1.0 below.
+
+## 0.1.0 (not released)
 
 A breaking release: cyg now reads Cygnet databases of **schema version 2**
 only (releases from December 2026 on), and uses the Cygnet paper's

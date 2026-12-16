@@ -25,7 +25,7 @@ def ilis(concepts: list[Concept]) -> list[str | None]:
 
 
 def lemmas(senses: list[Sense]) -> list[str]:
-    return [s.lemma() for s in senses]
+    return [s.lemma for s in senses]
 
 
 def c(db: Cygnet, ili: str) -> Concept:
@@ -118,7 +118,7 @@ def test_senses_filtered_by_class(db: Cygnet) -> None:
 def test_concept_attributes(db: Cygnet) -> None:
     dog = c(db, DOG)
     assert dog.ili == DOG
-    assert dog.index() == DOG
+    assert dog.index == DOG
     assert dog.id == 3
     assert repr(dog) == "Concept(id=3, ili='i3', class_='noun')"
 
@@ -126,7 +126,7 @@ def test_concept_attributes(db: Cygnet) -> None:
 def test_local_concept_has_no_ili(db: Cygnet) -> None:
     (rex,) = db.concepts(form="Rex")
     assert rex.ili is None
-    assert rex.index() is None
+    assert rex.index is None
 
 
 def test_concept_lookup_by_unknown_ili(db: Cygnet) -> None:
@@ -165,13 +165,13 @@ def test_concept_senses_and_lexemes(db: Cygnet) -> None:
     dog = c(db, DOG)
     assert lemmas(dog.senses()) == ["dog", "chien"]
     assert lemmas(dog.senses("fr")) == ["chien"]
-    assert [lx.lemma() for lx in dog.lexemes()] == ["dog", "chien"]
-    assert [lx.lang() for lx in c(db, CAR).lexemes(["de", "fr"])] == ["fr", "de"]
+    assert [lx.lemma for lx in dog.lexemes()] == ["dog", "chien"]
+    assert [lx.lang for lx in c(db, CAR).lexemes(["de", "fr"])] == ["fr", "de"]
 
 
 def test_core_and_pictograms(db: Cygnet) -> None:
-    assert c(db, DOG).is_core()
-    assert not c(db, CAR).is_core()
+    assert c(db, DOG).is_core
+    assert not c(db, CAR).is_core
     assert c(db, DOG).pictograms() == [2253, 2254]
     assert c(db, CAR).pictograms() == []
 
@@ -193,10 +193,10 @@ def test_concept_equality_and_hash(db: Cygnet) -> None:
 def test_gloss(db: Cygnet) -> None:
     gloss = c(db, DOG).gloss()
     assert isinstance(gloss, Gloss) and isinstance(gloss, AnnotatedString)
-    assert gloss.text() == "a domesticated canid kept as a pet"
-    assert str(gloss) == gloss.text()
+    assert gloss.text == "a domesticated canid kept as a pet"
+    assert str(gloss) == gloss.text
     assert repr(gloss) == "Gloss('a domesticated canid kept as a pet')"
-    assert gloss.lang() == "en"
+    assert gloss.lang == "en"
     assert gloss.truncated is False
     assert gloss.translated_from is None
 
@@ -207,8 +207,8 @@ def test_gloss_missing(db: Cygnet) -> None:
 
 
 def test_glosses_all_languages(db: Cygnet) -> None:
-    assert [g.lang() for g in c(db, CAR).glosses()] == ["de", "en"]
-    assert [g.lang() for g in c(db, DOG).glosses(["fr"])] == ["fr"]
+    assert [g.lang for g in c(db, CAR).glosses()] == ["de", "en"]
+    assert [g.lang for g in c(db, DOG).glosses(["fr"])] == ["fr"]
 
 
 def test_truncated_gloss(db: Cygnet) -> None:
@@ -229,7 +229,7 @@ def test_sense_tagged_gloss(db: Cygnet) -> None:
     gloss = c(db, DOG).gloss("en")
     assert gloss is not None
     spans = gloss.sense_offsets()
-    assert [(gloss.text()[s:e], sense.lemma()) for sense, s, e in spans] == [
+    assert [(gloss.text[s:e], sense.lemma) for sense, s, e in spans] == [
         ("canid", "animal"),
         ("pet", "dog"),
     ]
@@ -244,12 +244,12 @@ def test_sense_tagged_gloss(db: Cygnet) -> None:
 
 def test_sense_attributes(db: Cygnet) -> None:
     sense = only_sense(db, "dog", "en")
-    assert sense.index() == str(sense.id)
+    assert sense.index == str(sense.id)
     assert repr(sense) == f"Sense(id={sense.id})"
-    assert sense.lang() == "en"
+    assert sense.lang == "en"
     assert sense.sense_index == 1
     assert sense.concept().ili == DOG
-    assert sense.lexeme().lemma() == "dog"
+    assert sense.lexeme().lemma == "dog"
     assert sense.class_ is Class.NOUN
 
 
@@ -262,10 +262,10 @@ def test_senses_search(db: Cygnet) -> None:
 
 def test_sense_examples(db: Cygnet) -> None:
     examples = only_sense(db, "dog", "en").examples()
-    assert [e.text() for e in examples] == ["the dog barked at the dogs", "an untagged example"]
-    assert examples[0].lang() == "en"
+    assert [e.text for e in examples] == ["the dog barked at the dogs", "an untagged example"]
+    assert examples[0].lang == "en"
     spans = examples[0].sense_offsets()
-    assert [(examples[0].text()[s:e], sense.lemma()) for sense, s, e in spans] == [
+    assert [(examples[0].text[s:e], sense.lemma) for sense, s, e in spans] == [
         ("dog", "dog"),
         ("dogs", "dog"),
     ]
@@ -277,9 +277,9 @@ def test_sense_examples(db: Cygnet) -> None:
 def test_lexeme(db: Cygnet) -> None:
     (lexeme,) = db.lexemes(form="dogs")
     assert isinstance(lexeme, Lexeme)
-    assert lexeme.lemma() == "dog"
-    assert lexeme.lang() == "en"
-    assert lexeme.index() == str(lexeme.id)
+    assert lexeme.lemma == "dog"
+    assert lexeme.lang == "en"
+    assert lexeme.index == str(lexeme.id)
     assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
     assert lexeme.class_ is Class.NOUN
     assert lexeme.all_forms() == ["dog", "dogs"]
@@ -289,10 +289,10 @@ def test_lexeme(db: Cygnet) -> None:
 
 def test_lexemes_search(db: Cygnet) -> None:
     assert len(db.lexemes()) == 26
-    assert [lx.lemma() for lx in db.lexemes(langs="de")] == ["Auto", "Hund"]
-    assert [lx.lemma() for lx in db.lexemes(startswith="ca", langs=["en"])] == ["car"]
-    assert [lx.lemma() for lx in db.lexemes(contains="ol")] == ["cold"]
-    assert [lx.lemma() for lx in db.lexemes(class_="adj", langs="fr")] == ["chaud", "froid"]
+    assert [lx.lemma for lx in db.lexemes(langs="de")] == ["Auto", "Hund"]
+    assert [lx.lemma for lx in db.lexemes(startswith="ca", langs=["en"])] == ["car"]
+    assert [lx.lemma for lx in db.lexemes(contains="ol")] == ["cold"]
+    assert [lx.lemma for lx in db.lexemes(class_="adj", langs="fr")] == ["chaud", "froid"]
 
 
 def test_wordforms_and_pronunciations(db: Cygnet) -> None:
@@ -444,7 +444,7 @@ def test_sense_relations(db: Cygnet) -> None:
     assert lemmas(froid.related("gradable_antonym")) == ["chaud"]
     assert hot.related("gradable_antonym") == []
     assert chaud.see_also() == []
-    assert [(r.type, r.target.lemma(), r.inverse) for r in cold.relations()] == [
+    assert [(r.type, r.target.lemma, r.inverse) for r in cold.relations()] == [
         ("antonym", "hot", False)
     ]
 
@@ -483,7 +483,7 @@ def test_resources(db: Cygnet) -> None:
 def test_build_info(db: Cygnet, db_file: object) -> None:
     assert db.build_version == "20261215000000"
     assert db.schema_version == 2
-    assert db.release() is None
+    assert db.release is None
     assert db.db_path == str(db_file)
     assert repr(db).startswith("Cygnet(storage=Storage(")
 
@@ -504,3 +504,39 @@ def test_context_manager_closes(db_file: object) -> None:
 
     with pytest.raises(DatabaseError, match="closed"):
         client.concept(DOG)
+
+
+# ---------------------------------------------------------------------------
+# API conventions (README, "API conventions")
+# ---------------------------------------------------------------------------
+
+#: The properties of each class: single values about the item, no arguments.
+PROPERTIES: dict[type, set[str]] = {
+    Concept: {"id", "ili", "class_", "index", "is_core"},
+    Sense: {"id", "index", "sense_index", "class_", "lang", "lemma"},
+    Lexeme: {"id", "index", "lang", "lemma", "class_"},
+    Wordform: {"id", "form", "normalized_form", "rank", "is_lemma"},
+    AnnotatedString: {"text", "lang"},
+    Gloss: {"text", "lang", "truncated", "translated_from"},
+    Cygnet: {"db_path", "build_version", "schema_version", "release"},
+}
+#: What a method without arguments may return: other items, collections, or nothing.
+ITEMS = {"Concept", "Lexeme", "Sense", "Gloss", "Wordform", "None"}
+
+
+@pytest.mark.parametrize("cls", list(PROPERTIES), ids=lambda cls: cls.__name__)
+def test_api_conventions(cls: type) -> None:
+    import inspect
+
+    public = {name: inspect.getattr_static(cls, name) for name in dir(cls) if name[0] != "_"}
+    properties = {name for name, value in public.items() if isinstance(value, property)}
+    assert properties == PROPERTIES[cls]
+    for name in properties:
+        returns = public[name].fget.__annotations__["return"]
+        assert not returns.startswith(("list[", "dict[")) and returns not in ITEMS, name
+    for name, value in public.items():
+        if name in properties:
+            continue
+        params = list(inspect.signature(value).parameters)[1:]
+        returns = value.__annotations__["return"]
+        assert params or returns.startswith(("list[", "dict[")) or returns in ITEMS, name

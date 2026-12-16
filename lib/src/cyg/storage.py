@@ -17,7 +17,7 @@ Releases
 The upstream ``omwn/cygnet`` repository publishes the database as the
 release asset ``cygnet.db.gz``, tagged by date (``YYYY.MM.DD``).  The tag of
 an installed release is recorded beside the database in a ``<database>.tag``
-file, so :meth:`Storage.current_release` can report it.  :func:`releases`
+file, so :attr:`Storage.release` can report it.  :func:`releases`
 lists the releases upstream, :meth:`Storage.upgrade` installs another one.
 In the cache directory every release has its own directory, so several can
 coexist.
@@ -438,7 +438,8 @@ class Storage:
     # releases
     # ------------------------------------------------------------------
 
-    def current_release(self) -> str | None:
+    @property
+    def release(self) -> str | None:
         """The release tag of the open database, or ``None`` if unknown
         (a database built locally, say)."""
         return self._version

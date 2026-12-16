@@ -403,6 +403,7 @@ class Concept(_Related):
         """The concept's class (``Class.NOUN``, ...)."""
         return self._class
 
+    @property
     def index(self) -> str | None:
         """The concept's index: its ILI, or ``None`` for a concept of one wordnet."""
         return self._ili
@@ -430,6 +431,7 @@ class Concept(_Related):
         """The lexemes with a sense of this concept, optionally only in the given language(s)."""
         return self._db._lexemes(_Filter(), langs, concept=self._rowid)
 
+    @property
     def is_core(self) -> bool:
         """Whether this is one of the ~5,000 core concepts."""
         return self._db._storage.execute(_SQL_CORE, (self._rowid,)).fetchone() is not None
@@ -562,6 +564,7 @@ class Sense(_Related):
     def _make(self, rowid: int) -> Sense:
         return self._db._sense_by_rowid(rowid)
 
+    @property
     def index(self) -> str:
         """The sense's id in the database, as a string."""
         return str(self._rowid)
@@ -576,6 +579,7 @@ class Sense(_Related):
         """The class of the sense's concept."""
         return self.concept().class_
 
+    @property
     def lang(self) -> str:
         """The language code of the sense's lexeme."""
         return self._lang
@@ -588,9 +592,10 @@ class Sense(_Related):
         """The lexeme of this sense (the signifier)."""
         return self._db._lexeme_by_rowid(self._lexeme_rowid)
 
+    @property
     def lemma(self) -> str:
         """The lemma of the sense's lexeme."""
-        return self.lexeme().lemma()
+        return self.lexeme().lemma
 
     def examples(self) -> list[AnnotatedString]:
         """Example sentences of this sense, with their sense annotations."""
@@ -630,14 +635,17 @@ class Lexeme(_Item):
     def __repr__(self) -> str:
         return f"Lexeme(id={self._rowid}, lemma={self._lemma!r}, lang={self._lang!r})"
 
+    @property
     def index(self) -> str:
         """The lexeme's id in the database, as a string."""
         return str(self._rowid)
 
+    @property
     def lang(self) -> str:
         """The language code of this lexeme."""
         return self._lang
 
+    @property
     def lemma(self) -> str:
         """The citation form of this lexeme."""
         return self._lemma
@@ -725,16 +733,18 @@ class AnnotatedString:
     def __str__(self) -> str:
         return self._text
 
+    @property
     def text(self) -> str:
         """The plain text."""
         return self._text
 
+    @property
     def lang(self) -> str:
         """The language code of the text."""
         return self._lang
 
     def sense_offsets(self) -> list[tuple[Sense, int, int]]:
-        """The sense-tagged spans: ``(sense, start, end)``, with ``text()[start:end]``
+        """The sense-tagged spans: ``(sense, start, end)``, with ``text[start:end]``
         the tagged token."""
         return [(self._db._sense_by_rowid(s), start, end) for s, start, end in self._offsets]
 
@@ -830,9 +840,10 @@ class Cygnet:
         """The database schema version (always 2 for this version of cyg)."""
         return SCHEMA_VERSION
 
+    @property
     def release(self) -> str | None:
         """The release tag of the database, if it was downloaded."""
-        return self._storage.current_release()
+        return self._storage.release
 
     def upgrade(self, version: str | None = None) -> str:
         """Install the newest release (or ``version``) and switch to it.

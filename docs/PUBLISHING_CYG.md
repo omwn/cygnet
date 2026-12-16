@@ -111,5 +111,5 @@ wordnet database, now lives in the Cygnet repository:
 Its issues, releases and history are there; it is still published on
 PyPI as [`cyg`](https://pypi.org/project/cyg/) (`pip install cyg`).
 This repository is archived and read-only.  Versions 0.0.x here read the
-schema-1 Cygnet databases; cyg 0.1.0 and later read schema 2.
+schema-1 Cygnet databases; cyg 0.2.0 and later read schema 2.
 ```

@@ -16,13 +16,15 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 | **example** | a sentence illustrating a sense |
 | **concept relation**, **sense relation** | typed links between concepts, or between senses |
 
+> **cyg is a beta.**  Its API may change between minor versions (0.1 → 0.2 → ...) without a deprecation period; the [changelog](CHANGELOG.md) lists every breaking change.  Pin a minor version (`cyg~=0.2.0`) if you need stability.
+
 ## Installation
 
 ```bash
 pip install cyg
 ```
 
-Requires Python 3.9+.  cyg 0.1 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
+Requires Python 3.9+.  cyg 0.2 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
 
 ## Quick start
 
@@ -34,10 +36,19 @@ dog = db.concepts(form="dog", langs="en", class_="noun")[0]
 print(dog.ili, dog.class_, dog.gloss("en"))
 print(dog.hypernyms(), dog.hyponyms())
 for sense in dog.senses(["en", "fr"]):
-    print(sense.lang(), sense.lemma(), sense.sense_index)
+    print(sense.lang, sense.lemma, sense.sense_index)
 ```
 
 `Cygnet()` downloads the newest release of the database the first time it is used (see [Configuration](#configuration)).
+
+## API conventions
+
+One rule decides whether a member is a property or a method:
+
+- **Properties** are single values about the item itself, and take no arguments: `id`, `ili`, `class_`, `index`, `lemma`, `lang`, `text`, `form`, `rank`, `is_lemma`, `is_core`, `sense_index`, `truncated`, `translated_from`, and on the database `release`, `build_version`, `schema_version`, `db_path`.  Some (`class_`, `is_core`, `Sense.lemma`) run a small query.
+- **Methods** are everything that returns other items or collections, or takes arguments: `concepts()`, `senses()`, `lexemes()`, `glosses(langs)`, `gloss(lang)`, `concept()`, `lexeme()`, `related(type)`, `relations()`, `hypernyms()`, `wordforms()`, `all_forms()`, `pronunciations()`, `pictograms()`, `examples()`, `sense_offsets()`, `langs()`, `resources()`, `relation_types()`, and the actions `upgrade()` and `close()`.
+
+So `sense.lemma` is a string, while `sense.lexeme()` is a `Lexeme` and `sense.concept().glosses()` a list.  Methods that return lists always return a new list (empty when there is nothing).  The small records `Relation`, `RelationType`, `Pronunciation` and `Resource` are named tuples, read by attribute.
 
 ## Concepts
 
@@ -62,7 +73,7 @@ c.gloss("en")      # a Gloss, or None
 c.glosses()        # every gloss, one per language
 c.senses("en")     # its senses, optionally by language(s)
 c.lexemes("en")    # its lexemes, optionally by language(s)
-c.is_core()        # one of the ~5,000 core concepts?
+c.is_core          # one of the ~5,000 core concepts?
 c.pictograms()     # ARASAAC pictogram ids
 ```
 
@@ -72,14 +83,14 @@ The classes are the members of `cyg.Class`: `noun`, `verb`, `adj`, `adv`, `adp`,
 
 ```python
 g = db.concept("i46360").gloss("en")
-g.text()               # the gloss
-g.lang()               # "en"
+g.text                 # the gloss
+g.lang                 # "en"
 g.truncated            # True if the source wordnet cut it short
 g.translated_from      # the language it was machine-translated from, or None
 g.sense_offsets()      # [(Sense, start, end), ...]: words of the gloss tagged with senses
 ```
 
-The English glosses of CILI concepts are sense-tagged (from the Princeton GlossTag corpus): `g.text()[start:end]` is the word that `Sense` tags.
+The English glosses of CILI concepts are sense-tagged (from the Princeton GlossTag corpus): `g.text[start:end]` is the word that `Sense` tags.
 
 ## Relations
 
@@ -146,8 +157,8 @@ hot.related("extension_of")       # metaphors, metonyms, ... of this sense
 ```python
 db.lexemes(form="run", langs="en")      # two lexemes: the noun and the verb
 lx = db.lexemes(form="ran")[0]
-lx.lemma()          # "run"
-lx.lang()           # "en"
+lx.lemma            # "run"
+lx.lang             # "en"
 lx.class_           # Class.VERB: the class of its senses' concepts
 lx.all_forms()      # ["run", "ran", "runs"]: lemma first
 lx.wordforms()      # [Wordform("run"), ...] with .form, .rank, .is_lemma, .pronunciations()
@@ -160,10 +171,10 @@ lx.concepts()       # their concepts
 ```python
 db.senses(form="chaos", langs=["en", "fr"])
 s = db.senses(form="plain", langs="en")[0]
-s.lang(), s.lemma(), s.sense_index       # "en", "plain", 1 (plain₁)
+s.lang, s.lemma, s.sense_index           # "en", "plain", 1 (plain₁)
 s.concept(), s.lexeme(), s.class_
 for example in s.examples():
-    print(example.text(), example.sense_offsets())
+    print(example.text, example.sense_offsets())
 ```
 
 ## The database
@@ -173,7 +184,7 @@ db.langs()          # {"en": "English", ...}: code to name
 db.resources()      # the merged wordnets: Resource(code, version, label, lang, url,
                     #   citation, licence, licence_url, email, concept_count, sense_count)
 db.build_version    # "20261215093000"
-db.release()        # the release tag, e.g. "2026.12.20", if downloaded
+db.release          # the release tag, e.g. "2026.12.20", if downloaded
 ```
 
 ## Configuration
