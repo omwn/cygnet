@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Aggregate the cleaner's log files and print a cross-wordnet summary table.
 
+The sizes are those of the .cyg files (the log's ``cyg.written``, what the
+.cyg writer wrote), the rest what the cleaner found in the sources and did
+about it.
+
 For every numeric metric stored in the per-wordnet ``*_log.json`` files this
 script shows: the total across all wordnets, the number of wordnets that have
 at least one occurrence, and the top contributors.
@@ -26,17 +30,21 @@ PRESYNTH_DIR = PROJECT_ROOT / "bin" / "cygnets_presynth"
 
 METRICS: list[tuple[str, str, str]] = [
     # section, display label, dot-path
-    ("Statistics",     "concepts (newly created)",          "statistics.concepts.newly_created"),
-    ("Statistics",     "concepts (from CILI)",              "statistics.concepts.from_cili"),
-    ("Statistics",     "concepts (total)",                  "statistics.concepts.total"),
-    ("Statistics",     "lexemes created",                   "statistics.lexemes.created"),
-    ("Statistics",     "senses created",                    "statistics.senses.created"),
-    ("Statistics",     "glosses created",                   "statistics.glosses.created"),
-    ("Statistics",     "concept relations created",         "statistics.relations.concept_relations_created"),
-    ("Statistics",     "sense relations created",           "statistics.relations.sense_relations_created"),
-    ("Statistics",     "examples found",                    "statistics.examples.total_found"),
-    ("Statistics",     "examples processed",                "statistics.examples.processed"),
-    ("Statistics",     "examples skipped",                  "statistics.examples.skipped"),
+    # What the .cyg file holds: the cleaner's record of what its .cyg writer
+    # wrote (``cyg.written``), not what the source or a cleaned WN-LMF file has.
+    ("In the .cyg file", "concepts",                        "cyg.written.ConceptLayer"),
+    ("In the .cyg file", "lexemes",                         "cyg.written.LexemeLayer"),
+    ("In the .cyg file", "senses",                          "cyg.written.SenseLayer"),
+    ("In the .cyg file", "glosses",                         "cyg.written.GlossLayer"),
+    ("In the .cyg file", "examples",                        "cyg.written.ExampleLayer"),
+    ("In the .cyg file", "concept relations",               "cyg.written.ConceptRelationLayer"),
+    ("In the .cyg file", "sense relations",                 "cyg.written.SenseRelationLayer"),
+    ("Left out of the .cyg file", "concepts with no class", "cyg.without_class.concepts"),
+    ("Left out of the .cyg file", "their senses",           "cyg.without_class.senses"),
+    ("Example linking", "examples found in the source",     "statistics.examples.total_found"),
+    ("Example linking", "examples whose word was found",    "statistics.examples.processed"),
+    ("Example linking", "examples whose word was not found", "statistics.examples.skipped"),
+    ("Example linking", "left on their concept (not merged)", "statistics.examples.left_on_synset"),
     ("Relations",      "duplicates removed (concept)",      "relation_processing.duplicates_removed.concept_relations.count"),
     ("Relations",      "duplicates removed (sense)",        "relation_processing.duplicates_removed.sense_relations.count"),
     ("Relations",      "unknown types (concept)",           "relation_processing.unknown_relation_types.concept_relations.count"),

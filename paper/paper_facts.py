@@ -7,11 +7,20 @@ missed.  This recomputes them from a finished build and writes one macro per
 figure, so the paper says \\fact{relations.reversed} and a rebuild updates it.
 
 Sources (all produced by build.sh):
-    web/cygnet.db                    the merged database
-    bin/cygnets_presynth/            Step 1 conversion logs and manifest.txt
+    web/cygnet.db, provenance.db     the merged database
+    bin/cyg/                         the .cyg files the merge read, and their manifest
     bin/relation_conflicts.json      relations dropped while merging (Step 5)
-    bin/raw_wns/                     the multilingual releases' language lexicons
+    bin/raw_wns/                     the downloads: which wordnets.toml URLs failed,
+                                     and how many language lexicons a multilingual
+                                     release has (a fact about the release, which
+                                     no Cygnet file records: Step 1 cleans only the
+                                     members it keeps)
     wordnets.toml                    where each wordnet was downloaded from
+
+Every count of Cygnet's own content comes from the database or the .cyg
+files, never from a WN-LMF file.  The keys keep the names the paper uses
+(cygnet.synsets, cygnet.entries, cygnet.definitions), though the database
+now calls those tables concepts, lexemes and glosses.
 
 Integers get thousands separators in the .tex (1,747).  A key the paper uses
 but the file lacks prints a bold ?? and a LaTeX warning, rather than failing
@@ -35,9 +44,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from cygnet_build.format import cyg
 from cygnet_build.multilex import read_lexicon_header, url_stem
+from cygnet_build.presynth import read_manifest
 from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
-from cygnet_build.presynth import log_path, read_manifest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,8 +61,15 @@ NEVER_RELEASED = {"dn"}
 # Language codes the paper counts as one language: a macrolanguage code
 # (TUFS uses ar and zh) and the individual language other wordnets use.
 SAME_LANGUAGE = {"ar": "arb", "zh": "cmn-Hans"}
-# Tables whose size the paper cites, and which provenance.db tracks.
-SIZE_TABLES = ("concepts", "senses", "lexemes", "glosses", "examples")
+# Tables whose size the paper cites, and which provenance.db tracks: the
+# key the paper uses (\fact{cygnet.synsets}) -> the table in schema 2.
+# The keys are the schema-1 table names, kept so the paper's source need
+# not change.
+SIZE_TABLES = {"synsets": "concepts", "senses": "senses", "entries": "lexemes",
+               "definitions": "glosses", "examples": "examples"}
+# Schema 2's tables as a schema-1 database (an earlier release measured
+# with --baseline) names them.
+SCHEMA_1_TABLES = {"concepts": "synsets", "lexemes": "entries", "glosses": "definitions"}
 # Language of the concepts lexicon of a multilingual release (concepts +
 # language lexicons); each release counts as one wordnet, however many
 # lexicons it has.
@@ -143,6 +160,17 @@ def unreleased_rows(con: sqlite3.Connection, prov: Path) -> None:
     con.execute("DETACH DATABASE prov")
 
 
+def _table_names(con: sqlite3.Connection) -> dict[str, str]:
+    """Schema 2's table names -> this database's: themselves, or the
+    schema-1 names in a database from before schema 2 (no ``lexemes``)."""
+    has_lexemes = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                              "AND name = 'lexemes'").fetchone()
+    names = {table: table for table in SIZE_TABLES.values()}
+    if not has_lexemes:
+        names.update(SCHEMA_1_TABLES)
+    return names
+
+
 def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
                    prov: Path | None = None,
                    extra_languages: frozenset[str] = frozenset()) -> dict:
@@ -163,8 +191,11 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         Facts under 'cygnet': languages (excluding 'mul', counting the
         SAME_LANGUAGE pairs once), wordnets (each multilingual release counted
         once), tufs (TUFS vocabularies among the wordnets), lexicons (every
-        resource but CILI and PWN), and table sizes.
+        resource but CILI and PWN), and table sizes under the keys of
+        SIZE_TABLES.  A database of schema 1 (an earlier release) is read
+        under its own table names.
     """
+    tables = _table_names(con)
     all_codes = [c for (c,) in con.execute("SELECT code FROM resources")]
     unreleased = NEVER_RELEASED.intersection(all_codes)
     codes = [c for c in all_codes
@@ -181,8 +212,8 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
 
     lang_codes = {c for (c,) in con.execute(f"""
         SELECT DISTINCT l.code
-        FROM lexemes x JOIN languages l ON l.rowid = x.language_rowid
-        WHERE l.code != 'mul' AND {keep.format(table='lexemes', alias='x')}
+        FROM {tables['lexemes']} x JOIN languages l ON l.rowid = x.language_rowid
+        WHERE l.code != 'mul' AND {keep.format(table=tables['lexemes'], alias='x')}
     """)}
     facts = {
         "languages": len({SAME_LANGUAGE.get(c, c)
@@ -195,8 +226,9 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         print(f"warning: {', '.join(sorted(unreleased))} present but no "
               "provenance.db given; table sizes omitted", file=sys.stderr)
         return facts
-    for table in SIZE_TABLES:
-        facts[table] = con.execute(
+    for key, table in SIZE_TABLES.items():
+        table = tables[table]
+        facts[key] = con.execute(
             f"SELECT COUNT(*) FROM {table} x "
             f"WHERE {keep.format(table=table, alias='x')}").fetchone()[0]
     return facts
@@ -240,25 +272,29 @@ def converted_facts(sources: list[WordnetSource]) -> dict:
     return {"wordnets": from_converters + len(CONVERTED_ELSEWHERE)}
 
 
-def example_facts(presynth: Path) -> dict:
-    """Examples dropped in conversion, over the files the build used.
+def example_facts(cyg_dir: Path) -> dict:
+    """Examples Cygnet leaves out, over the .cyg files the build merged.
+
+    A source's synset example that no sense could be found for stays on its
+    concept in the .cyg file, and the merge does not take it (an example in
+    Cygnet illustrates a sense).  A sense's example whose word was not found
+    is kept, without the word marked, so it is not counted.
 
     Args:
-        presynth: The bin/cygnets_presynth directory.
+        cyg_dir: The bin/cyg directory, with the manifest Step 1 wrote.
 
     Returns:
-        {'excluded': n, 'wordnets': m}: skipped examples summed over the Step 1
-        logs of files in manifest.txt, and how many files had any.
+        {'excluded': n, 'wordnets': m}: the examples of a concept only,
+        summed over the files in the manifest, and how many files had any.
     """
     excluded = wordnets = 0
-    for name in read_manifest(presynth) or []:
-        log = log_path(presynth / name)
-        if not log.exists():
+    for name in read_manifest(cyg_dir) or []:
+        path = cyg_dir / name
+        if not path.exists():
             continue
-        stats = json.loads(log.read_text(encoding="utf-8")).get("statistics", {})
-        skipped = stats.get("examples", {}).get("skipped", 0)
-        excluded += skipped
-        wordnets += skipped > 0
+        _of_sense, of_concept = cyg.example_counts(path)
+        excluded += of_concept
+        wordnets += of_concept > 0
     return {"excluded": excluded, "wordnets": wordnets}
 
 
@@ -289,7 +325,11 @@ def multilingual_facts(
     """Languages in each multilingual release, and how many the build kept.
 
     A language lexicon is kept only if its language already has another
-    wordnet in the build (see plan_multilexicon in 01_clean.py).
+    wordnet in the build (see plan_multilexicon in 01_clean.py).  The
+    languages a release has is a fact about the release, not about
+    Cygnet: Step 1 cleans only the members it keeps, so no .cyg file or
+    table holds the others, and they are counted from the downloaded
+    files' names.  What the build kept is counted from the database.
 
     Args:
         con: Connection to cygnet.db.
@@ -334,7 +374,7 @@ def baseline_facts(db: Path, releases: tuple[str, ...],
         con.close()
 
 
-def build_facts(db: Path, presynth: Path, conflicts: Path, toml: Path,
+def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
                 raw_wns: Path, prov: Path | None = None) -> dict:
     """Every figure the paper cites, as a nested dict.
 
@@ -343,7 +383,7 @@ def build_facts(db: Path, presynth: Path, conflicts: Path, toml: Path,
 
     Args:
         db: cygnet.db.
-        presynth: bin/cygnets_presynth.
+        cyg_dir: bin/cyg.
         conflicts: bin/relation_conflicts.json.
         toml: wordnets.toml.
         raw_wns: bin/raw_wns.
@@ -369,7 +409,7 @@ def build_facts(db: Path, presynth: Path, conflicts: Path, toml: Path,
     return {
         "cygnet": cygnet,
         "converted": converted_facts(sources),
-        "examples": example_facts(presynth),
+        "examples": example_facts(cyg_dir),
         "relations": relation_facts(json.loads(conflicts.read_text(encoding="utf-8"))),
         "multilingual": multilingual,
     }
@@ -409,8 +449,7 @@ def main() -> int:
     parser.add_argument("--db", type=Path, default=PROJECT_ROOT / "web" / "cygnet.db")
     parser.add_argument("--prov", type=Path,
                         default=PROJECT_ROOT / "web" / "provenance.db")
-    parser.add_argument("--presynth", type=Path,
-                        default=PROJECT_ROOT / "bin" / "cygnets_presynth")
+    parser.add_argument("--cyg-dir", type=Path, default=PROJECT_ROOT / "bin" / "cyg")
     parser.add_argument("--conflicts", type=Path,
                         default=PROJECT_ROOT / "bin" / "relation_conflicts.json")
     parser.add_argument("--toml", type=Path, default=PROJECT_ROOT / "wordnets.toml")
@@ -426,7 +465,7 @@ def main() -> int:
     args = parser.parse_args()
 
     prov = args.prov if args.prov.exists() else None
-    facts = build_facts(args.db, args.presynth, args.conflicts, args.toml, args.raw,
+    facts = build_facts(args.db, args.cyg_dir, args.conflicts, args.toml, args.raw,
                         prov)
     if args.baseline:
         sources = load_wordnets(args.toml)

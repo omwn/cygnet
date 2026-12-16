@@ -34,10 +34,8 @@ apart from what is listed here.
 
 ## Downstream
 
-- [ ] **Paper**: the `\fact` keys `cygnet.synsets`, `cygnet.entries` and
-      `cygnet.definitions` are now `cygnet.concepts`, `cygnet.lexemes` and
-      `cygnet.glosses` (`paper/paper_facts.py`); rename them in the LaTeX
-      sources.  `paper_facts.NEVER_RELEASED` still leaves DanNet (`dn`) out.
+- [ ] **Paper**: `paper_facts.NEVER_RELEASED` still leaves DanNet (`dn`)
+      out of the counts; revisit once a release includes it.
 - [ ] **Sites** ([`docs/SITES.md`](docs/SITES.md)): the new page needs
       schema-2 databases and web-data format 2, so each site must be
       rebuilt, not only given the new `index.html` and `relations.json`;
