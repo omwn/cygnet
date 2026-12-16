@@ -1043,3 +1043,13 @@ design).
   `translations-status.json`, and the URL baseline once complete), then
   builds as before.  `check-wordnets.yml` also reports the last run's
   `pending` count.
+
+### Phase 5d, second round (2026-12-16)
+
+The graph's nodes are now cards like a search result's concept box (word ·
+class · gloss, wrapped), all alike; edges carry the relation (coloured,
+labelled, arrowed), each relation drawn one way (hyponym → hypernym, whole →
+part, else source → target; symmetric without an arrow).  The start node is
+removable; − is refused (greyed, explained) when it would cut a node off.
+Limits 24 / 10 for the larger nodes.  The sense graph is shown in a sense's
+drop-down (and on the sense view) whenever it has sense relations.
