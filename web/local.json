@@ -17,12 +17,7 @@
     }
   },
 
-  "logo": {
-    "src":  "img/omw-logo.svg",
-    "url":  "https://omwn.org",
-    "alt":  "Open Multilingual Wordnet",
-    "name": "OMW"
-  },
+  "logo": null,
 
   "displayLanguage": "en",
 

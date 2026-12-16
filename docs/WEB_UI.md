@@ -247,11 +247,11 @@ results) surfaces it yet.
 
 ### Wordnets table
 
-One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI and the machine-translated glosses (`mtg`) left out: the build makes them, and neither is a wordnet (a line under the table links to the translations' summary).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the name, and the row, open the summary page.
+One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI and the machine-translated glosses (`mtg`) left out: the build makes them, and neither is a wordnet (a line under the table links to the translations' summary).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
 
 ### Wordnet summary page
 
-Clicking a row of the Wordnets table (or the wordnet's name) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
+Clicking a row of the Wordnets table (anywhere but its links) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
 
 The summary page shows:
 - **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation

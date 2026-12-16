@@ -1331,6 +1331,17 @@ def _box(page: Page, selector: str) -> dict:
     return page.locator(selector).first.bounding_box()
 
 
+def _with_a_logo(page: Page) -> None:
+    """Serve Cygnet's own local.json with a header logo, as a site that
+    has one (OMW Kinship, ...) would; Cygnet's own has none."""
+    def with_logo(route):
+        config = route.fetch().json()
+        config['logo'] = {'src': 'img/omw-logo.svg', 'url': 'https://omwn.org',
+                          'alt': 'Open Multilingual Wordnet', 'name': 'OMW'}
+        route.fulfill(json=config)
+    page.route('**/local.json', with_logo)
+
+
 class TestHeaderLayout:
     def test_no_display_language_menu_in_the_header(self, page_ready: Page):
         header = page_ready.locator('header')
@@ -1368,9 +1379,15 @@ class TestHeaderLayout:
         page_ready.locator('button[title="Help"]').click()
         expect(page_ready.locator('text=Filtering & display')).to_be_visible()
 
+    def test_cygnet_has_no_header_logo(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        expect(page.locator('[data-testid="header-logo"] img')).to_have_count(0)
+        expect(page.locator('header')).not_to_contain_text('OMW')
+
     @pytest.mark.parametrize('width', [1024, 1280])
     def test_one_row_with_the_logo_on_the_right(self, page: Page, http_server_with_site_config, width):
         page.set_viewport_size({'width': width, 'height': 800})
+        _with_a_logo(page)
         _open(page, http_server_with_site_config)
         parts = {name: _box(page, selector) for name, selector in {
             'title': 'header h1', 'tabs': '[data-testid="tabs"]',
@@ -1388,6 +1405,7 @@ class TestHeaderLayout:
     def test_a_phone_wraps_the_header(self, phone_page: Page, http_server_with_site_config):
         """Title and logo on the first line, the tabs on the next, the
         search box and Settings under them; nothing wider than the screen."""
+        _with_a_logo(phone_page)
         _open(phone_page, http_server_with_site_config)
         title, logo = _box(phone_page, 'header h1'), _box(phone_page, '[data-testid="header-logo"] img')
         tabs, search = _box(phone_page, '[data-testid="tabs"]'), _box(phone_page, 'input[placeholder*="word"]')
@@ -1502,8 +1520,8 @@ class TestWordnetsTable:
         assert {'wn-en', 'wn-fr'} <= set(codes)
 
     def test_no_hover_box(self, page_ready: Page):
-        """A row has no pop-up box of details: its name and the row itself
-        open the wordnet's summary page."""
+        """A row has no pop-up box of details: the row opens the wordnet's
+        summary page, and the name links to its website."""
         self._open_wordnets(page_ready)
         row = page_ready.locator('tr[data-wordnet="wn-en"]')
         row.hover()
@@ -1951,17 +1969,37 @@ def _open_wordnet_summary(page: Page, label: str = 'Test English WordNet') -> No
     page.locator('button', has_text='Wordnets').click()
     page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
     row = page.locator('tr', has_text=label)
-    row.locator('td').nth(1).locator('a').click()
+    row.locator('td').nth(2).click()             # a cell, not the name's link
     page.wait_for_selector('[data-testid="wordnet-summary"]', timeout=5_000)
 
 
 class TestWordnetSummary:
     """Wordnet summary page — basic behaviour (no provenance DB required)."""
 
-    def test_the_name_opens_the_summary(self, page_ready: Page):
-        """Clicking a wordnet's name in the Wordnets table shows its summary page."""
+    def test_a_cell_opens_the_summary(self, page_ready: Page):
+        """Clicking a cell of a wordnet's row in the Wordnets table shows its summary page."""
         _open_wordnet_summary(page_ready)
         expect(page_ready.locator('[data-testid="wordnet-summary"]')).to_be_visible()
+
+    def test_the_name_links_to_the_wordnets_website(self, page: Page, http_server):
+        """The wordnet's name links to its own website, in a new tab; a
+        wordnet with no website has its name as plain text."""
+        def with_url(route):
+            manifest = route.fetch().json()
+            for resource in manifest['resources']:
+                if resource['code'] == 'wn-en':
+                    resource['url'] = 'https://example.org/wn-en'
+                if resource['code'] == 'wn-fr':
+                    resource['url'] = None
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json', with_url)
+        _open(page, http_server)
+        page.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        link = page.locator('tr[data-wordnet="wn-en"] td.rtable-title a')
+        expect(link).to_have_attribute('href', 'https://example.org/wn-en')
+        expect(link).to_have_attribute('target', '_blank')
+        expect(page.locator('tr[data-wordnet="wn-fr"] td.rtable-title a')).to_have_count(0)
 
     def test_summary_shows_wordnet_name(self, page_ready: Page):
         """Summary page heading contains the wordnet label."""

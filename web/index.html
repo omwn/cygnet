@@ -5727,8 +5727,9 @@
                                             {sortedResources.map((r, i) => {
                                                 const licence = resourceLicence(r);
                                                 return (
-                                                // The row opens the wordnet's summary page; its
-                                                // links and the citation work as themselves.
+                                                // The row opens the wordnet's summary page; the
+                                                // wordnet's name links to its website, and the
+                                                // other links and the citation work as themselves.
                                                 <tr key={r.code + '|' + i} data-wordnet={r.code}
                                                     onClick={e => { if (!e.target.closest('a, details')) openWordnet(r.code); }}
                                                     className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 cursor-pointer ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
@@ -5738,10 +5739,11 @@
                                                             : '—'}
                                                     </td>
                                                     <td className="rtable-title px-3 py-2 font-medium">
-                                                        <a href={`#/wordnet/${encodeURIComponent(r.code)}`}
-                                                            onClick={e => { e.preventDefault(); openWordnet(r.code); }}
-                                                            title="Show this wordnet's summary"
-                                                            className="text-indigo-600 hover:underline">{r.label || r.code}</a>
+                                                        {r.url
+                                                            ? <a href={r.url} target="_blank" rel="noopener noreferrer"
+                                                                title="This wordnet's website"
+                                                                className="text-indigo-600 hover:underline">{r.label || r.code}</a>
+                                                            : (r.label || r.code)}
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums" data-label="Concepts">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
                                                     <td className="px-3 py-2 text-right tabular-nums" data-label="Senses">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
