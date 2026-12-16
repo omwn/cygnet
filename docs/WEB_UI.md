@@ -12,7 +12,7 @@ At runtime the browser fetches two gzipped databases from the same directory as 
 | `provenance.db.gz` | Per-row source attribution |
 | `relations.json` | The relation registry as the page reads it: names, hierarchy, labels, colours (see below) |
 
-For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `scripts/serve.py`: Python's HTTP server with byte ranges added, which the packed data below needs.
+For local development, all three files must be in `web/` and the page must be served over HTTP (not `file://`) so that `fetch()` works.  Use `bash run.sh`, which starts `scripts/serve.py`: Python's HTTP server with byte ranges added, which the packed data below is read with (`--no-range` turns them off, to try the page on a host without them).
 
 ### Static data (`web/data/`)
 
@@ -54,7 +54,7 @@ The writers are in `cygnet_build/merge.py` (`write_*`); their docstrings give ev
 - **Concept**: `{class, ili, g, gr, gtf, ga, truncated, s, senses, cr, ci, ara, arv, core}`.  `g` is the gloss by language, `gr` its rowid (for *Show sources*), `gtf` the language a machine-translated gloss was translated from, `ga` the annotations of the English gloss, `truncated` (only when there is one) the languages whose gloss the source cut short.  `s` lists the senses by language and `senses` has them: `{id, l, v, p, lg, c, ind, ex, sr, si, class}`.
 - **Relations** are stored once (docs/SCHEMA.md).  A record lists those its concept or sense is the source of as **outgoing** (`cr`, `sr`) and those it is the target of as **incoming** (`ci`, `si`), each `{type, to}`: `type` is the registry name (`class_hyponym_of`, `part_meronym_of`, …), `to` the item at the other end (plus `subtype`/`subtypeLabel`; a sense relation also `toForm` and `toConcept`).  A symmetric relation (`similar`, `antonym`, …) is outgoing at both ends.
 - **Sources**: `{s, n, g, r, t}`: the concept's own sources, its senses', its glosses', the concepts at the other end of its relations, and the senses at the other end of its senses' relations.
-- **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets`; a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.
+- **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets` (which leaves out `cili`, `pwn` and `mtg`); a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.  `version` is the source's own; `licence` is the licence's clean name ("CC BY 4.0", "WordNet Licence") and `licenceUrl` the address of its text, both from `cygnet_build/licences.py`.
 - **Summary** (`summaries/<wordnet>.json`): `classStats` (`class`, `count`, `iliCount`), `iliPct`, `glossCount`, `exampleCount`, `examples` (`class`, `form`, `concept`), `conceptRelations` and `senseRelations` (`type`, `count`, an example `source` and `target`, for senses `sourceForm` and `targetForm`; each relation counted once, in its stored direction), `directionSwaps`, `leftOut` (`concepts` of `ofConcepts`, `senses` of `ofSenses`, `relations`; `lowConfidence`; `examples` of `ofExamples`), `sourceUrl`, `lmfFile`.
 
 Inside the page a relation is a **link** `{t, to, …}`: `t` is the registry name for an outgoing or symmetric relation and `-` + the name for an incoming one, so `-part_meronym_of` reads "has part".  The database mode builds the same links from `source_rowid`/`target_rowid` (`queryRelations()`).
@@ -88,7 +88,7 @@ Without these two packs (an older build) the page loads the provenance database,
 GitHub Pages allows 1 GB a site, and the data grows with every wordnet.  In order:
 
 1. Take the databases off the site once no feature of the page needs them (they stay release downloads).  Done: the site is `data/`, the summaries and the page.
-2. Serve `data/` from another host and point `data.url` at it.  It must send `Access-Control-Allow-Origin` and answer `Range` requests; parts are about 16 MB, so they fit hosts with a per-file limit.
+2. Serve `data/` from another host and point `data.url` at it.  It must send `Access-Control-Allow-Origin` and should answer `Range` requests; parts are at most about 4 MB, so they fit hosts with a per-file limit.
 
 #### Packs
 
@@ -96,19 +96,20 @@ A concept is not a file of its own (there are hundreds of thousands), nor is a s
 
 - A **record** is one line: the key as JSON, a tab, the value as JSON.
 - A **group** is a run of consecutive records, compressed as one gzip member: up to 16 concepts (or about 48 KB); the search forms of about 32 KB of matches; some 4,000 senses.
-- A **part** is a file of whole groups, at most about 16 MB: `concepts-<version>-01.gz`, `-02.gz`, ...  The parts in order are an ordinary multi-member gzip file, so `zcat concepts-*-??.gz` prints every record.
+- A **part** is a file of whole groups, at most about 4 MB (`PackLayout.part_bytes`): `concepts-<version>-01.gz`, `-02.gz`, ...  The parts in order are an ordinary multi-member gzip file, so `zcat concepts-*-??.gz` prints every record.
 - The **index**, `concepts-<version>.idx.json`, has the first key of each group (`first`), where each group starts and ends (`offsets`, counted through the parts laid end to end; group *g* is bytes `offsets[g]` up to but not including `offsets[g+1]`), and each part's `file`, `start` and `bytes`.  `keyType` says whether keys are integers, compared as numbers, or strings, compared by code point.
 - `manifest.json` → `packs.<name>` gives the pack's `index`, `files`, total `bytes` and `records`; `packs.format` is the format number (1).
 
-To read a record the page finds its group in the index, fetches that group's bytes with one `Range` request, and decompresses it with the browser's `DecompressionStream` (browsers from before 2023 load a small inflater instead).  It keeps up to 500 groups in memory and has at most 8 requests in flight.
+To read a record the page finds its group in the index, fetches that group's bytes with one `Range` request (`packSlice()`), and decompresses it with the browser's `DecompressionStream` (browsers from before 2023 load a small inflater instead).  It keeps up to 500 groups in memory and has at most 8 requests in flight.  A pack smaller than `data.wholeFileMax` bytes (default 1 MB) is fetched whole instead.
 
-Three things can go wrong, and each shows a message at the top of the page:
+**A `200` to a `Range` request** (the whole file) is never shown to the user.  The host itself may answer ranges, while a browser cache hands back a whole stored copy, or a proxy on the visitor's network drops the header.  The page asks once more with `cache: 'no-store'`; if that is also a `200`, it keeps the part it was sent and takes the group from it, and from then on fetches parts whole (`wholePart()`; up to 16 kept, most recently used).  Parts are about 4 MB, so this costs little.  `scripts/serve.py --no-range` is such a host, and a UI test reads a site from it.
+
+Two things can go wrong, and each shows a message at the top of the page:
 
 - **The site was rebuilt while the page was open.**  The build version is in every file name, so the old files are gone (404), never replaced by another build's bytes: the page asks for a reload.
-- **The host ignores `Range`** (it answers 200 with the whole file): the page stops the download and says so.  A pack smaller than `data.wholeFileMax` bytes (default 1 MB) is fetched whole and needs no range support.  A site on a host that does not answer `Range` sets it above the size of its largest pack.
 - **A request failed**: the record is not cached as missing, and is fetched again when next needed.
 
-Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`), the keys asked for (`asked(pack)`), and the caps on what one search reads (`limits`).
+Tests set `data.wholeFileMax` to 0, so that even their tiny packs are read by range.  `window._packTestHook` gives tests the reader (`get(pack, key)`, `range(pack, start, keep, limit)`), its counters (`stats`: `rangeRequests`, `wholeFiles`, `groups`, and `rangeIgnored`, the range requests answered whole twice), the keys asked for (`asked(pack)`), and the caps on what one search reads (`limits`).
 
 ---
 
@@ -221,11 +222,15 @@ results) surfaces it yet.
 | `browser` | Browser | Search + concept/sense view |
 | `about` | About | Download links, citation guidance, language data, ARASAAC info |
 | `publications` | Publications | Key papers + wordnet citations from DB |
-| `wordnets` | Wordnets | Per-resource table; clicking ⓘ opens a per-wordnet summary page |
+| `wordnets` | Wordnets | Per-wordnet table; clicking a row opens the wordnet's summary page |
+
+### Wordnets table
+
+One row per wordnet in `resources` (the manifest's, or the database's), CILI left out: it is the index the concepts are linked through, not a wordnet.  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the name, and the row, open the summary page.
 
 ### Wordnet summary page
 
-Clicking the ⓘ button on any row of the Wordnets table sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
+Clicking a row of the Wordnets table (or the wordnet's name) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
 
 The summary page shows:
 - **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation
@@ -239,17 +244,21 @@ The data is the wordnet's summary file (`summaries/<code>.json`, written by `wri
 The `core_concepts` table is populated from `cygnet_build/data/wn-core-ili.tab` (4 960 ILI codes from the OMWN core set).  It is used in two places:
 
 1. **Summary page** — core concepts are preferred when selecting example lemmas and relation pairs
-2. **Concept view** — the heading of a core concept says "Core concept", with the tooltip "A widely-known concept: one of the 4,960 OMWN core concepts"
+2. **Concept view** — the heading above the gloss says "Core concept" (shown in capitals, CORE CONCEPT) instead of "Concept", with the tooltip "A widely-known concept: one of the 4,960 OMWN core concepts".  No symbol marks a core concept anywhere else
 
 ### Truncated glosses
 
-A gloss the source gives only the start of (`glosses.truncated`) is followed by "(truncated)", with the tooltip "The source gives only the start of this gloss".  A machine translation of such a gloss is marked too ("… the start of the gloss this translates").
+A gloss the source gives only the start of (`glosses.truncated`) is followed by "(truncated)", with the tooltip "The source gives only the start of this gloss", on the concept view and in a search result's concept box.  A machine translation of such a gloss is marked too ("… the start of the gloss this translates").
+
+### Search results
+
+Results are grouped by language, then by class.  A result card has two parts: the lemma with its sense index, then, after a thin grey divider (`.sr-concept`'s left border), the concept box (`.concept-inner`: label, class, gloss), which opens the concept view.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box, with no divider.  *Compact results* (Settings) keeps the layout and tightens the spacing.
 
 ---
 
 ## ARASAAC images
 
-The `arasaac` table in `cygnet.db` maps concept rowids to ARASAAC pictogram IDs.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.
+The `arasaac` table in `cygnet.db` maps concept rowids to ARASAAC pictogram IDs.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss; a search result only in its open drop-down.
 
 Image URL pattern: `https://static.arasaac.org/pictograms/{id}/{id}_500.png`
 Attribution link: `https://arasaac.org/en/pictograms/{id}/`
@@ -260,7 +269,7 @@ Attribution link: `https://arasaac.org/en/pictograms/{id}/`
 
 UI tests live in `tests/test_ui.py` and use Playwright (Chromium).  The test fixture in `tests/conftest.py`:
 
-1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral)
+1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral, a pronunciation; that build makes mouse, i9, a core concept)
 2. Gzips both DBs
 3. Copies `web/index.html`, `web/relations.json`, and the gzipped DBs into a temp directory
 4. Starts a local HTTP server on port 9877 serving that directory

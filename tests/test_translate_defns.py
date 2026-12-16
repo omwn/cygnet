@@ -1,137 +1,142 @@
-"""Unit tests for cygnet_build/steps/04_translate.py."""
+"""Unit tests for cygnet_build/steps/04_translate.py.
+
+argostranslate is an optional dependency (the "translate" extra), so a stub
+module stands in for it here; the step itself imports it only when asked
+to translate.
+"""
 
 import importlib.util
-import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
+from test_mtg import write_source
 
-# 04_translate.py imports argostranslate at module level, which is an
-# optional dependency (the "translate" extra — see pyproject.toml) only
-# installed when a build explicitly requests it. Skip this whole module
-# rather than erroring out the entire test session's collection when it's
-# absent, which is the default for a plain `build.sh` run.
-pytest.importorskip('argostranslate')
+from cygnet_build.format import cyg
 
-# Load module from numerically-prefixed filename
 _script = Path(__file__).parent.parent / 'cygnet_build' / 'steps' / '04_translate.py'
 _spec = importlib.util.spec_from_file_location('translate_defns', _script)
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules['translate_defns'] = _mod
 _spec.loader.exec_module(_mod)
 
-main = _mod.main
-create_cyg_from_translations = _mod.create_cyg_from_translations
+
+class _Package:
+    def __init__(self, from_code, fail=False):
+        self.from_code, self.to_code, self.fail = from_code, 'en', fail
+
+    def download(self):
+        if self.fail:
+            raise ConnectionError('no network')
+        return f'/models/{self.from_code}-en.argosmodel'
 
 
-def _stub_pipeline(monkeypatch, glosses, by_language):
-    """Mock every main() dependency except translate_language_batch."""
-    monkeypatch.setattr(_mod, 'extract_glosses', lambda: glosses)
-    monkeypatch.setattr(_mod, 'get_already_translated', lambda: set())
-    monkeypatch.setattr(_mod, 'filter_pending_glosses', lambda g, t: g)
-    monkeypatch.setattr(_mod, 'group_by_language', lambda g: by_language)
-    monkeypatch.setattr(_mod, 'create_cyg_from_translations', lambda: None)
+class _Language:
+    def __init__(self, code):
+        self.code = code
+
+    def get_translation(self, _to):
+        return types.SimpleNamespace(translate=lambda text: f'[{self.code}] {text}')
 
 
-class TestMainLanguageIsolation:
-    """A single language's translate_language_batch failure must not abort
-    the rest of what's otherwise a multi-hour run — see the try/except
-    added around that call in main()'s loop.
-    """
+def _stub_argos(packages):
+    """argostranslate.package and argostranslate.translate, as stub modules."""
+    installed = [_Language('en')]
+    package = types.ModuleType('argostranslate.package')
+    package.calls = []
+    package.update_package_index = lambda: package.calls.append('index')
+    package.get_available_packages = lambda: packages
 
-    def test_continues_past_a_failing_language(self, monkeypatch, capsys):
-        glosses = [
-            {'definiendum_id': 'cili.i1', 'language': 'bn', 'definition': 'x'},
-            {'definiendum_id': 'cili.i2', 'language': 'fr', 'definition': 'y'},
-        ]
-        _stub_pipeline(monkeypatch, glosses, {
-            'bn': [glosses[0]],
-            'fr': [glosses[1]],
-        })
-
-        calls = []
-
-        def fake_translate(lang_code, lang_glosses, output_file):
-            calls.append(lang_code)
-            if lang_code == 'bn':
-                raise KeyError('packages')
-
-        monkeypatch.setattr(_mod, 'translate_language_batch', fake_translate)
-
-        main()  # must not raise
-
-        assert calls == ['bn', 'fr']
-        assert 'bn failed unexpectedly' in capsys.readouterr().out
-
-    def test_multiple_failures_still_processes_all_languages(self, monkeypatch):
-        glosses = [{'definiendum_id': f'cili.i{i}', 'language': lang, 'definition': 'x'}
-                   for i, lang in enumerate(['a', 'b', 'c'])]
-        _stub_pipeline(monkeypatch, glosses, {
-            'a': [glosses[0]], 'b': [glosses[1]], 'c': [glosses[2]],
-        })
-
-        calls = []
-
-        def fake_translate(lang_code, lang_glosses, output_file):
-            calls.append(lang_code)
-            raise RuntimeError('simulated MT pipeline failure')
-
-        monkeypatch.setattr(_mod, 'translate_language_batch', fake_translate)
-
-        main()  # must not raise even if every language fails
-
-        assert calls == ['a', 'b', 'c']
-
-    def test_no_pending_glosses_skips_loop_cleanly(self, monkeypatch):
-        _stub_pipeline(monkeypatch, [], {})
-        called = []
-        monkeypatch.setattr(
-            _mod, 'translate_language_batch', lambda *a: called.append(a)
-        )
-
-        main()
-
-        assert called == []
+    def install_from_path(path):
+        package.calls.append(path)
+        installed.append(_Language(path.split('/')[-1].split('-')[0]))
+    package.install_from_path = install_from_path
+    translate = types.ModuleType('argostranslate.translate')
+    translate.get_installed_languages = lambda: installed
+    root = types.ModuleType('argostranslate')
+    root.package, root.translate = package, translate
+    return {'argostranslate': root, 'argostranslate.package': package,
+            'argostranslate.translate': translate}
 
 
-class TestCreateCygFromTranslations:
-    """Each gloss of mtg.cyg must record which language it was translated
-    from, so cygnet_build.merge can carry that through to the glosses table;
-    see tests/test_cyg_merge.py::TestCiliAndMtg for the merge side.
-    """
+@pytest.fixture()
+def argos(monkeypatch):
+    modules = _stub_argos([_Package('da'), _Package('zh'), _Package('sv', fail=True)])
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(_mod, 'RETRY_BASE_DELAY', 0)
+    return modules['argostranslate.package']
 
-    def _write_jsonl(self, tmp_path, monkeypatch, records):
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / 'bin' / 'cyg').mkdir(parents=True)
-        monkeypatch.setattr(_mod, 'CYG_DIR', tmp_path / 'bin' / 'cyg')
-        jsonl = tmp_path / 'bin' / 'translated_glosses.jsonl'
-        jsonl.write_text('\n'.join(json.dumps(r) for r in records) + '\n')
 
-    def _rows(self, tmp_path):
-        from cygnet_build.format import cyg
-        return [{'concept': g.definiendum, 'language': g.language,
-                 'translated_from': g.translated_from, 'definition': g.text}
-                for g in cyg.read_cyg(tmp_path / 'bin' / 'cyg' / 'mtg.cyg')[1]]
+@pytest.fixture()
+def no_argos(monkeypatch):
+    for name in ('argostranslate', 'argostranslate.package', 'argostranslate.translate'):
+        monkeypatch.setitem(sys.modules, name, None)   # import fails
 
-    def test_row_has_translated_from(self, tmp_path, monkeypatch):
-        self._write_jsonl(tmp_path, monkeypatch, [{
-            'translated_definition': 'a dog',
-            'definiendum_id': 'cili.i1',
-            'source_language': 'hu',
-            'source_text': 'kutya',
-        }])
-        create_cyg_from_translations()
-        assert self._rows(tmp_path) == [{'concept': 'cili.i1', 'language': 'en',
-                                         'translated_from': 'hu', 'definition': 'a dog'}]
 
-    def test_different_source_languages_recorded_independently(self, tmp_path, monkeypatch):
-        self._write_jsonl(tmp_path, monkeypatch, [
-            {'translated_definition': 'a dog', 'definiendum_id': 'cili.i1',
-             'source_language': 'hu', 'source_text': 'kutya'},
-            {'translated_definition': 'a cat', 'definiendum_id': 'cili.i2',
-             'source_language': 'ru', 'source_text': 'kot'},
-        ])
-        create_cyg_from_translations()
-        assert {r['concept']: r['translated_from'] for r in self._rows(tmp_path)} == {
-            'cili.i1': 'hu', 'cili.i2': 'ru'}
+class TestArgosTranslator:
+    def test_translates_with_the_installed_model(self, argos):
+        translator = _mod.load_translator()
+        translate = translator.for_language('da')
+        assert translate('en hund') == '[da] en hund'
+        assert argos.calls == ['index', '/models/da-en.argosmodel']
+        translator.for_language('da')
+        assert argos.calls.count('index') == 1       # the index is updated once
+
+    def test_a_variety_uses_its_base_language(self, argos):
+        assert _mod.load_translator().for_language('zh-Hant')('x') == '[zh] x'
+
+    def test_no_model(self, argos):
+        assert _mod.load_translator().for_language('kl') is None
+
+    def test_a_download_that_keeps_failing_raises(self, argos):
+        with pytest.raises(ConnectionError):
+            _mod.load_translator().for_language('sv')
+
+    def test_none_without_argostranslate(self, no_argos):
+        assert _mod.load_translator() is None
+
+
+def _cyg_dir(tmp_path):
+    d = tmp_path / 'cyg'
+    d.mkdir()
+    write_source(d, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat…')])
+    return d
+
+
+class TestMain:
+    def test_translate(self, argos, tmp_path):
+        d = _cyg_dir(tmp_path)
+        assert _mod.main(['--cyg-dir', str(d), '--translate',
+                          '--cache', str(tmp_path / 'cache.jsonl')]) == 0
+        glosses = [r for r in cyg.iter_records(d / 'translations' / 'dn.cyg.gz')
+                   if isinstance(r, cyg.Gloss)]
+        assert [(g.text, g.truncated) for g in glosses] == [
+            ('[da] en hund', False), ('[da] en kat…', True)]
+        assert (d / 'translations' / 'status.json').exists()
+        assert (tmp_path / 'cache.jsonl').read_text(encoding='utf-8').count('\n') == 2
+
+    def test_a_failing_language_does_not_stop_the_rest(self, argos, tmp_path, capsys):
+        d = _cyg_dir(tmp_path)
+        write_source(d, [('sw.s1', 'sv', 'en hund')], 'sw', 'sv')
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--cache',
+                          str(tmp_path / 'c.jsonl')]) == 0
+        assert (d / 'translations' / 'dn.cyg.gz').exists()
+        out = capsys.readouterr().out
+        assert 'no translator for sv' in out and 'not yet translated: sw' in out
+
+    def test_without_argostranslate_stale_files_are_reported(self, no_argos, tmp_path, capsys):
+        d = _cyg_dir(tmp_path)
+        assert _mod.main(['--cyg-dir', str(d), '--translate']) == 0
+        out = capsys.readouterr().out
+        assert 'argostranslate is not installed' in out
+        assert 'not yet translated: dn' in out
+
+    def test_require_current_makes_a_stale_file_an_error(self, no_argos, tmp_path):
+        d = _cyg_dir(tmp_path)
+        assert _mod.main(['--cyg-dir', str(d), '--require-current']) == 1
+
+    def test_checking_only_never_imports_argostranslate(self, no_argos, tmp_path):
+        d = _cyg_dir(tmp_path)
+        assert _mod.main(['--cyg-dir', str(d)]) == 0

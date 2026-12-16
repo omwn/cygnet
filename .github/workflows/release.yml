@@ -40,21 +40,18 @@ jobs:
       - name: Download wordnet data
         run: bash build.sh --download-only
 
-      - name: Fetch pre-translated glosses (best-effort)
+      - name: Fetch the translated glosses (best-effort)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # The merge reads bin/cyg/mtg.cyg.  A release published before the
-        # .cyg format has mtg.tsv only, which is converted.
-        run: |
-          mkdir -p bin/cyg
-          rm -f bin/cyg/mtg.cyg
-          if gh release download translated-glosses --pattern mtg.cyg --dir bin/cyg/ --clobber; then
-            echo "Fetched mtg.cyg"
-          elif gh release download translated-glosses --pattern mtg.tsv --dir bin/ --clobber; then
-            uv run python -m cygnet_build.mtg bin/mtg.tsv bin/cyg/mtg.cyg
-          else
-            echo "No translated-glosses release found; continuing without translations"
-          fi
+        # One <wordnet id>.cyg.gz per wordnet, from the rolling
+        # translated-glosses release (scripts/upload_translations.sh
+        # publishes them; translation never runs in CI).  Step 4 of the
+        # build checks each file's inventory hash against the wordnet's
+        # glosses: a current file is merged as it is, a stale one is pruned
+        # of translations of changed glosses and reported in the log.  No
+        # release or no files yet (a first run) is not an error: the build
+        # goes on without translations.
+        run: uv run python -m cygnet_build.mtg fetch bin/cyg/translations
 
       - name: Build databases
         run: bash build.sh --build-only --skip-tests

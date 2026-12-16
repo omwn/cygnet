@@ -53,12 +53,14 @@ class PackLayout:
             uncompressed bytes (one longer record still gets its own group).
         part_bytes: A part is closed before it would pass this many bytes.
             A host's CDN may fetch a whole file to answer the first request
-            for any part of it, so parts are kept small.
+            for any part of it, and the page falls back to reading a whole
+            part where something between it and the host ignores Range
+            requests, so parts are kept small (about 4 MB).
         level: zlib compression level.
     """
     max_records: int = 16
     max_raw: int = 48_000
-    part_bytes: int = 16_000_000
+    part_bytes: int = 4_000_000
     level: int = 9
 
 

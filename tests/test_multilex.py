@@ -214,14 +214,26 @@ def test_unusable_languages_are_skipped(tmp_path, capsys):
     assert "private use language code 'qgu'" in capsys.readouterr().out
 
 
+def _translation(path: Path, wordnet: str) -> Path:
+    """A translation file (Step 4) with only its header."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return _write(path, f'<CygnetResource id="mtg" label="t" version="m" language="en" '
+                        f'translates="{wordnet}" inventory="0"/>')
+
+
 def test_synthesise_merges_only_planned_files(tmp_path, capsys):
     for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "kin-0.1.cyg", "mtg.cyg"):
         _cyg(tmp_path / name, name.split("-")[0].removesuffix(".cyg"))
     _write(tmp_path / "manifest.txt", "oewn-2025+.cyg\nkin-0.1.cyg\n")
+    _translation(tmp_path / "translations" / "kin.cyg", "kin")
+    _translation(tmp_path / "translations" / "gone.cyg", "gone")
     names = [f.name for f in synth.select_files(tmp_path)]
-    # CILI and mtg are always merged; the stale base edition is not
-    assert names == ["cili.cyg", "kin-0.1.cyg", "mtg.cyg", "oewn-2025+.cyg"]
-    assert "oewn-2025.cyg" in capsys.readouterr().out
+    # CILI is always merged, and the translations of the planned wordnets;
+    # the stale base edition, an old mtg.cyg and a translation of a
+    # wordnet not in the build are not
+    assert names == ["cili.cyg", "kin-0.1.cyg", "oewn-2025+.cyg", "kin.cyg"]
+    out = capsys.readouterr().out
+    assert "oewn-2025.cyg" in out and "mtg.cyg" in out
 
 
 def test_synthesise_without_manifest_merges_everything(tmp_path):

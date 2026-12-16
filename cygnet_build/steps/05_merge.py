@@ -4,7 +4,8 @@ Step 5: stream the .cyg files of bin/cyg into SQLite (cygnet_build.merge).
 
 The files are the ones Step 1 planned (its manifest in bin/cyg), CILI's
 (cili.cyg, written by Step 1 and annotated by Step 3) and the
-machine-translated glosses (mtg.cyg, Step 4).  Each is merged and freed
+machine-translated glosses of those wordnets (translations/<wordnet>.cyg.gz,
+Step 4).  Each is merged and freed
 before the next, so peak memory is one file at a time plus the id maps,
 not the merged dataset.  The cleaning logs, sources.json and the direction
 swaps are read from bin/cygnets_presynth, and the cross-class hyponymy
@@ -22,7 +23,7 @@ from cygnet_build.cili import CILI_CYG_NAME
 from cygnet_build.format import cyg
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
-from cygnet_build.mtg import MTG_CYG_NAME
+from cygnet_build.mtg import MT_RESOURCE, TRANSLATIONS_DIR, select_translations
 from cygnet_build.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest
 from cygnet_build.relations import write_web_relations
 
@@ -34,25 +35,30 @@ CLASS_REPORT_NAME = 'cross_class_hyponymy.json'
 
 def select_files(cyg_dir: Path) -> list[Path]:
     """The .cyg files to merge: CILI's, this build's Step 1 outputs, and
-    the machine-translated glosses.
+    the machine-translated glosses of those wordnets (Step 4, in
+    translations/).
 
     Step 1 lists the files it planned in the directory's manifest; any
-    other .cyg file there is left over from an earlier build and ignored.
-    Without a manifest (Step 1 not run), every file is used.
+    other .cyg file there is left over from an earlier build and ignored,
+    as is the translation file of a wordnet not in the build.  Without a
+    manifest (Step 1 not run), every file is used.
 
     Args:
         cyg_dir: The .cyg directory (bin/cyg).
 
     Returns:
-        Files to merge, sorted by name.
+        Files to merge: those of the directory sorted by name, then the
+        translation files sorted by name.
     """
     all_files = sorted(f for f in cyg_dir.iterdir() if f.is_file() and cyg.is_cyg(f))
     manifest = read_manifest(cyg_dir)
     if manifest is None:
         print(f'  Warning: no {MANIFEST_NAME}; merging every file in {cyg_dir}')
-        return all_files
-    planned = set(manifest) | {CILI_CYG_NAME, MTG_CYG_NAME}
+        return all_files + select_translations(cyg_dir / TRANSLATIONS_DIR, None)
+    planned = set(manifest) | {CILI_CYG_NAME}
     keep = [f for f in all_files if f.name in planned]
+    wordnets = {cyg.read_header(f).id for f in keep if f.name != CILI_CYG_NAME}
+    keep += select_translations(cyg_dir / TRANSLATIONS_DIR, wordnets)
     ignored = [f.name for f in all_files if f.name not in planned]
     if ignored:
         print(f'  Ignoring {len(ignored)} file(s) not planned by Step 1: '
@@ -80,7 +86,7 @@ def merge_order(files: list[Path]) -> list[Path]:
             return (0, 0)
         if header.id.startswith('oewn'):
             return (1, 0)
-        if header.id == 'mtg':
+        if header.id == MT_RESOURCE:
             return (5, 0)
         if header.language == 'mul':
             return (2, 0)

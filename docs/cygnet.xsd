@@ -44,6 +44,12 @@
       <xs:attribute name="email" type="xs:string" use="optional"/>
       <!-- What wrote the file, e.g. "cygnet-clean 1a2b3c4d5e6f7a8b". -->
       <xs:attribute name="built_by" type="xs:string" use="optional"/>
+      <!-- A file of machine-translated glosses (Step 4) names the wordnet
+           whose glosses it translates (that wordnet's id) and the
+           inventory hash of the source glosses it covers
+           (cygnet_build/mtg.py). -->
+      <xs:attribute name="translates" type="NonEmpty" use="optional"/>
+      <xs:attribute name="inventory" type="NonEmpty" use="optional"/>
     </xs:complexType>
 
     <xs:key name="ConceptKey">
@@ -312,7 +318,9 @@
   <!-- A gloss of a concept (the definiendum) in one language.  Its text is
        either the element's own text or, when words of it are tagged with
        senses, an AnnotatedSentence.  translated_from is set on a machine
-       translation; truncated="true" marks a gloss the source cut short. -->
+       translation, and source_text gives the text it translates;
+       truncated="true" marks a gloss the source cut short, or a
+       translation of one. -->
   <xs:element name="Gloss">
     <xs:complexType mixed="true">
       <xs:sequence>
@@ -322,6 +330,7 @@
       <xs:attribute name="definiendum" type="NonEmpty" use="required"/>
       <xs:attribute name="language" type="LanguageCode" use="required"/>
       <xs:attribute name="translated_from" type="LanguageCode" use="optional"/>
+      <xs:attribute name="source_text" type="xs:string" use="optional"/>
       <xs:attribute name="truncated" type="xs:boolean" use="optional" default="false"/>
     </xs:complexType>
   </xs:element>

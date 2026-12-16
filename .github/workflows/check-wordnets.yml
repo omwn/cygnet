@@ -6,9 +6,12 @@ name: Check for untranslated wordnets
 # translation itself in CI.
 #
 # Translation is done locally with scripts/upload_translations.sh, which
-# publishes its output to the rolling "translated-glosses" GitHub Release
-# that release.yml reads from. This workflow never runs translation itself
-# — it only compares URL sets and notifies.
+# publishes one translation file per wordnet (<wordnet id>.cyg.gz) to the
+# rolling "translated-glosses" GitHub Release that release.yml reads from,
+# plus the list of URLs the run covered. This workflow never runs
+# translation itself — it only compares URL sets and notifies.  (The exact
+# check, by each file's inventory hash, is made by Step 4 of every build;
+# a release build lists the stale wordnets in its log.)
 #
 # Comparing URL *sets* (not "did wordnets.toml change") means removing a
 # wordnet never triggers a false "something new" alert — only a URL that's

@@ -18,8 +18,11 @@
 #                      automatically when --work-dir is given.
 #   --with-glosstag    Add Princeton GlossTag sense annotations to definitions
 #                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
-#   --with-translate   Machine-translate non-English glosses to English
-#                      (requires argostranslate; very slow)
+#   --with-translate   Machine-translate the glosses of the wordnets whose
+#                      translation file (bin/cyg/translations/<id>.cyg.gz)
+#                      is stale or missing (requires argostranslate, the
+#                      "translate" extra; slow).  Without it Step 4 only
+#                      checks the files there and reports the stale ones.
 #   --with-cyg-xml     Also export the merged database as cygnet.cyg, one
 #                      .cyg file, and validate it against docs/cygnet.xsd (Step 9)
 #   --with-lmf-xml     Also export and validate cygnet.xml and cygnet_small.xml
@@ -33,10 +36,10 @@
 #                      files only, and the archives are not part of a release.
 #   --download-only    Download data without running the build
 #   --build-only       Run the build without downloading (assumes data exists)
-#   --translate-only   Run only through Step 4 (translate definitions) and
+#   --translate-only   Run only through Step 4 (translate glosses) and
 #                      stop — implies --with-translate. Used by
-#                      scripts/upload_translations.sh to produce
-#                      bin/cyg/mtg.cyg for local, manual
+#                      scripts/upload_translations.sh to bring the
+#                      translation files up to date for local, manual
 #                      publishing (translation takes hours, so it isn't run
 #                      in CI — see .github/workflows/check-wordnets.yml).
 #   --skip-tests       Skip the test suite
@@ -530,15 +533,22 @@ if $DO_BUILD; then
         echo
     fi
 
+    # Every build checks the translation files (bin/cyg/translations/, from
+    # the translated-glosses release or an earlier run): a current one is
+    # used as it is, a stale one pruned and reported.  --with-translate
+    # rebuilds the stale ones.
     if $WITH_TRANSLATE; then
-        echo "=== Step 4: Translate definitions ==="
+        echo "=== Step 4: Translate glosses ==="
+        run_pipeline 04_translate.py --translate
+    else
+        echo "=== Step 4: Check the translated glosses ==="
         run_pipeline 04_translate.py
-        echo
     fi
+    echo
 
     if $TRANSLATE_ONLY; then
         echo "=== Translate-only mode: stopping after Step 4 ==="
-        echo "Output: $DATA_DIR/bin/cyg/mtg.cyg"
+        echo "Output: $DATA_DIR/bin/cyg/translations/"
         exit 0
     fi
 

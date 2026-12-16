@@ -1,7 +1,7 @@
 """Tests for MergeBuilder.process_cyg_file(): merging the .cyg files Step 1
 makes of WN-LMF sources (tests/wordnets/lmf-xx.xml, cleaned as conftest's
 as_cyg() does, its test language 'xx' written as 'fi'), CILI's cili.cyg
-and the machine-translated glosses' mtg.cyg."""
+and a translation file of machine-translated glosses (Step 4)."""
 
 import json
 import sqlite3
@@ -13,7 +13,7 @@ from conftest import build_test_db
 from cygnet_build.cili import write_cili_cyg
 from cygnet_build.format import cyg
 from cygnet_build.merge import MergeBuilder, root_tag, shared_concept_ids
-from cygnet_build.mtg import mtg_tsv_to_cyg
+from cygnet_build.mtg import Inventory, SourceGloss, Translation, write_translations
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -395,24 +395,26 @@ _CILI_TSV = ('ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n'
              'i2\t1\t\tpwn-3.0:00015388-n\ta living  organism\n'
              'i3\t1\t\tpwn-3.0:02084071-n\ta member of the genus Canis\n'
              'i50\t0\ti3\tpwn-3.0:02084072-n\t\n')
-_MTG_TSV = ('concept\tlanguage\ttranslated_from\tdefinition\n'
-            'cili.i3\ten\tfi\ta barking pet\n'
-            'lmf-xx.xx-ghost\ten\tfi\ta local concept\n'
-            'cili.i9999\ten\tfi\tunknown concept\n')
+# (concept, source text, translation)
+_MTG = [('cili.i3', 'haukkuva lemmikki', 'a barking pet'),
+        ('lmf-xx.xx-ghost', 'paikallinen käsite', 'a local concept'),
+        ('cili.i9999', 'tuntematon', 'unknown concept')]
 
 
 class TestCiliAndMtg:
-    """cili.cyg first and mtg.cyg last, around the wordnets."""
+    """cili.cyg first and the translations last, around the wordnets."""
 
     @pytest.fixture(scope='class')
     def db(self, tmp_path_factory):
         d = tmp_path_factory.mktemp('cili_mtg')
         (d / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
         write_cili_cyg(d / 'cili.tsv', d / 'cili.cyg', {'i3': [[12, 20, 'xx-koira-n-1']]})
-        (d / 'mtg.tsv').write_text(_MTG_TSV, encoding='utf-8')
-        mtg_tsv_to_cyg(d / 'mtg.tsv', d / 'mtg.cyg')
+        inventory = Inventory('lmf-xx', 'L', [SourceGloss(c, 'fi', t) for c, t, _e in _MTG])
+        mtg = d / 'lmf-xx.cyg.gz'
+        write_translations(mtg, inventory, {('fi', c, t): Translation(e, False, 'm')
+                                            for c, t, e in _MTG}, inventory.glosses, 'm')
         build_test_db(d / 'c.db', d / 'p.db',
-                      [d / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml', d / 'mtg.cyg'])
+                      [d / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml', mtg])
         conn = sqlite3.connect(str(d / 'c.db'))
         conn.execute(f"ATTACH '{d / 'p.db'}' AS p")
         return conn

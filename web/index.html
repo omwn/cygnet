@@ -31,14 +31,11 @@
         .compact-view .sense-box { padding: 0 0.25rem !important; }
         .compact-view .sr-lemma { padding: 0.125rem 0 !important; }
         .compact-view .sr-lemma strong, .compact-view .sr-def { font-size: 0.875rem !important; line-height: 1.25rem !important; }
-        .compact-view .sr-lemma > div { display: inline !important; margin: 0 0 0 0.5rem !important; }
         .compact-view .concept-inner { padding: 0.125rem 0.375rem !important; }
         .compact-view .sr-pos { display: none; }   /* the group heading gives the class */
-        /* Pictograms are one size on every row, like the other repeated
-           parts of a row: a little taller than a line, so a one-line row
-           that has one grows slightly and nothing else changes. */
-        .compact-view .sr-picto-link { align-self: center; flex: 0 0 auto; }
-        .compact-view .sr-picto { height: 1.75rem !important; width: 1.75rem !important; }
+        .compact-view .sr-details { margin-top: 0.25rem !important; }
+        .compact-view .sr-details > div > * + * { margin-top: 0.125rem !important; }
+        .compact-view .sr-picto { height: 3rem !important; width: 3rem !important; }
         /* Pictograms sit straight on the page (transparent PNGs, no box);
            one borrowed from a related concept is shown in greyscale. */
         .picto-borrowed { filter: grayscale(1); }
@@ -170,9 +167,11 @@
         // A gloss the source cut short (glosses.truncated), or a machine
         // translation of one: what its note says, or null.
         function glossTruncation(concept, lang) {
-            if (concept?.truncated?.[lang]) return 'The source gives only the start of this gloss';
+            // A machine translation carries its source's flag too (the build
+            // sets glosses.truncated on both), so ask about the source first.
             const from = concept?.gtf?.[lang];
             if (from && concept?.truncated?.[from]) return 'The source gives only the start of the gloss this translates';
+            if (concept?.truncated?.[lang]) return 'The source gives only the start of this gloss';
             return null;
         }
 
@@ -267,14 +266,17 @@
         const PACK_WHOLE_FILE_MAX = 1024 * 1024;   // smaller packs are fetched whole
         const PACK_MAX_REQUESTS = 8;                   // range requests in flight
         const PACK_CACHED_GROUPS = 500;
+        const PACK_KEPT_PARTS = 16;                    // whole parts kept (about 4 MB each)
         const INFLATER_URL = 'https://unpkg.com/fflate@0.8.2/umd/index.js';
 
-        // kind: 'stale' (the site was rebuilt), 'norange' (the host ignores
-        // Range), 'network' (anything else; worth trying again).
+        // kind: 'stale' (the site was rebuilt), 'network' (anything else;
+        // worth trying again).
         class PackError extends Error {
             constructor(kind, message) { super(message); this.kind = kind; }
         }
-        const _packStats = { rangeRequests: 0, wholeFiles: 0, groups: 0 };
+        // rangeIgnored: Range requests answered with the whole file (200),
+        // even when asked again with the browser cache bypassed.
+        const _packStats = { rangeRequests: 0, wholeFiles: 0, groups: 0, rangeIgnored: 0 };
         const _packAsked = {};      // the keys asked for, by pack: for tests
         function reportPackError(err) {
             const kind = err instanceof PackError ? err.kind : 'network';
@@ -316,25 +318,79 @@
         function packState(name) {
             const desc = _manifest?.packs?.[name];
             if (!desc) return null;
-            if (!_packs[name]) _packs[name] = { name, desc, index: null, groups: new Map(), parts: {} };
+            if (!_packs[name]) _packs[name] = { name, desc, index: null, groups: new Map() };
             return _packs[name];
         }
 
-        async function packFile(file, range) {
+        async function packFetch(file, init) {
             let resp;
             try {
-                resp = await fetch(DATA_BASE + file, range ? { headers: { Range: range } } : undefined);
+                resp = await fetch(DATA_BASE + file, init);
             } catch (e) {
                 throw new PackError('network', `Could not fetch ${file}`);
             }
             if (resp.status === 404) throw new PackError('stale', `${file} is no longer on the server`);
-            if (range && resp.status === 200) {
-                // The whole file is on its way: stop it.
-                try { await resp.body?.cancel(); } catch (_) { /* nothing to cancel */ }
-                throw new PackError('norange', 'The server ignored a Range request');
-            }
             if (!resp.ok) throw new PackError('network', `${file}: HTTP ${resp.status}`);
-            return new Uint8Array(await resp.arrayBuffer());
+            return resp;
+        }
+
+        // A whole file.
+        async function packFile(file) {
+            return new Uint8Array(await (await packFetch(file)).arrayBuffer());
+        }
+
+        // Whole parts, by file name: those of a pack small enough to fetch
+        // whole, and those a host sent whole in answer to a Range request.
+        // Most recently used last; at most PACK_KEPT_PARTS of them.
+        const _wholeParts = new Map();
+        // Set once a host (or a cache or proxy between it and the browser)
+        // has answered a Range request with the whole file twice: from then
+        // on parts are fetched whole, which they are small enough for.
+        let _rangeIgnored = false;
+        function keepWholePart(file, promise) {
+            _wholeParts.delete(file);
+            _wholeParts.set(file, promise);
+            promise.catch(() => { if (_wholeParts.get(file) === promise) _wholeParts.delete(file); });
+            while (_wholeParts.size > PACK_KEPT_PARTS) _wholeParts.delete(_wholeParts.keys().next().value);
+            return promise;
+        }
+        function wholePart(file) {
+            const kept = _wholeParts.get(file);
+            if (kept) {
+                _wholeParts.delete(file);
+                _wholeParts.set(file, kept);
+                return kept;
+            }
+            _packStats.wholeFiles++;
+            return keepWholePart(file, packFile(file));
+        }
+
+        // Bytes start up to (not including) end of a part, by one Range
+        // request.  A 200 is the whole file: a browser cache that hands back
+        // a stored copy does that, as do some proxies.  The request is then
+        // made once more, past the browser cache; if that is also a 200, the
+        // whole file is kept and the bytes are taken from it.
+        async function packSlice(file, start, end) {
+            const range = `bytes=${start}-${end - 1}`;
+            for (const cache of ['default', 'no-store']) {
+                _packStats.rangeRequests++;
+                const resp = await packFetch(file, { headers: { Range: range }, cache });
+                if (resp.status === 206) {
+                    const bytes = new Uint8Array(await resp.arrayBuffer());
+                    if (bytes.length !== end - start) throw new PackError('network', `${file}: short read`);
+                    return bytes;
+                }
+                if (cache === 'default') {
+                    // The whole file is on its way: stop it, and ask again.
+                    try { await resp.body?.cancel(); } catch (_) { /* nothing to cancel */ }
+                    continue;
+                }
+                _packStats.rangeIgnored++;
+                _rangeIgnored = true;
+                const whole = await keepWholePart(file, resp.arrayBuffer().then(b => new Uint8Array(b)));
+                if (whole.length < end) throw new PackError('network', `${file}: short read`);
+                return whole.subarray(start, end);
+            }
         }
 
         function packIndex(state) {
@@ -368,19 +424,12 @@
             let part = index.parts[0];
             for (const p of index.parts) { if (p.start <= start) part = p; else break; }
             const wholeMax = _siteConfig.data?.wholeFileMax ?? PACK_WHOLE_FILE_MAX;
-            if (state.desc.bytes <= wholeMax) {
-                if (!state.parts[part.file]) {
-                    _packStats.wholeFiles++;
-                    state.parts[part.file] = packFile(part.file)
-                        .catch(e => { delete state.parts[part.file]; throw e; });
-                }
-                return (await state.parts[part.file]).subarray(start - part.start, end - part.start);
+            if (state.desc.bytes <= wholeMax || _rangeIgnored || _wholeParts.has(part.file)) {
+                const whole = await wholePart(part.file);
+                if (whole.length < end - part.start) throw new PackError('network', `${part.file}: short read`);
+                return whole.subarray(start - part.start, end - part.start);
             }
-            _packStats.rangeRequests++;
-            const bytes = await withPackSlot(() =>
-                packFile(part.file, `bytes=${start - part.start}-${end - part.start - 1}`));
-            if (bytes.length !== end - start) throw new PackError('network', `${part.file}: short read`);
-            return bytes;
+            return withPackSlot(() => packSlice(part.file, start - part.start, end - part.start));
         }
 
         // A group's records, as a Map from key to the record's JSON text.
@@ -1545,21 +1594,27 @@
             return conceptOfOriginalId(await wordnetsOfOriginalId(originalId), originalId, wn);
         }
 
-        // A licence that wordnets give by name, and the page that describes it.
-        const LICENCE_PAGES = { wordnet: 'https://omwn.org/doc/wordnet-licence.html' };
-
-        // Where to read a licence: the address given, or the page for a
-        // licence given by name; null if it names one we have no page for.
-        function licenceUrl(licence) {
-            if (!licence) return null;
-            if (/^https?:\/\//.test(licence)) return licence;
-            return LICENCE_PAGES[licence.trim().toLowerCase()] || null;
+        // A resource's licence as shown: { name, url }, or null if it has
+        // none.  The build gives every resource a clean name ("CC BY 4.0",
+        // "WordNet Licence") and the address of the licence's text
+        // (cygnet_build/licences.py).  Data from an older build may give
+        // only an address, in either field: its host is shown then, never
+        // the whole address.
+        function resourceLicence(r) {
+            let name = typeof r?.licence === 'string' ? r.licence.trim() : '';
+            let url = typeof r?.licenceUrl === 'string' ? r.licenceUrl.trim() : '';
+            if (/^https?:\/\//i.test(name)) { url = url || name; name = ''; }
+            if (!name && url) name = urlHost(url);
+            return name ? { name, url: /^https?:\/\//i.test(url) ? url : null } : null;
         }
-        // A resource's licence: its name (licence), else its address (licenceUrl).
-        const resourceLicence = (r) => r?.licence || r?.licenceUrl || null;
-        // Where to read a resource's licence: the address it gives, else the
-        // page for the licence it names.
-        const resourceLicenceUrl = (r) => r?.licenceUrl || licenceUrl(r?.licence);
+        // An address's host, without "www.".
+        function urlHost(url) {
+            try { return new URL(url).host.replace(/^www\./, ''); }
+            catch (_) { return url.length > 30 ? url.slice(0, 29) + '…' : url; }
+        }
+        // A version as shown.  Older builds marked a version they had changed
+        // with ".🦢"; the page never shows it.
+        const shownVersion = (v) => (v == null ? v : String(v).replace(/\.?\u{1F9A2}$/u, ''));
 
         // What went with the concepts a wordnet has that the build left out
         // (leftOut in its summary file): a sentence, or '' if nothing did.
@@ -1695,12 +1750,12 @@
             const [mainDbReady, setMainDbReady] = useState(false);
             const [relConfigLoaded, setRelConfigLoaded] = useState(0);
             const [dbError, setDbError] = useState(null);
-            // A problem reading the packed data: 'stale', 'norange' or
-            // 'network' (see PackError).  The first two stay until a reload.
+            // A problem reading the packed data: 'stale' or 'network' (see
+            // PackError).  'stale' stays until a reload.
             const [dataError, setDataError] = useState(null);
             useEffect(() => {
                 const onError = (e) => setDataError(prev =>
-                    (prev === 'stale' || prev === 'norange') ? prev : e.detail.kind);
+                    prev === 'stale' ? prev : e.detail.kind);
                 window.addEventListener('cygnet-data-error', onError);
                 return () => window.removeEventListener('cygnet-data-error', onError);
             }, []);
@@ -2941,7 +2996,7 @@
                                 <button
                                     onClick={() => { setSelectedWordnet(s.code); setActiveTab('wordnets'); }}
                                     className="hover:text-indigo-500 hover:underline"
-                                >{s.code}{s.version ? `:${s.version}` : ''}</button>
+                                >{s.code}{s.version ? `:${shownVersion(s.version)}` : ''}</button>
                             </span>
                         ))})
                     </span>
@@ -2958,14 +3013,14 @@
                     <span className="relative inline-block group text-xs text-slate-500 ml-1 cursor-default">
                         (<button onClick={() => { setSelectedWordnet(first.code); setActiveTab('wordnets'); }}
                             className="hover:text-indigo-500 hover:underline">
-                            {first.code}{first.version ? `:${first.version}` : ''}
+                            {first.code}{first.version ? `:${shownVersion(first.version)}` : ''}
                         </button>{rest.length > 0 && <span> +{rest.length}</span>})
                         {rest.length > 0 && (
                             <span className="absolute bottom-full left-0 hidden group-hover:flex flex-col bg-white border border-slate-200 rounded shadow-lg text-xs p-1.5 z-10 whitespace-nowrap gap-0.5">
                                 {rows.map((s, i) => (
                                     <button key={i} onClick={() => { setSelectedWordnet(s.code); setActiveTab('wordnets'); }}
                                         className="text-left hover:text-indigo-500 hover:underline">
-                                        {s.code}{s.version ? `:${s.version}` : ''}
+                                        {s.code}{s.version ? `:${shownVersion(s.version)}` : ''}
                                     </button>
                                 ))}
                             </span>
@@ -2977,14 +3032,14 @@
             const renderPronunciations = (prons) => {
                 if (!showPronunciation || !prons || prons.length === 0) return null;
                 return (
-                    <div className="text-xs text-slate-500 font-normal mt-0.5">
+                    <span className="sr-pron-list">
                         {prons.map((p, i) => (
                             <span key={i} className="mr-3">
                                 {p.pronunciation && <span title={p.variety || undefined}>/{p.pronunciation}/</span>}
-                                {p.audio && <button onClick={() => new Audio(p.audio).play()} title={p.variety || 'Play audio'} className="ml-1 align-middle hover:text-indigo-500"><SpeakerIcon className="w-4 h-4" /></button>}
+                                {p.audio && <button onClick={e => { e.stopPropagation(); new Audio(p.audio).play(); }} title={p.variety || 'Play audio'} className="ml-1 align-middle hover:text-indigo-500"><SpeakerIcon className="w-4 h-4" /></button>}
                             </span>
                         ))}
-                    </div>
+                    </span>
                 );
             };
 
@@ -3666,11 +3721,6 @@
                                     <button onClick={() => window.location.reload()}
                                         className="px-3 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700">Reload</button>
                                 </>}
-                                {dataError === 'norange' && <span>
-                                    The server this site's data is on does not answer HTTP Range requests,
-                                    which the page needs to read it.
-                                    On your own machine, serve the site with <code>run.sh</code>.
-                                </span>}
                                 {dataError === 'network' && <>
                                     <span>Some data could not be loaded. Check your connection.</span>
                                     <button onClick={() => setDataError(null)}
@@ -3717,7 +3767,8 @@
                                 )}
                                 {view === 'search' && dbReady && !currentSearch && !senseFilter && (
                                     <div className="max-w-lg mx-auto mt-16 text-slate-600 space-y-5">
-                                        <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Click any sense to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages.</p>
+                                        <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Each result shows the word and its sense index, then its concept: label, class and gloss. Click the concept to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages; click elsewhere on the result to open its details: pronunciations, pictogram, variants, synonyms, examples and sense relations.</p>
+                                        <p className="text-sm">A <strong>core concept</strong> is one of the 4,960 widely-known concepts of the OMWN core set: its concept view is headed “Core concept”. A gloss marked “(truncated)” is only the start of the gloss its source gives.</p>
                                         <div className="bg-slate-50 border border-slate-200 rounded p-4 space-y-1.5 text-sm">
                                             <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide mb-2">Search syntax</p>
                                             <div><span className="font-mono font-semibold text-slate-800">dog</span> — exact word match</div>
@@ -3849,105 +3900,115 @@
                                                                                                 }
                                                                                                 const [gloss, defLang] = selectDef(concept?.g, glossLanguage);
                                                                                                 const defIsFallback = defLang && defLang !== glossLanguage;
-                                                                                                const hasExtra = !!(sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
+                                                                                                const prons = showPronunciation && sense.p?.length ? sense.p : null;
+                                                                                                const { ids: pictoIds, isIndirect: pictoBorrowed } = getArasaacFallback(concept);
+                                                                                                const araId = pictoIds?.[0];
+                                                                                                const hasExtra = !!(prons || araId || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
                                                                                                 const isExpanded = synonymsCollapsed[sense.id] === false;
                                                                                                 return (
+                                                                                                    // A result card: the lemma and its sense index, then (after a thin
+                                                                                                    // divider) the concept box.  The drop-down sits under the concept
+                                                                                                    // box, lined up with it, and holds the pronunciations, the
+                                                                                                    // pictogram, variants, synonyms, examples and sense relations.
                                                                                                     <div key={sense.id}
                                                                                                         className={`px-1 py-1.5 border-t border-slate-100 first:border-t-0 sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
-                                                                                                        <div className="flex items-start justify-between gap-2">
-                                                                                                            <div className="flex-grow flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-2 min-w-0">
-                                                                                                                <div className="sr-lemma flex-shrink-0 py-1">
-                                                                                                                    <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
-                                                                                                                    {renderPronunciations(sense.p)}
+                                                                                                        <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-0">
+                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:pr-3 sm:max-w-[14rem] break-words">
+                                                                                                                <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
+                                                                                                            </div>
+                                                                                                            <div className="sr-concept flex-1 min-w-0 sm:border-l sm:border-slate-200 sm:pl-3">
+                                                                                                                <div className="flex items-start justify-between gap-2">
+                                                                                                                    <a href={conceptHref(group.conceptId)}
+                                                                                                                        onClick={(e) => { e.stopPropagation(); onConceptLinkClick(e, group.conceptId); }}
+                                                                                                                        onMouseEnter={e => showTooltip(group.conceptId, e)}
+                                                                                                                        onMouseLeave={hideTooltip}
+                                                                                                                        style={{textDecoration:'none',color:'inherit'}}
+                                                                                                                        className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                                                                                                                        <span className="sr-def text-base break-words leading-6">
+                                                                                                                            {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
+                                                                                                                            {/* sr-pos: hidden in the compact view, but only under a class heading */}
+                                                                                                                            <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
+                                                                                                                            <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
+                                                                                                                        </span>
+                                                                                                                    </a>
+                                                                                                                    {hasExtra && (
+                                                                                                                        <div className="text-slate-500 text-sm pt-1 flex-shrink-0">
+                                                                                                                            <ChevronIcon expanded={isExpanded} className="w-4 h-4" />
+                                                                                                                        </div>
+                                                                                                                    )}
                                                                                                                 </div>
-                                                                                                                <a href={conceptHref(group.conceptId)}
-                                                                                                                    onClick={(e) => { e.stopPropagation(); onConceptLinkClick(e, group.conceptId); }}
-                                                                                                                    onMouseEnter={e => showTooltip(group.conceptId, e)}
-                                                                                                                    onMouseLeave={hideTooltip}
-                                                                                                                    style={{textDecoration:'none',color:'inherit'}}
-                                                                                                                    className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer w-full min-w-0 sm:flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                                                                                                                    <span className="sr-def text-base flex-1 break-words leading-6">
-                                                                                                                        {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
-                                                                                                                        {/* sr-pos: hidden in the compact view, but only under a class heading */}
-                                                                                                                        <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
-                                                                                                                        <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
-                                                                                                                    </span>
-                                                                                                                    {(() => {
-                                                                                                                        const { ids, isIndirect } = getArasaacFallback(concept);
-                                                                                                                        const araId = ids?.[0];
-                                                                                                                        if (!araId) return null;
-                                                                                                                        const imgClass = `sr-picto h-12 w-12 object-contain flex-shrink-0${isIndirect ? ' picto-borrowed' : ''}`;
-                                                                                                                        return (
+                                                                                                                {isExpanded && (
+                                                                                                                    <div className="sr-details mt-2 px-1.5 flex items-start gap-3">
+                                                                                                                        <div className="flex-1 min-w-0 space-y-2">
+                                                                                                                            {prons && (
+                                                                                                                                <div className="sr-prons text-sm text-slate-600">
+                                                                                                                                    <span className="font-medium">Pronunciation:</span>{' '}
+                                                                                                                                    {renderPronunciations(prons)}
+                                                                                                                                </div>
+                                                                                                                            )}
+                                                                                                                            {sense.v && sense.v.length > 0 && (
+                                                                                                                                <div className="text-sm text-slate-600">
+                                                                                                                                    <span className="font-medium">Variants:</span>{' '}
+                                                                                                                                    {renderWordformList(sense.v, handleWordformClick)}
+                                                                                                                                </div>
+                                                                                                                            )}
+                                                                                                                            {synonyms.length > 0 && (
+                                                                                                                                <div className="text-sm text-slate-600">
+                                                                                                                                    <span className="font-medium">Synonyms:</span>{' '}
+                                                                                                                                    {renderWordformList(synonyms, handleWordformClick)}
+                                                                                                                                </div>
+                                                                                                                            )}
+                                                                                                                            {sense.ex && sense.ex.length > 0 && (
+                                                                                                                                <div className="text-sm text-slate-600">
+                                                                                                                                    <span className="font-medium">Examples:</span>{' '}
+                                                                                                                                    {sense.ex.map((ex, ei) => (
+                                                                                                                                        <span key={ei}>{ei > 0 && '; '}"{renderExample(ex)}"</span>
+                                                                                                                                    ))}
+                                                                                                                                </div>
+                                                                                                                            )}
+                                                                                                                            {sense.sr && sense.sr.length > 0 && (() => {
+                                                                                                                                const srByType = groupRelations(sense.sr, 'sense').flatMap(group => group.links);
+                                                                                                                                return srByType.map(([relType, rels]) => {
+                                                                                                                                    const shown = rels.slice(0, 10);
+                                                                                                                                    const hidden = rels.length - 10;
+                                                                                                                                    return (
+                                                                                                                                        <div key={relType} className="text-sm text-slate-600 flex gap-2 flex-wrap items-baseline">
+                                                                                                                                            <span className="font-medium">{getRelLabel(relType, 'sense')}:</span>
+                                                                                                                                            {shown.map((rel, i) => {
+                                                                                                                                                const toId = rel.to.toString();
+                                                                                                                                                if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
+                                                                                                                                                const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
+                                                                                                                                                const targetLabel = toSense?.l || rel.toForm || '…';
+                                                                                                                                                return (
+                                                                                                                                                    <button key={i}
+                                                                                                                                                        onClick={(e) => { e.stopPropagation(); if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); }}
+                                                                                                                                                        className="text-indigo-600 hover:underline">
+                                                                                                                                                        {targetLabel}
+                                                                                                                                                    </button>
+                                                                                                                                                );
+                                                                                                                                            })}
+                                                                                                                                            {hidden > 0 && <span className="text-slate-500 text-xs italic">…{hidden} more</span>}
+                                                                                                                                        </div>
+                                                                                                                                    );
+                                                                                                                                });
+                                                                                                                            })()}
+                                                                                                                        </div>
+                                                                                                                        {araId && (
                                                                                                                             <a href={`https://arasaac.org/pictograms/en/${araId}`}
                                                                                                                                 target="_blank" rel="noopener noreferrer"
                                                                                                                                 onClick={e => e.stopPropagation()}
-                                                                                                                                className="sr-picto-link"
-                                                                                                                                title="ARASAAC pictogram">
+                                                                                                                                className="sr-picto-link flex-shrink-0"
+                                                                                                                                title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}>
                                                                                                                                 <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
-                                                                                                                                    alt="" className={imgClass}
+                                                                                                                                    alt="" className={`sr-picto h-16 w-16 object-contain${pictoBorrowed ? ' picto-borrowed' : ''}`}
                                                                                                                                     onError={e => { e.target.parentElement.style.display = 'none'; }} />
                                                                                                                             </a>
-                                                                                                                        );
-                                                                                                                    })()}
-                                                                                                                </a>
+                                                                                                                        )}
+                                                                                                                    </div>
+                                                                                                                )}
                                                                                                             </div>
-                                                                                                            {hasExtra && (
-                                                                                                                <div className="text-slate-500 text-sm pt-1 flex-shrink-0">
-                                                                                                                    <ChevronIcon expanded={isExpanded} className="w-4 h-4" />
-                                                                                                                </div>
-                                                                                                            )}
                                                                                                         </div>
-                                                                                                        {isExpanded && (
-                                                                                                            <div className="mt-2 space-y-2">
-                                                                                                                {sense.v && sense.v.length > 0 && (
-                                                                                                                    <div className="text-sm text-slate-600">
-                                                                                                                        <span className="font-medium">Variants:</span>{' '}
-                                                                                                                        {renderWordformList(sense.v, handleWordformClick)}
-                                                                                                                    </div>
-                                                                                                                )}
-                                                                                                                {synonyms.length > 0 && (
-                                                                                                                    <div className="text-sm text-slate-600">
-                                                                                                                        <span className="font-medium">Synonyms:</span>{' '}
-                                                                                                                        {renderWordformList(synonyms, handleWordformClick)}
-                                                                                                                    </div>
-                                                                                                                )}
-                                                                                                                {sense.ex && sense.ex.length > 0 && (
-                                                                                                                    <div className="text-sm text-slate-600">
-                                                                                                                        <span className="font-medium">Examples:</span>{' '}
-                                                                                                                        {sense.ex.map((ex, ei) => (
-                                                                                                                            <span key={ei}>{ei > 0 && '; '}"{renderExample(ex)}"</span>
-                                                                                                                        ))}
-                                                                                                                    </div>
-                                                                                                                )}
-                                                                                                                {sense.sr && sense.sr.length > 0 && (() => {
-                                                                                                                    const srByType = groupRelations(sense.sr, 'sense').flatMap(group => group.links);
-                                                                                                                    return srByType.map(([relType, rels]) => {
-                                                                                                                        const shown = rels.slice(0, 10);
-                                                                                                                        const hidden = rels.length - 10;
-                                                                                                                        return (
-                                                                                                                            <div key={relType} className="text-sm text-slate-600 flex gap-2 flex-wrap items-baseline">
-                                                                                                                                <span className="font-medium">{getRelLabel(relType, 'sense')}:</span>
-                                                                                                                                {shown.map((rel, i) => {
-                                                                                                                                    const toId = rel.to.toString();
-                                                                                                                                    if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
-                                                                                                                                    const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
-                                                                                                                                    const targetLabel = toSense?.l || rel.toForm || '…';
-                                                                                                                                    return (
-                                                                                                                                        <button key={i}
-                                                                                                                                            onClick={(e) => { e.stopPropagation(); if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); }}
-                                                                                                                                            className="text-indigo-600 hover:underline">
-                                                                                                                                            {targetLabel}
-                                                                                                                                        </button>
-                                                                                                                                    );
-                                                                                                                                })}
-                                                                                                                                {hidden > 0 && <span className="text-slate-500 text-xs italic">…{hidden} more</span>}
-                                                                                                                            </div>
-                                                                                                                        );
-                                                                                                                    });
-                                                                                                                })()}
-                                                                                                            </div>
-                                                                                                        )}
                                                                                                     </div>
                                                                                                 );
                                                                                             })}
@@ -4680,7 +4741,7 @@
                                         Concept images are pictograms from <a href="https://arasaac.org/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">ARASAAC</a> (Aragonese Portal of Augmentative and Alternative Communication), by Sergio Palao. License: <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">CC BY-NC-SA 4.0</a>. Owner: Government of Aragon (Spain).
                                     </p>
                                     <p className="text-sm text-slate-500 mt-1">
-                                        A pictogram in greyscale is borrowed: the concept has none of its own, so it shows the pictogram of a related concept, usually a more general one (its hypernym).
+                                        A pictogram is shown on the concept view, and in a search result's details when they are opened. A pictogram in greyscale is borrowed: the concept has none of its own, so it shows the pictogram of a related concept, usually a more general one (its hypernym).
                                     </p>
                                 </div>
                                 {/* Only where there is a cached database, or will be:
@@ -4774,27 +4835,15 @@
                             );
                         })()}
                         {activeTab === 'wordnets' && (() => {
-                            const shortLicence = (url) => {
-                                if (!url) return null;
-                                const cc = url.match(/creativecommons\.org\/licenses\/([\w-]+)\/([\d.]+)/);
-                                if (cc) return `CC ${cc[1].toUpperCase()} ${cc[2]}`;
-                                if (/opendatacommons\.org.*odc-by|\/odc-by\//i.test(url)) return 'ODC BY';
-                                const cecill = url.match(/Licence_(CeCILL[^_]*)_V(\d+)/i);
-                                if (cecill) return `${cecill[1]} V${cecill[2]}`;
-                                if (/apache/i.test(url)) return 'Apache 2.0';
-                                if (licenceUrl(url) === LICENCE_PAGES.wordnet || /wordnet\.princeton\.edu\/license/.test(url)) return 'WordNet';
-                                return url;
-                            };
-
                             if (selectedWordnet) {
                                 const r = allResources.find(res => res.code === selectedWordnet);
                                 if (!r) return <p className="text-slate-600">Wordnet not found.</p>;
                                 const summary = wordnetSummary;
                                 const metaRows = [
                                     ['ID',         r.code],
-                                    ['Version',    r.version],
+                                    ['Version',    shownVersion(r.version)],
                                     ['URL',        r.url],
-                                    ['Licence',    resourceLicence(r), resourceLicenceUrl(r)],
+                                    ['Licence',    resourceLicence(r)?.name, resourceLicence(r)?.url],
                                     ['Email',      r.email],
                                     ['Citation',   r.citation],
                                 ].filter(([, v]) => v != null && v !== '');
@@ -5045,10 +5094,13 @@
                             }
 
                             const sortResources = (col) => setWnSort(s => ({ col, asc: s.col === col ? !s.asc : true }));
+                            // CILI is not a wordnet: the concepts' index, not a source of them.
+                            const tableResources = allResources.filter(r => r.code !== 'cili');
+                            const openWordnet = (code) => setSelectedWordnet(code);
                             const sortedResources = (() => {
-                                if (!wnSort.col) return allResources;
-                                const key = { Language: r => getLangFullName(r.language) || '', Name: r => r.label || r.code || '', Concepts: r => r.conceptCount ?? -1, Senses: r => r.senseCount ?? -1, Version: r => r.version || '', Licence: r => shortLicence(resourceLicence(r)) || '' }[wnSort.col];
-                                return [...allResources].sort((a, b) => {
+                                if (!wnSort.col) return tableResources;
+                                const key = { Language: r => getLangFullName(r.language) || '', Name: r => r.label || r.code || '', Concepts: r => r.conceptCount ?? -1, Senses: r => r.senseCount ?? -1, Version: r => shownVersion(r.version) || '', Licence: r => resourceLicence(r)?.name || '' }[wnSort.col];
+                                return [...tableResources].sort((a, b) => {
                                     const av = key(a), bv = key(b);
                                     const cmp = typeof av === 'number' ? av - bv : av.localeCompare(bv);
                                     return wnSort.asc ? cmp : -cmp;
@@ -5073,8 +5125,9 @@
                             };
                             return (
                             <div>
-                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Contributing Wordnets</h2>
-                                {allResources.length === 0 ? (
+                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-2">Contributing Wordnets</h2>
+                                <p className="text-sm text-slate-600 mb-4">Click a wordnet for its summary: its metadata, coverage, classes and relations. The versions are the wordnets' own; each licence links to its text.</p>
+                                {tableResources.length === 0 ? (
                                     <p className="text-slate-600">No resource metadata available.</p>
                                 ) : (
                                     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -5091,48 +5144,42 @@
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {sortedResources.map((r, i) => (
-                                                <tr key={r.code + '|' + i}
-                                                    className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
+                                            {sortedResources.map((r, i) => {
+                                                const licence = resourceLicence(r);
+                                                return (
+                                                // The row opens the wordnet's summary page; its
+                                                // links and the citation work as themselves.
+                                                <tr key={r.code + '|' + i} data-wordnet={r.code}
+                                                    onClick={e => { if (!e.target.closest('a, details')) openWordnet(r.code); }}
+                                                    className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 cursor-pointer ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
                                                     <td className="px-3 py-2 whitespace-nowrap">
                                                         {r.language
-                                                            ? <span title={r.language} className="cursor-help">{getLangFullName(r.language)}</span>
+                                                            ? <span title={r.language}>{getLangFullName(r.language)}</span>
                                                             : '—'}
                                                     </td>
                                                     <td className="px-3 py-2 font-medium">
-                                                        {r.url
-                                                            ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{r.label || r.code}</a>
-                                                            : (r.label || r.code)}
-                                                        <span className="float-right relative group/wni">
-                                                            <button onClick={() => setSelectedWordnet(r.code)}
-                                                                    className="text-indigo-600 hover:text-indigo-800 align-middle"
-                                                                    title="Show wordnet summary"><InfoIcon className="w-4 h-4" /></button>
-                                                            <div className="absolute right-0 top-full mt-1 hidden group-hover/wni:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-40 w-56 space-y-1">
-                                                                {r.version && <div><span className="text-slate-500">Version:</span> {r.version}</div>}
-                                                                {r.language && <div><span className="text-slate-500">Language:</span> {getLangFullName(r.language)}</div>}
-                                                                {resourceLicence(r) && <div><span className="text-slate-500">Licence:</span> {resourceLicenceUrl(r) ? <a href={resourceLicenceUrl(r)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(resourceLicence(r))}</a> : shortLicence(resourceLicence(r))}</div>}
-                                                                {r.conceptCount != null && <div><span className="text-slate-500">Concepts:</span> {r.conceptCount.toLocaleString()}</div>}
-                                                                {r.senseCount != null && <div><span className="text-slate-500">Senses:</span> {r.senseCount.toLocaleString()}</div>}
-                                                                <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for full summary (may be slow)</div>
-                                                            </div>
-                                                        </span>
+                                                        <a href={`#/wordnet/${encodeURIComponent(r.code)}`}
+                                                            onClick={e => { e.preventDefault(); openWordnet(r.code); }}
+                                                            title="Show this wordnet's summary"
+                                                            className="text-indigo-600 hover:underline">{r.label || r.code}</a>
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
                                                     <td className="px-3 py-2 text-right tabular-nums">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
-                                                    <td className="px-3 py-2 whitespace-nowrap">{r.version || '—'}</td>
+                                                    <td className="px-3 py-2 whitespace-nowrap">{shownVersion(r.version) || '—'}</td>
                                                     <td className="px-3 py-2">
                                                         {r.citation
                                                             ? <details><summary className="cursor-pointer text-indigo-600 hover:underline list-none w-fit">cite</summary><p className="mt-1 text-xs text-slate-600 max-w-sm">{r.citation}</p></details>
                                                             : '—'}
                                                     </td>
-                                                    <td className="px-3 py-2 whitespace-nowrap">
-                                                        {!resourceLicence(r) ? '—'
-                                                            : resourceLicenceUrl(r)
-                                                            ? <a href={resourceLicenceUrl(r)} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{shortLicence(resourceLicence(r))}</a>
-                                                            : shortLicence(resourceLicence(r))}
+                                                    <td className="px-3 py-2 whitespace-nowrap" data-licence>
+                                                        {!licence ? '—'
+                                                            : licence.url
+                                                            ? <a href={licence.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{licence.name}</a>
+                                                            : licence.name}
                                                     </td>
                                                 </tr>
-                                            ))}
+                                                );
+                                            })}
                                         </tbody>
                                     </table>
                                     </div>

@@ -43,8 +43,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Lexicons that are not wordnets: the concept index and the implicit PWN.
 NOT_WORDNETS = {"cili", "pwn"}
-# Wordnets never part of a Cygnet release, though a local build may hold them.
-# dn is DanNet 2025-07-03, commented out in wordnets.toml in favour of omw-da.
+# Wordnets not in the release the paper describes, though a later build may
+# hold them.  dn is DanNet: wordnets.toml has it in place of omw-da since
+# schema 2, but the paper's build did not.
 # Neither they nor rows that only they supplied are counted.
 NEVER_RELEASED = {"dn"}
 # Language codes the paper counts as one language: a macrolanguage code

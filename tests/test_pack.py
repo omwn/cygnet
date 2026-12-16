@@ -115,6 +115,12 @@ def test_parts_split_at_group_boundaries(tmp_path):
     assert {k: pack_get(tmp_path, index, k) for k, _ in records} == dict(records)
 
 
+def test_parts_are_about_four_megabytes():
+    """Where something between the page and the host ignores Range
+    requests, the page reads a whole part: parts are kept small."""
+    assert PackLayout().part_bytes == 4_000_000
+
+
 def test_string_keys_sort_by_code_point(tmp_path):
     # U+FF21 (fullwidth A) sorts before U+1F600 by code point, but after it
     # in UTF-16 code units, which is how JavaScript compares strings.

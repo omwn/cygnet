@@ -7,7 +7,9 @@ validator are in `cygnet_build/format/cyg.py`.
 
 Step 1 of the build writes one `.cyg` file per source lexicon to
 `bin/cyg/<lexicon id>-<version>.cyg`, and CILI as `bin/cyg/cili.cyg`;
-Step 4 writes the machine-translated glosses as `bin/cyg/mtg.cyg`.  The
+Step 4 keeps the machine-translated glosses of each wordnet in
+`bin/cyg/translations/<wordnet id>.cyg.gz` (see "Translation files"
+below).  The
 merge reads these files and nothing else (`docs/SCHEMA.md`); the cleaned
 WN-LMF files are written only with `build.sh --with-clmf`.  Step 9 can
 write the merged database back out as one `.cyg` file
@@ -77,7 +79,8 @@ annotated token's `sense` are not checked, so a resource of glosses alone
 source's own version.  `licence` is a name from the licence table
 (`cygnet_build/licences.py`: "CC BY 4.0", "WordNet Licence", "MIT", ...)
 and `licence_url` its URL.  `built_by` names the program that wrote the
-file (`cygnet-clean <hash of the cleaner's code>`).
+file (`cygnet-clean <hash of the cleaner's code>`).  `translates` and
+`inventory` are set on a translation file only.
 
 ### Concepts
 
@@ -96,9 +99,10 @@ concept shared across files (a multi-lexicon release's `dc:identifier`).
 
 A gloss's text may carry `AnnotatedSentence` / `AnnotatedToken` markup
 naming the sense a word has.  `truncated="true"` marks a gloss the source
-cut short (`truncated_suffixes` in `wordnets.toml`);
-`translated_from` names the language a machine-translated gloss was
-translated from.
+cut short (`truncated_suffixes` in `wordnets.toml`), or a machine
+translation of one; `translated_from` names the language a
+machine-translated gloss was translated from, and `source_text` the text
+it translates.
 
 An example names its `sense`, with the sense's word marked as an
 `AnnotatedToken`.  A source's synset example that could not be linked to
@@ -146,3 +150,33 @@ language is written as its macrolanguage where that is its usual name
 usual script (`zh-Hant`, `sr-Latn`, but `zh` for `cmn-Hans`).  `mul` is
 the language of a multi-lexicon release's concepts lexicon.  The build
 stops if its `.cyg` files carry codes at different levels.
+
+## Translation files
+
+Step 4 (`cygnet_build/mtg.py`) keeps one file of machine-translated
+glosses per wordnet whose concepts lack an English gloss:
+
+```xml
+<CygnetResource id="mtg" label="Machine-translated glosses" version="argos-1"
+                language="en" built_by="cygnet-mt argostranslate 1.9.6"
+                translates="dn" inventory="3f9c0a1b2c4d5e6f">
+  <GlossLayer>
+    <Gloss definiendum="dn.synset-16705" language="en" translated_from="da"
+           source_text="(større) virksomhed hvor der på industriel vis fre…"
+           truncated="true">(larger) company where industrially ...<Provenance
+           resource="mtg" version="argos-1"/></Gloss>
+  </GlossLayer>
+</CygnetResource>
+```
+
+The glosses that need translating (the wordnet's *inventory*) are its
+non-English glosses, not themselves translations, of concepts that are not
+CILI's and that no source glosses in English, each named by the concept id
+the merge gives it.  `inventory` is the first 16 hex digits of the SHA-256
+of the sorted, distinct lines `language TAB concept TAB text TAB truncated`
+(text with its whitespace collapsed, truncated `0` or `1`) of the source
+glosses the file covers: those it translates and those the model has no
+translation for.  `version` is the MT model.  A file whose `inventory` and
+`version` match the wordnet's inventory now and the current model is used
+as it is; any other is rebuilt, reusing the translations whose
+`source_text` is unchanged.

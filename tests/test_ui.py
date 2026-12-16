@@ -950,6 +950,7 @@ class TestArasaac:
     def test_search_result_image_has_no_box(self, page_ready: Page):
         """The pictogram in a search result has no border or background."""
         _search(page_ready, 'dog')
+        _expand_first_result(page_ready)
         img = page_ready.locator('img.sr-picto').first
         expect(img).to_be_visible()
         style = self._style(img)
@@ -1369,16 +1370,49 @@ class TestWordnetsTable:
             for i in range(page.locator('table tbody tr').count())
         ]
 
-    def test_cili_appears_exactly_once(self, page_ready: Page):
-        """CILI must appear exactly once — no duplicate resource rows."""
+    def test_cili_is_not_listed(self, page_ready: Page):
+        """CILI is not a wordnet: the table lists only the wordnets, once each."""
         self._open_wordnets(page_ready)
-        # Match rows whose Name column (2nd td) contains the CILI label.
-        cili_rows = page_ready.locator('table tbody tr').filter(
-            has=page_ready.locator('td:nth-child(2)').filter(
-                has_text='Collaborative Interlingual Index'
-            )
-        )
-        expect(cili_rows).to_have_count(1)
+        rows = page_ready.locator('table tbody tr')
+        expect(rows.filter(has_text='Collaborative Interlingual Index')).to_have_count(0)
+        expect(page_ready.locator('tr[data-wordnet="cili"]')).to_have_count(0)
+        codes = rows.evaluate_all('rows => rows.map(r => r.dataset.wordnet)')
+        assert len(codes) == len(set(codes))
+        assert {'wn-en', 'wn-fr'} <= set(codes)
+
+    def test_no_hover_box(self, page_ready: Page):
+        """A row has no pop-up box of details: its name and the row itself
+        open the wordnet's summary page."""
+        self._open_wordnets(page_ready)
+        row = page_ready.locator('tr[data-wordnet="wn-en"]')
+        row.hover()
+        expect(page_ready.locator('text=Click for full summary')).to_have_count(0)
+        expect(row.locator('button')).to_have_count(0)
+        assert row.locator('svg').count() == 0
+
+    def test_clicking_a_row_opens_its_summary(self, page_ready: Page):
+        self._open_wordnets(page_ready)
+        page_ready.locator('tr[data-wordnet="wn-fr"] td').nth(2).click()
+        expect(page_ready.locator('[data-testid="wordnet-summary"] h2')).to_have_text('Test French WordNet')
+        assert page_ready.url.endswith('#/wordnet/wn-fr')
+
+    def test_versions_have_no_emoji(self, page: Page, http_server):
+        """The version is the source's own; a ".🦢" from an older build's
+        data is not shown, and the page adds no icon after it."""
+        def with_marked_version(route):
+            manifest = route.fetch().json()
+            for resource in manifest['resources']:
+                if resource['code'] == 'wn-fr':
+                    resource['version'] = '1.0.🦢'
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json*', with_marked_version)
+        _open(page, http_server)
+        self._open_wordnets(page)
+        for code in ('wn-en', 'wn-fr'):
+            cell = page.locator(f'tr[data-wordnet="{code}"] td').nth(4)
+            expect(cell).to_have_text('1.0')
+            assert cell.locator('img, svg').count() == 0
+        assert '🦢' not in page.locator('table').inner_text()
 
     def test_sort_by_language_ascending(self, page_ready: Page):
         """Clicking Language sorts rows so English appears before French."""
@@ -1433,8 +1467,7 @@ class TestAboutSmallBuildTable:
 
     def test_small_build_table_excludes_cili(self, page_ready: Page):
         """CILI is a bookkeeping resource, not a contributed wordnet -- it
-        must not appear in this breakdown (unlike the Wordnets tab table,
-        where it does)."""
+        must not appear in this breakdown (nor in the Wordnets tab's table)."""
         self._open_about(page_ready)
         table = page_ready.locator('h3', has_text='Wordnets in this build').locator(
             'xpath=following-sibling::div[1]//table')
@@ -1459,57 +1492,53 @@ class TestAboutSmallBuildTable:
 # ARASAAC images in search results
 # ---------------------------------------------------------------------------
 
+def _expand_first_result(page: Page) -> None:
+    """Open the first search result's drop-down (its arrow appears once the
+    sense and its concept are in)."""
+    arrow = page.locator('.sense-box .text-slate-500.text-sm.pt-1').first
+    arrow.wait_for(timeout=_SEARCH_TIMEOUT)
+    arrow.click()
+    page.locator('.sr-details').first.wait_for(timeout=_SEARCH_TIMEOUT)
+
+
 class TestArasaacInSearch:
-    def test_arasaac_image_shown_in_search_results(self, page_ready: Page):
-        """Search results for 'dog' include a small ARASAAC pictogram."""
+    """A result's pictogram is in its drop-down, shown only when it is open."""
+
+    def test_arasaac_image_only_in_the_open_drop_down(self, page_ready: Page):
+        """Search results for 'dog' show a pictogram once the card is opened."""
         _search(page_ready, 'dog')
-        page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
+        expect(page_ready.locator('.sense-box').first).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('img[src*="arasaac.org"]')).to_have_count(0)
+        _expand_first_result(page_ready)
+        img = page_ready.locator('.sr-details img[src*="arasaac.org"]').first
         expect(img).to_be_visible()
 
     def test_arasaac_image_in_search_links_to_arasaac(self, page_ready: Page):
         """The search-result pictogram is wrapped in a link to arasaac.org."""
         _search(page_ready, 'dog')
-        page_ready.wait_for_selector('a[href*="arasaac.org/pictograms/en"]', timeout=10_000)
-        expect(page_ready.locator('a[href*="arasaac.org/pictograms/en"]').first).to_be_visible()
+        _expand_first_result(page_ready)
+        expect(page_ready.locator('.sr-details a[href*="arasaac.org/pictograms/en"]').first).to_be_visible()
 
     def test_no_arasaac_image_for_brightness_in_search(self, page_ready: Page):
         """Search results for 'brightness' (no ARASAAC data) show no pictogram."""
         _search(page_ready, 'brightness')
         page_ready.wait_for_selector('.concept-inner', timeout=_SEARCH_TIMEOUT)
+        page_ready.locator('.sense-box').first.click()
         expect(page_ready.locator('img[src*="arasaac.org"]')).to_have_count(0)
 
-    def test_hypernym_fallback_image_shown_in_search_results(self, page_ready: Page):
-        """Search results for 'animal' (no direct image, but hypernym entity has one)
-        show a greyscale ARASAAC pictogram without requiring a click-through."""
-        _search(page_ready, 'animal')
-        page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
+    @pytest.mark.parametrize('word, via', [
+        ('animal', 'class_hyponym_of entity'),
+        ('gleaming', 'similar bright'),
+        ('glowing', 'similar bright'),
+    ])
+    def test_borrowed_image_is_greyscale_in_search_results(self, page_ready: Page, word, via):
+        """A concept with no pictogram of its own shows a borrowed one, in
+        greyscale, in the drop-down: no click-through needed."""
+        _search(page_ready, word)
+        _expand_first_result(page_ready)
+        img = page_ready.locator('.sr-details img[src*="arasaac.org"]').first
         expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'picto-borrowed' in classes, (
-            "Hypernym-fallback image in search results should be greyscale"
-        )
-
-    def test_eq_synonym_fallback_image_shown_in_search_results(self, page_ready: Page):
-        """Search results for 'gleaming' (no direct image, eq_synonym dog has one)
-        show a greyscale ARASAAC pictogram without requiring a click-through."""
-        _search(page_ready, 'gleaming')
-        page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'picto-borrowed' in classes
-
-    def test_similar_fallback_image_shown_in_search_results(self, page_ready: Page):
-        """Search results for 'glowing' (no direct image, similar dog has one)
-        show a greyscale ARASAAC pictogram without requiring a click-through."""
-        _search(page_ready, 'glowing')
-        page_ready.wait_for_selector('img[src*="arasaac.org"]', timeout=10_000)
-        img = page_ready.locator('img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
-        classes = img.get_attribute('class') or ''
-        assert 'picto-borrowed' in classes
+        assert 'picto-borrowed' in (img.get_attribute('class') or ''), via
 
 
 # ---------------------------------------------------------------------------
@@ -1781,15 +1810,15 @@ def _open_wordnet_summary(page: Page, label: str = 'Test English WordNet') -> No
     page.locator('button', has_text='Wordnets').click()
     page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
     row = page.locator('tr', has_text=label)
-    row.locator('button[title="Show wordnet summary"]').click()
+    row.locator('td').nth(1).locator('a').click()
     page.wait_for_selector('[data-testid="wordnet-summary"]', timeout=5_000)
 
 
 class TestWordnetSummary:
     """Wordnet summary page — basic behaviour (no provenance DB required)."""
 
-    def test_iii_button_opens_summary(self, page_ready: Page):
-        """Clicking ⓘ in the Wordnets table shows the summary page."""
+    def test_the_name_opens_the_summary(self, page_ready: Page):
+        """Clicking a wordnet's name in the Wordnets table shows its summary page."""
         _open_wordnet_summary(page_ready)
         expect(page_ready.locator('[data-testid="wordnet-summary"]')).to_be_visible()
 
@@ -1845,45 +1874,58 @@ class TestWordnetSummary:
 
 
 class TestLicenceLinks:
-    """A licence given by name, not by address, links to the page that describes it."""
+    """A licence shows as its name (cygnet_build/licences.py), linked to its text."""
 
-    _WORDNET_LICENCE = 'https://omwn.org/doc/wordnet-licence.html'
+    _CC_BY = 'https://creativecommons.org/licenses/by/4.0/'
 
-    def test_an_address_is_itself_and_a_name_has_a_page_or_none(self, page_ready: Page):
-        urls = page_ready.evaluate("""() => [
-            licenceUrl('https://creativecommons.org/licenses/by/4.0/'),
-            licenceUrl('wordnet'), licenceUrl('WordNet '), licenceUrl('GPL-3'), licenceUrl(null),
-        ]""")
+    def test_the_name_links_to_the_licence(self, page_ready: Page):
+        page_ready.locator('button', has_text='Wordnets').click()
+        page_ready.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
+        cell = page_ready.locator('tr[data-wordnet="wn-en"] td[data-licence]')
+        expect(cell).to_have_text('CC BY 4.0')
+        expect(cell.locator('a')).to_have_attribute('href', self._CC_BY)
 
-        assert urls == ['https://creativecommons.org/licenses/by/4.0/',
-                        self._WORDNET_LICENCE, self._WORDNET_LICENCE, None, None]
+        _open_wordnet_summary(page_ready)
+        licence = page_ready.locator('[data-testid="wordnet-summary"] dd a', has_text='CC BY 4.0')
+        expect(licence).to_have_attribute('href', self._CC_BY)
 
-    def test_the_wordnet_licence_is_linked_in_the_table_and_on_the_page(self, page: Page, http_server):
-        """wn-fr gives its licence as "wordnet", wn-en as a name we have no page for."""
-        def with_named_licences(route):
+    def test_older_data_shows_the_host_never_the_whole_address(self, page: Page, http_server):
+        """Data from before the licences had names gives some only as an
+        address: the table shows its host, linked to it."""
+        long_url = 'https://www.example.org/some/long/path/to/the/licence-text-v2.html'
+
+        def without_names(route):
             manifest = route.fetch().json()
             for resource in manifest['resources']:
                 if resource['code'] == 'wn-fr':
-                    resource['licence'], resource['licenceUrl'] = 'wordnet', None
+                    resource['licence'], resource['licenceUrl'] = long_url, None
                 elif resource['code'] == 'wn-en':
-                    resource['licence'], resource['licenceUrl'] = 'GPL-3', None
+                    resource['licence'], resource['licenceUrl'] = None, long_url
             route.fulfill(json=manifest)
-        page.route('**/data/manifest.json*', with_named_licences)
-        page.goto(http_server)
-        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-
+        page.route('**/data/manifest.json*', without_names)
+        _open(page, http_server)
         page.locator('button', has_text='Wordnets').click()
         page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
-        french = page.locator('tr', has_text='Test French WordNet')
-        english = page.locator('tr', has_text='Test English WordNet')
 
-        expect(french.locator('td a', has_text='WordNet').last).to_have_attribute('href', self._WORDNET_LICENCE)
-        expect(english.locator('td', has_text='GPL-3').last).to_be_visible()
-        expect(english.locator('td a', has_text='GPL-3')).to_have_count(0)
+        for code in ('wn-en', 'wn-fr'):
+            cell = page.locator(f'tr[data-wordnet="{code}"] td[data-licence]')
+            expect(cell).to_have_text('example.org')
+            expect(cell.locator('a')).to_have_attribute('href', long_url)
+        assert long_url not in page.locator('table').inner_text()
 
-        french.locator('button[title="Show wordnet summary"]').click()
-        licence = page.locator('[data-testid="wordnet-summary"] dd a', has_text='wordnet')
-        expect(licence).to_have_attribute('href', self._WORDNET_LICENCE)
+    def test_the_licence_helper(self, page_ready: Page):
+        shown = page_ready.evaluate("""() => [
+            resourceLicence({licence: 'CC BY 4.0', licenceUrl: 'https://creativecommons.org/licenses/by/4.0/'}),
+            resourceLicence({licence: 'GPL 3.0'}),
+            resourceLicence({licence: 'https://opensource.org/licenses/MIT'}),
+            resourceLicence({}),
+        ]""")
+        assert shown == [
+            {'name': 'CC BY 4.0', 'url': self._CC_BY},
+            {'name': 'GPL 3.0', 'url': None},
+            {'name': 'opensource.org', 'url': 'https://opensource.org/licenses/MIT'},
+            None,
+        ]
 
 
 class TestWordnetSummaryLeftOut:
@@ -2404,15 +2446,57 @@ class TestPackedConcepts:
         whole search and concept packs."""
         assert page_ready.evaluate('PACK_WHOLE_FILE_MAX') == 1024 * 1024
 
-    def test_a_host_that_ignores_ranges_is_reported(self, page: Page, http_server_without_ranges):
-        _open(page, http_server_without_ranges)
-        box = page.locator('input[placeholder*="word"]')
-        box.fill('dog')
-        box.press('Enter')
+    def test_a_host_that_ignores_ranges_still_works(self, page: Page, http_server_no_range_script):
+        """scripts/serve.py --no-range answers every Range request with the
+        whole file.  The page asks once more, past the browser cache, then
+        reads the part it was sent: searches and a concept work, and no
+        message about Range requests reaches the user."""
+        _open(page, http_server_no_range_script)
+        _search(page, 'dog*')
+        expect(page.locator('.sense-box strong', has_text='dogfish')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        _search(page, 'dog')
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        page.locator('.concept-inner').first.click()
+        expect(page.locator(_CONCEPT_LOADED)).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('text=a domesticated carnivorous animal').first).to_be_visible()
 
-        expect(page.locator('#data-error')).to_contain_text(
-            'does not answer HTTP Range requests', timeout=_SEARCH_TIMEOUT)
-        expect(page.locator('text=could not be completed')).to_be_visible()
+        expect(page.locator('#data-error')).to_have_count(0)
+        stats = page.evaluate('window._packTestHook.stats')
+        # Each range request was made twice, then the part was kept whole
+        assert stats['rangeIgnored'] >= 1
+        assert stats['rangeRequests'] == 2 * stats['rangeIgnored']
+        assert stats['wholeFiles'] >= 1
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_whole_file_from_a_cache_is_asked_for_again(self, page: Page, http_server, test_db_dir):
+        """A browser cache (or proxy) may answer a Range request with a whole
+        stored copy, once: the page asks again past the cache, and goes on
+        reading by range."""
+        answered_whole = []
+
+        def whole_once(route):
+            request = route.request
+            if 'range' in request.headers and not answered_whole:
+                answered_whole.append(request.url)
+                name = request.url.rsplit('/', 1)[1].split('?')[0]
+                route.fulfill(status=200, body=(test_db_dir / 'data' / name).read_bytes(),
+                              content_type='application/octet-stream')
+            else:
+                route.continue_()
+        page.route(re.compile(r'/data/(search|concepts)-\d+-\d+\.gz'), whole_once)
+        requests = []
+        page.on('request', lambda request: requests.append(request))
+        _open(page, http_server)
+        _search(page, 'dog')
+
+        expect(page.locator(_DOG_DEFINITION).first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('#data-error')).to_have_count(0)
+        assert answered_whole
+        stats = page.evaluate('window._packTestHook.stats')
+        assert stats['rangeIgnored'] == 0 and stats['wholeFiles'] == 0
+        retried = [r for r in requests if r.url == answered_whole[0] and 'range' in r.headers]
+        assert len(retried) >= 2
+        assert retried[-1].response().status == 206
 
     def test_an_open_page_asks_for_a_reload_after_a_redeploy(self, page: Page, http_server_mutable):
         """A redeploy replaces the packs with ones named for the new build."""
@@ -3024,6 +3108,95 @@ class TestTruncatedGlosses:
         expect(parts_page.locator('.sense-box').first).to_contain_text(
             'the cardinal number', timeout=_SEARCH_TIMEOUT)
         expect(parts_page.locator('[data-truncated]')).to_have_count(0)
+
+
+class TestCoreConcepts:
+    """The parts build makes mouse (i9) a core concept."""
+
+    def test_a_core_concept_is_headed_core_concept(self, parts_page: Page):
+        _search(parts_page, 'mouse')
+        parts_page.locator('.concept-inner').first.click()
+        parts_page.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        heading = parts_page.locator('p[data-core]')
+        expect(heading).to_have_text('Core concept')
+        assert heading.inner_text() == 'CORE CONCEPT'      # shown in capitals
+        assert '✪' not in parts_page.content()
+
+    def test_another_concept_is_headed_concept(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        parts_page.locator('.concept-inner').first.click()
+        parts_page.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        expect(parts_page.locator('p[data-core]')).to_have_count(0)
+        expect(parts_page.locator('p.uppercase.text-indigo-600').first).to_have_text('Concept')
+        assert '✪' not in parts_page.content()
+
+
+class TestResultCard:
+    """A search result: the lemma and sense index, a thin divider, the
+    concept box; the drop-down under the concept box, lined up with it,
+    has the pronunciations and the pictogram."""
+
+    def test_two_parts_with_a_divider(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        lemma = card.locator('.sr-lemma').bounding_box()
+        concept = card.locator('.sr-concept')
+        box = concept.bounding_box()
+        assert lemma['x'] + lemma['width'] <= box['x'] + 1
+        assert abs(lemma['y'] - box['y']) < 8                  # side by side
+        style = concept.evaluate("""el => { const s = getComputedStyle(el);
+            return [s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor]; }""")
+        assert style[:2] == ['1px', 'solid']
+        expect(card.locator('.sr-lemma')).to_have_text('tail1')
+
+    def test_pronunciations_are_in_the_drop_down(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        expect(card).not_to_contain_text('/teɪl/')
+        _expand_first_result(parts_page)
+        prons = card.locator('.sr-details .sr-prons')
+        expect(prons).to_contain_text('/teɪl/')
+        assert card.locator('.sr-lemma').inner_text().strip() == 'tail1'
+
+    def test_the_drop_down_lines_up_with_the_concept_box(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        _expand_first_result(page_ready)
+        card = page_ready.locator('.sense-box').first
+        details = card.locator('.sr-details').bounding_box()
+        concept = card.locator('.concept-inner').bounding_box()
+        lemma = card.locator('.sr-lemma').bounding_box()
+        assert abs(details['x'] - concept['x']) <= 2
+        assert details['x'] > lemma['x'] + lemma['width']
+        expect(card.locator('.sr-details')).to_contain_text('Variants')
+        expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
+
+    def test_compact_view_keeps_the_layout(self, page_ready: Page):
+        page_ready.add_init_script("localStorage.setItem('compactView', 'true')")
+        page_ready.reload()
+        page_ready.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _search(page_ready, 'dog')
+        expect(page_ready.locator('.compact-view')).to_have_count(1)
+        card = page_ready.locator('.sense-box').first
+        expect(card).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
+        expect(card.locator('img.sr-picto')).to_have_count(0)
+        _expand_first_result(page_ready)
+        expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
+        details = card.locator('.sr-details').bounding_box()
+        concept = card.locator('.concept-inner').bounding_box()
+        assert abs(details['x'] - concept['x']) <= 2
+
+    def test_a_truncated_gloss_is_marked_in_the_card(self, parts_page: Page):
+        """With French as the display language, tail's gloss is the truncated one."""
+        parts_page.evaluate("localStorage.setItem('definitionLanguage', 'fr')")
+        parts_page.reload()
+        parts_page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _search(parts_page, 'tail')
+        mark = parts_page.locator('.sense-box .concept-inner [data-truncated]')
+        expect(mark).to_have_text('(truncated)', timeout=_SEARCH_TIMEOUT)
+        gloss = parts_page.locator('.sense-box .concept-inner').first
+        expect(gloss).to_contain_text('la partie postérieure')
 
 
 class TestClasses:

@@ -8,10 +8,14 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
+import sys
 import textwrap
 import threading
+import time
+import urllib.request
 import warnings
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -176,9 +180,11 @@ def as_cyg(path: Path, out_dir: Path) -> Path:
 
 
 def build_test_db(db_path: Path, prov_path: Path,
-                  xml_files: list[Path]) -> None:
+                  xml_files: list[Path], core_ilis: list[str] | None = None) -> None:
     """Run MergeBuilder on *xml_files* in order and write gzipped DBs.  A
-    WN-LMF file among them is first cleaned into .cyg (as_cyg())."""
+    WN-LMF file among them is first cleaned into .cyg (as_cyg()).  The core
+    concepts are those of *core_ilis* if given (the real list has none of
+    the test ILIs)."""
     files = [as_cyg(Path(f), db_path.parent / 'cyg') for f in xml_files]
     b = MergeBuilder(db_path, prov_path)
     b.share_concepts(files)
@@ -196,7 +202,12 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.remove_orphans()
     b.compute_sense_indices()
     b.insert_resources()
-    b.load_core_concepts()
+    if core_ilis:
+        core_tab = db_path.parent / 'core-ili.tab'
+        core_tab.write_text(''.join(f'{ili}\n' for ili in core_ilis))
+        b.load_core_concepts(core_tab)
+    else:
+        b.load_core_concepts()
 
     # Insert known ARASAAC pictogram IDs for UI tests:
     #   dog (i3)    → id 2253  (direct image test)
@@ -258,14 +269,15 @@ def _published_page(path: Path) -> str:
         return html
 
 
-def _serve_dir_of(tmp_path_factory, name: str, wordnets: list[Path]) -> Path:
+def _serve_dir_of(tmp_path_factory, name: str, wordnets: list[Path],
+                  core_ilis: list[str] | None = None) -> Path:
     """Merge *wordnets* into a test DB and assemble a directory to serve:
     the page, relations.json, the compressed databases, the summaries, the
     static data and local.json."""
     build_dir = tmp_path_factory.mktemp(f'{name}_build')
     db_path = build_dir / 'cygnet.db'
     prov_path = build_dir / 'provenance.db'
-    build_test_db(db_path, prov_path, wordnets)
+    build_test_db(db_path, prov_path, wordnets, core_ilis)
 
     # Assemble the server root: index.html + compressed DBs
     serve_dir = tmp_path_factory.mktemp(name)
@@ -306,12 +318,13 @@ def test_db_dir(tmp_path_factory):
 @pytest.fixture(scope='session')
 def parts_db_dir(tmp_path_factory):
     """wn-en + wn-fr + wn-parts (a part and an untyped meronym of the same
-    concept, a truncated gloss and its translation, a numeral)."""
+    concept, a truncated gloss and its translation, a numeral, a
+    pronunciation), with mouse (i9) a core concept."""
     return _serve_dir_of(tmp_path_factory, 'serve_parts', [
         _WORDNETS_DIR / 'wn-en.cyg',
         _WORDNETS_DIR / 'wn-fr.cyg',
         _WORDNETS_DIR / 'wn-parts.cyg',
-    ])
+    ], core_ilis=['i9'])
 
 
 @pytest.fixture(scope='session')
@@ -497,6 +510,41 @@ def http_server_without_ranges(test_db_dir, tmp_path_factory):
     server, url = _start_server(str(own_dir), ranges=False)
     yield url
     server.shutdown()
+
+
+def run_serve_script(directory: Path, *flags: str):
+    """Start scripts/serve.py on *directory* as ``run.sh`` does, with
+    *flags*; return (process, base URL) once it answers."""
+    with socket.socket() as probe:          # a port the system has just handed out
+        probe.bind(('localhost', 0))
+        port = probe.getsockname()[1]
+    script = Path(__file__).parent.parent / 'scripts' / 'serve.py'
+    process = subprocess.Popen(
+        [sys.executable, str(script), str(directory), '--port', str(port), '--no-browser', *flags],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    url = f'http://localhost:{port}'
+    for _ in range(100):
+        if process.poll() is not None:
+            break
+        try:
+            urllib.request.urlopen(url + '/', timeout=1).close()
+            return process, url
+        except OSError:
+            time.sleep(0.1)
+    process.kill()
+    raise RuntimeError('scripts/serve.py did not start')
+
+
+@pytest.fixture(scope='session')
+def http_server_no_range_script(test_db_dir, tmp_path_factory):
+    """``scripts/serve.py --no-range``: a host that answers every Range
+    request with the whole file, serving a site that reads its packs by range."""
+    own_dir = tmp_path_factory.mktemp('serve_no_range_script')
+    _copy_serve_dir(test_db_dir, own_dir)
+    process, url = run_serve_script(own_dir, '--no-range')
+    yield url
+    process.terminate()
+    process.wait(timeout=10)
 
 
 @pytest.fixture(scope='session')

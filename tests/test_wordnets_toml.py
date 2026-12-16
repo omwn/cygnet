@@ -59,4 +59,7 @@ def test_repository_file_is_in_the_new_format(recwarn):
     assert len(sources) > 50
     assert all(s.old_key is None for s in sources)
     assert len(wordnet_urls(_REPO_TOML)) == len(sources)    # no URL twice
-    assert not any('dannet' in s.url.lower() for s in sources)
+    # DanNet's own WN-LMF release replaces OMW Danish, its "…" glosses truncated
+    dannet = [s for s in sources if 'dannet-wn-lmf' in s.url]
+    assert len(dannet) == 1 and set(dannet[0].truncated_suffixes) == {'...', '…'}
+    assert not any('omw-da-' in s.url for s in sources)

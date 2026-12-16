@@ -70,7 +70,7 @@ re-running is fast if the sources haven't changed.
 | `--build-only` | Build from existing sources without downloading |
 | `--skip-tests` | Skip the test suite |
 | `--with-glosstag` | Add Princeton GlossTag sense annotations (requires WordNet 3.0 GlossTag corpus in `bin/WordNet-3.0/`) |
-| `--with-translate` | Machine-translate non-English glosses to English (requires argostranslate; very slow) |
+| `--with-translate` | Machine-translate the glosses of the wordnets whose translation file is stale or missing (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 checks the translation files and reports the stale ones |
 | `--with-cyg-xml` | Also export the merged database as one `.cyg` file, `cygnet.cyg`, and validate it against `docs/cygnet.xsd` (Step 9) |
 | `--with-lmf-xml` | Also export the merged database as WN-LMF 1.4 and validate it: `cygnet.xml` with provenance in `dc:source` (~680 MB) and `cygnet_small.xml` without (Step 9) |
 | `--with-clmf` | Also write each source's cleaned WN-LMF file (Step 1) and package it for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default: the merge reads the `.cyg` files only, and the archives are not part of a Cygnet release |
@@ -92,14 +92,25 @@ re-running is fast if the sources haven't changed.
    library, validates, and can be sent upstream as the wordnet with the
    fixes applied.  A source that is already a `.cyg` file is validated and
    copied to `bin/cyg/` unchanged;
-3. optionally adds GlossTag sense annotations to `cili.cyg` (Steps 2–3)
-   and machine translations of glosses as `bin/cyg/mtg.cyg` (Step 4);
-4. merges the `.cyg` files, and nothing else, into `web/cygnet.db` and
+3. optionally adds GlossTag sense annotations to `cili.cyg` (Steps 2–3);
+4. checks the machine-translated glosses (Step 4,
+   `cygnet_build/mtg.py`): one file per wordnet whose concepts lack an
+   English gloss, `bin/cyg/translations/<id>.cyg.gz`, holding English
+   translations of its glosses.  Its root records a hash of the source
+   glosses it covers and the MT model; a file whose hash and model match
+   the wordnet's glosses now is used as it is, a stale one is reported
+   (and pruned of translations of glosses that changed) or, with
+   `--with-translate`, rebuilt, translating only the new and changed
+   glosses.  A release takes the files from the rolling
+   `translated-glosses` GitHub release, which
+   `scripts/upload_translations.sh` brings up to date (translation never
+   runs in CI);
+5. merges the `.cyg` files, and nothing else, into `web/cygnet.db` and
    `web/provenance.db` (Step 5, `cygnet_build/merge.py`; schema in
    `docs/SCHEMA.md`), optionally packages each cleaned WN-LMF file for
    download (Step 6, `--with-clmf`), then adds language names and ARASAAC
    pictogram ids (Steps 7–8);
-5. optionally exports the database back out as one `.cyg` file
+6. optionally exports the database back out as one `.cyg` file
    (`--with-cyg-xml`) or as WN-LMF (`--with-lmf-xml`) (Step 9).
 
 Each step is a script in `cygnet_build/steps/`, numbered in the order

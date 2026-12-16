@@ -7,7 +7,9 @@
     shows two relations under one top-level relation;
   - tail's French gloss is truncated (the source gives only its start),
     and its English gloss is a machine translation of it;
-  - seven is a numeral (class num), for the class filter.
+  - seven is a numeral (class num), for the class filter;
+  - tail has a pronunciation, which a search result shows in its drop-down.
+  The parts build also makes mouse (i9) a core concept (conftest.py).
 -->
 <CygnetResource id="wn-parts" label="Test Parts WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="A test wordnet of parts." email="test@example.org">
   <ConceptLayer>
@@ -26,7 +28,9 @@
   </ConceptLayer>
   <LexemeLayer>
     <Lexeme id="wn-parts-tail-n" language="en">
-      <Wordform form="tail"/>
+      <Wordform form="tail">
+        <Pronunciation variety="en-GB">teɪl</Pronunciation>
+      </Wordform>
       <Provenance resource="wn-parts" version="1.0" original_id="wn-parts-tail-n"/>
     </Lexeme>
     <Lexeme id="wn-parts-seven-num" language="en">

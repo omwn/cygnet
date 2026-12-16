@@ -103,7 +103,7 @@ Two optional keys:
 | Key | Meaning |
 |---|---|
 | `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
-| `truncated_suffixes` | Endings that mark a definition the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file |
+| `truncated_suffixes` | Endings that mark a definition the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
 
 Files may be `.xml`, `.xml.gz` or `.xml.xz`, and archives `.tar.gz` or
 `.tar.xz`; cygnet's downloader handles them all.  A `.cyg`, `.cyg.gz` or
@@ -157,6 +157,23 @@ concepts of the multi-lexicon releases: a synset whose `dc:identifier` is that o
 concept joins it, so its words appear on the shared concept and it needs no
 definition of its own.  If the synset has an ILI, the ILI decides instead; a
 definition the wordnet gives itself is kept.
+
+### Machine-translated glosses
+
+A concept that only has glosses in other languages can get an English one
+by machine translation (Step 4, `cygnet_build/mtg.py`).  The translations
+of each wordnet are kept in one file,
+`<work dir>/bin/cyg/translations/<wordnet id>.cyg.gz`, and every build
+checks it: a file whose recorded hash of the source glosses and MT model
+still match is used as it is, a stale one is reported.  To translate, pass
+`--with-translate` to `build.sh` (it needs `argostranslate`, installed with
+`uv sync --extra translate`, and takes hours for a large wordnet); only the
+glosses that are new or changed since the last run are translated, so
+keep the `translations/` directory and `bin/translated_glosses.jsonl`
+between builds.  Without it the build goes on without the translations it
+lacks.  Cygnet's own release takes the files from its `translated-glosses`
+GitHub release (`python -m cygnet_build.mtg fetch` downloads them), which
+`scripts/upload_translations.sh` keeps up to date.
 
 ---
 
@@ -384,7 +401,7 @@ the concepts, the labels, the definitions and the relation graph, precomputed
 so that the page can search, show concepts and find paths without downloading
 the database.  It is a few dozen files, named for the build.  Their size
 follows the wordnets in the build, and the English base is most of it: OEWN
-with one wordnet of 67,000 synsets gives 65 MB in 26 files, the largest 16 MB.
+with one wordnet of 67,000 synsets gives 65 MB in a few dozen files (the packs are cut into parts of at most 4 MB).
 See Step 6 for whether to commit it.  It is optional: without
 `docs/data/` the page loads the whole database before the first search, as it
 always did.  With it, the page loads no database: `mywn.db.gz` and

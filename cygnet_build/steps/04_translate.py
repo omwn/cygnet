@@ -1,19 +1,33 @@
+#!/usr/bin/env python3
+"""
+Step 4: the machine-translated glosses, one translation .cyg file per
+wordnet (cygnet_build.mtg): bin/cyg/translations/<wordnet id>.cyg.gz.
+
+Every build runs this step.  A wordnet's file is current when the hash of
+the glosses it covers and its MT model match the wordnet's glosses now;
+it is then used as it is.  Without --translate a stale file is only pruned
+of translations of glosses that have gone or changed, and reported.  With
+--translate (build.sh --with-translate, which needs argostranslate, the
+"translate" extra) the stale ones are rebuilt, translating only what the
+old file and the per-gloss cache (bin/translated_glosses.jsonl) do not
+have.  --require-current makes a file still stale at the end an error.
+"""
+
 import argparse
-import json
 import sys
 import time
-from collections import defaultdict
 from pathlib import Path
 
-import argostranslate.package
-import argostranslate.translate
+from cygnet_build.mtg import (
+    CACHE_FILE,
+    MT_MODEL,
+    STATUS_NAME,
+    TRANSLATIONS_DIR,
+    Translator,
+    update_translations,
+    write_status,
+)
 
-from cygnet_build.mtg import MTG_CYG_NAME, glosses_to_translate, write_mtg_cyg
-
-# Where Step 1 wrote the .cyg files; mtg.cyg is written there too.
-CYG_DIR = Path('bin/cyg')
-
-N_ITER = 100
 RETRY_ATTEMPTS = 3
 RETRY_BASE_DELAY = 5  # seconds; doubles each retry
 
@@ -21,8 +35,7 @@ RETRY_BASE_DELAY = 5  # seconds; doubles each retry
 def _retry_network_call(fn, description):
     """Run fn(), retrying on failure with exponential backoff.
 
-    CI runners see occasional transient network blips; without this a single
-    flaky request would abort the whole (multi-hour) translation run.
+    A transient network blip must not abort a multi-hour translation run.
     """
     for attempt in range(1, RETRY_ATTEMPTS + 1):
         try:
@@ -35,219 +48,102 @@ def _retry_network_call(fn, description):
                   f"retrying in {delay}s (attempt {attempt}/{RETRY_ATTEMPTS})")
             time.sleep(delay)
 
-def extract_glosses():
-    """The non-English glosses of non-CILI concepts in CYG_DIR, from
-    a cache (bin/extra_glosses.json) when one exists."""
-    cache_file = Path('bin/extra_glosses.json')
 
-    if cache_file.exists():
-        print('Loading glosses from cache')
-        with open(cache_file, 'r', encoding='utf-8') as f:
-            glosses = json.load(f)
-        print(f"Loaded {len(glosses)} glosses from cache")
-        return glosses
+class ArgosTranslator(Translator):
+    """Argos Translate (offline models, one per language pair)."""
 
-    print(f'Extracting non-English glosses from {CYG_DIR}')
-    glosses = glosses_to_translate(CYG_DIR)
+    def __init__(self, argos_package, argos_translate, version: str = '') -> None:
+        self.package = argos_package
+        self.translate = argos_translate
+        self.name = f'cygnet-mt argostranslate {version}'.strip()
+        self._index_updated = False
 
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(cache_file, 'w', encoding='utf-8') as f:
-        json.dump(glosses, f, ensure_ascii=False, indent=2)
+    def _codes(self, language: str) -> list[str]:
+        """Argos codes to try for a Cygnet language code: itself, then its
+        base language (zh-Hant -> zh)."""
+        base = language.split('-')[0]
+        return [language] if base == language else [language, base]
 
-    print(f"Extracted and cached {len(glosses)} glosses")
-    return glosses
-
-
-def get_already_translated():
-    """Load already translated glosses from JSONL file."""
-    output_file = Path('bin/translated_glosses.jsonl')
-    translated_ids = set()
-
-    if output_file.exists():
-        with open(output_file, 'r', encoding='utf-8') as f:
-            for line in f:
-                if line.strip():
-                    record = json.loads(line)
-                    # A concept can have more than one Definition in the same
-                    # language (e.g. Latvian tezaurs), so definiendum_id+language
-                    # alone isn't a unique key — include the source text too.
-                    translated_ids.add(
-                        (record['definiendum_id'], record['source_language'], record['source_text'])
-                    )
-        print(f"Found {len(translated_ids)} already translated glosses")
-
-    return translated_ids
+    def for_language(self, language: str):
+        """A function translating *language* into English, or None if Argos
+        has no model for it.  Raises if the package index or the model
+        cannot be downloaded."""
+        if not self._index_updated:
+            _retry_network_call(self.package.update_package_index, 'updating package index')
+            self._index_updated = True
+        available = self.package.get_available_packages()
+        pkg = next((p for code in self._codes(language) for p in available
+                    if p.from_code == code and p.to_code == 'en'), None)
+        if pkg is None:
+            return None
+        path = _retry_network_call(pkg.download, f'downloading the {language} model')
+        self.package.install_from_path(path)
+        installed = self.translate.get_installed_languages()
+        source = next((t for t in installed if t.code == pkg.from_code), None)
+        english = next((t for t in installed if t.code == 'en'), None)
+        if source is None or english is None:
+            raise RuntimeError(f'the {pkg.from_code} -> en model did not install')
+        return source.get_translation(english).translate
 
 
-def filter_pending_glosses(glosses, translated_ids):
-    """Filter out already translated glosses."""
-    pending = [
-        g for g in glosses
-        if (g['definiendum_id'], g['language'], g['definition']) not in translated_ids
-    ]
-    print(f"Remaining glosses to translate: {len(pending)}")
-    return pending
-
-
-def group_by_language(glosses):
-    """Group glosses by language code."""
-    by_language = defaultdict(list)
-    for gloss in glosses:
-        by_language[gloss['language']].append(gloss)
-    return by_language
-
-
-def translate_language_batch(language_code, glosses, output_file):
-    """Translate all glosses for a single language and write incrementally."""
-    print(f"\n{'=' * 60}")
-    print(f"Processing language: {language_code} ({len(glosses)} glosses)")
-    print(f"{'=' * 60}")
-
-    # Download and install translation model for this language
-    print(f"Installing translation model: {language_code} -> en")
+def load_translator() -> Translator | None:
+    """The Argos translator, or None if argostranslate is not installed."""
     try:
-        _retry_network_call(
-            argostranslate.package.update_package_index, "updating package index"
-        )
-    except Exception as e:
-        print(f"Warning: could not update package index after {RETRY_ATTEMPTS} attempts ({e})")
-        print(f"Skipping {len(glosses)} glosses in {language_code}")
-        return
-
-    available_packages = argostranslate.package.get_available_packages()
-    pkg = next((p for p in available_packages if p.from_code == language_code and p.to_code == 'en'), None)
-
-    if not pkg:
-        print(f"Warning: No translation package found for {language_code} -> en")
-        print(f"Skipping {len(glosses)} glosses in {language_code}")
-        return
-
+        import argostranslate.package
+        import argostranslate.translate
+    except ImportError:
+        return None
+    from importlib.metadata import PackageNotFoundError, version
     try:
-        pkg_path = _retry_network_call(pkg.download, f"downloading {language_code} model")
-        argostranslate.package.install_from_path(pkg_path)
-    except Exception as e:
-        print(f"Warning: could not download/install {language_code} model "
-              f"after {RETRY_ATTEMPTS} attempts ({e})")
-        print(f"Skipping {len(glosses)} glosses in {language_code}")
-        return
-
-    # Get translator for this language
-    installed = argostranslate.translate.get_installed_languages()
-    from_lang = next((t for t in installed if t.code == language_code), None)
-    to_lang = next((t for t in installed if t.code == 'en'), None)
-
-    if not from_lang or not to_lang:
-        print(f"Warning: Could not initialize translator for {language_code}")
-        return
-
-    translator = from_lang.get_translation(to_lang)
-
-    # Translate and write out incrementally
-    print(f"Translating {len(glosses)} glosses...")
-    batch_start_time = time.time()
-
-    with open(output_file, 'a', encoding='utf-8') as f:
-        for i, gloss in enumerate(glosses):
-            if (i + 1) % N_ITER == 0:
-                # Calculate time for last 100 elements
-                current_time = time.time()
-                batch_duration = current_time - batch_start_time
-
-                # Calculate ETA
-                remaining_glosses = len(glosses) - (i + 1)
-                time_per_gloss = batch_duration / N_ITER
-                estimated_seconds_remaining = remaining_glosses * time_per_gloss
-
-                # Format ETA
-                minutes = estimated_seconds_remaining / 60
-                eta_str = f"{minutes:.1f}m"
-
-                print(f"  Translated {i + 1}/{len(glosses)} glosses for {language_code} | ETA: {eta_str}")
-
-                # Reset timer for next batch
-                batch_start_time = current_time
-
-            translated_text = translator.translate(gloss['definition'])
-
-            record = {
-                'translated_definition': translated_text,
-                'definiendum_id': gloss['definiendum_id'],
-                'source_language': language_code,
-                'source_text': gloss['definition']
-            }
-
-            # Write as single line JSON
-            f.write(json.dumps(record, ensure_ascii=False) + '\n')
-
-    print(f"✓ Completed {language_code}: {len(glosses)} glosses translated")
+        v = version('argostranslate')
+    except PackageNotFoundError:
+        v = ''
+    return ArgosTranslator(argostranslate.package, argostranslate.translate, v)
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(line_buffering=True)
+    parser = argparse.ArgumentParser(description='The translation .cyg file of each wordnet.')
+    parser.add_argument('--cyg-dir', type=Path, default=Path('bin/cyg'),
+                        help='the .cyg files of the build (bin/cyg)')
+    parser.add_argument('--translations-dir', type=Path, default=None,
+                        help=f'where the translation files are (default <cyg-dir>/{TRANSLATIONS_DIR})')
+    parser.add_argument('--translate', action='store_true',
+                        help='rebuild the stale files (needs argostranslate)')
+    parser.add_argument('--require-current', action='store_true',
+                        help='fail if a file is still stale or missing at the end')
+    parser.add_argument('--wordnet', action='append', default=None, metavar='ID',
+                        help='only this wordnet (may be repeated)')
+    parser.add_argument('--cache', type=Path, default=CACHE_FILE,
+                        help='the per-gloss cache (default %(default)s)')
+    args = parser.parse_args(argv)
 
-    # Step 1: Extract or load glosses
-    all_glosses = extract_glosses()
+    translations_dir = args.translations_dir or args.cyg_dir / TRANSLATIONS_DIR
+    translator = None
+    if args.translate:
+        translator = load_translator()
+        if translator is None:
+            print('  Warning: argostranslate is not installed (uv sync --extra translate); '
+                  'stale translation files are reported, not rebuilt')
+    print(f'MT model: {MT_MODEL}')
+    outcomes = update_translations(args.cyg_dir, translations_dir, translator,
+                                   cache=args.cache if translator else None,
+                                   only=args.wordnet)
+    translations_dir.mkdir(parents=True, exist_ok=True)
+    write_status(translations_dir / STATUS_NAME, outcomes)
 
-    languages = {g['language'] for g in all_glosses}
-    print(f"\nFound {len(languages)} unique languages: {sorted(languages)}")
-
-    # Step 2: Check what's already been translated
-    translated_ids = get_already_translated()
-
-    # Step 3: Filter to pending glosses
-    pending_glosses = filter_pending_glosses(all_glosses, translated_ids)
-
-    if not pending_glosses:
-        print("\n✓ All glosses have already been translated!")
-    else:
-
-        # Step 4: Group by language
-        by_language = group_by_language(pending_glosses)
-
-        # Step 5: Process each language one at a time
-        output_file = Path('bin/translated_glosses.jsonl')
-        output_file.parent.mkdir(parents=True, exist_ok=True)
-
-        print(f"\nProcessing {len(by_language)} languages...")
-        for i, (lang_code, lang_glosses) in enumerate(sorted(by_language.items()), 1):
-            print(f"\n[{i}/{len(by_language)}] ", end='')
-            try:
-                translate_language_batch(lang_code, lang_glosses, output_file)
-            except Exception as e:
-                # A single language's MT pipeline misbehaving (e.g. a stale
-                # or incompatible stanza resource index) must not abort every
-                # other language in what's otherwise a multi-hour run. Any
-                # glosses already written for this language before the
-                # failure are preserved (translate_language_batch appends
-                # incrementally); the rest are simply retried on a future run.
-                print(f"Warning: {lang_code} failed unexpectedly ({e}); "
-                      f"skipping remaining glosses in {lang_code}")
-
-        print("\n" + "=" * 60)
-        print("✓ Translation complete!")
-        print(f"Output written to: {output_file}")
-        print("=" * 60)
-
-    create_cyg_from_translations()
-
-
-def create_cyg_from_translations():
-    """Write the translated glosses as mtg.cyg, which the merge reads."""
-    jsonl_file = Path('bin/translated_glosses.jsonl')
-    translations = []
-    with open(jsonl_file, 'r', encoding='utf-8') as f:
-        for line in f:
-            if line.strip():
-                translations.append(json.loads(line))
-    output = CYG_DIR / MTG_CYG_NAME
-    n = write_mtg_cyg(translations, output)
-    print(f"Written: {output} ({n} glosses)")
+    width = max((len(o.wordnet) for o in outcomes), default=0)
+    for o in outcomes:
+        print(f'  {o.wordnet:<{width}}  {o.status:<8} {o.written:>7,} of {o.glosses:>7,} glosses'
+              + (f'  ({o.translated:,} translated, {o.reused:,} reused)' if o.translated else ''))
+    stale = [o.wordnet for o in outcomes if o.needs_translation]
+    if stale:
+        print(f'\n  {len(stale)} wordnet(s) with glosses not yet translated: {" ".join(stale)}')
+        print('  Run scripts/upload_translations.sh (or build.sh --with-translate) to translate them.')
+        if args.require_current:
+            return 1
+    return 0
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Translate non-English definitions to English.')
-    parser.add_argument('--cyg-dir', type=Path, default=CYG_DIR,
-                        help='the .cyg directory to read glosses from and write mtg.cyg into')
-    args = parser.parse_args()
-    CYG_DIR = args.cyg_dir
-    main()
+    sys.exit(main())

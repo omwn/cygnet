@@ -5,7 +5,7 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import pytest
-from conftest import _make_handler, serve
+from conftest import _make_handler, run_serve_script, serve
 
 BODY = bytes(range(256)) * 40          # 10,240 bytes
 
@@ -89,6 +89,21 @@ def test_with_ranges_off_a_range_request_gets_the_whole_file(site):
     assert response.status == 200
     assert body == BODY
     assert response.getheader('Accept-Ranges') is None
+
+
+def test_the_no_range_flag_sends_the_whole_file(site):
+    """``serve.py --no-range`` ignores Range headers, as some hosts and
+    proxies do: the UI tests use it to check that the page copes."""
+    process, url = run_serve_script(site, '--no-range')
+    try:
+        conn = http.client.HTTPConnection(url.removeprefix('http://'), timeout=10)
+        conn.request('GET', '/pack.gz', headers={'Range': 'bytes=0-99'})
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.read() == BODY
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
 
 
 def test_byte_range_parsing():

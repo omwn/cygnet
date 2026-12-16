@@ -48,7 +48,7 @@ CLASS_OF_POS = {
 LAYERS = ('ConceptLayer', 'LexemeLayer', 'SenseLayer', 'GlossLayer', 'ExampleLayer',
           'SenseRelationLayer', 'ConceptRelationLayer')
 _HEADER_ATTRS = ('id', 'label', 'version', 'language', 'licence', 'licence_url', 'url',
-                 'citation', 'email', 'built_by')
+                 'citation', 'email', 'built_by', 'translates', 'inventory')
 
 
 def is_cyg(name: str | Path) -> bool:
@@ -83,6 +83,8 @@ class Header:
     citation: str | None = None
     email: str | None = None
     built_by: str | None = None
+    translates: str | None = None   # a translation file: the wordnet it translates
+    inventory: str | None = None    # ... and the hash of the glosses it covers
 
 
 @dataclass
@@ -140,6 +142,7 @@ class Gloss:
     translated_from: str | None = None
     truncated: bool = False
     provenance: list[Provenance] = field(default_factory=list)
+    source_text: str | None = None   # a translation: the text it translates
 
 
 @dataclass
@@ -225,6 +228,7 @@ def element(record: Record) -> etree._Element:
     elif isinstance(record, Gloss):
         elem = _set(etree.Element('Gloss'), definiendum=record.definiendum,
                     language=record.language, translated_from=record.translated_from,
+                    source_text=record.source_text,
                     truncated='true' if record.truncated else None)
         _annotated(elem, record.text, record.annotations)
     elif isinstance(record, Example):
@@ -401,7 +405,7 @@ def record(elem: etree._Element) -> Record:
         text, spans = _text(elem)
         return Gloss(elem.get('definiendum'), elem.get('language'), text, spans,
                      elem.get('translated_from'), elem.get('truncated') in ('true', '1'),
-                     _provenance(elem))
+                     _provenance(elem), elem.get('source_text'))
     if tag == 'Example':
         text, spans = _text(elem)
         return Example(text, elem.get('sense'), elem.get('concept'), elem.get('language'),

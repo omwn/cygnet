@@ -872,3 +872,53 @@ reads format 2 and schema 2 SQL (database mode and provenance again tested),
 groups relations by top-level relation with each row labelled by its own
 relation ("part of", "part or member of", "has part"), lists the UD-style
 classes, and marks truncated glosses.  Test wordnet `tests/wordnets/wn-parts.cyg`.
+
+## Phase 5a done (2026-12-16)
+
+Concept view: a core concept is headed "Core concept" (CORE CONCEPT on
+screen); no ✪ anywhere.  Search card: lemma and sense index, a thin grey
+divider, the concept box; the drop-down sits under the concept box (lined up
+with it) and holds pronunciations, the pictogram (only when open), variants,
+synonyms, examples, sense relations.  Wordnets table: no CILI row, no hover
+box (the name and the row open the summary), licences as their clean names
+linked to `licenceUrl` (older data: the address's host), versions as given
+(a stale `.🦢` stripped).  Pack reader: a 200 to a Range request is retried
+with `cache: 'no-store'`, then the whole part is kept and read from; the
+"does not answer HTTP Range requests" message is gone.  Pack parts are at
+most 4 MB (`PackLayout.part_bytes`); a UI test reads a site from
+`scripts/serve.py --no-range`.  The wn-parts test build has a pronunciation
+and a core concept (mouse).
+
+## Phases 3–4 done (2026-12-16)
+
+- **DanNet**: `wordnets.toml` has DanNet v2026-10-02 (`dannet-wn-lmf.xml.gz`,
+  lexicon `dn`, the newest release by the GitHub API) with
+  `truncated_suffixes = ["...", "…"]`, in place of `omw-da-2.0`.  Cleaned
+  alone: 70,445 concepts (6,166 with an ILI), 60,361 lexemes, 77,220 senses,
+  60,658 glosses (37,327 truncated, all "…"), 132,800 concept relations;
+  dropped `domain_topic` 41,140, `agent` 34,159, `result` 11,735,
+  `co_agent_instrument` 11,325, `patient` 829.  Merged with CILI: 218
+  concepts relabelled, 40 cross-class edges removed.  54,679 glosses need
+  translating.  `paper_facts.NEVER_RELEASED` still leaves `dn` out (the
+  paper's build had none).
+- **Truncated translations**: a translation of a truncated gloss has
+  `truncated="true"` in its `.cyg` and `glosses.truncated = 1`.  The page's
+  `glossTruncation()` checks the gloss's own flag first, so such a
+  translation shows the "this gloss" note, not the "gloss this translates"
+  one, until that function checks `gtf` first.
+- **Translations** (`cygnet_build/mtg.py`, Step 4 in every build):
+  `bin/cyg/translations/<wordnet id>.cyg.gz`, resource `mtg`, root
+  `translates`, `inventory` (16 hex digits of the SHA-256 of the sorted
+  distinct `language TAB concept TAB text TAB truncated` lines of the
+  source glosses covered, incl. those the model has no translation for) and
+  `version` = `MT_MODEL` (`argos-1`); `Gloss@source_text` gives the text
+  translated, so a rebuild reuses unchanged ones from the old file (and
+  `bin/translated_glosses.jsonl`).  Inventory: non-English, untranslated
+  glosses of non-CILI concepts that no source glosses in English (across
+  all files).  Without a translator a stale file is pruned and reported;
+  `--require-current` makes it fatal.  The release fetches with
+  `python -m cygnet_build.mtg fetch`; `scripts/upload_translations.sh`
+  uploads the changed files and deletes those of wordnets with nothing to
+  translate.  `mtg.cyg`/`mtg.tsv` are gone: the next release has no MT
+  glosses until `upload_translations.sh` is run once.  `check-wordnets.yml`
+  still compares URLs.

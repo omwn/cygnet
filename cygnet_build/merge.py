@@ -6,7 +6,8 @@ data from the database.
 The inputs are the ``.cyg`` files of ``bin/cyg``: one per cleaned source
 (Step 1), any ``.cyg`` source copied there unchanged, ``cili.cyg`` (the
 CILI concepts and their English glosses, sense-tagged when GlossTag is
-used) and ``mtg.cyg`` (the machine-translated glosses).  Each file is
+used) and ``translations/*.cyg.gz`` (the machine-translated glosses of
+each wordnet, resource ``mtg``, cygnet_build.mtg).  Each file is
 streamed twice and freed before the next: once for its concepts and the
 concepts of each lexeme's senses, once for everything else.
 

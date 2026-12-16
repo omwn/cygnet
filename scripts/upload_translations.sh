@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # upload_translations.sh
 #
-# Runs the gloss-translation pipeline stage locally (Steps 0-4 of build.sh)
-# and publishes the result to the rolling "translated-glosses" GitHub
-# Release, so release.yml can pick it up without ever running translation
-# in CI.
+# Brings the machine-translated glosses up to date locally and publishes
+# the changed files to the rolling "translated-glosses" GitHub Release,
+# which release.yml reads (translation is never run in CI).
 #
-# Translation takes several hours and only needs rerunning when a wordnet
-# is added, removed, or swapped for a source with different glosses.
-# .github/workflows/check-wordnets.yml checks for that daily and opens a
-# GitHub issue when it's the case, rather than attempting the translation
-# itself.
+# Each wordnet with glosses needing translation has one file there,
+# <wordnet id>.cyg.gz (cygnet_build/mtg.py).  This script
+#   1. downloads the release's files into bin/cyg/translations/;
+#   2. runs Steps 0, 1 and 4 (build.sh --translate-only), which rebuilds
+#      only the files whose inventory hash or MT model no longer matches,
+#      translating only the glosses the old file and the per-gloss cache
+#      (bin/translated_glosses.jsonl) do not have;
+#   3. uploads the files that changed, and the list of wordnets.toml URLs
+#      the run covered (for .github/workflows/check-wordnets.yml).
 #
 # Usage: ./scripts/upload_translations.sh
 # Requires: gh (GitHub CLI), authenticated with push access to this repo.
@@ -22,22 +25,30 @@ command -v gh >/dev/null 2>&1 || { echo "Error: gh (GitHub CLI) is required" >&2
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-echo "=== Running translation pipeline (this takes a while) ==="
-# extract_glosses() trusts bin/extra_glosses.json unconditionally with no
-# staleness check, so a stale copy would silently hide any wordnet added or
-# removed since it was written — exactly the scenario this script exists
-# for. Re-extracting is cheap (~25s for the full corpus).
-rm -f bin/extra_glosses.json
-./build.sh --translate-only
-
-MTG_FILE="bin/cyg/mtg.cyg"
-if [[ ! -f "$MTG_FILE" ]]; then
-    echo "Error: $MTG_FILE not found after build.sh --translate-only" >&2
-    exit 1
-fi
-
+TRANSLATIONS_DIR="bin/cyg/translations"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+# The checksum of each translation file, one "sum  name" line per file.
+checksums() {
+    (cd "$TRANSLATIONS_DIR" && for f in *.cyg.gz; do
+        [[ -f "$f" ]] && shasum -a 256 "$f"
+    done) || true
+}
+
+echo "=== Fetching the published translation files ==="
+mkdir -p "$TRANSLATIONS_DIR"
+uv run python -m cygnet_build.mtg fetch "$TRANSLATIONS_DIR"
+checksums > "$TMP_DIR/before.txt"
+
+echo "=== Translating what is stale (this can take a while) ==="
+./build.sh --translate-only
+
+checksums > "$TMP_DIR/after.txt"
+CHANGED=()
+while read -r sum name; do
+    grep -qxF "$sum  $name" "$TMP_DIR/before.txt" || CHANGED+=("$TRANSLATIONS_DIR/$name")
+done < "$TMP_DIR/after.txt"
 
 # Snapshot of every resource URL this translation run covered, so
 # check-wordnets.yml can tell whether a future wordnets.toml edit
@@ -45,16 +56,24 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 BASELINE_FILE="$TMP_DIR/translated_wordnets_baseline.txt"
 uv run python scripts/wordnet_urls.py > "$BASELINE_FILE"
 
-echo "=== Publishing to the 'translated-glosses' release ==="
+echo "=== Publishing ${#CHANGED[@]} changed file(s) to the 'translated-glosses' release ==="
 if gh release view translated-glosses &>/dev/null; then
-    gh release upload translated-glosses "$MTG_FILE" "$BASELINE_FILE" --clobber
+    gh release upload translated-glosses ${CHANGED[@]+"${CHANGED[@]}"} "$BASELINE_FILE" --clobber
 else
     gh release create translated-glosses \
         --title "Pre-translated glosses (rolling)" \
-        --notes "Not a Cygnet release — holds the latest machine-translated non-English glosses, consumed by release.yml. Regenerate with scripts/upload_translations.sh after adding, removing, or changing a wordnet." \
+        --notes "Not a Cygnet release — holds the machine-translated glosses, one <wordnet id>.cyg.gz per wordnet, consumed by release.yml. Update with scripts/upload_translations.sh after adding, removing, or changing a wordnet." \
         --prerelease \
-        "$MTG_FILE" \
+        ${CHANGED[@]+"${CHANGED[@]}"} \
         "$BASELINE_FILE"
 fi
+
+# A wordnet that no longer has glosses to translate has lost its file.
+while read -r _sum name; do
+    if [[ ! -f "$TRANSLATIONS_DIR/$name" ]]; then
+        echo "Removing $name from the release"
+        gh release delete-asset translated-glosses "$name" --yes || true
+    fi
+done < "$TMP_DIR/before.txt"
 
 echo "Done."
