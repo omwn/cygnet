@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Report data-quality issues in a cleaned wordnet (Step 1 output): its
-.cyg file, or the cleaned WN-LMF file build.sh --with-clmf writes.
+.cyg file, or the cleaned WN-LMF file build.sh --with-lmf writes.
 
 Each issue section explains what Cygnet silently drops or modifies, phrased
 for upstream wordnet maintainers who may not know Cygnet's internals.  The
@@ -799,9 +799,9 @@ def issues_from_json_log(log: dict, log_path: Path | None = None) -> list[Issue]
             ),
         ))
 
-    # POS codes with no mapping to a standard WN-LMF category. Each was
-    # written as 'u' in a cleaned WN-LMF file, and the concept's class taken
-    # from elsewhere. One Issue per distinct code (not lumped together) so the
+    # POS codes with no mapping to a standard WN-LMF category. The concept's
+    # class is taken from elsewhere, and a cleaned WN-LMF file writes it as
+    # the inferred partOfSpeech. One Issue per distinct code (not lumped together) so the
     # cross-wordnet --summary groups matching codes (e.g. two wordnets both
     # using an empty string) under the same title.
     invalid_pos = log.get("invalid_pos_values", {})

@@ -2,7 +2,7 @@
 """
 Step 1: clean every source wordnet listed in wordnets.toml (cygnet_build.clean)
 into a .cyg file in bin/cyg, which the merge reads, with its cleaning log in
-bin/cygnets_presynth; with --with-clmf, also into a cleaned WN-LMF file
+bin/cygnets_presynth; with --with-lmf, also into a cleaned WN-LMF file
 there.  A source that is already a .cyg file is validated and copied to
 bin/cyg as it is.  CILI (bin/cili.tsv) is written as bin/cyg/cili.cyg.
 """
@@ -359,10 +359,10 @@ def clean_all(
     validate=False,
     jobs=1,
     cyg_dir=None,
-    with_clmf=False,
+    with_lmf=False,
 ) -> int:
     """Clean every source listed in wordnets.toml into a .cyg file and,
-    with *with_clmf*, a WN-LMF file (cygnet_build.clean); write CILI as
+    with *with_lmf*, a WN-LMF file (cygnet_build.clean); write CILI as
     cili.cyg (cygnet_build.cili.write_cili_cyg()).
 
     An existing output is reused when the manifest says this cleaner made
@@ -384,8 +384,8 @@ def clean_all(
             at a time, as their members Require the versions they get.
         cyg_dir: Where the .cyg files and their manifest go (default: cyg/
             beside *output_dir*, so bin/cyg for bin/cygnets_presynth).
-        with_clmf: Also write the cleaned WN-LMF files (``build.sh
-            --with-clmf``); without it, one left by an earlier build is
+        with_lmf: Also write the cleaned WN-LMF files (``build.sh
+            --with-lmf``); without it, one left by an earlier build is
             removed.
 
     Returns:
@@ -460,10 +460,10 @@ def clean_all(
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
         reused_languages = _cyg_languages_of(output_path / output_name)
-        if not with_clmf:
+        if not with_lmf:
             (output_path / output_name).unlink(missing_ok=True)
         if (output_name in reusable
-                and (not with_clmf or (output_path / output_name).exists())
+                and (not with_lmf or (output_path / output_name).exists())
                 and (cyg_path / cyg_name).exists() and reused_languages is not None):
             print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Reusing {output_name} and {cyg_name}")
@@ -528,7 +528,7 @@ def clean_all(
         try:
             outcome = clean_source(xml_file, Path(cili_file),
                                    options_for(xml_file, lexicon_id), output_path, validate,
-                                   cyg_path, with_clmf)
+                                   cyg_path, with_lmf)
         except Exception as e:  # noqa: BLE001  (one bad source must not stop the batch)
             outcome = e
         record(i, xml_file, outcome)
@@ -560,7 +560,7 @@ def clean_all(
             def submit(tasks):
                 return {pool.submit(clean_source, xml_file, Path(cili_file),
                                     options_for(xml_file, lexicon_id), output_path,
-                                    validate, cyg_path, with_clmf): (i, xml_file)
+                                    validate, cyg_path, with_lmf): (i, xml_file)
                         for i, xml_file, lexicon_id in tasks}
 
             futures = submit(others)
@@ -601,7 +601,7 @@ def clean_all(
         print(f"  {key.capitalize():10} {n}")
     print(f"  Total:     {len(xml_files) + len(cyg_inputs)}")
     print(f"  Output:    {cyg_path} (.cyg), {output_dir} (logs"
-          f"{', WN-LMF' if with_clmf else ''})")
+          f"{', WN-LMF' if with_lmf else ''})")
     print("=" * 70)
     languages.assert_language_levels(build_languages)
     return counts["errors"]
@@ -669,7 +669,7 @@ def main():
              "language (for local builds)",
     )
     parser.add_argument(
-        "--with-clmf",
+        "--with-lmf",
         action="store_true",
         help="also write each source's cleaned WN-LMF file (not part of a release)",
     )
@@ -691,7 +691,7 @@ def main():
             validate=args.validate,
             jobs=args.jobs,
             cyg_dir=args.cyg_dir,
-            with_clmf=args.with_clmf,
+            with_lmf=args.with_lmf,
         )
     except LanguageLevelError as exc:
         print(f"\nError: {exc}", file=sys.stderr)

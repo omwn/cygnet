@@ -1843,25 +1843,72 @@ class MergeBuilder:
                     found[item].append(code)
         return found
 
+    def _source_ids(self, rowids: Collection[int]) -> dict[int, dict[str, list[str]]]:
+        """Where some concepts came from: each concept's resources (from the
+        provenance of ``concepts`` and ``concept_ids``) with the ids it has
+        in each (a WN-LMF source's synset ids).
+
+        Args:
+            rowids: Concept rowids.
+
+        Returns:
+            {concept rowid: {resource: [its ids there]}}; a resource whose
+            provenance names no id has an empty list.
+        """
+        if not rowids:
+            return {}
+        self._flush_prov()
+        found: dict[int, dict[str, list[str]]] = defaultdict(dict)
+        wanted = sorted(set(rowids))
+        for table in ('concepts', CONCEPT_IDS):
+            table_rowid = self._prov_table_rowid(table)
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start:start + 500]
+                for item, code, original_id in self.prov_cur.execute(
+                    'SELECT p.item_rowid, r.code, p.original_id FROM provenance p '
+                    'JOIN prov_resources r ON r.rowid = p.resource_rowid '
+                    f'WHERE p.table_rowid = ? AND p.item_rowid IN ({",".join("?" * len(chunk))}) '
+                    'ORDER BY p.rowid', (table_rowid, *chunk)):
+                    ids = found[item].setdefault(code, [])
+                    if original_id and original_id not in ids:
+                        ids.append(original_id)
+        return found
+
+    def _class_changes(self, code: str) -> dict[str, list]:
+        """A resource's entry in ``class_report``."""
+        return self.class_report.setdefault(code, {'relabelled': [], 'removed': []})
+
     def _report_cross_class(self, relabelled: list[tuple[int, str, str]],
                             removed: list[tuple[int, int, int, int]]) -> None:
-        """Log what remove_cross_class_hyponymy() did, by resource."""
+        """Log what remove_cross_class_hyponymy() did, by resource.
+
+        A relabelled concept is listed under the resources it came from, a
+        removed relation under the resource that stated it, with ``ids``:
+        for every resource that has both its concepts, their ids there
+        (``source`` and ``target``, its source's synset ids), so that Step 6
+        (cygnet_build.lmf_fix) can leave the relation out of each cleaned
+        WN-LMF file that states it.
+        """
         names = {rowid: name for name, rowid in self._rel_type_cache.items()}
         concept_sources = self._resources_of('concepts', [node for node, _o, _n in relabelled])
         relation_sources = self._resources_of('concept_relations', [r[0] for r in removed])
+        ends = self._source_ids([end for _r, src, tgt, _t in removed for end in (src, tgt)])
         cid = self._concept_rowid_to_id.get
         for node, old, new in relabelled:
             for code in concept_sources.get(node) or ['']:
-                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
-                    'relabelled'].append({'concept': cid(node, f'#{node}'), 'from': old, 'to': new})
+                self._class_changes(code)['relabelled'].append(
+                    {'concept': cid(node, f'#{node}'), 'from': old, 'to': new})
                 logger.warning('Relabelled [%s]: %s %s -> %s (its hypernyms are %s)',
                                code, cid(node, f'#{node}'), old, new, new)
         for rowid, src, tgt, type_rowid in removed:
             for code in relation_sources.get(rowid) or ['']:
-                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
-                    'removed'].append({'source': cid(src, f'#{src}'), 'type': names[type_rowid],
-                                       'target': cid(tgt, f'#{tgt}'),
-                                       'classes': [self._class_of(src), self._class_of(tgt)]})
+                self._class_changes(code)['removed'].append(
+                    {'source': cid(src, f'#{src}'), 'type': names[type_rowid],
+                     'target': cid(tgt, f'#{tgt}'),
+                     'classes': [self._class_of(src), self._class_of(tgt)],
+                     'ids': {resource: {'source': ids, 'target': ends[tgt][resource]}
+                             for resource, ids in ends.get(src, {}).items()
+                             if resource in ends.get(tgt, {})}})
                 logger.warning('Cross-class hyponymy removed [%s]: %s (%s) %s %s (%s)',
                                code, cid(src, f'#{src}'), self._class_of(src), names[type_rowid],
                                cid(tgt, f'#{tgt}'), self._class_of(tgt))
@@ -1869,7 +1916,10 @@ class MergeBuilder:
     def write_class_report(self, path: Path) -> None:
         """Write what remove_cross_class_hyponymy() did, by resource, as JSON:
         {resource: {'relabelled': [{'concept', 'from', 'to'}], 'removed':
-        [{'source', 'type', 'target', 'classes'}]}}.
+        [{'source', 'type', 'target', 'classes', 'ids'}]}}, where a removed
+        relation's ``ids`` are {resource: {'source': [ids], 'target':
+        [ids]}}, the ids its concepts have in each resource that has both
+        (see _report_cross_class()), for Step 6 (cygnet_build.lmf_fix).
 
         Args:
             path: Where to write it (beside the cleaning logs).
@@ -2211,9 +2261,24 @@ class MergeBuilder:
     def write_conflicts_json(self, path: Path) -> None:
         """Write all collected conflict records to a structured JSON file.
 
+        A removed cycle-closing relation, and a skipped reversed hyponymy
+        relation, also get ``src_ids`` and ``tgt_ids``: the ids its
+        concepts have in the resource that stated it (its source's synset
+        ids), so that Step 6 can leave it out of that source's cleaned
+        WN-LMF file (cygnet_build.lmf_fix).
+
         Args:
             path: Destination path (e.g. ``bin/relation_conflicts.json``).
         """
+        records = [(rec, rec['xml_stem']) for rec in self._conflicts['cycles']]
+        records += [(rec, rec['resource_id']) for rec in self._conflicts['reversed_relations']
+                    if rec['kind'] == 'concept' and rec['rel'] in HYPONYM_TYPES]
+        rowid = self.concept_id_to_rowid.get
+        ids = self._source_ids([r for rec, _code in records
+                                for r in (rowid(rec['src']), rowid(rec['tgt'])) if r])
+        for rec, code in records:
+            rec['src_ids'] = ids.get(rowid(rec['src']), {}).get(code, [])
+            rec['tgt_ids'] = ids.get(rowid(rec['tgt']), {}).get(code, [])
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, 'w', encoding='utf-8') as fh:
             json.dump(self._conflicts, fh, indent=2, ensure_ascii=False)
@@ -2498,7 +2563,7 @@ class MergeBuilder:
 
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
-        sources_path: Path | None = None, with_clmf: bool = False,
+        sources_path: Path | None = None, with_lmf: bool = False,
     ) -> int:
         """Precompute per-resource stats for the Wordnets-tab detail view.
 
@@ -2528,8 +2593,8 @@ class MergeBuilder:
                 cygnet_build.presynth.SOURCES_NAME).  When given, a resource's
                 summary gets ``sourceUrl``, the release its project
                 published, for the download links.
-            with_clmf: The build packages the cleaned files (``build.sh
-                --with-clmf``, Step 6).  Only then does a resource's
+            with_lmf: The build packages the cleaned files (``build.sh
+                --with-lmf``, Step 6).  Only then does a resource's
                 summary (with *sources_path*) get ``lmfFile``, the archive
                 its cleaned file is packaged as, so the page never links
                 to an archive that was not made.
@@ -2789,7 +2854,7 @@ class MergeBuilder:
                 summary['leftOut'] = not_included
             if code in sources:
                 summary['sourceUrl'] = sources[code].get('url')
-                if with_clmf:
+                if with_lmf:
                     summary['lmfFile'] = package_name(sources[code]['file'])
             (out_dir / f'{code}.json').write_text(
                 json.dumps(summary, ensure_ascii=False, separators=(',', ':')),

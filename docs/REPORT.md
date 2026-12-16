@@ -2,7 +2,7 @@
 
 `scripts/report.py` scans one or more cleaned wordnets (Step 1's `.cyg`
 files in `bin/cyg/`, with their logs in `bin/cygnets_presynth/`; a cleaned
-WN-LMF file written with `--with-clmf` works too) and produces a human-readable summary of every issue that would cause Cygnet to
+WN-LMF file written with `--with-lmf` works too) and produces a human-readable summary of every issue that would cause Cygnet to
 silently drop or modify data — phrased for upstream wordnet maintainers who
 may not be familiar with Cygnet's internals.
 
@@ -132,7 +132,7 @@ The script combines three sources, using whichever are available:
 | **Hypernym cycles spanning multiple wordnets** | A relation from this file creates a cycle when combined with relations already merged from other wordnets, caught immediately after this file is merged | The offending relation is removed; the existing cross-wordnet chain is shown. Wordnets merged earlier win, so wordnets in `cygnet_build.merge.LOW_TRUST_RESOURCES` are merged last |
 | **Relations reversed relative to another wordnet** | This file asserts `A hypernym B` but another wordnet already established `B hypernym A` | The conflicting relation is skipped |
 | **Duplicate IDs** | A synset, entry, or sense ID appears more than once | Duplicate concepts crash the build; duplicate entries/senses are merged or skipped |
-| **Unrecognised part-of-speech code** | A `<Synset>` or `<Lemma>` uses a `partOfSpeech` value Cygnet doesn't recognise (valid: `n`, `v`, `a`, `r`, `s`, `c`, `p`, `x`, `u`) — including a missing/empty attribute | The concept's class is taken from CILI, its lemmas or its hyponymy neighbours instead (a cleaned WN-LMF file has `u`) |
+| **Unrecognised part-of-speech code** | A `<Synset>` or `<Lemma>` uses a `partOfSpeech` value Cygnet doesn't recognise (valid: `n`, `v`, `a`, `r`, `s`, `c`, `p`, `x`, `u`) — including a missing/empty attribute | The concept's class is taken from CILI, its lemmas or its hyponymy neighbours instead (a cleaned WN-LMF file has the part of speech of that class; an entry has its synsets', when they agree) |
 | **Concepts with no class** | No class from CILI, the synset's part of speech, its lemmas or its hyponymy neighbours | The concept is left out, with its senses |
 
 ### WARNING issues — possible errors

@@ -21,6 +21,10 @@ MANIFEST_NAME = "manifest.txt"
 # lexicon a member of a multi-lexicon release depends on.  Step 6 packages
 # from it and Step 5 puts the URL in the wordnet summaries.
 SOURCES_NAME = "sources.json"
+# What the merge's "no cross-class hyponymy" did (Step 5's
+# MergeBuilder.write_class_report()), by resource; Step 6 leaves the
+# relations it removed out of the cleaned WN-LMF files.
+CLASS_REPORT_NAME = "cross_class_hyponymy.json"
 _CONVERTER_PREFIX = "# converter "
 
 

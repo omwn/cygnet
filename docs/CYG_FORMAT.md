@@ -11,7 +11,7 @@ Step 4 keeps the machine-translated glosses of each wordnet in
 `bin/cyg/translations/<wordnet id>.cyg.gz` (see "Translation files"
 below).  The
 merge reads these files and nothing else (`docs/SCHEMA.md`); the cleaned
-WN-LMF files are written only with `build.sh --with-clmf`.  Step 9 can
+WN-LMF files are written only with `build.sh --with-lmf`.  Step 9 can
 write the merged database back out as one `.cyg` file
 (`--with-cyg-xml`).  A wordnet
 can also be given to the build as a `.cyg` file (a `url` in

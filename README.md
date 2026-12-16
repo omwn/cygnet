@@ -65,6 +65,18 @@ This downloads all source wordnet archives (~700 MB), builds the databases, and
 runs the test suite.  Intermediate download files are cached in `bin/` so
 re-running is fast if the sources haven't changed.
 
+### WN-LMF outputs only
+
+```bash
+./scripts/build_lmf.sh                  # or: ./scripts/build_lmf.sh --work-dir DIR
+```
+
+One command for anyone who wants the WN-LMF files rather than the web
+site: it runs `build.sh --with-lmf --with-lmf-xml --skip-tests` (other
+flags are passed on) and writes each source's cleaned WN-LMF file to
+`bin/lmf/` (packaged in `web/lmf/`) and the merged Cygnet to `cygnet.xml`
+and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
+
 ### Build options
 
 | Flag | Effect |
@@ -76,7 +88,7 @@ re-running is fast if the sources haven't changed.
 | `--with-translate` | Machine-translate the glosses of the wordnets whose translation file is stale or missing (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 checks the translation files and reports the stale ones |
 | `--with-cyg-xml` | Also export the merged database as one `.cyg` file, `cygnet.cyg`, and validate it against `docs/cygnet.xsd` (Step 9) |
 | `--with-lmf-xml` | Also export the merged database as WN-LMF 1.4 and validate it: `cygnet.xml` with provenance in `dc:source` (~680 MB) and `cygnet_small.xml` without (Step 9) |
-| `--with-clmf` | Also write each source's cleaned WN-LMF file (Step 1) and package it for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default: the merge reads the `.cyg` files only, and the archives are not part of a Cygnet release |
+| `--with-lmf` | Also write each source's cleaned WN-LMF file (Step 1), remove from it the hyponymy the merge removed, write it to `bin/lmf/` and package it for download, as `web/lmf/<id>-<version>.tar.gz` with its log, citation and licence (Step 6), and link each wordnet's summary page to it.  Off by default: the merge reads the `.cyg` files only, and the archives are not part of a Cygnet release |
 | `--translate-only` | Run only Steps 0, 1 and 4 with `--with-translate`, to bring the translation files up to date (used by `scripts/upload_translations.sh`) |
 | `--all-languages` | Keep every language of the multi-lexicon releases (OMW Kinship, ...), not only those that have another wordnet in the build; for local, per-project builds |
 | `--work-dir DIR` | Use `DIR` as the root for `bin/`, `web/` etc. (reads `DIR/wordnets.toml` if there is one); skips the tests |
@@ -94,12 +106,14 @@ re-running is fast if the sources haven't changed.
    (the Cygnet format, `docs/CYG_FORMAT.md`), with a `_log.json` in
    `bin/cygnets_presynth/` listing every change, and writes the CILI
    release (`bin/cili.tsv`) as `bin/cyg/cili.cyg` (Step 1,
-   `cygnet_build/clean.py`).  With `--with-clmf` it also writes the best
+   `cygnet_build/clean.py`).  With `--with-lmf` it also writes the best
    WN-LMF 1.4 file it can make of each source,
    `bin/cygnets_presynth/<id>-<version>.xml`, which loads in the `wn`
    library, validates, and can be sent upstream as the wordnet with the
-   fixes applied.  A source that is already a `.cyg` file is validated and
-   copied to `bin/cyg/` unchanged;
+   fixes applied (clean licence and language code, a partOfSpeech where
+   the source has none; the source's own partOfSpeech letters and
+   relation types are kept).  A source that is already a `.cyg` file is
+   validated and copied to `bin/cyg/` unchanged;
 3. optionally adds GlossTag sense annotations to `cili.cyg` (Steps 2–3);
 4. checks the machine-translated glosses (Step 4,
    `cygnet_build/mtg.py`): one file per wordnet whose concepts lack an
@@ -115,8 +129,10 @@ re-running is fast if the sources haven't changed.
    runs in CI);
 5. merges the `.cyg` files, and nothing else, into `web/cygnet.db` and
    `web/provenance.db` (Step 5, `cygnet_build/merge.py`; schema in
-   `docs/SCHEMA.md`), optionally packages each cleaned WN-LMF file for
-   download (Step 6, `--with-clmf`), then adds language names and ARASAAC
+   `docs/SCHEMA.md`), optionally finishes each cleaned WN-LMF file
+   (removing the hyponymy the merge removed: across classes, closing a
+   cycle, or the reverse of an earlier wordnet's) into `bin/lmf/` and
+   packages it for download (Step 6, `--with-lmf`), then adds language names and ARASAAC
    pictogram ids (Steps 7–8);
 6. optionally exports the database back out as one `.cyg` file
    (`--with-cyg-xml`) or as WN-LMF (`--with-lmf-xml`) (Step 9).
@@ -139,7 +155,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 | `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
 | `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |
 | `lib/` | The `cyg` Python library, published on PyPI ([`lib/README.md`](lib/README.md)) |
-| `scripts/` | Release and maintenance tools: the dev server, page compiler, release file list, translation upload, Zenodo upload, reports, the pre-push hook |
+| `scripts/` | Release and maintenance tools: the dev server, page compiler, release file list, translation upload, Zenodo upload, reports, the WN-LMF build (`build_lmf.sh`), the pre-push hook |
 | `paper/` | Figures, tables and `\fact` values for the papers |
 | `docs/` | The schema, the `.cyg` format, customisation, the cleaning report, sites, the web UI and publishing `cyg`; `docs/history/` for finished plans |
 | `notes/` | Working notes and plans |
@@ -151,8 +167,9 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 | File | Size | Description |
 |---|---|---|
 | `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, and the translation files in `translations/`: what the merge reads |
-| `bin/cygnets_presynth/` | | The cleaning logs (`<id>_log.json`), and with `--with-clmf` the cleaned WN-LMF files |
-| `web/lmf/` | ~200 MB | Only with `--with-clmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
+| `bin/cygnets_presynth/` | | The cleaning logs (`<id>_log.json`), and with `--with-lmf` the cleaned WN-LMF files as Step 1 writes them |
+| `bin/lmf/` | | Only with `--with-lmf`: the cleaned WN-LMF files with the merge's hyponymy removals (Step 6), each with its log |
+| `web/lmf/` | ~200 MB | Only with `--with-lmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
 | `web/cygnet.db` | ~219 MB | Main SQLite database |
 | `web/cygnet.db.gz` | ~89 MB | Compressed (released asset) |
 | `web/provenance.db` | ~201 MB | Per-row source attribution |
@@ -401,7 +418,7 @@ Or go to *Actions → Build and release databases → Run workflow* in the GitHu
 6. Starts the GitHub Pages deployment of that release (`pages.yml`).
 
 No cleaned WN-LMF archives and no merged export are attached: those are
-local options (`--with-clmf`, `--with-cyg-xml`, `--with-lmf-xml`).
+local options (`--with-lmf`, `--with-cyg-xml`, `--with-lmf-xml`).
 
 ### Machine-translated glosses
 
