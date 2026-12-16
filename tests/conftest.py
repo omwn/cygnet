@@ -223,13 +223,13 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.conn.commit()
 
     # Where wn-en "came from", so the UI's download links can be tested; as
-    # in a build.sh --with-clmf build, its summary names its cleaned archive.
+    # in a build.sh --with-lmf build, its summary names its cleaned archive.
     sources = db_path.parent / 'sources.json'
     sources.write_text(json.dumps({'wn-en': {
         'file': 'wn-en-1.0.xml', 'url': 'https://example.org/releases/wn-en-1.0.tar.xz',
         'extras': 'wn-en', 'requires': None}}))
     b.write_wordnet_summaries(db_path.parent / 'summaries', sources_path=sources,
-                              with_clmf=True)
+                              with_lmf=True)
 
     build_version = '20260101000000'
     data_dir = db_path.parent / 'data'
@@ -389,6 +389,20 @@ def http_server_with_hub(hub_db_dir):
 def http_server_with_parts(parts_db_dir):
     """The wn-parts build, from its static data."""
     server, url = _start_server(str(parts_db_dir))
+    yield url
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def http_server_with_site_config(parts_db_dir, tmp_path_factory):
+    """The wn-parts build served with Cygnet's own local.json (web/local.json:
+    its logo, footer, about texts) and web/img, as the site has them."""
+    own_dir = tmp_path_factory.mktemp('serve_site_config')
+    _copy_serve_dir(parts_db_dir, own_dir, skip={'local.json'})
+    web_dir = Path(__file__).parent.parent / 'web'
+    shutil.copy(web_dir / 'local.json', own_dir / 'local.json')
+    shutil.copytree(web_dir / 'img', own_dir / 'img')
+    server, url = _start_server(str(own_dir))
     yield url
     server.shutdown()
 

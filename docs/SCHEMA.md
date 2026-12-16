@@ -109,12 +109,12 @@ CREATE TABLE lexemes (
 ```
 
 `id` is the lexeme's **Cygnet index**, made from its data alone:
-`<language>:<lemma>`, and, when another lexeme of the language has the
-same lemma but other variants, `~` and the first 8 hex digits of the
-SHA-256 of its variants (joined by U+001F); of such lexemes, one with no
-variants keeps the plain index.  The same data gives the same index in
-every build.  The build asserts that no two lexemes have the same index
-or the same language and wordforms.
+`<language>:<lemma>` for a lexeme with no variants; for one with
+variants, `~` and the first 8 hex digits of the SHA-256 of its variants
+(joined by U+001F) follow.  It depends on the lexeme's own data only, so
+it is the same in every build, and no other lexeme's arrival changes it:
+`en:dog` always means *dog* with no variants.  The build asserts that no
+two lexemes have the same index or the same language and wordforms.
 
 ### wordforms
 
@@ -332,7 +332,11 @@ lexemes.
 Every relabelling and removal is logged, and written by resource to
 `bin/cygnets_presynth/cross_class_hyponymy.json`:
 `{resource: {"relabelled": [{"concept", "from", "to"}], "removed":
-[{"source", "type", "target", "classes"}]}}`.
+[{"source", "type", "target", "classes", "ids"}]}}`.  A removed relation's
+`ids` are `{resource: {"source": [ids], "target": [ids]}}`: for every
+resource that has both its concepts, the ids they have there (its source's
+synset ids), so that Step 6 can remove each source's copy of the relation
+from its cleaned WN-LMF file.
 
 ## Indexes
 
@@ -479,11 +483,11 @@ files only (`docs/CYG_FORMAT.md`), all from `bin/cyg/`:
 | `<lexicon id>-<version>.cyg` | Step 1 | One source lexicon, cleaned (`cygnet_build/clean.py`); a source given as `.cyg` is validated and copied as it is |
 | `manifest.txt` | Step 1 | The files this build planned, after a line naming the cleaner version; Step 5 ignores any other `.cyg` file there |
 | `cili.cyg` | Step 1; Step 3 (`--with-glosstag`) adds the annotations | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to PWN 3.0, with the GlossTag sense annotations of the glosses |
-| `translations/<wordnet id>.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 checks it, and rebuilds it with `--with-translate` | One file per wordnet whose concepts lack an English gloss (resource `mtg`): English machine translations of those glosses, each with `translated_from`, `source_text` and `truncated` (`cygnet_build/mtg.py`).  Its root names the wordnet (`translates`), the hash of the source glosses it covers (`inventory`) and the MT model (`version`); the file of a wordnet not in the build is not merged |
-| `translations/status.json` | Step 4 | Each wordnet's translation file: current, rebuilt, stale (not up to date), pruned, missing or removed, with counts |
+| `translations.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 compares it with the glosses, and brings it up to date with `--with-translate` | The machine-translated glosses of every wordnet (resource `mtg`): English translations of the glosses of concepts without an English gloss, each with `translated_from`, `source_text` and `truncated`, and the MT model in its `Provenance` (`cygnet_build/mtg.py`).  The merge reads only the translations whose source gloss (concept, language, text) is in this build, which Step 5 writes to `bin/cygnets_presynth/translations-selected.cyg.gz` |
+| `translations-status.json` | Step 4 | How many glosses have a translation, were translated or reused, are left for a later run (`pending`), or are in a language the model cannot translate, in all and per wordnet |
 
 The merge order: `cili.cyg`, OEWN, the `mul` concepts files, the other
-wordnets, the low-trust ones, then the translation files.
+wordnets, the low-trust ones, then the translations.
 
 A machine translation of a truncated gloss is itself marked truncated
 (`glosses.truncated = 1`), and its `translated_from_rowid` names the
@@ -494,14 +498,17 @@ language of the gloss it translates.
 | File | Written by | Content |
 |---|---|---|
 | `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `scripts/report.py` and `scripts/log_summary.py` |
-| `<lexicon id>-<version>.xml` | Step 1, only with `--with-clmf` | The cleaned WN-LMF file (below) |
+| `<lexicon id>-<version>.xml` | Step 1, only with `--with-lmf` | The cleaned WN-LMF file (below) |
 | `manifest.txt` | Step 1 | As in `bin/cyg/`, for the cleaned WN-LMF files |
 | `sources.json` | Step 1 | Where each cleaned file came from, by lexicon id: the wordnets.toml URL, the stem of its supporting files in `bin/raw_wns/extras/`, and the concepts lexicon a release member Requires; Step 6 packages from it and Step 5 puts the URL in the summaries |
 | `relation_direction_swaps.json` | Step 0 | Relation types whose direction a source has systematically reversed, by lexicon id; the cleaner swaps them |
-| `cross_class_hyponymy.json` | Step 5 | The relabellings and removals of "No cross-class hyponymy", by resource |
+| `cross_class_hyponymy.json` | Step 5 | The relabellings and removals of "No cross-class hyponymy", by resource; Step 6 reads the removals |
 
 `bin/relation_conflicts.json` (Step 5) lists the relations skipped as
-reversed duplicates and the edges removed to break cycles.
+reversed duplicates and the edges removed to break cycles.  A removed
+cycle-closing relation, and a skipped reversed hyponymy relation, carry
+`src_ids` and `tgt_ids`: the synset ids its concepts have in the source
+that stated it, for Step 6.
 
 ### Concepts across files
 
@@ -522,28 +529,39 @@ hyponymy cycle is removed, and cross-class hyponymy is removed as above.
 Provenance takes the resource and version from the `.cyg` header and the
 original id from each record's `Provenance`.
 
-### The cleaned WN-LMF files (`--with-clmf`)
+### The cleaned WN-LMF files (`--with-lmf`)
 
-Only with `build.sh --with-clmf`, Step 1 also writes each source as the
+Only with `build.sh --with-lmf`, Step 1 also writes each source as the
 best WN-LMF 1.4 file it can make of it, `<lexicon id>-<version>.xml`,
 which loads in the `wn` library, validates against the DTD, and can be
 sent upstream as the wordnet with the fixes applied.  The merge does not
-read it.  A cleaned file is the source edited, not rebuilt: anything the cleaner has
+read it; Step 6 finishes it into `bin/lmf/` (below).  A cleaned file is the source edited, not rebuilt: anything the cleaner has
 no opinion on passes through (`status`, `confidenceScore`, `dc:*`, `Tag`,
 `Count`, `SyntacticBehaviour`, existing notes).  A file the cleaner changed
-gets `.clmf` appended to `Lexicon@version` and a `note` on the Lexicon naming
+gets `.cyg-lmf` appended to `Lexicon@version` and a `note` on the Lexicon naming
 its log; a file it did not change is copied byte for byte under the
 upstream version.  The passes, in order:
 
 1. **metadata** — the language code fixed or overridden from
-   `wordnets.toml`, known licence errors corrected, the header attributes
-   `wn` requires present;
+   `wordnets.toml` and made canonical, as in the `.cyg` file
+   (`cmn-Hans` → `zh`); the licence written as its clean URL, with its
+   name in `dc:rights` where the URL replaces what the source wrote
+   (`CC BY 4.0` → `https://creativecommons.org/licenses/by/4.0/`), known
+   licence errors corrected; the header attributes `wn` requires present;
 2. **text** — NFC, whitespace collapsed, double-encoded HTML entities
    decoded, blank Definitions and Examples removed; every Definition
    carries `language` (an English definition in a non-English wordnet is
    marked `language="en"`, and the merge drops it in favour of CILI's);
-3. **structure** — an invalid part-of-speech code becomes `u`; entries
-   without a lemma and senses whose synset is missing are dropped;
+3. **structure** — a synset with no part of speech, `u`, or a code
+   WN-LMF does not have gets one inferred from its concept's class,
+   decided as for the `.cyg` file (CILI's, else its lemmas', else its
+   hyponymy neighbours'); an entry with none gets its synsets' when they
+   agree on a class.  A part of speech the source gives is kept, `s`
+   included, even where the concept's class differs: the class names of
+   the `.cyg` file and the merge's relabellings are not carried into the
+   WN-LMF file.  A synset with no class is left out with its senses, as
+   in the `.cyg` file; entries without a lemma (or left with no sense)
+   and senses whose synset is missing are dropped;
 4. **dedup and trimming** — entries with the same written forms are merged
    (the dropped ids listed in `note="merged=id …"`), duplicate senses
    collapsed, low-confidence elements dropped, repeated or unknown ILIs
@@ -551,7 +569,8 @@ upstream version.  The passes, in order:
 5. **relations** — stored in the forward direction only (`hypernym`,
    `mero_*`, `causes`, `entails`, …), symmetric relations once; duplicates,
    self-loops and dangling targets removed; directions swapped where
-   Step 0 found them reversed;
+   Step 0 found them reversed.  The source's relation types are kept:
+   none is renamed or dropped;
 6. **examples** — a synset-level `Example` moves under the `Sense` whose
    word it contains, the word's span in `note="offsets=start,end"`; one
    whose sense could not be located stays under the Synset.
@@ -564,10 +583,34 @@ DTD's enumeration is written as `relType="other"` with the type in
 `dc:type`; a finer sub-type keeps `dc:type` and its label in
 `dc:description`, which the DB stores as `subtype` / `subtype_label`.
 
+### The finished WN-LMF files (`bin/lmf/`)
+
+Some fixes are known only after the merge.  Only with `build.sh
+--with-lmf`, Step 6 (`06_package_lmf.py`, `cygnet_build/lmf_fix.py`)
+removes from each cleaned file the hyponymy relations (any `SynsetRelation`
+whose type the relation registry maps into `hyponym_of`: `hypernym`,
+`hyponym`, `instance_hypernym`, …) that the merge removed:
+
+- those joining concepts of two classes (`removed[].ids` in
+  `cross_class_hyponymy.json`, so every source that states the relation
+  loses its copy);
+- those closing a cycle, and those skipped as the reverse of an earlier
+  wordnet's (`src_ids`/`tgt_ids` in `bin/relation_conflicts.json`, from the
+  source that stated them).
+
+Nothing else changes: no relation type is renamed or dropped, and synsets
+and entries keep their part of speech.  A file this changes gets the
+`.cyg-lmf` version suffix if it has none, and a member's `Requires` follows
+its concepts lexicon's version.  The finished files go to
+`bin/lmf/<lexicon id>-<version>.xml`, each with its log (the cleaning log
+plus `merge_fixes`, what Step 6 removed); a file whose finished form is
+unchanged keeps its time, and files of wordnets no longer built are removed.
+`scripts/build_lmf.sh` builds them, with the merged `cygnet.xml`, in one
+command.
+
 ### The download archives (`web/lmf/`)
 
-Only with `build.sh --with-clmf`, Step 6 (`06_package_lmf.py`,
-`cygnet_build/package.py`) packages each cleaned file
+Then Step 6 (`cygnet_build/package.py`) packages each finished file
 as `<id>-<version>.tar.gz`: the file, its `_log.json`, and the
 `citation.bib`, `README` and `LICENSE` its source archive came with (kept
 by the download step in `bin/raw_wns/extras/<url stem>/`); a release
@@ -578,7 +621,7 @@ from the configuration, or re-versioned) is removed, so the directory
 holds only this build's archives.  The archives are not attached to a
 Cygnet release.  A wordnet's summary page links to the original release,
 and to its archive only when the summary names one (`lmfFile`, written by
-Step 5 only with `--with-clmf`).
+Step 5 only with `--with-lmf`).
 
 ### The exports (`--with-cyg-xml`, `--with-lmf-xml`)
 

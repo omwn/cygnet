@@ -18,17 +18,25 @@
 #                      automatically when --work-dir is given.
 #   --with-glosstag    Add Princeton GlossTag sense annotations to the CILI glosses
 #                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
-#   --with-translate   Machine-translate the glosses of the wordnets whose
-#                      translation file (bin/cyg/translations/<id>.cyg.gz)
-#                      is stale or missing (requires argostranslate, the
-#                      "translate" extra; slow).  Without it Step 4 only
-#                      checks the files there and reports the stale ones.
+#   --with-translate   Machine-translate the glosses that have no translation
+#                      of their current text in bin/cyg/translations.cyg.gz
+#                      (requires argostranslate, the "translate" extra; slow).
+#                      Without it Step 4 only compares the file with the
+#                      glosses and reports how many lack a translation.
+#   --retranslate-all  Ignore the translation file and the journal
+#                      (bin/translated_glosses.jsonl) and translate every
+#                      gloss again; implies --with-translate.  To resume an
+#                      interrupted run, run again without this option.
+#   --translate-budget MINUTES
+#                      Stop translating after MINUTES and build with the
+#                      translations there are; the rest is left for the
+#                      next run (default: no limit).
 #   --with-cyg-xml     Also export the merged database as cygnet.cyg, one
 #                      .cyg file, and validate it against docs/cygnet.xsd (Step 9)
 #   --with-lmf-xml     Also export and validate cygnet.xml and cygnet_small.xml
 #                      (WN-LMF 1.4; xmlstarlet makes validation faster; slow,
 #                      large output) (Step 9)
-#   --with-clmf        Also write each source's cleaned WN-LMF file beside its
+#   --with-lmf         Also write each source's cleaned WN-LMF file beside its
 #                      .cyg file (Step 1), package it, with its cleaning log,
 #                      citation and licence, as web/lmf/<id>-<version>.tar.gz
 #                      (Step 6), and link each wordnet's summary page to its
@@ -36,12 +44,10 @@
 #                      files only, and the archives are not part of a release.
 #   --download-only    Download data without running the build
 #   --build-only       Run the build without downloading (assumes data exists)
-#   --translate-only   Run only through Step 4 (translate glosses) and
-#                      stop — implies --with-translate. Used by
-#                      scripts/upload_translations.sh to bring the
-#                      translation files up to date for local, manual
-#                      publishing (translation takes hours, so it isn't run
-#                      in CI — see .github/workflows/check-wordnets.yml).
+#   --translate-only   Run only Steps 0, 1 and 4 (translate glosses) and
+#                      stop; implies --with-translate.  Used by the release
+#                      workflow and scripts/upload_translations.sh to bring
+#                      the translation file up to date before publishing it.
 #   --skip-tests       Skip the test suite
 #   --all-languages    Keep every language of the multi-lexicon releases
 #                      in wordnets.toml (OMW Kinship, ...).  By default only
@@ -57,9 +63,11 @@ CILI_PWN_MAP_URL="https://raw.githubusercontent.com/globalwordnet/cili/master/il
 # --- Parse arguments ---
 WITH_GLOSSTAG=false
 WITH_TRANSLATE=false
+RETRANSLATE_ALL=false
+TRANSLATE_BUDGET=""
 WITH_CYG_XML=false
 WITH_LMF_XML=false
-WITH_CLMF=false
+WITH_LMF=false
 DO_DOWNLOAD=true
 DO_BUILD=true
 DO_TESTS=true
@@ -80,9 +88,19 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with-glosstag)  WITH_GLOSSTAG=true;  shift ;;
         --with-translate) WITH_TRANSLATE=true; shift ;;
+        --retranslate-all) RETRANSLATE_ALL=true; WITH_TRANSLATE=true; shift ;;
+        --translate-budget)
+            if [[ $# -lt 2 || ! "${2:-}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                echo "Error: --translate-budget requires a number of minutes." >&2
+                echo "Run with --help for usage." >&2
+                exit 1
+            fi
+            TRANSLATE_BUDGET="$2"
+            shift 2
+            ;;
         --with-cyg-xml)   WITH_CYG_XML=true;    shift ;;
         --with-lmf-xml)   WITH_LMF_XML=true;    shift ;;
-        --with-clmf)      WITH_CLMF=true;       shift ;;
+        --with-lmf)       WITH_LMF=true;       shift ;;
         --download-only)  DO_BUILD=false;       shift ;;
         --build-only)     DO_DOWNLOAD=false;    shift ;;
         --translate-only) TRANSLATE_ONLY=true; WITH_TRANSLATE=true; shift ;;
@@ -175,7 +193,7 @@ fetch_url() {
 # Download a wordnet archive and extract its XML files into bin/raw_wns/ (flat),
 # writing the names of the extracted files, one per line, to $3.  Its
 # supporting files (citation.bib, README, LICENSE) go to bin/raw_wns/extras/$1/
-# for Step 6 (--with-clmf) to package with the cleaned file.
+# for Step 6 (--with-lmf) to package with the cleaned file.
 download_standalone() {
     local name="$1" url="$2" list="$3"
     (
@@ -519,7 +537,7 @@ if $DO_BUILD; then
     CLEAN_ARGS=()
     if $ALL_LANGUAGES; then CLEAN_ARGS+=(--all-languages); fi
     # The cleaned WN-LMF files are written only to be packaged (Step 6).
-    if $WITH_CLMF; then CLEAN_ARGS+=(--with-clmf); fi
+    if $WITH_LMF; then CLEAN_ARGS+=(--with-lmf); fi
     run_pipeline 01_clean.py ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"}
     echo
 
@@ -533,13 +551,18 @@ if $DO_BUILD; then
         echo
     fi
 
-    # Every build checks the translation files (bin/cyg/translations/, from
-    # the translated-glosses release or an earlier run): a current one is
-    # used as it is, a stale one pruned and reported.  --with-translate
-    # rebuilds the stale ones.
+    # Every build checks the translation file (bin/cyg/translations.cyg.gz,
+    # from the translated-glosses release or an earlier run) against the
+    # glosses; the merge uses the translations whose source gloss is
+    # unchanged.  --with-translate translates the glosses that lack one.
     if $WITH_TRANSLATE; then
         echo "=== Step 4: Translate glosses ==="
-        run_pipeline 04_translate.py --translate
+        TRANSLATE_ARGS=(--translate)
+        if $RETRANSLATE_ALL; then TRANSLATE_ARGS+=(--retranslate-all); fi
+        if [[ -n "$TRANSLATE_BUDGET" ]]; then
+            TRANSLATE_ARGS+=(--time-budget "$TRANSLATE_BUDGET")
+        fi
+        run_pipeline 04_translate.py "${TRANSLATE_ARGS[@]}"
     else
         echo "=== Step 4: Check the translated glosses ==="
         run_pipeline 04_translate.py
@@ -548,18 +571,18 @@ if $DO_BUILD; then
 
     if $TRANSLATE_ONLY; then
         echo "=== Translate-only mode: stopping after Step 4 ==="
-        echo "Output: $DATA_DIR/bin/cyg/translations/"
+        echo "Output: $DATA_DIR/bin/cyg/translations.cyg.gz"
         exit 0
     fi
 
     echo "=== Step 5: Merge ==="
     MERGE_ARGS=()
     # The summaries name each cleaned file's archive only when Step 6 makes it.
-    if $WITH_CLMF; then MERGE_ARGS+=(--with-clmf); fi
+    if $WITH_LMF; then MERGE_ARGS+=(--with-lmf); fi
     run_pipeline 05_merge.py ${MERGE_ARGS[@]+"${MERGE_ARGS[@]}"}
     echo
 
-    if $WITH_CLMF; then
+    if $WITH_LMF; then
         echo "=== Step 6: Package the cleaned WN-LMF files ==="
         run_pipeline 06_package_lmf.py
         echo
@@ -599,7 +622,7 @@ if $DO_BUILD; then
     echo "  $DATA_DIR/web/cygnet.db.gz      - compressed"
     echo "  $DATA_DIR/web/provenance.db     - provenance database"
     echo "  $DATA_DIR/web/provenance.db.gz  - compressed"
-    if $WITH_CLMF; then
+    if $WITH_LMF; then
         echo "  $DATA_DIR/web/lmf/              - cleaned WN-LMF file of each wordnet, packaged for download"
     fi
     if $WITH_CYG_XML; then

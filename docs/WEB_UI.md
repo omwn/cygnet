@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The entire UI is a single file: **`web/index.html`**.  It uses React 18 (UMD build, no build step) via Babel standalone, Tailwind CSS CDN, and sql.js to run SQLite in the browser.  The relation graph is plain SVG drawn by React (no D3).
+The entire UI is a single file: **`web/index.html`**.  It uses React 18 (UMD build, no build step) via Babel standalone, Tailwind CSS CDN, and sql.js to run SQLite in the browser.  The relation graph is SVG drawn by React and laid out by a small hand-written force simulation (no D3).
 
 At runtime the browser fetches two gzipped databases from the same directory as `index.html`:
 
@@ -39,8 +39,11 @@ The page has two modes:
 | `data/manifest.json` | Mode |
 |---|---|
 | has `format` 2 and lists the three packs | **static**: everything the page shows is read from `data/`, and no database is loaded |
-| missing, of an older format, or without them | **database**: the whole of `cygnet.db.gz` is loaded first, as before `data/` existed |
+| missing, or of format 2 without the packs | **database**: the whole of `cygnet.db.gz` is loaded first |
+| of an older format (an older Cygnet made it) | nothing is read: the page says it cannot read this data ("This page cannot read this data"); there is no backwards compatibility, and the database beside such data is as old |
 | of a later format than the page's | the page asks for a reload (it is out of date) and reads the database meanwhile |
+
+In database mode a database whose `build_info.schema_version` is not 2 (or that has no `schema_version`, as schema 1 had not) is refused the same way, with a message naming its schema.
 
 `local.json` can move the data: `data.url` is the base URL of everything under `data/`, the manifest included (default `data/`).  Another host must allow cross-origin reads and answer HTTP `Range` requests.
 
@@ -54,7 +57,7 @@ The writers are in `cygnet_build/merge.py` (`write_*`); their docstrings give ev
 - **Concept**: `{class, ili, g, gr, gtf, ga, truncated, s, senses, cr, ci, ara, arv, core}`.  `g` is the gloss by language, `gr` its rowid (for *Show sources*), `gtf` the language a machine-translated gloss was translated from, `ga` the annotations of the English gloss, `truncated` (only when there is one) the languages whose gloss the source cut short.  `s` lists the senses by language and `senses` has them: `{id, l, v, p, lg, c, ind, ex, sr, si, class}`.
 - **Relations** are stored once (docs/SCHEMA.md).  A record lists those its concept or sense is the source of as **outgoing** (`cr`, `sr`) and those it is the target of as **incoming** (`ci`, `si`), each `{type, to}`: `type` is the registry name (`class_hyponym_of`, `part_meronym_of`, …), `to` the item at the other end (plus `subtype`/`subtypeLabel`; a sense relation also `toForm` and `toConcept`).  A symmetric relation (`similar`, `antonym`, …) is outgoing at both ends.
 - **Sources**: `{s, n, g, r, t}`: the concept's own sources, its senses', its glosses', the concepts at the other end of its relations, and the senses at the other end of its senses' relations.
-- **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets` (which leaves out `cili`, `pwn` and `mtg`); a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.  `version` is the source's own; `licence` is the licence's clean name ("CC BY 4.0", "WordNet Licence") and `licenceUrl` the address of its text, both from `cygnet_build/licences.py`.
+- **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets` (which leaves out `merge.NOT_WORDNETS`: `cili`, `pwn` and `mtg`, the machine-translated glosses, one resource however many translation files there are; the page's `NOT_WORDNETS` is the same list, for database mode); a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.  `version` is the source's own; `licence` is the licence's clean name ("CC BY 4.0", "WordNet Licence") and `licenceUrl` the address of its text, both from `cygnet_build/licences.py`.
 - **Summary** (`summaries/<wordnet>.json`): `classStats` (`class`, `count`, `iliCount`), `iliPct`, `glossCount`, `exampleCount`, `examples` (`class`, `form`, `concept`), `conceptRelations` and `senseRelations` (`type`, `count`, an example `source` and `target`, for senses `sourceForm` and `targetForm`; each relation counted once, in its stored direction), `directionSwaps`, `leftOut` (`concepts` of `ofConcepts`, `senses` of `ofSenses`, `relations`; `lowConfidence`; `examples` of `ofExamples`), `sourceUrl`, `lmfFile`.
 
 Inside the page a relation is a **link** `{t, to, …}`: `t` is the registry name for an outgoing or symmetric relation and `-` + the name for an incoming one, so `-part_meronym_of` reads "has part".  The database mode builds the same links from `source_rowid`/`target_rowid` (`queryRelations()`).
@@ -152,6 +155,7 @@ The whole UI is a single `App` component.  Important state:
 | `selectedConcept` | `null` | Concept rowid of currently open concept |
 | `selectedSense` | `null` | Sense rowid of currently open sense |
 | `languageFilter` | `new Set()` | Active search language filter (BCP 47 codes); seeded from `local.json` `searchLanguage` |
+| `classFilter` | `new Set()` | Active class filter (`noun`, `verb`, …; the URL's `class=`) |
 | `glossLanguage` | `localStorage` (`definitionLanguage`) / `'en'` | Display language for glosses, concept labels and relation labels; seeded from `local.json` `displayLanguage` if no localStorage value |
 | `synonymsCollapsed` | `{}` | Per-sense expansion state: `false` = expanded, `true` = explicitly collapsed, absent = default |
 
@@ -160,7 +164,7 @@ Key `useEffect` hooks (in order):
 2. **`local.json` / site config** — runs on mount; awaits `_configPromise`, sets `siteConfig` and applies `searchLanguage`/`displayLanguage` defaults
 3. **DB init** — runs on mount; awaits `_configPromise`, loads sql.js, fetches/decompresses the DB (with IndexedDB caching keyed by filename + mtime), sets up the DB
 4. **Provenance DB** — loads provenance DB on demand when user clicks "Load provenance data"
-5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters
+5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters: `#/search?q=<term>` with `search_lang=<codes>`, `class=<classes>` (e.g. `class=noun,verb`: the class filter), `display_lang=<code>` and `s=<sense>`; `#/search?concept=<rowid>`, `#/search?sense=<rowid>`, `#/wordnet/<code>`, `#/about` …
 6. **Original-id links** — `#/search?id=<synset id>` finds the concept whose source wordnet gave its synset that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. The ids pack answers with one read (above); without it the whole provenance DB is loaded. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
 
 ---
@@ -194,19 +198,23 @@ The relation registry, `cygnet_build/relations.toml`, is the one source of relat
 | `category` | The group heading (the top-level relation's) |
 | `colour` | Graph edges and legend (the nearest ancestor's where the relation has none) |
 
-The concept view groups relations by their top-level relation, in registry order, and labels each row by its own relation: "part of" for `part_meronym_of`, "part or member of" for an untyped `meronym_of`, "has part" for an incoming `part_meronym_of`.  A group with more than one row has its category as a heading.  The graph (below) groups by the same top-level relations and directions.
+The concept view groups relations by their top-level relation, in registry order, and labels each row by its own relation: "part of" for `part_meronym_of`, "part or member of" for an untyped `meronym_of`, "has part" for an incoming `part_meronym_of`.  A group with more than one row has its category as a heading.  The graph (below) orders a concept's neighbours by the same top-level relations and directions.
 
 ### The relation graph (`RelationGraph`)
 
-One React component, defined outside `App`, draws a concept's relations (the concept view's *Graph*) and a sense's (*Show as a graph* under a sense's relations in a search result's drop-down and on the sense view).  It is mounted only when shown, keyed by its centre, and memoised: an `App` render that does not change its centre, links, language or `relations.json` does not touch it.
+One React component, defined outside `App`, draws a concept's relations (the concept view's *Graph*) and a sense's (*Show as a graph* under a sense's relations in a search result's drop-down and on the sense view).  It is mounted only when shown, keyed by its centre, and memoised: an `App` render that does not change its centre, links, language or `relations.json` does not touch it.  With the *Text* view chosen it is not mounted at all.
 
-- **Groups**: `graphGroups(links, kind)`, one per top-level relation and direction (`hyponym_of`, `-hyponym_of`, `meronym_of`, …), in registry order, each item once.  A symmetric relation has no incoming group, and an edge is keyed by relation and pair (a symmetric one unordered), so it is drawn once.
-- **Layout** (`relationGraphLayout()`): deterministic, no simulation, worked out in one `useMemo` from the centre, its links, the labels, the groups' limits, the expanded items and the width.  The centre is in the middle; hypernyms (the `hyponym_of` family read from the centre) above, hyponyms below, in rows wrapped to the width; wholes (`meronym_of`) on the right and parts (`-meronym_of`) on the left; every other group in a column on the shorter side.  Edges run along a trunk and a bus per row or column, coloured by the relation (`colour`), with a caption per group (its labels, or inverse labels) and a legend of the relations drawn.
-- **Caps**: `RG.cap` (12) items per group, then a "+N more" node that shows `RG.step` (36) more.  A concept with thousands of neighbours costs as much as one with 12: only the drawn nodes are labelled and measured.
+- **Nodes and edges** (`GraphSim`, plain data, no DOM): the centre, pinned in the middle, and the items around it.  Every relation of every type is drawn: an edge for each relation that the links read so far (the centre's, and those of each node + was pressed on) give between two nodes on screen, keyed by relation and pair (a symmetric one unordered), so it is drawn once, coloured by the relation (`colour`).
+- **Roles** (`relRole()`): each node's second line says what it is to the node it hangs from (its parent on a shortest path from the centre): the noun of its relation's family with the subtype in brackets, "Hypernym (class)", "Hyponym (instance)", "Holonym (part)", "Meronym (member)", "Opposite (gradable)", "Antonym (converse)", or the noun alone for an untyped relation ("Holonym", "Meronym", "Hypernym").  A relation without a family noun takes its registry label read from the node ("Similar to", "Caused by", "Used as a metaphor in"), and so does any relation in a display language the registry has labels in ("上位語").  A node's `aria-label` and tooltip are "label: role", plus "of <parent>" when the parent is not the centre; the legend lists the roles drawn.
+- **Limit**: at most `RG.maxNodes` (36) nodes, `RG.maxNodesNarrow` (16) below 600 px.  A node is a labelled box of about 110 × 36 px that needs room for its edges; 36 fill about half of an 860 × 500 graph, which is as many as a reader can follow, and a 343 × 520 phone graph takes 16.  Cost is not the reason: a tick for 36 nodes takes about 0.05 ms.  The graph's height follows its nodes' area, from 240 px up to 500 (520 on a phone; 320 for a sense).
+- **Filling** (`neighbourOrder()`): the first view fills up to the limit with the centre's neighbours: its hypernyms, then its hyponyms up to 60% of the room, then the other relations in turn (one of each, round and round), then the rest of the hyponyms.  When some do not fit, a line above the graph says "N of M related concepts shown, +K more".
+- **+ and −**: every node has a + (top right) and, but for the centre, a − (top left); they are faint until the node is hovered or focused, and always shown on a touch screen (`.rg-ctl`, hit circle `.rg-hit` 26 px across under `(pointer: coarse)`).  + reads the item's record first (`loadConceptLinks()`, `loadSenseLinks()`; one that could not be read is not kept, so a later + tries again), then adds as many of its neighbours as fit, in the same order; the + stays, so a partial expansion can be continued once there is room.  At the limit + adds nothing.  A short note by the node says what happened ("Added 3", "Added 3; 12 more: remove some (−) first", "The graph is full (36): remove some (−) first", "All its related concepts are shown"); a screen reader hears it from a polite live region.  − removes the node and whatever is then cut off from the centre; a removed item is added again by a later + only when nothing else is left to add.
+- **Simulation** (`GraphSim.tick()`, after d3-force): links pull towards a length that grows with the boxes (strength `RG.linkStrength` / √ of the busier end's degree), every pair repels (`RG.charge`, within `RG.chargeRange`), a hypernym is pushed at least `RG.levelGap` above its hyponym (as a force, and partly as a move) and a whole to the right of its part, with a weak pull to the middle; then boxes are moved apart where they overlap and kept inside the graph.  Alpha decays from 1 to `RG.alphaMin` in about 200 ticks; the first 60 run before the first paint, the rest one a frame, and when it settles overlapping boxes are separated once more and the loop stops.  +, − and dragging restart it gently (alpha 0.3, 0.15).  It does not run while the graph is out of view (`IntersectionObserver`) or the browser tab is hidden (`visibilitychange`).  Initial positions are fixed (by the side a relation goes to: hypernyms above, hyponyms below, wholes right, parts left, other relations on the diagonals), so a graph opens the same way every time.  Under `prefers-reduced-motion` it is run to the end at once.
+- **Drawing**: React renders the nodes and edges when they come or go, or their text changes; while the simulation runs, positions go straight to the DOM (`transform`, path `d`) once a frame.  The `<svg>` carries `data-settled` and `data-ticks`.
+- **Dragging**: with a mouse or a finger (pointer events).  A node follows the pointer once it has moved 4 px (less is a click), pinned while held and let go after (the centre stays where it is dropped); a drag never follows the node's link.  Because `touch-action` is not honoured on SVG elements, a non-passive `touchmove` listener stops the page from panning while a node is held; elsewhere a finger still scrolls the page.
 - **Labels**: a concept node's label comes from the label files (`conceptLabelNow()`, synchronous once `ensureConceptLabels()` has read them) or the database; until then it shows "…", never an empty box.  A sense node's is the relation's `toForm`.  Text widths are measured with a canvas `measureText`, once per string and font (`textWidth()`), and long labels are cut with an ellipsis.
-- **Interaction**: a node is an SVG `<a>` (focusable, with an `aria-label` of its label and relation) that goes to its concept or sense.  The `+`/`−` handle on a hypernym (on a hyponym, shown on hover or focus, and always on a touch screen) adds that item's own hypernyms (hyponyms) as a further level; its record is read first (`loadConceptLinks()`), and one that could not be read is not kept, so a later click tries again.
-- **Narrow screens**: below 600 px the labels and gaps are smaller and the box is only as wide as what is drawn (elsewhere it is symmetric about the centre), so a concept with relations on one side fits a phone.  The box scrolls both ways (at most 70% of the screen high), and until the reader scrolls it each layout brings the centre into view.
-- **Test hook**: `window._graphTestHook.renders` (each render's `layoutMs`, `renderMs`, `items`, `more`) and `layout(n)` (the layout alone, for n synthetic neighbours).
+- **Navigation**: a node is an SVG `<a>` (focusable) that goes to its concept or sense; + and − are buttons that Enter and Space press.
+- **Test hook**: `window._graphTestHook.renders` (each render's `renderMs`, `nodes`, `edges`), `current` (the latest graph's `GraphSim`), `metrics()` (its overlapping boxes and nodes on the wrong side) and `simulate(n, width, height)` (the simulation alone, for n synthetic neighbours, to the end).
 
 **To add a relation or change a label**: edit `cygnet_build/relations.toml` and regenerate `web/relations.json` (`uv run python -c "from cygnet_build.relations import write_web_relations; write_web_relations('web/relations.json')"`).
 
@@ -239,11 +247,11 @@ results) surfaces it yet.
 
 ### Wordnets table
 
-One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI left out: it is the index the concepts are linked through, not a wordnet.  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the name, and the row, open the summary page.
+One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI and the machine-translated glosses (`mtg`) left out: the build makes them, and neither is a wordnet (a line under the table links to the translations' summary).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
 
 ### Wordnet summary page
 
-Clicking a row of the Wordnets table (or the wordnet's name) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
+Clicking a row of the Wordnets table (anywhere but its links) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
 
 The summary page shows:
 - **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation
@@ -263,19 +271,25 @@ The `core` column of `concepts` is 1 for the concepts in `cygnet_build/data/wn-c
 
 A gloss the source gives only the start of (`glosses.truncated`) is followed by "(truncated)", with the tooltip "The source gives only the start of this gloss", on the concept view and in a search result's concept box.  A machine translation of such a gloss is marked too ("… the start of the gloss this translates").
 
+### Header and footer
+
+On a wide screen (Tailwind's `lg`, 1024 px, and up) the header is one row: the site's icon and title, the tabs, the search box with the Help button (ⓘ: a summary of the search syntax on hover, the full help on a click) inside it on the right, Settings, and the logo on the right.  Narrower, it wraps: the title and the logo, then the tabs, then the search box and Settings.  The display language is chosen in Settings ("Display results in"); the Settings button's dot shows that it, or another setting, is not the default.
+
+The footer is `local.json`'s `footer`.  Cygnet's own is "An Open Multilingual Wordnet project", in italics, linked to the OMW site.
+
 ### Search results
 
-Results are grouped by language, then by class.  A result card has two parts: the lemma with its sense index, then, after a thin grey divider (`.sr-concept`'s left border), the concept box (`.concept-inner`: label, class, gloss), which opens the concept view.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box, with no divider.  *Compact results* (Settings) keeps the layout and tightens the spacing.
+Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss), outlined too, which is its own link to the concept view and goes grey on hover.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box.  *Compact results* (Settings) keeps the layout and tightens the spacing.
 
 ### Phones and touch screens
 
 Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the rules are in the `<style>` block at the top of `index.html`.
 
-- **Header**: not sticky; the tabs on one line (scrolled sideways if they do not fit), the search box nearly the full width beside Help and Settings.  The display-language badge is hidden: Settings has the same menu, and its dot shows that a language other than English is chosen.
+- **Header**: not sticky; it wraps (below): the title and the logo, then the tabs on one line (scrolled sideways if they do not fit), then the search box, nearly the full width, beside Settings.
 - **Sizes**: fields have 16 px text (iOS zooms into anything smaller).  Primary controls carry the class `tap`, which makes them at least 44 × 44 px on a phone (tabs, Help, Settings, the panels' Close, Back, the class headings of the results, Graph/Text/None, Find path, Show as a graph); filter checkboxes get taller rows.
 - **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller (48 px in a result, 64 px on the concept view).
-- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table, About's small-build table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
-- **No hover** (`@media (hover: none)`): the hyponyms' expand handles are always shown, and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
+- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
+- **No hover** (`@media (hover: none)`): the relation graph's + and − are always shown, and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
 - **Notes** (`Tip`): "(truncated)", "(from …)", "Core concept", a relation's subtype and the "+N" of the sources explain themselves on hover (`title`) and with a click, a tap or Enter, which opens the explanation: a popover beside the note on a desktop, a sheet at the bottom of the screen on a phone or touch screen (`[data-testid="tip"]`).  Escape, a tap outside, scrolling or Close shuts it.  A note inside a link does not follow the link.
 - **Motion**: under `prefers-reduced-motion: reduce` animations and transitions are cut to nothing.
 

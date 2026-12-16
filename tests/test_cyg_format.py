@@ -251,7 +251,7 @@ def test_doc_examples_are_valid(tmp_path):
     assert gloss.annotations == [(24, 30, 'ex-en-hound-90000001-n')]
     assert gloss.text[24:30] == 'person'
     header, records = read_cyg(tmp_path / 'example1.cyg')
-    assert (header.id, header.translates) == ('mtg', 'dn')
+    assert (header.id, header.version) == ('mtg', 'argos-1')
     assert all(isinstance(r, Gloss) and r.translated_from and r.source_text for r in records)
 
 

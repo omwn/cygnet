@@ -237,7 +237,7 @@ LEXEMES = [
 def _lexeme_index(code: str, forms: list[str]) -> str:
     """The lexeme's index as the build makes it (cygnet_build.merge.lexeme_index())."""
     index = f"{code}:{forms[0]}"
-    if sum(c == code and f[0] == forms[0] for c, f, _ in LEXEMES) > 1 and len(forms) > 1:
+    if len(forms) > 1:
         index += "~" + hashlib.sha256("\x1f".join(forms[1:]).encode()).hexdigest()[:8]
     return index
 

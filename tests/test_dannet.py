@@ -73,11 +73,11 @@ def build(tmp_path_factory):
     errors = batch.clean_all(cili_file=d / 'cili.tsv', toml_path=d / 'wordnets.toml',
                              raw_wns_dir=raw, output_dir=d / 'presynth', cyg_dir=cyg_dir)
     assert errors == 0
-    (outcome,) = update_translations(cyg_dir, translator=StubTranslator())
-    assert (outcome.wordnet, outcome.status) == ('dn', 'rebuilt')
+    report = update_translations(cyg_dir, translator=StubTranslator(), log=lambda _m: None)
+    assert report.complete and report.wordnets['dn'] == {'glosses': 2, 'translated': 2}
     build_test_db(d / 'cygnet.db', d / 'provenance.db',
                   [cyg_dir / 'cili.cyg', cyg_dir / 'dn-2026-10-02.cyg',
-                   cyg_dir / 'translations' / 'dn.cyg.gz'])
+                   cyg_dir / 'translations.cyg.gz'])
     return d
 
 
@@ -104,7 +104,7 @@ def test_both_suffixes_mark_a_gloss_truncated(build):
 
 
 def test_the_translations_carry_the_flag(build):
-    glosses = [r for r in cyg.iter_records(build / 'cyg' / 'translations' / 'dn.cyg.gz')
+    glosses = [r for r in cyg.iter_records(build / 'cyg' / 'translations.cyg.gz')
                if isinstance(r, cyg.Gloss)]
     # the CILI concept has CILI's English gloss and is not translated
     assert [(g.definiendum, g.translated_from, g.truncated) for g in glosses] == [

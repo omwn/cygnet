@@ -989,3 +989,57 @@ off on touch.  `prefers-reduced-motion` cuts animations and transitions.
 Tests: `TestPhone` (fixture `phone_page`, 375 × 812, touch, mobile; every
 main view checked for overflow against 375 px, tap sizes, a note opened by a
 tap) and `TestReducedMotion`.
+
+## Phase 5d: the graph simulated again; class links; counts (2026-12-16)
+
+The concept and sense graphs (`RelationGraph`) are a continuous force
+simulation again, hand-written (`GraphSim`, no D3): every relation type is
+drawn, each node labelled with its role ("Hypernym (class)", "Holonym
+(part)", "Meronym" for an untyped one; `relRole()`), at most 36 nodes (16 on
+a phone), + adds what fits and − removes a node, the simulation cools and
+stops and does not run out of view; drag with mouse or finger.  The layout
+of Phase 5b (`relationGraphLayout()`) is gone; `docs/WEB_UI.md` describes the
+new one.  The class filter's URL parameter is `class=` (no `pos=`, no old
+class names).  `merge.NOT_WORDNETS` (CILI, PWN, the translations' `mtg`)
+is the one list of resources not counted as wordnets; the Wordnets table
+leaves out `mtg`.  Data of an older web-data format and a database of
+another schema are refused with a message.  `pages.yml` no longer checks the
+manifest's format.  Screenshots: `notes/screenshots/`.
+
+## One translation file, translated in the release (2026-12-16)
+
+Replaces the per-wordnet translation files of "Phases 3–4 done" (Rowan's
+design).
+
+- **One file**, `bin/cyg/translations.cyg.gz` (resource `mtg`), the single
+  asset of the rolling `translated-glosses` release.  Root: `id="mtg"`,
+  `label`, `version` = the model of the run that last wrote it
+  (`MT_MODEL`, `argos-1`), `language="en"`, `built_by`.  `translates` and
+  `inventory` are gone from the XSD and `cyg.Header`.  Each `Gloss` keeps
+  `definiendum`, `translated_from`, `source_text`, `truncated`, and a
+  `Provenance resource="mtg" version="<model>"`: the model is per gloss,
+  so after a model change a gloss not yet retranslated keeps its old
+  translation.
+- **Per-gloss tracking**: a translation is reused when (language,
+  concept, exact source text) is still a source gloss and its model is
+  current; anything else is translated; translations of glosses that have
+  gone are dropped.  Without a translator Step 4 writes nothing and only
+  reports; the merge's `select_translations()` writes the translations of
+  the build's current glosses to
+  `bin/cygnets_presynth/translations-selected.cyg.gz`, so a limited build
+  merges only its own.
+- **Journal** `bin/translated_glosses.jsonl` (append-only, flushed per
+  gloss, wins over the file; records without `source_text` are skipped):
+  an interrupted run resumes.
+- **Options**: `build.sh --retranslate-all` / `04_translate.py
+  --retranslate-all` (the file and journal are set aside as `*.bak`; an
+  interrupted run resumes without the option), `build.sh
+  --translate-budget MINUTES` / `--time-budget MINUTES`.
+  `upload_translations.sh [--retranslate-all] [--resume]`.
+- **Release**: `release.yml` caches the Argos models, fetches the file,
+  runs `build.sh --build-only --translate-only --translate-budget N`
+  (inputs `translate_budget`, default 240, and `retranslate_all`),
+  uploads the file if its checksum changed (with
+  `translations-status.json`, and the URL baseline once complete), then
+  builds as before.  `check-wordnets.yml` also reports the last run's
+  `pending` count.

@@ -1,8 +1,7 @@
 """Tests for cygnet_build/mtg.py: the machine-translated glosses, one
-translation .cyg file per wordnet, rebuilt only when its inventory hash or
-MT model no longer matches."""
+translation .cyg file for the whole build, compared with the source glosses
+gloss by gloss."""
 
-import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -13,15 +12,15 @@ from cygnet_fixtures import cygnet_to_lmf, lmf_to_cyg
 from cygnet_build import mtg
 from cygnet_build.format import cyg
 from cygnet_build.mtg import (
-    Inventory,
     SourceGloss,
-    inventories,
-    inventory_hash,
-    is_current,
+    Translation,
+    read_journal,
     read_translations,
     select_translations,
-    translation_path,
+    source_glosses,
     update_translations,
+    wordnet_ids,
+    write_translations,
 )
 
 _WORDNETS = Path(__file__).parent / 'wordnets'
@@ -44,13 +43,15 @@ def write_source(cyg_dir: Path, glosses: list[tuple[str, str, str]], wid: str = 
 
 class StubTranslator(mtg.Translator):
     """Upper-cases its input.  No model for 'xx'; 'yy' fails as a network
-    would."""
+    would.  After *stop_after* texts it raises KeyboardInterrupt, as a
+    run interrupted by hand."""
 
     name = 'stub'
 
-    def __init__(self) -> None:
+    def __init__(self, stop_after: int | None = None) -> None:
         self.asked: list[str] = []
         self.translated: list[str] = []
+        self.stop_after = stop_after
 
     def for_language(self, language):
         self.asked.append(language)
@@ -60,9 +61,22 @@ class StubTranslator(mtg.Translator):
             raise ConnectionError('no network')
 
         def translate(text):
+            if self.stop_after is not None and len(self.translated) >= self.stop_after:
+                raise KeyboardInterrupt
             self.translated.append(text)
             return text.upper()
         return translate
+
+
+class FakeClock:
+    """A clock that moves one second each time it is read."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 1
+        return self.now
 
 
 _DN = [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat der…'),
@@ -78,25 +92,37 @@ def cyg_dir(tmp_path):
     return d
 
 
+def _quiet(_message):
+    pass
+
+
+def _path(cyg_dir: Path) -> Path:
+    return cyg_dir / 'translations.cyg.gz'
+
+
 def _glosses(path: Path) -> list[cyg.Gloss]:
     return [r for r in cyg.iter_records(path) if isinstance(r, cyg.Gloss)]
 
 
-# ---------------------------------------------------------------- inventory
+def _texts(path: Path) -> dict[str, str]:
+    return {g.source_text: g.text for g in _glosses(path)}
 
-class TestInventories:
+
+# ------------------------------------------------------------ source glosses
+
+class TestSourceGlosses:
     def test_non_english_glosses_of_local_concepts_without_an_english_one(self, cyg_dir):
-        inv = inventories(cyg_dir)['dn']
-        assert inv.glosses == [SourceGloss('dn.s1', 'da', 'en hund'),
-                               SourceGloss('dn.s2', 'da', 'en kat der…', truncated=True)]
+        assert source_glosses(cyg_dir) == [
+            SourceGloss('dn.s1', 'da', 'en hund', wordnet='dn'),
+            SourceGloss('dn.s2', 'da', 'en kat der…', truncated=True, wordnet='dn')]
 
     def test_lmf_definitions_of_non_cili_concepts_in_other_languages(self, tmp_path):
         lmf_to_cyg(_WORDNETS / 'lmf-xx.xml', tmp_path / 'lmf-xx-1.0.cyg', language='fi')
         # xx-ghost is the only local concept; its gloss is in the lexicon's
         # language (written as fi).  The English gloss of xx-dog and every
         # CILI concept are left out.
-        assert inventories(tmp_path)['lmf-xx'].glosses == [
-            SourceGloss('lmf-xx.xx-ghost', 'fi', 'paikallinen käsite')]
+        assert source_glosses(tmp_path) == [
+            SourceGloss('lmf-xx.xx-ghost', 'fi', 'paikallinen käsite', wordnet='lmf-xx')]
 
     def test_whitespace_collapsed_and_a_concept_with_an_english_gloss_left_out(self, tmp_path):
         (tmp_path / 'wn-zz-1.0.xml').write_text(cygnet_to_lmf(
@@ -109,8 +135,8 @@ class TestInventories:
             '<Gloss definiendum="cili.i3" language="zz"><AnnotatedSentence>chien</AnnotatedSentence></Gloss>'
             '</CygnetResource>'), encoding='utf-8')
         lmf_to_cyg(tmp_path / 'wn-zz-1.0.xml', tmp_path / 'wn-zz-1.0.cyg', language='fi')
-        assert inventories(tmp_path)['wn-zz'].glosses == [
-            SourceGloss('wn-zz.wn-zz.i1', 'fi', 'un chien')]
+        assert source_glosses(tmp_path) == [
+            SourceGloss('wn-zz.wn-zz.i1', 'fi', 'un chien', wordnet='wn-zz')]
 
     def test_linked_wordnet_gloss_goes_to_the_shared_concept(self, tmp_path):
         """A wordnet outside a 'mul' release names its concepts by
@@ -136,181 +162,323 @@ class TestInventories:
             '</Lexicon></LexicalResource>', encoding='utf-8')
         for name in ('zkin-0.2', 'wn-cs-1.0'):
             lmf_to_cyg(tmp_path / f'{name}.xml', tmp_path / f'{name}.cyg')
-        found = inventories(tmp_path)
-        assert found['wn-cs'].glosses == [SourceGloss('zkin.zkin-Mo', 'cs', 'ženský rodič'),
-                                          SourceGloss('wn-cs.wn-cs-dog', 'cs', 'psovitá šelma')]
-        assert found['zkin'].glosses == []
+        assert source_glosses(tmp_path) == [
+            SourceGloss('zkin.zkin-Mo', 'cs', 'ženský rodič', wordnet='wn-cs'),
+            SourceGloss('wn-cs.wn-cs-dog', 'cs', 'psovitá šelma', wordnet='wn-cs')]
+        assert wordnet_ids(tmp_path) == ['wn-cs', 'zkin']
 
     def test_cili_and_translation_files_are_not_wordnets(self, cyg_dir):
         cyg.write_cyg(cyg_dir / 'cili.cyg', cyg.Header('cili', 'CILI', '1', 'en'),
                       [cyg.Concept('cili.i3', 'noun', 'i3')])
         cyg.write_cyg(cyg_dir / 'mtg.cyg', cyg.Header('mtg', 'old', '1', 'en'), [])
-        assert list(inventories(cyg_dir)) == ['dn']
+        update_translations(cyg_dir, translator=StubTranslator())
+        assert (cyg_dir / 'translations.cyg.gz').exists()
+        assert wordnet_ids(cyg_dir) == ['dn']
+        assert [g.concept for g in source_glosses(cyg_dir)] == ['dn.s1', 'dn.s2']
 
-
-class TestInventoryHash:
-    def test_is_the_sha256_of_the_sorted_lines(self):
-        glosses = [SourceGloss('dn.s2', 'da', 'b…', True), SourceGloss('dn.s1', 'da', 'a')]
-        lines = 'da\tdn.s1\ta\t0\nda\tdn.s2\tb…\t1'
-        assert inventory_hash(glosses) == hashlib.sha256(lines.encode()).hexdigest()[:16]
-
-    def test_order_and_repeats_make_no_difference(self):
-        a, b = SourceGloss('dn.s1', 'da', 'a'), SourceGloss('dn.s2', 'da', 'b')
-        assert inventory_hash([a, b]) == inventory_hash([b, a, b])
-
-    @pytest.mark.parametrize('other', [
-        SourceGloss('dn.s1', 'da', 'a!'), SourceGloss('dn.s9', 'da', 'a'),
-        SourceGloss('dn.s1', 'sv', 'a'), SourceGloss('dn.s1', 'da', 'a', True)])
-    def test_any_change_changes_it(self, other):
-        assert inventory_hash([SourceGloss('dn.s1', 'da', 'a')]) != inventory_hash([other])
-
-    def test_stable_across_reads(self, cyg_dir):
-        assert inventories(cyg_dir)['dn'].hash == inventories(cyg_dir)['dn'].hash
+    def test_a_gloss_shared_by_two_wordnets_is_translated_once(self, cyg_dir):
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund')], 'dn2', 'da')
+        assert [(g.concept, g.wordnet) for g in source_glosses(cyg_dir)] == [
+            ('dn.s1', 'dn'), ('dn.s2', 'dn')]
 
 
 # ------------------------------------------------------------------- update
 
 class TestUpdate:
-    def test_without_a_translator_a_missing_file_is_reported(self, cyg_dir):
-        (outcome,) = update_translations(cyg_dir)
-        assert (outcome.status, outcome.glosses, outcome.written) == ('missing', 2, 0)
-        assert outcome.needs_translation
-        assert not translation_path(cyg_dir / 'translations', 'dn').exists()
+    def test_without_a_translator_nothing_is_written(self, cyg_dir):
+        report = update_translations(cyg_dir)
+        assert (report.glosses, report.written, report.pending) == (2, 0, 2)
+        assert not report.complete and not report.changed
+        assert not _path(cyg_dir).exists()
 
-    def test_built_with_a_translator(self, cyg_dir):
-        stub = StubTranslator()
-        (outcome,) = update_translations(cyg_dir, translator=stub)
-        assert (outcome.status, outcome.translated, outcome.written) == ('rebuilt', 2, 2)
-        path = cyg_dir / 'translations' / 'dn.cyg.gz'
+    def test_written_with_a_translator(self, cyg_dir):
+        report = update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert (report.translated, report.written, report.pending) == (2, 2, 0)
+        assert report.complete and report.changed
+        path = _path(cyg_dir)
         assert cyg.validate(path) == []
         header = cyg.read_header(path)
-        assert (header.id, header.version, header.translates, header.language) == (
-            'mtg', mtg.MT_MODEL, 'dn', 'en')
-        assert header.inventory == inventories(cyg_dir)['dn'].hash
-        assert header.built_by == 'stub'
+        assert (header.id, header.version, header.language, header.built_by) == (
+            'mtg', mtg.MT_MODEL, 'en', 'stub')
+        prov = [cyg.Provenance('mtg', mtg.MT_MODEL)]
         assert _glosses(path) == [
-            cyg.Gloss('dn.s1', 'en', 'EN HUND', translated_from='da',
-                      provenance=[cyg.Provenance('mtg', mtg.MT_MODEL)], source_text='en hund'),
+            cyg.Gloss('dn.s1', 'en', 'EN HUND', translated_from='da', provenance=prov,
+                      source_text='en hund'),
             cyg.Gloss('dn.s2', 'en', 'EN KAT DER…', translated_from='da', truncated=True,
-                      provenance=[cyg.Provenance('mtg', mtg.MT_MODEL)], source_text='en kat der…')]
-        assert is_current(path, inventories(cyg_dir)['dn'])
+                      provenance=prov, source_text='en kat der…')]
+        assert report.wordnets == {'dn': {'glosses': 2, 'translated': 2}}
 
-    def test_a_current_file_is_reused(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
-        before = (cyg_dir / 'translations' / 'dn.cyg.gz').read_bytes()
+    def test_one_file_for_every_wordnet(self, cyg_dir):
+        write_source(cyg_dir, [('sw.s1', 'sv', 'en hund')], 'swn', 'sv')
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert [(g.definiendum, g.translated_from) for g in _glosses(_path(cyg_dir))] == [
+            ('dn.s1', 'da'), ('dn.s2', 'da'), ('sw.s1', 'sv')]
+        assert sorted(p.name for p in cyg_dir.iterdir()) == [
+            'dn-1.cyg', 'swn-1.cyg', 'translations.cyg.gz']
+
+    def test_unchanged_translations_are_reused_and_the_file_left_alone(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        before = _path(cyg_dir).read_bytes()
         stub = StubTranslator()
-        (outcome,) = update_translations(cyg_dir, translator=stub)
-        assert (outcome.status, outcome.written) == ('current', 2)
+        report = update_translations(cyg_dir, translator=stub, log=_quiet)
+        assert (report.reused, report.translated, report.changed) == (2, 0, False)
         assert stub.asked == []
-        assert (cyg_dir / 'translations' / 'dn.cyg.gz').read_bytes() == before
+        assert _path(cyg_dir).read_bytes() == before
 
-    def test_a_stale_file_is_rebuilt_translating_only_what_changed(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
+    def test_a_changed_text_is_translated_again(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
         write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat'),
                                ('dn.s4', 'da', 'en fugl')])
         stub = StubTranslator()
-        (outcome,) = update_translations(cyg_dir, translator=stub)
+        report = update_translations(cyg_dir, translator=stub, log=_quiet)
         assert stub.translated == ['en kat', 'en fugl']
-        assert (outcome.status, outcome.reused, outcome.translated) == ('rebuilt', 1, 2)
-        path = cyg_dir / 'translations' / 'dn.cyg.gz'
-        assert [(g.definiendum, g.text, g.truncated) for g in _glosses(path)] == [
+        assert (report.reused, report.translated, report.dropped) == (1, 2, 1)
+        assert [(g.definiendum, g.text, g.truncated) for g in _glosses(_path(cyg_dir))] == [
             ('dn.s1', 'EN HUND', False), ('dn.s2', 'EN KAT', False), ('dn.s4', 'EN FUGL', False)]
-        assert is_current(path, inventories(cyg_dir)['dn'])
+
+    def test_the_translation_of_a_gloss_that_has_gone_is_dropped(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund')])
+        report = update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert (report.dropped, report.translated, report.changed) == (1, 0, True)
+        assert list(_texts(_path(cyg_dir))) == ['en hund']
+
+    def test_without_a_translator_the_file_is_only_compared(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        before = _path(cyg_dir).read_bytes()
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat')])
+        report = update_translations(cyg_dir)
+        assert (report.written, report.pending, report.dropped) == (1, 1, 1)
+        assert _path(cyg_dir).read_bytes() == before
+
+    def test_a_concept_given_an_english_gloss_loses_its_translation(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s1', 'en', 'a dog'),
+                               ('dn.s2', 'da', 'en kat der…')])
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert list(_texts(_path(cyg_dir))) == ['en kat der…']
 
     def test_a_new_model_translates_everything_again(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
         stub = StubTranslator()
-        (outcome,) = update_translations(cyg_dir, translator=stub, model='argos-2')
-        assert (outcome.status, outcome.translated) == ('rebuilt', 2)
-        assert cyg.read_header(cyg_dir / 'translations' / 'dn.cyg.gz').version == 'argos-2'
+        report = update_translations(cyg_dir, translator=stub, model='argos-2', log=_quiet)
+        assert (report.translated, report.reused) == (2, 0)
+        assert cyg.read_header(_path(cyg_dir)).version == 'argos-2'
+        assert {g.provenance[0].version for g in _glosses(_path(cyg_dir))} == {'argos-2'}
 
-    def test_without_a_translator_a_stale_file_is_pruned(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
-        write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat')])
-        (outcome,) = update_translations(cyg_dir)
-        assert (outcome.status, outcome.written, outcome.untranslated) == ('pruned', 1, 1)
-        path = cyg_dir / 'translations' / 'dn.cyg.gz'
-        assert [g.source_text for g in _glosses(path)] == ['en hund']
-        assert not is_current(path, inventories(cyg_dir)['dn'])
-        # still stale, and left as it is, until a translator is at hand
-        (outcome,) = update_translations(cyg_dir)
-        assert outcome.status == 'stale' and outcome.needs_translation
+    def test_until_then_an_older_models_translation_is_kept(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        report = update_translations(cyg_dir, translator=StubTranslator(), model='argos-2',
+                                     budget=0.5, clock=FakeClock(), log=_quiet)
+        assert (report.translated, report.pending, report.outdated) == (0, 2, 2)
+        assert report.out_of_time
+        header = cyg.read_header(_path(cyg_dir))
+        assert header.version == 'argos-2'
+        assert {g.provenance[0].version for g in _glosses(_path(cyg_dir))} == {mtg.MT_MODEL}
+        stub = StubTranslator()
+        update_translations(cyg_dir, translator=stub, model='argos-2', log=_quiet)
+        assert stub.translated == ['en hund', 'en kat der…']
 
-    def test_without_a_translator_a_file_with_nothing_left_goes(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
-        write_source(cyg_dir, [('dn.s1', 'da', 'ny tekst')])
-        (outcome,) = update_translations(cyg_dir)
-        assert outcome.status == 'missing'
-        assert not (cyg_dir / 'translations' / 'dn.cyg.gz').exists()
-
-    def test_a_language_without_a_model_counts_as_covered(self, tmp_path):
+    def test_a_language_without_a_model(self, tmp_path):
         d = tmp_path / 'cyg'
         d.mkdir()
         write_source(d, [('xw.s1', 'xx', 'blah'), ('xw.s2', 'da', 'en hund')], 'xw', 'xx')
-        stub = StubTranslator()
-        (outcome,) = update_translations(d, translator=stub)
-        assert (outcome.status, outcome.written, outcome.untranslated) == ('rebuilt', 1, 1)
-        stub = StubTranslator()
-        (outcome,) = update_translations(d, translator=stub)
-        assert outcome.status == 'current' and stub.asked == []
+        report = update_translations(d, translator=StubTranslator(), log=_quiet)
+        assert (report.written, report.no_model, report.pending) == (1, 1, 0)
+        assert report.complete
 
     def test_a_failing_language_is_left_for_a_later_run(self, tmp_path):
         d = tmp_path / 'cyg'
         d.mkdir()
         write_source(d, [('yw.s1', 'yy', 'blah'), ('yw.s2', 'da', 'en hund')], 'yw', 'yy')
-        (outcome,) = update_translations(d, translator=StubTranslator(), log=lambda _m: None)
-        assert (outcome.status, outcome.written) == ('stale', 1)
-        assert outcome.needs_translation
+        report = update_translations(d, translator=StubTranslator(), log=_quiet)
+        assert (report.written, report.pending) == (1, 1)
+        assert not report.complete
 
-    def test_the_cache_is_reused_and_appended_to(self, cyg_dir, tmp_path):
-        cache = tmp_path / 'translated_glosses.jsonl'
-        cache.write_text(json.dumps({'translated_definition': 'a dog', 'definiendum_id': 'dn.s1',
-                                     'source_language': 'da', 'source_text': 'en hund'}) + '\n',
-                         encoding='utf-8')
+    def test_only_the_wordnets_asked_for_are_translated(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        write_source(cyg_dir, [('sw.s1', 'sv', 'en hund')], 'swn', 'sv')
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'ny')])
         stub = StubTranslator()
-        (outcome,) = update_translations(cyg_dir, translator=stub, cache=cache)
-        assert stub.translated == ['en kat der…']
-        assert (outcome.reused, outcome.translated) == (1, 1)
-        records = [json.loads(line) for line in cache.read_text(encoding='utf-8').splitlines()]
-        assert records[-1] == {'translated_definition': 'EN KAT DER…', 'definiendum_id': 'dn.s2',
-                               'source_language': 'da', 'source_text': 'en kat der…',
-                               'model': mtg.MT_MODEL}
-
-    def test_the_file_of_a_wordnet_with_nothing_to_translate_goes(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
-        write_source(cyg_dir, [('dn.s1', 'en', 'a dog')])
-        (outcome,) = update_translations(cyg_dir)
-        assert outcome.status == 'removed'
-        assert not (cyg_dir / 'translations' / 'dn.cyg.gz').exists()
-
-    def test_only_the_wordnets_asked_for(self, cyg_dir):
-        write_source(cyg_dir, [('sv.s1', 'sv', 'en hund')], 'swn', 'sv')
-        outcomes = update_translations(cyg_dir, translator=StubTranslator(), only=['swn'])
-        assert [o.wordnet for o in outcomes] == ['swn']
-        assert not (cyg_dir / 'translations' / 'dn.cyg.gz').exists()
+        report = update_translations(cyg_dir, translator=stub, only=['swn'], log=_quiet)
+        assert stub.translated == ['en hund']
+        assert (report.reused, report.translated, report.pending) == (1, 1, 1)
+        assert _texts(_path(cyg_dir)) == {'en hund': 'EN HUND'}
+        assert [g.definiendum for g in _glosses(_path(cyg_dir))] == ['dn.s1', 'sw.s1']
 
     def test_status_is_written(self, cyg_dir):
-        outcomes = update_translations(cyg_dir, translator=StubTranslator())
-        mtg.write_status(cyg_dir / 'status.json', outcomes)
+        report = update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        mtg.write_status(cyg_dir / 'status.json', report)
         status = json.loads((cyg_dir / 'status.json').read_text())
-        assert status['dn']['status'] == 'rebuilt' and status['dn']['translated'] == 2
+        assert status['complete'] is True and status['translated'] == 2
+        assert status['model'] == mtg.MT_MODEL
+        assert status['wordnets'] == {'dn': {'glosses': 2, 'translated': 2}}
 
+
+class TestRetranslateAll:
+    def test_everything_is_translated_again(self, cyg_dir, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        update_translations(cyg_dir, translator=StubTranslator(), journal=journal, log=_quiet)
+        stub = StubTranslator()
+        report = update_translations(cyg_dir, translator=stub, journal=journal,
+                                     retranslate_all=True, log=_quiet)
+        assert stub.translated == ['en hund', 'en kat der…']
+        assert (report.reused, report.translated, report.changed) == (0, 2, True)
+        # The old file and journal are set aside, and the new journal has
+        # only this run's translations.
+        assert (cyg_dir / 'translations.cyg.gz.bak').exists()
+        assert len((tmp_path / 'journal.jsonl.bak').read_text().splitlines()) == 2
+        assert len(journal.read_text().splitlines()) == 2
+
+    def test_it_really_ignores_the_journal_and_the_old_file(self, cyg_dir, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        journal.write_text(json.dumps({
+            'translated_definition': 'stale', 'definiendum_id': 'dn.s1', 'source_language': 'da',
+            'source_text': 'en hund', 'model': mtg.MT_MODEL}) + '\n', encoding='utf-8')
+        write_translations(_path(cyg_dir), source_glosses(cyg_dir),
+                           {('da', 'dn.s2', 'en kat der…'): Translation('old', mtg.MT_MODEL)})
+        update_translations(cyg_dir, translator=StubTranslator(), journal=journal,
+                            retranslate_all=True, log=_quiet)
+        assert _texts(_path(cyg_dir)) == {'en hund': 'EN HUND', 'en kat der…': 'EN KAT DER…'}
+
+    def test_an_interrupted_run_resumes_without_the_option(self, cyg_dir, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        update_translations(cyg_dir, translator=StubTranslator(), journal=journal, log=_quiet)
+        with pytest.raises(KeyboardInterrupt):
+            update_translations(cyg_dir, translator=StubTranslator(stop_after=1),
+                                journal=journal, retranslate_all=True, log=_quiet)
+        assert not _path(cyg_dir).exists()       # set aside, not yet written again
+        stub = StubTranslator()
+        report = update_translations(cyg_dir, translator=stub, journal=journal, log=_quiet)
+        assert stub.translated == ['en kat der…']
+        assert (report.reused, report.translated) == (1, 1)
+
+    def test_not_with_some_wordnets(self, cyg_dir):
+        with pytest.raises(ValueError):
+            update_translations(cyg_dir, translator=StubTranslator(), only=['dn'],
+                                retranslate_all=True)
+
+    def test_without_a_translator_nothing_is_set_aside(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        update_translations(cyg_dir, retranslate_all=True)
+        assert _path(cyg_dir).exists()
+
+
+class TestTimeBudget:
+    def _cyg_dir(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [(f'dn.s{i}', 'da', f'tekst {i}') for i in range(6)]
+                     + [('sw.s1', 'sv', 'en hund')])
+        return d
+
+    def test_what_does_not_fit_is_left_for_the_next_run(self, tmp_path):
+        d = self._cyg_dir(tmp_path)
+        messages = []
+        # The clock moves a second each read: the start (1, so the budget
+        # ends at 5.5), then once before each language (2) and each gloss
+        # (3, 4, 5 are translated; 6 is too late).
+        report = update_translations(d, translator=StubTranslator(), budget=4.5,
+                                     clock=FakeClock(), log=messages.append)
+        assert report.out_of_time and not report.complete
+        assert (report.translated, report.pending, report.written) == (3, 4, 3)
+        assert report.changed and len(_glosses(d / 'translations.cyg.gz')) == 3
+        assert any('Time budget used up: 4 gloss(es) left' in m for m in messages)
+        stub = StubTranslator()
+        report = update_translations(d, translator=stub, log=_quiet)
+        assert (report.reused, report.translated) == (3, 4)
+        assert report.complete
+
+    def test_no_budget_no_limit(self, tmp_path):
+        d = self._cyg_dir(tmp_path)
+        report = update_translations(d, translator=StubTranslator(), clock=FakeClock(),
+                                     log=_quiet)
+        assert (report.translated, report.out_of_time) == (7, False)
+
+
+class TestJournal:
+    def test_an_interrupted_run_resumes_from_the_journal(self, cyg_dir, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        with pytest.raises(KeyboardInterrupt):
+            update_translations(cyg_dir, translator=StubTranslator(stop_after=1),
+                                journal=journal, log=_quiet)
+        assert not _path(cyg_dir).exists()
+        assert [json.loads(line) for line in journal.read_text().splitlines()] == [{
+            'translated_definition': 'EN HUND', 'definiendum_id': 'dn.s1',
+            'source_language': 'da', 'source_text': 'en hund', 'model': mtg.MT_MODEL}]
+        stub = StubTranslator()
+        report = update_translations(cyg_dir, translator=stub, journal=journal, log=_quiet)
+        assert stub.translated == ['en kat der…']
+        assert (report.reused, report.translated) == (1, 1)
+        assert _texts(_path(cyg_dir)) == {'en hund': 'EN HUND', 'en kat der…': 'EN KAT DER…'}
+
+    def test_the_journal_wins_over_the_file(self, cyg_dir, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        write_translations(_path(cyg_dir), source_glosses(cyg_dir),
+                           {('da', 'dn.s1', 'en hund'): Translation('from the file', mtg.MT_MODEL)})
+        journal.write_text(json.dumps({
+            'translated_definition': 'from the journal', 'definiendum_id': 'dn.s1',
+            'source_language': 'da', 'source_text': 'en hund'}) + '\n', encoding='utf-8')
+        update_translations(cyg_dir, translator=StubTranslator(), journal=journal, log=_quiet)
+        assert _texts(_path(cyg_dir))['en hund'] == 'from the journal'
+
+    def test_records_that_cannot_be_matched_are_skipped(self, tmp_path):
+        journal = tmp_path / 'journal.jsonl'
+        journal.write_text(
+            '{"translated_definition": "old", "definiendum_id": "x.i1", "source_language": "de"}\n'
+            + json.dumps({'translated_definition': 'a dog', 'definiendum_id': 'dn.s1',
+                          'source_language': 'da', 'source_text': 'en hund',
+                          'model': 'argos-0'}) + '\n'
+            + '{"translated_definition": "cut sh', encoding='utf-8')
+        assert read_journal(journal) == {('da', 'dn.s1', 'en hund'): Translation('a dog', 'argos-0')}
+        assert read_journal(tmp_path / 'none.jsonl') == {}
+
+
+# -------------------------------------------------------------------- files
 
 class TestFiles:
-    def test_read_translations_by_source_gloss(self, cyg_dir):
-        update_translations(cyg_dir, translator=StubTranslator())
-        header, found = read_translations(cyg_dir / 'translations' / 'dn.cyg.gz')
-        assert header.translates == 'dn'
-        assert found[('da', 'dn.s2', 'en kat der…')] == mtg.Translation(
-            'EN KAT DER…', True, mtg.MT_MODEL)
+    def test_read_translations_by_source_gloss_with_each_glosss_model(self, cyg_dir):
+        glosses = source_glosses(cyg_dir)
+        write_translations(_path(cyg_dir), glosses, {
+            ('da', 'dn.s1', 'en hund'): Translation('A DOG', 'argos-0'),
+            ('da', 'dn.s2', 'en kat der…'): Translation('A CAT', 'argos-1')}, 'argos-1')
+        assert read_translations(_path(cyg_dir)) == {
+            ('da', 'dn.s1', 'en hund'): Translation('A DOG', 'argos-0'),
+            ('da', 'dn.s2', 'en kat der…'): Translation('A CAT', 'argos-1', True)}
+        assert cyg.validate(_path(cyg_dir)) == []
 
-    def test_select_translations_of_the_build(self, tmp_path):
-        for wid in ('dn', 'gone'):
-            inv = Inventory(wid, wid, [SourceGloss(f'{wid}.s1', 'da', 'x')])
-            mtg.write_translations(translation_path(tmp_path, wid), inv, {}, inv.glosses)
-        assert [p.name for p in select_translations(tmp_path, {'dn'})] == ['dn.cyg.gz']
-        assert len(select_translations(tmp_path, None)) == 2
-        assert select_translations(tmp_path / 'none', None) == []
+    def test_the_header_has_no_translates_or_inventory(self, cyg_dir):
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        with __import__('gzip').open(_path(cyg_dir), 'rt', encoding='utf-8') as f:
+            start = f.read(400)
+        assert 'translates=' not in start and 'inventory=' not in start
+
+
+class TestSelectTranslations:
+    def test_only_translations_of_glosses_of_the_build_as_they_are_now(self, cyg_dir, tmp_path):
+        write_source(cyg_dir, [('sw.s1', 'sv', 'en hund')], 'swn', 'sv')
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        # swn leaves the build, and a dn gloss changes (not yet translated)
+        (cyg_dir / 'swn-1.cyg').unlink()
+        write_source(cyg_dir, [('dn.s1', 'da', 'en hund'), ('dn.s2', 'da', 'en kat')])
+        dest = tmp_path / 'sel' / 'selected.cyg.gz'
+        assert select_translations(cyg_dir, dest, log=_quiet) == [dest]
+        assert [(g.definiendum, g.text) for g in _glosses(dest)] == [('dn.s1', 'EN HUND')]
+        assert cyg.read_header(dest).id == 'mtg'
+
+    def test_the_manifest_limits_the_wordnets(self, cyg_dir, tmp_path):
+        write_source(cyg_dir, [('sw.s1', 'sv', 'en hund')], 'swn', 'sv')
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        (cyg_dir / 'manifest.txt').write_text('swn-1.cyg\n', encoding='utf-8')
+        dest = tmp_path / 'selected.cyg.gz'
+        select_translations(cyg_dir, dest, log=_quiet)
+        assert [g.definiendum for g in _glosses(dest)] == ['sw.s1']
+
+    def test_nothing_to_select(self, cyg_dir, tmp_path):
+        assert select_translations(cyg_dir, tmp_path / 's.cyg.gz', log=_quiet) == []
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        write_source(cyg_dir, [('dn.s1', 'da', 'ny')])
+        assert select_translations(cyg_dir, tmp_path / 's.cyg.gz', log=_quiet) == []
 
 
 # ------------------------------------------------------------------ release
@@ -327,35 +495,39 @@ class _FakeGh:
         if self.returncode == 0:
             out = Path(args[args.index('--dir') + 1])
             for name in self.files:
-                (out / name).write_text(name)
+                (out / name).write_text('new')
         return subprocess.CompletedProcess(args, self.returncode, '', self.stderr)
 
 
 class TestFetchRelease:
-    def test_downloads_the_files_replacing_the_old_ones(self, tmp_path):
-        (tmp_path / 'old.cyg.gz').write_text('old')
-        gh = _FakeGh(files=['dn.cyg.gz', 'omw-fi.cyg.gz'])
-        fetched = mtg.fetch_release(tmp_path, run=gh)
-        assert [p.name for p in fetched] == ['dn.cyg.gz', 'omw-fi.cyg.gz']
-        assert sorted(p.name for p in tmp_path.iterdir()) == ['dn.cyg.gz', 'omw-fi.cyg.gz']
+    def test_downloads_the_file_replacing_the_old_one(self, tmp_path):
+        dest = tmp_path / 'translations.cyg.gz'
+        dest.write_text('old')
+        gh = _FakeGh(files=['translations.cyg.gz'])
+        assert mtg.fetch_release(dest, run=gh) == dest
+        assert dest.read_text() == 'new'
+        assert sorted(p.name for p in tmp_path.iterdir()) == ['translations.cyg.gz']
         assert gh.args[:4] == ['gh', 'release', 'download', 'translated-glosses']
-        assert '*.cyg.gz' in gh.args
+        assert gh.args[gh.args.index('--pattern') + 1] == 'translations.cyg.gz'
 
     @pytest.mark.parametrize('stderr', ['release not found', 'no assets match the file pattern'])
     def test_a_first_run_keeps_what_is_there(self, tmp_path, stderr, capsys):
-        (tmp_path / 'dn.cyg.gz').write_text('local')
-        assert mtg.fetch_release(tmp_path, run=_FakeGh(1, stderr)) == []
-        assert (tmp_path / 'dn.cyg.gz').read_text() == 'local'
+        dest = tmp_path / 'translations.cyg.gz'
+        dest.write_text('local')
+        assert mtg.fetch_release(dest, run=_FakeGh(1, stderr)) is None
+        assert dest.read_text() == 'local'
         assert stderr in capsys.readouterr().out
 
     def test_without_gh(self, tmp_path):
         def missing(*_a, **_k):
             raise FileNotFoundError('gh')
-        assert mtg.fetch_release(tmp_path / 'new', run=missing) == []
+        assert mtg.fetch_release(tmp_path / 'new' / 'translations.cyg.gz', run=missing) is None
         assert (tmp_path / 'new').is_dir()
 
     def test_the_command_line(self, tmp_path, monkeypatch):
         calls = []
         monkeypatch.setattr(mtg, 'fetch_release', lambda dest, tag: calls.append((dest, tag)))
-        mtg.main(['fetch', str(tmp_path)])
-        assert calls == [(tmp_path, 'translated-glosses')]
+        mtg.main(['fetch', str(tmp_path / 't.cyg.gz')])
+        mtg.main(['fetch'])
+        assert calls == [(tmp_path / 't.cyg.gz', 'translated-glosses'),
+                         (Path('bin/cyg/translations.cyg.gz'), 'translated-glosses')]

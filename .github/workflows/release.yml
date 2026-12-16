@@ -10,6 +10,16 @@ on:
         description: 'Release tag (e.g. 2026.03.14)'
         required: true
         type: string
+      translate_budget:
+        description: 'Minutes to spend translating glosses (the rest waits for the next release)'
+        required: false
+        type: number
+        default: 240
+      retranslate_all:
+        description: 'Translate every gloss again, ignoring the published translations'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -40,18 +50,79 @@ jobs:
       - name: Download wordnet data
         run: bash build.sh --download-only
 
-      - name: Fetch the translated glosses (best-effort)
+      - name: Cache the Argos Translate models
+        # Argos keeps its downloaded models in ~/.local/cache/argos-translate
+        # and installs them into ~/.local/share/argos-translate.  The key
+        # changes with wordnets.toml (its languages); an older cache is
+        # restored otherwise, so only new languages' models are downloaded.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/cache/argos-translate
+            ~/.local/share/argos-translate
+          key: argos-models-${{ hashFiles('wordnets.toml') }}
+          restore-keys: argos-models-
+
+      - name: Fetch the translated glosses
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # One <wordnet id>.cyg.gz per wordnet, from the rolling
-        # translated-glosses release (scripts/upload_translations.sh
-        # publishes them; translation never runs in CI).  Step 4 of the
-        # build checks each file's inventory hash against the wordnet's
-        # glosses: a current file is merged as it is, a stale one is pruned
-        # of translations of changed glosses and reported in the log.  No
-        # release or no files yet (a first run) is not an error: the build
-        # goes on without translations.
-        run: uv run python -m cygnet_build.mtg fetch bin/cyg/translations
+        # translations.cyg.gz, from the rolling translated-glosses release.
+        # None yet (a first run) is not an error: everything is translated.
+        # A journal or file left in the cached bin/ is not used: the
+        # release's file is the one to bring up to date.
+        run: |
+          rm -f bin/translated_glosses.jsonl bin/cyg/translations.cyg.gz
+          uv run python -m cygnet_build.mtg fetch bin/cyg/translations.cyg.gz
+          if [ -f bin/cyg/translations.cyg.gz ]; then
+            sha256sum bin/cyg/translations.cyg.gz | cut -d' ' -f1 > "$RUNNER_TEMP/translations.before"
+          else
+            echo none > "$RUNNER_TEMP/translations.before"
+          fi
+
+      - name: Translate new and changed glosses
+        # Steps 0, 1 and 4: translates only the glosses without a
+        # translation of their current text by the current model (every
+        # gloss with retranslate_all), within the time budget.  What does
+        # not fit is left for the next release, and the build goes on with
+        # the translations there are (Step 4's log says how many are left).
+        env:
+          BUDGET: ${{ inputs.translate_budget || 240 }}
+          RETRANSLATE_ALL: ${{ inputs.retranslate_all && 'true' || 'false' }}
+        run: |
+          ARGS=(--build-only --translate-only --translate-budget "$BUDGET")
+          if [ "$RETRANSLATE_ALL" = true ]; then ARGS+=(--retranslate-all); fi
+          bash build.sh "${ARGS[@]}"
+
+      - name: Publish the translated glosses if they changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FILE=bin/cyg/translations.cyg.gz
+          STATUS=bin/cyg/translations-status.json
+          AFTER=none
+          [ -f "$FILE" ] && AFTER=$(sha256sum "$FILE" | cut -d' ' -f1)
+          ASSETS=("$STATUS")
+          if [ "$AFTER" != "$(cat "$RUNNER_TEMP/translations.before")" ]; then
+            echo "$FILE changed: publishing it"
+            ASSETS=("$FILE" "${ASSETS[@]}")
+          else
+            echo "$FILE is unchanged"
+          fi
+          # Once every gloss is translated, the wordnets.toml URLs covered
+          # (for check-wordnets.yml).
+          if [ "$(jq -r .complete "$STATUS")" = true ]; then
+            uv run python scripts/wordnet_urls.py > "$RUNNER_TEMP/translated_wordnets_baseline.txt"
+            ASSETS+=("$RUNNER_TEMP/translated_wordnets_baseline.txt")
+          fi
+          if gh release view translated-glosses &>/dev/null; then
+            gh release upload translated-glosses "${ASSETS[@]}" --clobber
+          else
+            gh release create translated-glosses \
+              --title "Machine-translated glosses (rolling)" \
+              --notes "Not a Cygnet release: it holds translations.cyg.gz, the machine-translated glosses that release.yml merges and brings up to date. Refresh it locally with scripts/upload_translations.sh." \
+              --prerelease \
+              "${ASSETS[@]}"
+          fi
 
       - name: Build databases
         run: bash build.sh --build-only --skip-tests

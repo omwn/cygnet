@@ -6,9 +6,9 @@ data from the database.
 The inputs are the ``.cyg`` files of ``bin/cyg``: one per cleaned source
 (Step 1), any ``.cyg`` source copied there unchanged, ``cili.cyg`` (the
 CILI concepts and their English glosses, sense-tagged when GlossTag is
-used) and ``translations/*.cyg.gz`` (the machine-translated glosses of
-each wordnet, resource ``mtg``, cygnet_build.mtg).  Each file is
-streamed twice and freed before the next: once for its concepts and the
+used) and the machine-translated glosses of the build's wordnets
+(resource ``mtg``, selected from ``translations.cyg.gz`` by
+cygnet_build.mtg).  Each file is streamed twice and freed before the next: once for its concepts and the
 concepts of each lexeme's senses, once for everything else.
 
 Concepts are unified by their id (``cili.<ili>`` for an ILI concept, the
@@ -17,9 +17,10 @@ is stored as ``concepts.id``, and the first file to bring a concept in
 gives its class.  Lexemes are unified by (language, wordforms): no two
 lexemes hold the same data, and a lexeme's senses may have concepts of
 several classes.  Each lexeme's index, ``lexemes.id``, is made from its
-data (lexeme_index()); a sense is one per (lexeme, concept).  Relations are stored once, in the direction the relation
-registry gives (cygnet_build/relations.toml); a symmetric one with the
-lower concept or sense rowid as its source.  No inverse is stored.
+data (lexeme_index()); a sense is one per (lexeme, concept).  Relations
+are stored once, in the direction the relation registry gives
+(cygnet_build/relations.toml); a symmetric one with the lower concept or
+sense rowid as its source.  No inverse is stored.
 """
 
 import gzip
@@ -104,9 +105,8 @@ CREATE TABLE concepts (
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
     -- The lexeme's Cygnet index, '<language>:<lemma>', with '~' and a hash
-    -- of its variants when lexemes of one language and lemma differ in
-    -- their variants (lexeme_index()).  No two lexemes have the same
-    -- language and wordforms (finish_lexemes()).
+    -- of its variants if it has any (lexeme_index()).  No two lexemes
+    -- have the same language and wordforms (finish_lexemes()).
     id             TEXT NOT NULL UNIQUE,
     language_rowid INTEGER NOT NULL REFERENCES languages(rowid)
 );
@@ -255,6 +255,12 @@ IMPLICIT_RESOURCES = {
         ),
     },
 }
+
+# The resources that are not wordnets, which the manifest's stats.wordnets
+# leaves out: the build's own (CILI, and the machine-translated glosses,
+# one resource however many translation files there are) and PWN, which
+# CILI's concepts cite.  web/index.html has the same list (NOT_WORDNETS).
+NOT_WORDNETS = (*BOOKKEEPING_RESOURCES, *IMPLICIT_RESOURCES)
 
 # Resources with a documented, systematic hypernym-direction bug in their
 # source data, ordered WORST FIRST, that ISN'T corrected automatically by
@@ -564,20 +570,20 @@ def lexeme_key(language: str, forms: Sequence[str]) -> str:
     return '\x1f'.join([language, *forms])
 
 
-def lexeme_index(language: str, forms: Sequence[str], suffixed: bool) -> str:
-    """A lexeme's Cygnet index: '<language>:<lemma>' (``en:dog``) and, when
-    *suffixed*, '~' and the first 8 hex digits of the SHA-256 of its
-    variants (``en:colour~1a2b3c4d``).  Made from the data alone, so the
-    same lexeme has the same index in every build.
+def lexeme_index(language: str, forms: Sequence[str]) -> str:
+    """A lexeme's Cygnet index: '<language>:<lemma>' (``en:dog``) for a
+    lexeme with no variants; for one with variants, '~' and the first 8 hex
+    digits of the SHA-256 of the variants (joined by U+001F) follow
+    (``en:colour~1a2b3c4d``).  Made from the lexeme's own data alone, so it
+    is the same in every build, whatever other lexemes there are:
+    ``en:x`` always means the lexeme *x* with no variants.
 
     Args:
         language: The language code.
         forms: The wordforms, lemma first, in rank order.
-        suffixed: True when other lexemes of the language have the same
-            lemma (see MergeBuilder.finish_lexemes()).
     """
     index = f'{language}:{forms[0]}'
-    if suffixed:
+    if len(forms) > 1:
         digest = hashlib.sha256('\x1f'.join(forms[1:]).encode('utf-8')).hexdigest()
         index += f'~{digest[:8]}'
     return index
@@ -1898,25 +1904,72 @@ class MergeBuilder:
                     found[item].append(code)
         return found
 
+    def _source_ids(self, rowids: Collection[int]) -> dict[int, dict[str, list[str]]]:
+        """Where some concepts came from: each concept's resources (from the
+        provenance of ``concepts`` and ``concept_ids``) with the ids it has
+        in each (a WN-LMF source's synset ids).
+
+        Args:
+            rowids: Concept rowids.
+
+        Returns:
+            {concept rowid: {resource: [its ids there]}}; a resource whose
+            provenance names no id has an empty list.
+        """
+        if not rowids:
+            return {}
+        self._flush_prov()
+        found: dict[int, dict[str, list[str]]] = defaultdict(dict)
+        wanted = sorted(set(rowids))
+        for table in ('concepts', CONCEPT_IDS):
+            table_rowid = self._prov_table_rowid(table)
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start:start + 500]
+                for item, code, original_id in self.prov_cur.execute(
+                    'SELECT p.item_rowid, r.code, p.original_id FROM provenance p '
+                    'JOIN prov_resources r ON r.rowid = p.resource_rowid '
+                    f'WHERE p.table_rowid = ? AND p.item_rowid IN ({",".join("?" * len(chunk))}) '
+                    'ORDER BY p.rowid', (table_rowid, *chunk)):
+                    ids = found[item].setdefault(code, [])
+                    if original_id and original_id not in ids:
+                        ids.append(original_id)
+        return found
+
+    def _class_changes(self, code: str) -> dict[str, list]:
+        """A resource's entry in ``class_report``."""
+        return self.class_report.setdefault(code, {'relabelled': [], 'removed': []})
+
     def _report_cross_class(self, relabelled: list[tuple[int, str, str]],
                             removed: list[tuple[int, int, int, int]]) -> None:
-        """Log what remove_cross_class_hyponymy() did, by resource."""
+        """Log what remove_cross_class_hyponymy() did, by resource.
+
+        A relabelled concept is listed under the resources it came from, a
+        removed relation under the resource that stated it, with ``ids``:
+        for every resource that has both its concepts, their ids there
+        (``source`` and ``target``, its source's synset ids), so that Step 6
+        (cygnet_build.lmf_fix) can leave the relation out of each cleaned
+        WN-LMF file that states it.
+        """
         names = {rowid: name for name, rowid in self._rel_type_cache.items()}
         concept_sources = self._resources_of('concepts', [node for node, _o, _n in relabelled])
         relation_sources = self._resources_of('concept_relations', [r[0] for r in removed])
+        ends = self._source_ids([end for _r, src, tgt, _t in removed for end in (src, tgt)])
         cid = self._concept_rowid_to_id.get
         for node, old, new in relabelled:
             for code in concept_sources.get(node) or ['']:
-                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
-                    'relabelled'].append({'concept': cid(node, f'#{node}'), 'from': old, 'to': new})
+                self._class_changes(code)['relabelled'].append(
+                    {'concept': cid(node, f'#{node}'), 'from': old, 'to': new})
                 logger.warning('Relabelled [%s]: %s %s -> %s (its hypernyms are %s)',
                                code, cid(node, f'#{node}'), old, new, new)
         for rowid, src, tgt, type_rowid in removed:
             for code in relation_sources.get(rowid) or ['']:
-                self.class_report.setdefault(code, {'relabelled': [], 'removed': []})[
-                    'removed'].append({'source': cid(src, f'#{src}'), 'type': names[type_rowid],
-                                       'target': cid(tgt, f'#{tgt}'),
-                                       'classes': [self._class_of(src), self._class_of(tgt)]})
+                self._class_changes(code)['removed'].append(
+                    {'source': cid(src, f'#{src}'), 'type': names[type_rowid],
+                     'target': cid(tgt, f'#{tgt}'),
+                     'classes': [self._class_of(src), self._class_of(tgt)],
+                     'ids': {resource: {'source': ids, 'target': ends[tgt][resource]}
+                             for resource, ids in ends.get(src, {}).items()
+                             if resource in ends.get(tgt, {})}})
                 logger.warning('Cross-class hyponymy removed [%s]: %s (%s) %s %s (%s)',
                                code, cid(src, f'#{src}'), self._class_of(src), names[type_rowid],
                                cid(tgt, f'#{tgt}'), self._class_of(tgt))
@@ -1924,7 +1977,10 @@ class MergeBuilder:
     def write_class_report(self, path: Path) -> None:
         """Write what remove_cross_class_hyponymy() did, by resource, as JSON:
         {resource: {'relabelled': [{'concept', 'from', 'to'}], 'removed':
-        [{'source', 'type', 'target', 'classes'}]}}.
+        [{'source', 'type', 'target', 'classes', 'ids'}]}}, where a removed
+        relation's ``ids`` are {resource: {'source': [ids], 'target':
+        [ids]}}, the ids its concepts have in each resource that has both
+        (see _report_cross_class()), for Step 6 (cygnet_build.lmf_fix).
 
         Args:
             path: Where to write it (beside the cleaning logs).
@@ -2025,8 +2081,8 @@ class MergeBuilder:
         rowid): their senses join (a sense for the same concept is merged,
         see _merge_sense_into()), and their pronunciations and provenance
         are kept.  Then every lexeme gets its index (lexeme_index()): the
-        language and lemma, with a hash of the variants when another lexeme
-        of the language has the same lemma.  Run after remove_orphans().
+        language and lemma, with a hash of the variants if it has any.  Run
+        after remove_orphans().
 
         Returns:
             The number of lexemes merged into another.
@@ -2054,18 +2110,8 @@ class MergeBuilder:
         if merged:
             self._dedup_sense_relations()
             self._dedup_annotations()
-        kept = [lexemes[0] for lexemes in by_key.values()]
-        lemmas = defaultdict(int)
-        for lexeme in kept:
-            lemmas[(language_of[lexeme], forms[lexeme][0])] += 1
-        rows = []
-        for lexeme in kept:
-            language, lemma_forms = language_of[lexeme], forms[lexeme]
-            shared = lemmas[(language, lemma_forms[0])] > 1
-            # Of lexemes that share a lemma, one with no variants keeps the
-            # plain index
-            rows.append((lexeme_index(language, lemma_forms, shared and len(lemma_forms) > 1),
-                         lexeme))
+        rows = [(lexeme_index(language_of[lexeme], forms[lexeme]), lexeme)
+                for lexeme, *_same in by_key.values()]
         indexes = [index for index, _rowid in rows]
         assert len(set(indexes)) == len(indexes), 'two lexemes have the same index'
         self.cur.executemany('UPDATE lexemes SET id = ? WHERE rowid = ?', rows)
@@ -2316,9 +2362,24 @@ class MergeBuilder:
     def write_conflicts_json(self, path: Path) -> None:
         """Write all collected conflict records to a structured JSON file.
 
+        A removed cycle-closing relation, and a skipped reversed hyponymy
+        relation, also get ``src_ids`` and ``tgt_ids``: the ids its
+        concepts have in the resource that stated it (its source's synset
+        ids), so that Step 6 can leave it out of that source's cleaned
+        WN-LMF file (cygnet_build.lmf_fix).
+
         Args:
             path: Destination path (e.g. ``bin/relation_conflicts.json``).
         """
+        records = [(rec, rec['xml_stem']) for rec in self._conflicts['cycles']]
+        records += [(rec, rec['resource_id']) for rec in self._conflicts['reversed_relations']
+                    if rec['kind'] == 'concept' and rec['rel'] in HYPONYM_TYPES]
+        rowid = self.concept_id_to_rowid.get
+        ids = self._source_ids([r for rec, _code in records
+                                for r in (rowid(rec['src']), rowid(rec['tgt'])) if r])
+        for rec, code in records:
+            rec['src_ids'] = ids.get(rowid(rec['src']), {}).get(code, [])
+            rec['tgt_ids'] = ids.get(rowid(rec['tgt']), {}).get(code, [])
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, 'w', encoding='utf-8') as fh:
             json.dump(self._conflicts, fh, indent=2, ensure_ascii=False)
@@ -2600,7 +2661,7 @@ class MergeBuilder:
 
     def write_wordnet_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
-        sources_path: Path | None = None, with_clmf: bool = False,
+        sources_path: Path | None = None, with_lmf: bool = False,
     ) -> int:
         """Precompute per-resource stats for the Wordnets-tab detail view.
 
@@ -2630,8 +2691,8 @@ class MergeBuilder:
                 cygnet_build.presynth.SOURCES_NAME).  When given, a resource's
                 summary gets ``sourceUrl``, the release its project
                 published, for the download links.
-            with_clmf: The build packages the cleaned files (``build.sh
-                --with-clmf``, Step 6).  Only then does a resource's
+            with_lmf: The build packages the cleaned files (``build.sh
+                --with-lmf``, Step 6).  Only then does a resource's
                 summary (with *sources_path*) get ``lmfFile``, the archive
                 its cleaned file is packaged as, so the page never links
                 to an archive that was not made.
@@ -2883,7 +2944,7 @@ class MergeBuilder:
                 summary['leftOut'] = not_included
             if code in sources:
                 summary['sourceUrl'] = sources[code].get('url')
-                if with_clmf:
+                if with_lmf:
                     summary['lmfFile'] = package_name(sources[code]['file'])
             (out_dir / f'{code}.json').write_text(
                 json.dumps(summary, ensure_ascii=False, separators=(',', ':')),
@@ -3680,11 +3741,10 @@ class MergeBuilder:
             'senses': count('SELECT COUNT(*) FROM senses'),
             'glosses': count('SELECT COUNT(*) FROM glosses'),
             'languages': count('SELECT COUNT(DISTINCT language_rowid) FROM lexemes'),
-            # The build's own resources (BOOKKEEPING_RESOURCES) and PWN,
-            # which CILI's concepts cite, are not contributed wordnets.
-            'wordnets': count(
-                "SELECT COUNT(*) FROM resources WHERE code NOT IN ('cili', 'pwn', 'mtg')"
-            ),
+            'wordnets': self.cur.execute(
+                'SELECT COUNT(*) FROM resources WHERE code NOT IN '
+                f'({", ".join("?" * len(NOT_WORDNETS))})', NOT_WORDNETS,
+            ).fetchone()[0],
         }
 
         manifest = {

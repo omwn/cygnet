@@ -83,11 +83,8 @@ One line each, with a recommendation.
 
 * **Concepts**: `concepts.id` (stable: the id the merge joins by).
 * **Lexemes**: `lexemes.id`, `<language>:<lemma>`, with `~<hash of
-  variants>` when lexemes of the language share the lemma.  It is a
-  function of the data, but of *all* the data: when a new wordnet adds a
-  lexeme with the same lemma and other variants, a lexeme that had the
-  plain index and has variants takes a suffix.  The alternative that never
-  changes is to suffix every lexeme that has variants.
+  variants>` for every lexeme that has variants.  It is a function of the
+  lexeme's own data, so no other wordnet's arrival changes it.
 * **Senses**: (`lexemes.id`, `concepts.id`) is unique (UNIQUE index on
   the rowid pair), so `<lexeme id>|<concept id>` (e.g.
   `en:dog|cili.i46360`) is a stable sense index, as stable as the lexeme's.

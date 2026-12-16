@@ -29,6 +29,8 @@ import itertools
 import json
 import os
 import re
+import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -230,6 +232,37 @@ class TestDatabaseErrorHandling:
 # The main DB is never loaded beside static data: every kind of search and
 # the path finder read their own files.
 # ---------------------------------------------------------------------------
+
+class TestDataOfAnotherFormat:
+    """Data or a database of an older Cygnet is not read: the page says so
+    (no backwards compatibility; an old manifest's database is old too)."""
+
+    def test_an_older_manifest_is_refused_with_a_message(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        path = directory / 'data' / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        manifest['format'] = 1
+        path.write_text(json.dumps(manifest))
+        page.goto(url)
+        expect(page.locator('h2', has_text='This page cannot read this data')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="db-error"]')).to_contain_text('web-data format 1')
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
+
+    def test_a_database_of_an_older_schema_is_refused_with_a_message(self, page: Page, http_server_mutable):
+        url, directory = http_server_mutable
+        shutil.rmtree(directory / 'data')
+        raw = directory / 'cygnet.db'
+        raw.write_bytes(gzip.decompress((directory / 'cygnet.db.gz').read_bytes()))
+        conn = sqlite3.connect(raw)
+        conn.execute('UPDATE build_info SET schema_version = 1')
+        conn.commit()
+        conn.close()
+        (directory / 'cygnet.db.gz').write_bytes(gzip.compress(raw.read_bytes()))
+        raw.unlink()
+        page.goto(url)
+        expect(page.locator('h2', has_text='This page cannot read this data')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="db-error"]')).to_contain_text("schema 1; this page reads schema 2")
+
 
 class TestLazyMainDbLoad:
     def test_main_db_not_loaded_after_page_open(self, page_ready: Page):
@@ -1132,6 +1165,17 @@ class TestAboutDatabases:
         expect(page_ready.get_by_role('heading', name='Cache')).to_have_count(0)
         expect(page_ready.locator('text=Clear cached database')).to_have_count(0)
 
+    _STORE_A_DATABASE = """() => new Promise((resolve, reject) => {
+            const open = indexedDB.open('cygnet-cache', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('blobs');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const tx = open.result.transaction('blobs', 'readwrite');
+                tx.objectStore('blobs').put('cygnet.db.gz', 'db-filename');
+                tx.oncomplete = () => resolve();
+            };
+        })"""
+
     def test_a_database_left_by_an_earlier_visit_can_be_cleared(self, page_ready: Page):
         page_ready.evaluate("""() => new Promise((resolve, reject) => {
             const open = indexedDB.open('cygnet-cache', 1);
@@ -1149,6 +1193,33 @@ class TestAboutDatabases:
         cache = page_ready.locator('[data-testid="about-cache"]')
         expect(cache).to_contain_text('from an earlier visit', timeout=5_000)
         expect(cache.locator('button', has_text='Clear cached database')).to_be_visible()
+
+    def test_the_clear_cache_control_clears_it(self, page_ready: Page):
+        """As on main: the Cache section's button asks first, then empties
+        the browser's database cache and reloads the page."""
+        page_ready.evaluate(self._STORE_A_DATABASE)
+        page_ready.locator('button', has_text='About').click()
+        button = page_ready.locator('[data-testid="about-cache"] button', has_text='Clear cached database')
+        expect(button).to_have_class(re.compile(r'text-red-600'), timeout=5_000)
+        questions = []
+        page_ready.once('dialog', lambda d: (questions.append(d.message), d.accept()))
+
+        with page_ready.expect_navigation():
+            button.click()
+
+        assert questions == ['Clear cached database?']
+        page_ready.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        stored = page_ready.evaluate("""() => new Promise(resolve => {
+            const open = indexedDB.open('cygnet-cache', 1);
+            open.onsuccess = () => {
+                const req = open.result.transaction('blobs').objectStore('blobs').count();
+                req.onsuccess = () => resolve(req.result);
+            };
+        })""")
+        assert stored == 0
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.get_by_role('heading', name='Download')).to_be_visible(timeout=5_000)
+        expect(page_ready.locator('[data-testid="about-cache"]')).to_have_count(0)
 
     def test_a_site_that_loads_its_database_says_it_is_cached(
             self, page: Page, http_server_unpacked_manifest):
@@ -1252,61 +1323,138 @@ class TestUrlParams:
 
 
 # ---------------------------------------------------------------------------
-# Header display-language badge: always-visible indicator of the current
-# display language, next to the Settings button.
+# Header: one row (title, tabs, search box with Help inside, Settings, logo);
+# the display language is set in Settings only.
 # ---------------------------------------------------------------------------
 
-class TestDisplayLanguageHeaderBadge:
-    _BADGE = '[data-testid="display-language"]'
+def _box(page: Page, selector: str) -> dict:
+    return page.locator(selector).first.bounding_box()
 
-    def test_badge_shows_english_by_default(self, page_ready: Page):
-        """The header badge shows 'English' before any language is chosen."""
-        expect(page_ready.locator(self._BADGE)).to_contain_text('English')
 
-    def test_badge_updates_after_changing_display_language(self, page_ready: Page):
-        """Changing 'Display results in' to French updates the header badge."""
+def _with_a_logo(page: Page) -> None:
+    """Serve Cygnet's own local.json with a header logo, as a site that
+    has one (OMW Kinship, ...) would; Cygnet's own has none."""
+    def with_logo(route):
+        config = route.fetch().json()
+        config['logo'] = {'src': 'img/omw-logo.svg', 'url': 'https://omwn.org',
+                          'alt': 'Open Multilingual Wordnet', 'name': 'OMW'}
+        route.fulfill(json=config)
+    page.route('**/local.json', with_logo)
+
+
+class TestHeaderLayout:
+    def test_no_display_language_menu_in_the_header(self, page_ready: Page):
+        header = page_ready.locator('header')
+        expect(header.locator('[data-testid="display-language"]')).to_have_count(0)
+        expect(header.locator('select')).to_have_count(0)
+        expect(header.locator('text=English')).to_have_count(0)
+
+    def test_the_display_language_is_set_in_settings(self, page_ready: Page):
         page_ready.locator('button[title="Settings"]').click()
-        page_ready.wait_for_selector('text=Display results in', timeout=5_000)
-        page_ready.locator('label:has-text("Display results in") + select, '
-                            'label:has-text("Display results in") ~ select').first.select_option('fr')
-        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
-
-    def test_badge_is_a_menu_of_display_languages(self, page_ready: Page):
-        """The badge changes the display language itself: choosing French
-        there shows French, records it in the address, and does not open
-        the Settings panel."""
-        menu = page_ready.locator(f'{self._BADGE} select')
-        offered = menu.locator('option').all_inner_texts()
+        menu = page_ready.locator('label:has-text("Display results in") ~ select').first
+        expect(menu).to_have_value('en')
+        assert 'French' in menu.locator('option').all_inner_texts()
 
         menu.select_option('fr')
 
-        assert offered[0] == 'English' and 'French' in offered
-        expect(page_ready.locator(self._BADGE)).to_contain_text('French')
-        expect(page_ready.locator('text=Display results in')).to_have_count(0)
         page_ready.wait_for_function("location.hash.includes('display_lang=fr')", timeout=5_000)
+        assert page_ready.evaluate("localStorage.getItem('definitionLanguage')") == 'fr'
+        # The Settings button's dot says a setting is not the default.
+        expect(page_ready.locator('button[title="Settings"] span.rounded-full')).to_have_count(1)
 
-    def test_a_click_on_the_badge_lands_on_its_menu(self, page_ready: Page):
-        """The menu covers the whole badge, so a click anywhere on it opens
-        the menu and nothing else."""
-        hit = page_ready.evaluate("""() => {
-            const box = document.querySelector('[data-testid="display-language"]').getBoundingClientRect();
-            return [0.1, 0.5, 0.9].map(f =>
-                document.elementFromPoint(box.left + box.width * f, box.top + box.height / 2).tagName);
-        }""")
+    def test_help_is_inside_the_search_box_on_the_right(self, page_ready: Page):
+        search = _box(page_ready, 'input[placeholder*="word"]')
+        help_ = _box(page_ready, 'button[title="Help"]')
+        assert search['x'] + search['width'] / 2 < help_['x']           # the right half
+        assert help_['x'] + help_['width'] <= search['x'] + search['width'] + 0.5
+        assert help_['y'] >= search['y'] - 0.5
+        assert help_['y'] + help_['height'] <= search['y'] + search['height'] + 0.5
+        # The text stops short of it.
+        padding = page_ready.locator('input[placeholder*="word"]').evaluate(
+            'el => parseFloat(getComputedStyle(el).paddingRight)')
+        assert padding >= help_['width']
 
-        assert hit == ['SELECT', 'SELECT', 'SELECT']
-        expect(page_ready.locator('text=Display results in')).to_have_count(0)
+    def test_typing_runs_under_the_help_button_and_it_still_works(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('button[title="Help"]').click()
+        expect(page_ready.locator('text=Filtering & display')).to_be_visible()
 
-    def test_the_settings_panel_has_the_same_menu(self, page_ready: Page):
-        page_ready.locator(f'{self._BADGE} select').select_option('fr')
-        page_ready.locator('button[title="Settings"]').click()
-        page_ready.wait_for_selector('text=Display results in', timeout=5_000)
+    def test_cygnet_has_no_header_logo(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        expect(page.locator('[data-testid="header-logo"] img')).to_have_count(0)
+        expect(page.locator('header')).not_to_contain_text('OMW')
 
-        in_settings = page_ready.locator('label:has-text("Display results in") + select, '
-                                         'label:has-text("Display results in") ~ select').first
-        expect(in_settings).to_have_value('fr')
-        assert (in_settings.locator('option').all_inner_texts()
-                == page_ready.locator(f'{self._BADGE} select option').all_inner_texts())
+    def test_the_header_is_as_wide_as_the_page(self, page: Page, http_server_with_site_config):
+        """The header row is no wider than the page's content (max-w-4xl),
+        and the search box takes the room the rest leaves."""
+        page.set_viewport_size({'width': 1600, 'height': 900})
+        _open(page, http_server_with_site_config)
+        row, main = _box(page, '[data-testid="header-row"]'), _box(page, 'main')
+        assert abs(row['width'] - main['width']) < 1 and row['width'] <= 896
+        search, settings = _box(page, 'input[placeholder*="word"]'), _box(page, 'button[title="Settings"]')
+        assert settings['x'] + settings['width'] >= row['x'] + row['width'] - 17
+
+    @pytest.mark.parametrize('width', [1024, 1280])
+    def test_one_row_with_the_logo_on_the_right(self, page: Page, http_server_with_site_config, width):
+        page.set_viewport_size({'width': width, 'height': 800})
+        _with_a_logo(page)
+        _open(page, http_server_with_site_config)
+        parts = {name: _box(page, selector) for name, selector in {
+            'title': 'header h1', 'tabs': '[data-testid="tabs"]',
+            'search': 'input[placeholder*="word"]', 'settings': 'button[title="Settings"]',
+            'logo': '[data-testid="header-logo"] img'}.items()}
+        middles = [b['y'] + b['height'] / 2 for b in parts.values()]
+        assert max(middles) - min(middles) < 6, parts                     # one row
+        order = ['title', 'tabs', 'search', 'settings', 'logo']
+        lefts = [parts[name]['x'] for name in order]
+        assert lefts == sorted(lefts), parts                              # in this order
+        row = _box(page, '[data-testid="header-row"]')
+        assert parts['logo']['x'] + parts['logo']['width'] >= row['x'] + row['width'] - 17
+        assert parts['search']['width'] >= 150                         # what room is left
+
+    def test_a_phone_wraps_the_header(self, phone_page: Page, http_server_with_site_config):
+        """Title and logo on the first line, the tabs on the next, the
+        search box and Settings under them; nothing wider than the screen."""
+        _with_a_logo(phone_page)
+        _open(phone_page, http_server_with_site_config)
+        title, logo = _box(phone_page, 'header h1'), _box(phone_page, '[data-testid="header-logo"] img')
+        tabs, search = _box(phone_page, '[data-testid="tabs"]'), _box(phone_page, 'input[placeholder*="word"]')
+        assert abs((title['y'] + title['height'] / 2) - (logo['y'] + logo['height'] / 2)) < 8
+        assert logo['x'] > title['x'] + title['width']
+        assert tabs['y'] >= max(title['y'] + title['height'], logo['y'] + logo['height']) - 1
+        assert search['y'] >= tabs['y'] + tabs['height'] - 1
+        _fits_the_phone(phone_page)
+
+
+class TestFooter:
+    """Cygnet's own footer (web/local.json): in italics, "An Open
+    Multilingual Wordnet project", linked to the OMW site; no logos."""
+
+    def test_the_footer_links_to_omw(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        footer = page.locator('footer')
+        link = footer.locator('a', has_text='An Open Multilingual Wordnet project')
+        expect(link).to_be_visible()
+        expect(link).to_have_attribute('href', 'https://omwn.org/')
+        expect(link).to_have_attribute('target', '_blank')
+        assert link.evaluate('el => getComputedStyle(el).fontStyle') == 'italic'
+        expect(footer.locator('img')).to_have_count(0)
+        expect(footer).to_have_text('An Open Multilingual Wordnet project')
+
+    def test_the_footer_is_unobtrusive(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        footer = page.locator('footer')
+        expect(footer).to_be_visible()
+        size = footer.locator('a').evaluate('el => parseFloat(getComputedStyle(el).fontSize)')
+        assert size <= 14
+        assert footer.bounding_box()['height'] < 80
+
+    def test_the_footer_on_a_phone(self, phone_page: Page, http_server_with_site_config):
+        _open(phone_page, http_server_with_site_config)
+        link = phone_page.locator('footer a', has_text='An Open Multilingual Wordnet project')
+        link.scroll_into_view_if_needed()
+        expect(link).to_be_visible()
+        _fits_the_phone(phone_page)
 
 
 class TestHeaderTabs:
@@ -1382,8 +1530,8 @@ class TestWordnetsTable:
         assert {'wn-en', 'wn-fr'} <= set(codes)
 
     def test_no_hover_box(self, page_ready: Page):
-        """A row has no pop-up box of details: its name and the row itself
-        open the wordnet's summary page."""
+        """A row has no pop-up box of details: the row opens the wordnet's
+        summary page, and the name links to its website."""
         self._open_wordnets(page_ready)
         row = page_ready.locator('tr[data-wordnet="wn-en"]')
         row.hover()
@@ -1449,44 +1597,58 @@ class TestWordnetsTable:
 
 
 # ---------------------------------------------------------------------------
-# About tab — small-build per-wordnet table
+# About tab: no per-wordnet table (the Wordnets tab lists them)
 # ---------------------------------------------------------------------------
 
-class TestAboutSmallBuildTable:
-    """The test DB has 2 real wordnets (wn-en, wn-fr) plus CILI -- well under
-    the 6-wordnet threshold, so the About tab should break totals down
-    per-wordnet rather than only showing the aggregate stats cards."""
+class TestWhatCountsAsAWordnet:
+    """The machine-translated glosses (resource mtg, however many
+    translation files), CILI and PWN are not counted as wordnets
+    (merge.NOT_WORDNETS); the Wordnets table leaves out mtg and CILI."""
 
-    def _open_about(self, page: Page) -> None:
-        page.locator('button', has_text='About').click(force=True)
-        page.wait_for_selector('text=Wordnets in this build', timeout=_SEARCH_TIMEOUT)
+    @staticmethod
+    def _about_count(page: Page) -> int:
+        page.locator('[data-testid="tabs"] button', has_text='About').click()
+        label = page.locator('div.text-xs', has_text=re.compile('^Wordnets$'))
+        label.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        return int(label.locator('xpath=preceding-sibling::div').inner_text().replace(',', ''))
 
-    def test_small_build_table_shown(self, page_ready: Page):
-        self._open_about(page_ready)
-        heading = page_ready.locator('h3', has_text='Wordnets in this build')
-        expect(heading).to_have_count(1)
+    def test_the_translations_are_not_a_wordnet(self, page: Page, http_server):
+        def with_translations(route):
+            manifest = route.fetch().json()
+            manifest['resources'].append({'code': 'mtg', 'version': 'argos-1', 'label': 'Machine-translated glosses',
+                                          'language': None, 'conceptCount': None, 'senseCount': None})
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json', with_translations)
+        _open(page, http_server)
+        assert self._about_count(page) == 2                       # wn-en and wn-fr
+        page.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        expect(page.locator('tr[data-wordnet="mtg"]')).to_have_count(0)
+        note = page.locator('[data-testid="translations-note"]')
+        expect(note).to_contain_text('not counted')
+        note.locator('a').click()
+        assert page.url.endswith('#/wordnet/mtg')
 
-    def test_small_build_table_excludes_cili(self, page_ready: Page):
-        """CILI is a bookkeeping resource, not a contributed wordnet -- it
-        must not appear in this breakdown (nor in the Wordnets tab's table)."""
-        self._open_about(page_ready)
-        table = page_ready.locator('h3', has_text='Wordnets in this build').locator(
-            'xpath=following-sibling::div[1]//table')
-        rows = table.locator('tbody tr')
-        expect(rows).to_have_count(2)
-        names = [rows.nth(i).locator('td').nth(1).text_content().strip() for i in range(2)]
-        assert not any('CILI' in n or 'Collaborative Interlingual' in n for n in names)
+    def test_no_note_without_translations(self, page_ready: Page):
+        page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('[data-testid="translations-note"]')).to_have_count(0)
 
-    def test_small_build_table_shows_language_and_counts(self, page_ready: Page):
-        self._open_about(page_ready)
-        table = page_ready.locator('h3', has_text='Wordnets in this build').locator(
-            'xpath=following-sibling::div[1]//table')
-        rows = table.locator('tbody tr')
-        row_texts = [rows.nth(i).text_content() for i in range(rows.count())]
-        assert any('English' in t for t in row_texts)
-        assert any('French' in t for t in row_texts)
-        # Concepts/senses columns are populated with digits, not blank.
-        assert all(any(c.isdigit() for c in t) for t in row_texts)
+    def test_the_database_counts_as_the_manifest_does(
+            self, page: Page, http_server_with_parts, http_server_with_parts_database, parts_db_dir):
+        manifest = json.loads((parts_db_dir / 'data' / 'manifest.json').read_text())
+        assert self._about_count(_open(page, http_server_with_parts)) == manifest['stats']['wordnets'] == 3
+        assert self._about_count(_open(page, http_server_with_parts_database)) == 3
+
+
+class TestAboutHasNoWordnetsSection:
+    def test_no_wordnets_in_this_build_section(self, page_ready: Page):
+        """The test build has 2 wordnets, few enough that the page once
+        broke the totals down per wordnet; it does not."""
+        page_ready.locator('button', has_text='About').click()
+        expect(page_ready.locator('h3', has_text='Database statistics')).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('text=Wordnets in this build')).to_have_count(0)
+        expect(page_ready.locator('[data-testid="about"] table, main table')).to_have_count(0)
 
 
 # ---------------------------------------------------------------------------
@@ -1621,7 +1783,7 @@ class TestViewTypeLabels:
 
     def test_download_links_for_original_and_cleaned_lmf(self, page_ready: Page):
         """The summary offers the release the project published (its
-        wordnets.toml URL) and the cleaned archive Step 6 packages (build.sh --with-clmf), served
+        wordnets.toml URL) and the cleaned archive Step 6 packages (build.sh --with-lmf), served
         from lmf/ next to index.html unless local.json says otherwise."""
         _open_wordnet_summary(page_ready)
         downloads = page_ready.locator('[data-testid="wordnet-downloads"]')
@@ -1633,7 +1795,7 @@ class TestViewTypeLabels:
         expect(downloads).to_contain_text('example.org')
 
     def test_no_cleaned_link_when_the_build_made_no_archive(self, page: Page, http_server_mutable):
-        """A build without --with-clmf names no archive in the summary, so
+        """A build without --with-lmf names no archive in the summary, so
         only the original release is offered: never a link to an archive
         that was not made."""
         url, directory = http_server_mutable
@@ -1741,7 +1903,7 @@ class TestLocalJsonConfig:
     def test_display_language_applies_on_a_first_visit(self, page_with_config: Page):
         """displayLanguage:'fr' is the display language of a reader who has
         not chosen one, and is not saved as if they had."""
-        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('French')
+        expect(self._display_language(page_with_config)).to_have_value('fr')
         assert page_with_config.evaluate("localStorage.getItem('definitionLanguage')") is None
 
     def test_a_chosen_display_language_outlives_the_configured_one(self, page_with_config: Page):
@@ -1749,7 +1911,13 @@ class TestLocalJsonConfig:
         page_with_config.reload()
         page_with_config.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
 
-        expect(page_with_config.locator('[data-testid="display-language"]')).to_contain_text('English')
+        expect(self._display_language(page_with_config)).to_have_value('en')
+
+    @staticmethod
+    def _display_language(page: Page):
+        """Settings' "Display results in" menu (the header has none)."""
+        page.locator('button[title="Settings"]').click()
+        return page.locator('label:has-text("Display results in") ~ select').first
 
     def test_url_param_overrides_search_language(
         self, page: Page, http_server_with_config
@@ -1811,17 +1979,37 @@ def _open_wordnet_summary(page: Page, label: str = 'Test English WordNet') -> No
     page.locator('button', has_text='Wordnets').click()
     page.wait_for_selector('text=Contributing Wordnets', timeout=_DB_LOAD_TIMEOUT)
     row = page.locator('tr', has_text=label)
-    row.locator('td').nth(1).locator('a').click()
+    row.locator('td').nth(2).click()             # a cell, not the name's link
     page.wait_for_selector('[data-testid="wordnet-summary"]', timeout=5_000)
 
 
 class TestWordnetSummary:
     """Wordnet summary page — basic behaviour (no provenance DB required)."""
 
-    def test_the_name_opens_the_summary(self, page_ready: Page):
-        """Clicking a wordnet's name in the Wordnets table shows its summary page."""
+    def test_a_cell_opens_the_summary(self, page_ready: Page):
+        """Clicking a cell of a wordnet's row in the Wordnets table shows its summary page."""
         _open_wordnet_summary(page_ready)
         expect(page_ready.locator('[data-testid="wordnet-summary"]')).to_be_visible()
+
+    def test_the_name_links_to_the_wordnets_website(self, page: Page, http_server):
+        """The wordnet's name links to its own website, in a new tab; a
+        wordnet with no website has its name as plain text."""
+        def with_url(route):
+            manifest = route.fetch().json()
+            for resource in manifest['resources']:
+                if resource['code'] == 'wn-en':
+                    resource['url'] = 'https://example.org/wn-en'
+                if resource['code'] == 'wn-fr':
+                    resource['url'] = None
+            route.fulfill(json=manifest)
+        page.route('**/data/manifest.json', with_url)
+        _open(page, http_server)
+        page.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        link = page.locator('tr[data-wordnet="wn-en"] td.rtable-title a')
+        expect(link).to_have_attribute('href', 'https://example.org/wn-en')
+        expect(link).to_have_attribute('target', '_blank')
+        expect(page.locator('tr[data-wordnet="wn-fr"] td.rtable-title a')).to_have_count(0)
 
     def test_summary_shows_wordnet_name(self, page_ready: Page):
         """Summary page heading contains the wordnet label."""
@@ -3133,23 +3321,52 @@ class TestCoreConcepts:
 
 
 class TestResultCard:
-    """A search result: the lemma and sense index, a thin divider, the
-    concept box; the drop-down under the concept box, lined up with it,
-    has the pronunciations and the pictogram."""
+    """A search result: an outlined card with the lemma and sense index,
+    then the concept box, outlined too; the drop-down under the concept
+    box, lined up with it, has the pronunciations and the pictogram."""
 
-    def test_two_parts_with_a_divider(self, parts_page: Page):
+    _BORDER = """el => { const s = getComputedStyle(el);
+        return ['Top', 'Right', 'Bottom', 'Left'].map(side =>
+            [s['border' + side + 'Width'], s['border' + side + 'Style'], s['border' + side + 'Color']]); }"""
+
+    def test_lemma_then_concept_box(self, parts_page: Page):
         _search(parts_page, 'tail')
         card = parts_page.locator('.sense-box').first
         expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
         lemma = card.locator('.sr-lemma').bounding_box()
-        concept = card.locator('.sr-concept')
-        box = concept.bounding_box()
+        box = card.locator('.concept-inner').bounding_box()
         assert lemma['x'] + lemma['width'] <= box['x'] + 1
         assert abs(lemma['y'] - box['y']) < 8                  # side by side
-        style = concept.evaluate("""el => { const s = getComputedStyle(el);
-            return [s.borderLeftWidth, s.borderLeftStyle, s.borderLeftColor]; }""")
-        assert style[:2] == ['1px', 'solid']
         expect(card.locator('.sr-lemma')).to_have_text('tail1')
+
+    def test_card_and_concept_box_have_thin_grey_outlines(self, parts_page: Page):
+        """Both the card and the concept box inside it are outlined all
+        round with a 1px slate-200 line."""
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        grey = 'rgb(226, 232, 240)'                            # Tailwind slate-200
+        for element in (card, card.locator('.concept-inner')):
+            assert element.evaluate(self._BORDER) == [['1px', 'solid', grey]] * 4
+
+    def test_no_divider_between_lemma_and_concept_box(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        card = parts_page.locator('.sense-box').first
+        expect(card).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        for selector in ('.sr-concept', '.sr-lemma'):
+            widths = card.locator(selector).evaluate(self._BORDER)
+            assert all(w == '0px' for w, _, _ in widths), (selector, widths)
+
+    def test_the_concept_box_goes_grey_on_hover(self, parts_page: Page):
+        _search(parts_page, 'tail')
+        inner = parts_page.locator('.sense-box .concept-inner').first
+        expect(inner).to_contain_text('the rear and flexible part', timeout=_SEARCH_TIMEOUT)
+        before = inner.evaluate('el => getComputedStyle(el).backgroundColor')
+        inner.hover()
+        parts_page.wait_for_function(
+            "el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'", arg=inner.element_handle(),
+            timeout=2_000)
+        assert before == 'rgba(0, 0, 0, 0)'
 
     def test_pronunciations_are_in_the_drop_down(self, parts_page: Page):
         _search(parts_page, 'tail')
@@ -3169,7 +3386,7 @@ class TestResultCard:
         concept = card.locator('.concept-inner').bounding_box()
         lemma = card.locator('.sr-lemma').bounding_box()
         assert abs(details['x'] - concept['x']) <= 2
-        assert details['x'] > lemma['x'] + lemma['width']
+        assert details['x'] >= lemma['x'] + lemma['width'] - 1
         expect(card.locator('.sr-details')).to_contain_text('Variants')
         expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
 
@@ -3221,24 +3438,39 @@ class TestClasses:
         parts_page.locator('label[data-class="num"] input').check()
         _wait_for_results(parts_page)
         assert _result_count(parts_page) == 1
-        assert 'pos=noun%2Cnum' in parts_page.url or 'pos=noun,num' in parts_page.url
+        assert 'class=noun%2Cnum' in parts_page.url or 'class=noun,num' in parts_page.url
+        assert 'pos=' not in parts_page.url
 
-    def test_an_old_class_filter_link_still_filters(self, page: Page, http_server):
-        """Links from before the classes were renamed say pos=NOUN."""
-        page.goto(http_server + '#/search?q=bright*&pos=NOUN')
+    def test_a_class_filter_link_filters(self, page: Page, http_server):
+        page.goto(http_server + '#/search?q=bright*&class=noun')
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _wait_for_results(page)
         assert _result_count(page) == 1      # brightness, not bright
 
+    def test_the_old_pos_parameter_is_not_read(self, page: Page, http_server):
+        """No compatibility with links from before the classes: pos= is ignored."""
+        page.goto(http_server + '#/search?q=bright*&pos=NOUN')
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _wait_for_results(page)
+        assert _result_count(page) == 2      # bright and brightness
+
 
 # ---------------------------------------------------------------------------
 # The relation graph (RelationGraph): a concept's relations on the concept
-# view, a sense's in its drop-down.  Laid out once per change: hypernyms
-# above, hyponyms below, parts and wholes to the sides, other relations in
-# side columns, at most RG.cap items a group and "+N more".
+# view, a sense's in its drop-down.  A continuous force simulation that
+# settles and stops; at most RG.maxNodes nodes (RG.maxNodesNarrow on a
+# phone); each node labelled with its relation's role ("Hypernym (class)");
+# + adds a node's neighbours, − removes it.
 # ---------------------------------------------------------------------------
 
 _GRAPH = '.relation-graph'
+_MAX_NODES = 36
+
+
+def _settled(page: Page) -> None:
+    """Until the simulation has cooled and stopped."""
+    page.wait_for_function(
+        "() => document.querySelector('.relation-graph .rg-box svg')?.dataset.settled === 'true'", timeout=15_000)
 
 
 def _open_concept_graph(page: Page, term: str) -> None:
@@ -3251,19 +3483,27 @@ def _open_concept_graph(page: Page, term: str) -> None:
 def _wait_for_labels(page: Page) -> None:
     """Until no node shows the placeholder."""
     page.wait_for_function(
-        """() => [...document.querySelectorAll('.relation-graph [data-rg-node] text')]
+        """() => [...document.querySelectorAll('.relation-graph [data-rg-node] text.rg-label')]
                  .every(t => t.textContent.trim() && t.textContent.trim() !== '…')""",
         timeout=10_000)
 
 
 def _node(page: Page, label: str):
-    """The node labelled *label* (its <text>; the <a> also holds a <title>)."""
+    """The node labelled *label* (the <a>)."""
     return page.locator(f'{_GRAPH} [data-rg-node]').filter(
-        has=page.locator('text').filter(has_text=re.compile(rf'^{re.escape(label)}$')))
+        has=page.locator('text.rg-label').filter(has_text=re.compile(rf'^{re.escape(label)}$')))
+
+
+def _labels(page: Page) -> list[str]:
+    return sorted(page.locator(f'{_GRAPH} [data-rg-node] text.rg-label').all_text_contents())
 
 
 def _centre_box(page: Page) -> dict:
     return page.locator(f'{_GRAPH} [data-rg-centre] rect').bounding_box()
+
+
+def _ticks(page: Page) -> int:
+    return int(page.locator(f'{_GRAPH} .rg-box svg').get_attribute('data-ticks'))
 
 
 class TestRelationGraph:
@@ -3274,38 +3514,88 @@ class TestRelationGraph:
         nodes = parts_page.locator(f'{_GRAPH} [data-rg-node]')
         expect(nodes).to_have_count(2, timeout=10_000)
         # From the first render: a placeholder or the label, never nothing.
-        assert all(t.strip() for t in nodes.locator('text').all_text_contents())
+        assert all(t.strip() for t in nodes.locator('text.rg-label').all_text_contents())
         _wait_for_labels(parts_page)
-        assert sorted(nodes.locator('text').all_text_contents()) == ['animal', 'tail']
+        assert _labels(parts_page) == ['animal', 'tail']
         expect(parts_page.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('dog')
         assert nodes.first.get_attribute('aria-label')
         assert nodes.first.get_attribute('href').startswith('#/search?concept=')
 
+    def test_each_node_says_its_relation(self, parts_page: Page):
+        """The role of a node, with its subtype in brackets: animal is dog's
+        class hypernym, tail a part of dog."""
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        expect(_node(parts_page, 'animal')).to_have_attribute('data-role', 'Hypernym (class)')
+        expect(_node(parts_page, 'animal').locator('text.rg-type')).to_have_text('Hypernym (class)')
+        expect(_node(parts_page, 'tail')).to_have_attribute('data-role', 'Meronym (part)')
+        legend = parts_page.locator(f'{_GRAPH} .rg-legend')
+        expect(legend).to_contain_text('Hypernym (class)')
+        expect(legend).to_contain_text('Meronym (part)')
+
+    def test_an_untyped_relation_has_the_family_name(self, parts_page: Page):
+        """tail is part of dog, and part or member (untyped) of mouse."""
+        _open_concept_graph(parts_page, 'tail')
+        _wait_for_labels(parts_page)
+        expect(_node(parts_page, 'dog')).to_have_attribute('data-role', 'Holonym (part)')
+        expect(_node(parts_page, 'mouse')).to_have_attribute('data-role', 'Holonym')
+
+    def test_every_relation_type_has_a_readable_role(self, page_ready: Page):
+        role = lambda link, kind='concept', lang='en': page_ready.evaluate(
+            '([l, k, g]) => window._relTestHook.role(l, k, g)', [link, kind, lang])
+        page_ready.wait_for_function('() => Object.keys(window._relTestHook.getConfig()).length > 0')
+        assert role('class_hyponym_of') == 'Hypernym (class)'
+        assert role('-class_hyponym_of') == 'Hyponym (class)'
+        assert role('instance_hyponym_of') == 'Hypernym (instance)'
+        assert role('-instance_hyponym_of') == 'Hyponym (instance)'
+        assert role('hyponym_of') == 'Hypernym'
+        assert role('-hyponym_of') == 'Hyponym'
+        assert role('part_meronym_of') == 'Holonym (part)'
+        assert role('-member_meronym_of') == 'Meronym (member)'
+        assert role('meronym_of') == 'Holonym'
+        assert role('-meronym_of') == 'Meronym'
+        assert role('gradable_opposite') == 'Opposite (gradable)'
+        assert role('opposite') == 'Opposite'
+        assert role('similar') == 'Similar to'
+        assert role('causes') == 'Caused by'
+        assert role('-causes') == 'Causes'
+        assert role('antonym', 'sense') == 'Antonym'
+        assert role('converse_antonym', 'sense') == 'Antonym (converse)'
+        assert role('metaphor_of', 'sense') == 'Used as a metaphor in'
+        # A display language the registry has labels in: its own.
+        assert role('class_hyponym_of', 'concept', 'ja') == '上位語'
+        # Every registry relation, both ways, has a role.
+        config = page_ready.evaluate('window._relTestHook.getConfig()')
+        for kind in ('concept', 'sense'):
+            for name in config[kind]:
+                for link in (name, '-' + name):
+                    text = role(link, kind)
+                    assert text and text[0].isupper() and '_' not in text, (kind, link, text)
+
     def test_hypernym_above_and_hyponym_below(self, parts_page: Page):
         _open_concept_graph(parts_page, 'animal')
         _wait_for_labels(parts_page)
+        _settled(parts_page)
         centre = _centre_box(parts_page)
-        entity = _node(parts_page, 'entity').locator('rect').bounding_box()
-        dog = _node(parts_page, 'dog').locator('rect').bounding_box()
+        entity = _node(parts_page, 'entity').locator('rect').first.bounding_box()
+        dog = _node(parts_page, 'dog').locator('rect').first.bounding_box()
         assert entity['y'] + entity['height'] < centre['y']
         assert dog['y'] > centre['y'] + centre['height']
-        expect(parts_page.locator(f'{_GRAPH} [data-caption="hyponym_of"]')).to_have_text('class hyponym of')
-        expect(parts_page.locator(f'{_GRAPH} [data-caption="-hyponym_of"]')).to_have_text('class hypernym of')
+        expect(_node(parts_page, 'dog')).to_have_attribute('data-role', 'Hyponym (class)')
 
-    def test_a_part_is_to_the_side(self, parts_page: Page):
+    def test_a_part_is_to_the_left(self, parts_page: Page):
         _open_concept_graph(parts_page, 'dog')
         _wait_for_labels(parts_page)
+        _settled(parts_page)
         centre = _centre_box(parts_page)
-        tail = _node(parts_page, 'tail').locator('rect').bounding_box()
-        assert tail['x'] + tail['width'] < centre['x']
-        assert tail['y'] < centre['y'] + centre['height'] and tail['y'] + tail['height'] > centre['y']
+        tail = _node(parts_page, 'tail').locator('rect').first.bounding_box()
+        assert tail['x'] + tail['width'] / 2 < centre['x']
         expect(parts_page.locator(f'{_GRAPH} path[data-rel="-part_meronym_of"]')).to_have_count(1)
-        expect(parts_page.locator(f'{_GRAPH} .rg-legend')).to_contain_text('has part')
 
     def test_clicking_a_node_goes_to_its_concept(self, page_ready: Page):
         _open_concept_graph(page_ready, 'dog')
         _wait_for_labels(page_ready)
-        _node(page_ready, 'animal').click()
+        _node(page_ready, 'animal').locator('text.rg-label').click()
         expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('animal', timeout=10_000)
         assert 'concept=2' in page_ready.url
         _wait_for_labels(page_ready)
@@ -3315,7 +3605,7 @@ class TestRelationGraph:
         _open_concept_graph(page_ready, 'dog')
         _wait_for_labels(page_ready)
         node = _node(page_ready, 'animal')
-        assert node.get_attribute('aria-label') == 'animal (class hyponym of)'
+        assert node.get_attribute('aria-label') == 'animal: Hypernym (class)'
         node.focus()
         page_ready.keyboard.press('Enter')
         expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('animal', timeout=10_000)
@@ -3324,30 +3614,123 @@ class TestRelationGraph:
         """bright similar gleaming, bright similar glowing: stored once each."""
         _open_concept_graph(page_ready, 'bright')
         _wait_for_labels(page_ready)
-        assert sorted(page_ready.locator(f'{_GRAPH} [data-rg-node] text').all_text_contents()) == ['gleaming', 'glowing']
+        assert _labels(page_ready) == ['gleaming', 'glowing']
         expect(page_ready.locator(f'{_GRAPH} path[data-rel="similar"]')).to_have_count(2)
         expect(page_ready.locator(f'{_GRAPH} path[data-rel="-similar"]')).to_have_count(0)
-        _node(page_ready, 'gleaming').click()
+        _node(page_ready, 'gleaming').locator('text.rg-label').click()
         expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('gleaming', timeout=10_000)
         _wait_for_labels(page_ready)
         expect(page_ready.locator(f'{_GRAPH} path[data-rel="similar"]')).to_have_count(1)
 
-    def test_expanding_a_hypernym_reads_it_first(self, parts_page: Page):
-        """animal's own hypernym, entity, goes above it."""
+    def test_plus_adds_a_nodes_neighbours_read_first(self, parts_page: Page):
+        """animal's own hypernym, entity, comes above it, labelled as animal's."""
         _open_concept_graph(parts_page, 'dog')
         _wait_for_labels(parts_page)
         animal = _node(parts_page, 'animal')
-        parts_page.locator(f'{_GRAPH} [data-rg-expand="{animal.get_attribute("data-rg-node")}"]').click()
+        parts_page.locator(f'{_GRAPH} [data-rg-add="{animal.get_attribute("data-rg-node")}"]').click()
         entity = _node(parts_page, 'entity')
         expect(entity).to_have_count(1, timeout=10_000)
+        expect(entity).to_have_attribute('aria-label', 'entity: Hypernym (class) of animal')
+        expect(parts_page.locator(f'{_GRAPH} .rg-note')).to_have_text('Added 1')
         _wait_for_labels(parts_page)
-        assert entity.locator('rect').bounding_box()['y'] < animal.locator('rect').bounding_box()['y']
+        _settled(parts_page)
+        assert (entity.locator('rect').first.bounding_box()['y']
+                < animal.locator('rect').first.bounding_box()['y'])
+        # The + stays, and says when there is nothing more to add.
+        parts_page.locator(f'{_GRAPH} [data-rg-add="{animal.get_attribute("data-rg-node")}"]').click()
+        expect(parts_page.locator(f'{_GRAPH} .rg-note')).to_have_text('All its related concepts are shown')
+        expect(_labels_count(parts_page)).to_have_count(3)
+
+    def test_minus_removes_a_node_and_what_hung_from_it(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        animal = _node(parts_page, 'animal').get_attribute('data-rg-node')
+        parts_page.locator(f'{_GRAPH} [data-rg-add="{animal}"]').click()
+        expect(_node(parts_page, 'entity')).to_have_count(1, timeout=10_000)
+        # The centre has a + but no −.
+        expect(parts_page.locator(f'{_GRAPH} .rg-centre [data-rg-remove]')).to_have_count(0)
+        expect(parts_page.locator(f'{_GRAPH} .rg-centre [data-rg-add]')).to_have_count(1)
+        parts_page.locator(f'{_GRAPH} [data-rg-remove="{animal}"]').click()
+        _wait_for_labels(parts_page)
+        assert _labels(parts_page) == ['tail']        # entity went with animal
+        expect(parts_page.locator(f'{_GRAPH} path[data-to="{animal}"], {_GRAPH} path[data-from="{animal}"]')).to_have_count(0)
+        # + on the centre brings animal back.
+        parts_page.locator(f'{_GRAPH} .rg-centre [data-rg-add]').click()
+        expect(_node(parts_page, 'animal')).to_have_count(1)
+
+    def test_plus_and_minus_work_from_the_keyboard(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        tail = _node(parts_page, 'tail').get_attribute('data-rg-node')
+        remove = parts_page.locator(f'{_GRAPH} [data-rg-remove="{tail}"]')
+        assert remove.get_attribute('aria-label') == 'Remove tail from the graph'
+        remove.focus()
+        parts_page.keyboard.press('Enter')
+        expect(_node(parts_page, 'tail')).to_have_count(0)
+
+    def test_the_simulation_settles_stops_and_restarts(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        _settled(parts_page)
+        ticks = _ticks(parts_page)
+        parts_page.wait_for_timeout(300)
+        assert _ticks(parts_page) == ticks                   # stopped
+        animal = _node(parts_page, 'animal').get_attribute('data-rg-node')
+        parts_page.locator(f'{_GRAPH} [data-rg-add="{animal}"]').click()
+        expect(_node(parts_page, 'entity')).to_have_count(1, timeout=10_000)
+        _settled(parts_page)
+        assert _ticks(parts_page) > ticks                    # ran again, then stopped
+        assert parts_page.evaluate('window._graphTestHook.metrics()')['overlaps'] == 0
+
+    def test_it_does_not_run_while_the_tab_is_hidden(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        _settled(parts_page)
+        set_hidden = """hidden => {
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }"""
+        parts_page.evaluate(set_hidden, True)
+        ticks = _ticks(parts_page)
+        animal = _node(parts_page, 'animal').get_attribute('data-rg-node')
+        parts_page.locator(f'{_GRAPH} [data-rg-add="{animal}"]').click()
+        expect(_node(parts_page, 'entity')).to_have_count(1, timeout=10_000)
+        parts_page.wait_for_timeout(300)
+        assert _ticks(parts_page) == ticks
+        parts_page.evaluate(set_hidden, False)
+        _settled(parts_page)
+        assert _ticks(parts_page) > ticks
+
+    def test_a_node_can_be_dragged_without_following_it(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        _settled(parts_page)
+        url = parts_page.url
+        tail = _node(parts_page, 'tail').locator('rect').first
+        before = tail.bounding_box()
+        x, y = before['x'] + before['width'] / 2, before['y'] + before['height'] / 2
+        parts_page.mouse.move(x, y)
+        parts_page.mouse.down()
+        for k in range(1, 11):
+            parts_page.mouse.move(x - 2 * k, y + 4 * k)
+        parts_page.wait_for_timeout(100)
+        held = tail.bounding_box()
+        assert abs(held['y'] - (before['y'] + 40)) < 3        # it follows the pointer
+        assert abs(held['x'] - (before['x'] - 20)) < 3
+        parts_page.mouse.up()
+        parts_page.wait_for_timeout(200)
+        assert parts_page.url == url                           # a drag is not a click
+        _settled(parts_page)
 
     def test_text_view_still_lists_the_relations(self, page_ready: Page):
         _open_concept_graph(page_ready, 'dog')
         page_ready.locator('button', has_text='Text').click()
         expect(page_ready.locator('[data-relation="class_hyponym_of"]')).to_contain_text('animal')
         expect(page_ready.locator(_GRAPH)).to_have_count(0)
+
+
+def _labels_count(page: Page):
+    return page.locator(f'{_GRAPH} [data-rg-node]')
 
 
 class TestRelationGraphOfManyNeighbours:
@@ -3361,39 +3744,49 @@ class TestRelationGraphOfManyNeighbours:
         _wait_for_labels(page)
         return page
 
-    def test_it_draws_a_capped_number_of_nodes_quickly(self, hub_page: Page):
+    def test_it_fills_up_to_the_limit_quickly(self, hub_page: Page):
         from conftest import HUB_HYPONYMS, HUB_PARTS, HUB_SIMILAR
-        cap = 12
-        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(1 + 3 * cap)
-        expect(hub_page.locator(f'{_GRAPH} [data-rg-more]')).to_have_count(3)
-        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="-hyponym_of"]')).to_have_text(f'+{HUB_HYPONYMS - cap} more')
-        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="similar"]')).to_have_text(f'+{HUB_SIMILAR - cap} more')
-        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="-meronym_of"]')).to_have_text(f'+{HUB_PARTS - cap} more')
+        total = 1 + HUB_HYPONYMS + HUB_SIMILAR + HUB_PARTS
+        nodes = hub_page.locator(f'{_GRAPH} [data-rg-node]')
+        expect(nodes).to_have_count(_MAX_NODES - 1)
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more]')).to_have_text(f'+{total - _MAX_NODES + 1} more')
+        # The hypernym, then 60% of the room for hyponyms, then the others in turn.
+        roles = [n.get_attribute('data-role') for n in nodes.all()]
+        assert roles.count('Hypernym (class)') == 1
+        assert roles.count('Hyponym (class)') == 21
+        assert roles.count('Meronym (part)') == 7 and roles.count('Similar to') == 6
         renders = hub_page.evaluate('window._graphTestHook.renders')
-        assert renders and all(r['renderMs'] < 1000 and r['layoutMs'] < 1000 for r in renders), renders
-        # The layout alone, for a concept of 4,000 neighbours.
-        alone = hub_page.evaluate('window._graphTestHook.layout(4000)')
-        assert alone['ms'] < 1000 and alone['items'] == 4 * cap and alone['more'] == 4, alone
+        assert renders and all(r['renderMs'] < 1000 for r in renders), renders
+        _settled(hub_page)
+        assert hub_page.evaluate('window._graphTestHook.metrics()')['overlaps'] == 0
+        # The simulation alone, for a concept of 4,000 neighbours.
+        alone = hub_page.evaluate('window._graphTestHook.simulate(4000)')
+        assert alone['ms'] < 1000 and alone['nodes'] == _MAX_NODES and alone['settled'], alone
+        assert alone['overlaps'] == 0, alone
 
-    def test_more_shows_more(self, hub_page: Page):
-        from conftest import HUB_HYPONYMS
-        more = hub_page.locator(f'{_GRAPH} [data-rg-more="-hyponym_of"]')
-        more.click()
-        hyponyms = hub_page.locator(f'{_GRAPH} [data-rg-node][data-group="-hyponym_of"]')
-        expect(hyponyms).to_have_count(12 + 36)
-        expect(more).to_have_text(f'+{HUB_HYPONYMS - 48} more')
-        more.focus()
-        hub_page.keyboard.press('Enter')
-        expect(hyponyms).to_have_count(12 + 2 * 36)
-        assert hub_page.evaluate('window._graphTestHook.renders.at(-1).renderMs') < 1000
-        _wait_for_labels(hub_page)
-        # Hyponyms below the centre, in rows that do not overlap.
-        centre = _centre_box(hub_page)
-        boxes = [b for b in hyponyms.locator('rect').evaluate_all(
-            'rects => rects.map(r => { const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })')]
-        assert all(y > centre['y'] + centre['height'] for _, y, _, _ in boxes)
-        for (x1, y1, w1, h1), (x2, y2, w2, h2) in itertools.combinations(boxes, 2):
-            assert x1 + w1 <= x2 + 0.5 or x2 + w2 <= x1 + 0.5 or y1 + h1 <= y2 + 0.5 or y2 + h2 <= y1 + 0.5
+    def test_plus_at_the_limit_adds_nothing_and_says_so(self, hub_page: Page):
+        hub_page.locator(f'{_GRAPH} .rg-centre [data-rg-add]').click()
+        note = hub_page.locator(f'{_GRAPH} .rg-note')
+        expect(note).to_have_text(f'The graph is full ({_MAX_NODES}): remove some (−) first')
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(_MAX_NODES - 1)
+        expect(note).to_have_count(0, timeout=6_000)          # brief
+
+    def test_minus_makes_room_that_plus_fills(self, hub_page: Page):
+        from conftest import HUB_HYPONYMS, HUB_PARTS, HUB_SIMILAR
+        total = 1 + HUB_HYPONYMS + HUB_SIMILAR + HUB_PARTS
+        removed = [_node(hub_page, f'breed {i:03d}').get_attribute('data-rg-node') for i in range(3)]
+        for node in removed:
+            hub_page.locator(f'{_GRAPH} [data-rg-remove="{node}"]').click()
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(_MAX_NODES - 4)
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more]')).to_have_text(f'+{total - _MAX_NODES + 4} more')
+        # + adds what fits: three more, not the three just removed.
+        hub_page.locator(f'{_GRAPH} .rg-centre [data-rg-add]').click()
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(_MAX_NODES - 1)
+        expect(hub_page.locator(f'{_GRAPH} .rg-note')).to_have_text(re.compile(r'^Added 3; \d+ more: remove some'))
+        for node in removed:
+            expect(hub_page.locator(f'{_GRAPH} [data-rg-node="{node}"]')).to_have_count(0)
+        # The + stays after a partial expansion.
+        expect(hub_page.locator(f'{_GRAPH} .rg-centre [data-rg-add]')).to_have_count(1)
 
 
 class TestSenseRelationGraph:
@@ -3408,11 +3801,15 @@ class TestSenseRelationGraph:
         relations.locator('[data-sense-graph-toggle]').click()
         graph = relations.locator(_GRAPH)
         expect(graph.locator('[data-rg-centre]')).to_contain_text('gleaming')
-        expect(graph.locator('[data-rg-node] text')).to_have_text('glowing')
+        expect(graph.locator('[data-rg-node] text.rg-label')).to_have_text('glowing')
+        expect(graph.locator('[data-rg-node]')).to_have_attribute('data-role', 'Antonym')
         expect(graph.locator('path[data-rel="antonym"]')).to_have_count(1)
-        expect(graph.locator('[data-caption="antonym"]')).to_have_text('antonym of')
+        # + reads the other sense's relations: nothing more to add.
+        glowing = graph.locator('[data-rg-node]').get_attribute('data-rg-node')
+        graph.locator(f'[data-rg-add="{glowing}"]').click()
+        expect(graph.locator('.rg-note')).to_have_text('All its related senses are shown')
         # Following the node searches for that sense.
-        graph.locator('[data-rg-node]').click()
+        graph.locator('[data-rg-node] text.rg-label').click()
         _wait_for_results(page_ready)
         expect(page_ready.locator('.sense-box').first).to_contain_text('glowing')
 
@@ -3426,7 +3823,7 @@ class TestSenseRelationGraph:
         toggle.wait_for(timeout=_DB_LOAD_TIMEOUT)
         toggle.click()
         expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('gleaming')
-        expect(page_ready.locator(f'{_GRAPH} [data-rg-node] text')).to_have_text('glowing')
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-node] text.rg-label')).to_have_text('glowing')
 
 
 # ---------------------------------------------------------------------------
@@ -3445,7 +3842,7 @@ def _fits_the_phone(page: Page) -> None:
     widths = page.evaluate("""() => ({
         scroll: document.documentElement.scrollWidth, inner: window.innerWidth,
         wide: [...document.querySelectorAll('body *')]
-            .filter(e => e.getBoundingClientRect().right > 376 && !e.closest('.rg-scroll'))
+            .filter(e => e.getBoundingClientRect().right > 376)
             .slice(0, 5).map(e => e.tagName + ' ' + String(e.className).slice(0, 60)),
     })""")
     assert widths['inner'] == _PHONE_WIDTH, widths
@@ -3521,12 +3918,15 @@ class TestPhone:
         graph.wait_for(timeout=10_000)
         _wait_for_labels(phone)
         _fits_the_phone(phone)
-        scroller = phone.locator('.rg-scroll').bounding_box()
-        assert scroller['x'] >= 0 and scroller['x'] + scroller['width'] <= _PHONE_WIDTH
-        # tail's wholes, on one side, are drawn within the box without scrolling.
+        _settled(phone)
+        box = phone.locator('.rg-box').bounding_box()
+        assert box['x'] >= 0 and box['x'] + box['width'] <= _PHONE_WIDTH
+        # The nodes are drawn within the box, its height fitted to them.
+        assert box['height'] < 520
         for label in ('mouse', 'dog'):
             node = _node(phone, label).bounding_box()
-            assert scroller['x'] <= node['x'] and node['x'] + node['width'] <= scroller['x'] + scroller['width']
+            assert box['x'] <= node['x'] and node['x'] + node['width'] <= box['x'] + box['width']
+            assert box['y'] <= node['y'] and node['y'] + node['height'] <= box['y'] + box['height']
         modes = phone.locator('[aria-label="Show related concepts as"] button')
         _tall_enough_to_tap(modes)
         _tall_enough_to_tap(phone.locator('button', has_text='Back to search'))
@@ -3536,16 +3936,51 @@ class TestPhone:
         expect(phone.locator(_GRAPH)).to_have_count(0)
         _fits_the_phone(phone)
 
-    def test_the_expand_handles_show_without_hover(self, phone: Page):
-        """animal's hyponym dog has a + that a mouse sees on hover only."""
+    def test_plus_and_minus_show_without_hover(self, phone: Page):
+        """Every node's + and − (faint for a mouse until hovered) are shown
+        in full, with a hit area a finger can find."""
         _search(phone, 'animal')
         phone.locator('.concept-inner').first.tap()
-        handle = phone.locator(f'{_GRAPH} .rg-expand[data-side="down"]').first
-        handle.wait_for(timeout=10_000)
-        assert handle.evaluate('el => getComputedStyle(el).opacity') == '1'
-        hit = handle.locator('circle.rg-hit')
-        assert hit.evaluate('el => el.getBoundingClientRect().width') >= 26
+        phone.locator(f'{_GRAPH} [data-rg-node]').first.wait_for(timeout=10_000)
+        controls = phone.locator(f'{_GRAPH} .rg-ctl')
+        assert controls.count() == 2 * phone.locator(f'{_GRAPH} [data-rg-node]').count() + 1
+        for control in controls.all():
+            assert control.evaluate('el => getComputedStyle(el).opacity') == '1'
+            assert control.locator('circle.rg-hit').evaluate('el => el.getBoundingClientRect().width') >= 26
         _fits_the_phone(phone)
+
+    def test_the_graph_takes_fewer_nodes(self, phone_page: Page, http_server_with_hub):
+        _open(phone_page, http_server_with_hub)
+        _search(phone_page, 'hub')
+        phone_page.locator('.concept-inner').first.tap()
+        nodes = phone_page.locator(f'{_GRAPH} [data-rg-node]')
+        expect(nodes).to_have_count(15, timeout=10_000)
+        _wait_for_labels(phone_page)
+        _settled(phone_page)
+        _fits_the_phone(phone_page)
+        assert phone_page.evaluate('window._graphTestHook.metrics()')['overlaps'] == 0
+
+    def test_a_node_is_dragged_by_a_finger(self, phone: Page):
+        """A touch drag moves the node (and does not scroll the page or follow the link)."""
+        _search(phone, 'tail')
+        phone.locator('.concept-inner').first.tap()
+        phone.locator(f'{_GRAPH} [data-rg-centre]').wait_for(timeout=10_000)
+        _wait_for_labels(phone)
+        _settled(phone)
+        url, scroll = phone.url, phone.evaluate('window.scrollY')
+        dog = _node(phone, 'dog').locator('rect').first
+        before = dog.bounding_box()
+        x, y = before['x'] + before['width'] / 2, before['y'] + before['height'] / 2
+        cdp = phone.context.new_cdp_session(phone)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+        for k in range(1, 9):
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x - 5 * k, 'y': y - 5 * k}]})
+        phone.wait_for_timeout(100)
+        held = dog.bounding_box()
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        assert abs(held['x'] - (before['x'] - 40)) < 3 and abs(held['y'] - (before['y'] - 40)) < 3
+        phone.wait_for_timeout(200)
+        assert phone.url == url and phone.evaluate('window.scrollY') == scroll
 
     def test_a_note_opens_with_a_tap(self, phone: Page):
         """tail's "(truncated)" explains itself in a sheet at the bottom."""
@@ -3584,7 +4019,7 @@ class TestPhone:
         expect(phone.locator('p.uppercase', has_text='Sense')).to_be_visible()
         _tall_enough_to_tap(toggle)
         toggle.tap()
-        expect(phone.locator(f'{_GRAPH} [data-rg-node] text')).to_have_text('glowing')
+        expect(phone.locator(f'{_GRAPH} [data-rg-node] text.rg-label')).to_have_text('glowing')
         _fits_the_phone(phone)
 
     def test_the_wordnets_table_is_cards(self, phone: Page):
@@ -3615,7 +4050,8 @@ class TestPhone:
     def test_about(self, phone: Page):
         phone.locator('[data-testid="tabs"] button', has_text='About').tap()
         expect(phone.locator('h2', has_text='About')).to_be_visible()
-        expect(phone.locator('text=Wordnets in this build')).to_be_visible(timeout=10_000)
+        expect(phone.locator('h3', has_text='Database statistics')).to_be_visible(timeout=10_000)
+        expect(phone.locator('text=Wordnets in this build')).to_have_count(0)
         _fits_the_phone(phone)
 
     def test_publications(self, phone: Page):

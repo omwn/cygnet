@@ -36,8 +36,8 @@ collections, or take arguments.  There are no compatibility aliases.
 - `Concept.index` is the concept's Cygnet index, stable across builds
   (`concepts.id`: `"cili.i46360"`, or for a concept without an ILI its
   wordnet's id), never `None`; it was the ILI.  `Lexeme.index` is the
-  lexeme's index (`lexemes.id`: `"en:dog"`, with `~` and a hash of the
-  variants when lexemes of one language share a lemma); it was the
+  lexeme's index (`lexemes.id`: `"en:cat"`, with `~` and a hash of the
+  variants if it has any); it was the
   rowid.  A lexeme is no longer split by class: its senses may have
   concepts of several classes, and `Lexeme.class_` gives that of its first
   sense.  The senses' number is read from `senses.sense_number`

@@ -13,7 +13,7 @@ from conftest import build_test_db
 from cygnet_build.cili import write_cili_cyg
 from cygnet_build.format import cyg
 from cygnet_build.merge import MergeBuilder, root_tag, shared_concept_ids
-from cygnet_build.mtg import Inventory, SourceGloss, Translation, write_translations
+from cygnet_build.mtg import SourceGloss, Translation, select_translations, write_translations
 
 _WORDNETS_DIR = Path(__file__).parent / 'wordnets'
 
@@ -418,10 +418,9 @@ class TestCiliAndMtg:
         d = tmp_path_factory.mktemp('cili_mtg')
         (d / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
         write_cili_cyg(d / 'cili.tsv', d / 'cili.cyg', {'i3': [[12, 20, 'xx-koira-n-1']]})
-        inventory = Inventory('lmf-xx', 'L', [SourceGloss(c, 'fi', t) for c, t, _e in _MTG])
-        mtg = d / 'lmf-xx.cyg.gz'
-        write_translations(mtg, inventory, {('fi', c, t): Translation(e, False, 'm')
-                                            for c, t, e in _MTG}, inventory.glosses, 'm')
+        mtg = d / 'translations.cyg.gz'
+        write_translations(mtg, [SourceGloss(c, 'fi', t) for c, t, _e in _MTG],
+                           {('fi', c, t): Translation(e, 'm') for c, t, e in _MTG}, 'm')
         build_test_db(d / 'c.db', d / 'p.db',
                       [d / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml', mtg])
         conn = sqlite3.connect(str(d / 'c.db'))
@@ -472,6 +471,26 @@ class TestCiliAndMtg:
             WHERE d.concept_rowid = ?''', (_concept(db, 'i3'),)).fetchall()
         assert rows == [(12, 20, koira)]
 
+    def test_translation_files_are_one_resource_that_is_not_a_wordnet(self, tmp_path):
+        """The translation file is one resource, mtg, which the manifest's wordnet count leaves out."""
+        write_cili_cyg_from = tmp_path / 'cili.tsv'
+        write_cili_cyg_from.write_text(_CILI_TSV, encoding='utf-8')
+        write_cili_cyg(write_cili_cyg_from, tmp_path / 'cili.cyg', {})
+        files = [tmp_path / 'cili.cyg', _WORDNETS_DIR / 'lmf-xx.xml']
+        path = tmp_path / 'translations.cyg.gz'
+        write_translations(path, [SourceGloss(c, 'fi', t) for c, t, _e in _MTG],
+                           {('fi', c, t): Translation(e, 'm') for c, t, e in _MTG}, 'm')
+        files.append(path)
+        build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', files)
+        conn = sqlite3.connect(str(tmp_path / 'c.db'))
+        codes = sorted(c for (c,) in conn.execute('SELECT code FROM resources'))
+        assert codes == ['cili', 'lmf-xx', 'mtg', 'pwn']
+        builder = MergeBuilder.__new__(MergeBuilder)
+        builder.cur = conn.cursor()
+        builder.write_manifest(tmp_path / 'data', '1')
+        manifest = json.loads((tmp_path / 'data' / 'manifest.json').read_text())
+        assert manifest['stats']['wordnets'] == 1
+
     def test_mtg_glosses_land_with_translated_from(self, db):
         rows = db.execute('''SELECT c.ili, d.gloss, l2.code FROM glosses d
             JOIN concepts c ON c.rowid = d.concept_rowid
@@ -486,6 +505,28 @@ class TestCiliAndMtg:
         assert [(ili, text, src) for ili, text, src in rows if ili is None] == [
             (None, 'a local concept', 'fi')]
         assert any(ili == 'i3' for ili, _t, _s in rows)
+
+
+def test_the_merge_reads_the_one_translation_file(tmp_path):
+    """Of translations.cyg.gz, the merge takes only the translations of the
+    build's glosses as they are now: not one of a gloss whose text has
+    changed, nor one of a wordnet not in the build."""
+    d = tmp_path / 'cyg'
+    d.mkdir()
+    cyg.write_cyg(d / 'fw-1.cyg', cyg.Header('fw', 'F', '1', 'fi'), [
+        cyg.Concept('fw.c1', 'noun'), cyg.Concept('fw.c2', 'noun'),
+        cyg.Gloss('fw.c1', 'fi', 'koira'), cyg.Gloss('fw.c2', 'fi', 'uusi teksti')])
+    old = [SourceGloss('fw.c1', 'fi', 'koira'), SourceGloss('fw.c2', 'fi', 'vanha teksti'),
+           SourceGloss('gone.c9', 'fi', 'kissa')]
+    write_translations(d / 'translations.cyg.gz', old,
+                       {g.key: Translation(f'EN {g.text}', 'm') for g in old}, 'm')
+    selected = select_translations(d, tmp_path / 'selected.cyg.gz', log=lambda _m: None)
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [d / 'fw-1.cyg', *selected])
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    rows = conn.execute('''SELECT g.gloss, l2.code FROM glosses g
+        JOIN languages l ON l.rowid = g.language_rowid AND l.code = 'en'
+        JOIN languages l2 ON l2.rowid = g.translated_from_rowid''').fetchall()
+    assert rows == [('EN koira', 'fi')]
 
 
 _PWN = _MUL_HEADER + """<Lexicon id="pwn" label="PWN" language="en" email="e" license="l" version="3.0" url="u">
@@ -596,10 +637,22 @@ class TestLexemes:
         b = self._two_wordnets(tmp_path, ['dog', 'dogge'])
         ids = [lid for (lid,) in b.cur.execute('SELECT id FROM lexemes ORDER BY rowid')]
         assert ids == ['en:dog', 'en:dog~' + _hash('dogge')]
-        # the index comes from the data alone: the same in another build
+        # the index comes from the lexeme's own data: the same in another
+        # build, and whatever other lexemes there are
         (tmp_path / 'again').mkdir()
         again = self._two_wordnets(tmp_path / 'again', ['dog', 'dogge'])
         assert [lid for (lid,) in again.cur.execute('SELECT id FROM lexemes ORDER BY rowid')] == ids
+
+    def test_a_lexeme_with_variants_is_suffixed_even_alone(self, tmp_path):
+        """No other lexeme's arrival can change an index: en:dog always
+        means the lexeme dog with no variants."""
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        b.process_file(_write(tmp_path / 'wn-a.cyg', [
+            cyg.Concept('cili.i1', 'noun', 'i1'),
+            cyg.Lexeme('a-dog', 'en', [cyg.Wordform('dog'), cyg.Wordform('dogs')]),
+            cyg.Sense('a-dog-1', 'a-dog', 'cili.i1')]))
+        b.finish_lexemes()
+        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:dog~' + _hash('dogs'),)]
 
     def test_lexemes_made_identical_by_a_later_step_are_merged(self, tmp_path):
         b = self._two_wordnets(tmp_path, ['dog', 'dogge'])
@@ -610,8 +663,8 @@ class TestLexemes:
         # As merge_case_variants() can: give the first lexeme the variant
         b.cur.execute("INSERT INTO wordforms (lexeme_rowid, form, rank) VALUES (1, 'dogge', 1)")
         assert b.finish_lexemes() == 1
-        # one lexeme is left, and no other has its lemma: no suffix
-        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:dog',)]
+        # one lexeme is left: dog with the variant dogge
+        assert b.cur.execute('SELECT id FROM lexemes').fetchall() == [('en:dog~' + _hash('dogge'),)]
         senses = b.cur.execute('SELECT lexeme_rowid, concept_rowid FROM senses').fetchall()
         assert len(senses) == len(set(senses)) == 2
 

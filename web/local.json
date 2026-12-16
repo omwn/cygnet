@@ -8,7 +8,7 @@
     "main": {
       "filename":    "cygnet.db.gz",
       "url":         "https://github.com/omwn/cygnet/releases/latest/download/cygnet.db.gz",
-      "description": "The main lexical database, containing concepts, lexemes, wordforms, senses, glosses, examples, relations and pronunciations across all languages."
+      "description": "The main lexical database, containing concepts, lexemes, senses, glosses, examples, and pronunciations across all languages."
     },
     "provenance": {
       "filename":    "provenance.db.gz",
@@ -17,12 +17,7 @@
     }
   },
 
-  "logo": {
-    "src":  "img/omw-logo.svg",
-    "url":  "https://omwn.org",
-    "alt":  "Open Multilingual Wordnet",
-    "name": "OMW"
-  },
+  "logo": null,
 
   "displayLanguage": "en",
 
@@ -36,13 +31,7 @@
     "languageData": "The lexical data in Cygnet is drawn from a collection of open wordnets covering many languages — see the Wordnets tab for the full list of contributing projects and their licences. We are deeply grateful to every team that has worked to build and freely share these resources. Where a concept has no English gloss in any source wordnet, we add one via machine translation from another language; such glosses are marked with a small \"(from &lt;language&gt;)\" note."
   },
 
-  "footer": {
-    "text": "Produced with the support of",
-    "logos": [
-	{ "src": "img/culturelab.png", "alt": "Culture Lab", "url": "https://www.culturelab.psl.eu/" },
-	{ "src": "img/UP_logo_FF_UP_horizont_en.png", "alt": "Palacký University Olomouc", "url": "https://www.ff.upol.cz/en/" }
-    ]
-  },
+  "footer": "<em><a href='https://omwn.org/'>An Open Multilingual Wordnet project</a></em>",
 
   "publications": [
     "Rowan Hall Maudslay &amp; Francis Bond (2026). Cygnet: Refactoring the Open Multilingual Wordnet. In <em>Proceedings of the 15th International Conference on Language Resources and Evaluation (LREC 2026)</em>. (to appear)",

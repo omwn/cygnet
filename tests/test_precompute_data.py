@@ -21,7 +21,7 @@ from conftest import wn_xml
 
 from cygnet_build.graph import REVERSED as GRAPH_REVERSED
 from cygnet_build.graph import read_relation_graph, shortest_path
-from cygnet_build.merge import CONCEPT_IDS, WEB_DATA_FORMAT, _pictograms_via
+from cygnet_build.merge import CONCEPT_IDS, NOT_WORDNETS, WEB_DATA_FORMAT, _pictograms_via
 from cygnet_build.pack import PackLayout, load_index, pack_get, read_pack
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource,
@@ -783,6 +783,30 @@ class TestWriteManifest:
             'code', 'version', 'label', 'language', 'url', 'citation',
             'licence', 'licenceUrl', 'email', 'conceptCount', 'senseCount'}
         assert 'packs' not in manifest and 'labels' not in manifest
+
+    def test_the_wordnet_count_leaves_out_the_resources_that_are_not_wordnets(
+            self, builder_precompute, tmp_path):
+        """CILI, PWN and the machine-translated glosses (resource mtg, one
+        however many translation files) are not counted as wordnets."""
+        builder_precompute.write_manifest(tmp_path / 'before', VERSION)
+        before = json.loads((tmp_path / 'before' / 'manifest.json').read_text())['stats']['wordnets']
+        for code in ('cili', 'pwn', 'mtg'):
+            builder_precompute.cur.execute('INSERT INTO resources (code, version, label) VALUES (?, ?, ?)',
+                                           (code, '1', code))
+        builder_precompute.write_manifest(tmp_path / 'after', VERSION)
+        manifest = json.loads((tmp_path / 'after' / 'manifest.json').read_text())
+        assert manifest['stats']['wordnets'] == before
+        assert {'cili', 'pwn', 'mtg'} <= {r['code'] for r in manifest['resources']}
+        assert set(NOT_WORDNETS) == {'cili', 'pwn', 'mtg'}
+
+    def test_the_page_leaves_out_the_same_resources(self):
+        """web/index.html counts without a manifest (database mode) as the
+        manifest does."""
+        import re
+        page = (Path(__file__).parent.parent / 'web' / 'index.html').read_text(encoding='utf-8')
+        found = re.search(r"const NOT_WORDNETS = \[([^\]]*)\]", page)
+        assert found
+        assert set(re.findall(r"'([^']+)'", found.group(1))) == set(NOT_WORDNETS)
 
     def test_manifest_lists_the_packs(self, builder_precompute, tmp_path):
         concepts = builder_precompute.write_concept_details(tmp_path, VERSION)

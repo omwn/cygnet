@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from cyg import (
@@ -286,7 +288,7 @@ def test_lexeme(db: Cygnet) -> None:
     assert isinstance(lexeme, Lexeme)
     assert lexeme.lemma == "dog"
     assert lexeme.lang == "en"
-    assert lexeme.index == "en:dog"
+    assert lexeme.index == "en:dog~" + hashlib.sha256(b"dogs").hexdigest()[:8]  # variant: dogs
     assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
     assert lexeme.class_ is Class.NOUN
     assert lexeme.all_forms() == ["dog", "dogs"]

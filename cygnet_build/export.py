@@ -78,17 +78,9 @@ _SOURCE = f'{DC}source'
 _XMLNS = f' xmlns:dc="{DC_NS}"'.encode()
 
 
-# A class's WN-LMF 1.4 partOfSpeech (the DTD has no letter for most of
-# the closed classes: they are 'x', other).
-LMF_POS = {'noun': 'n', 'verb': 'v', 'adj': 'a', 'adv': 'r', 'adp': 'p', 'cconj': 'c',
-           'sconj': 'c', 'phrase': 't'}
-
-
-def lmf_pos(cls: str | None) -> str:
-    """The WN-LMF 1.4 partOfSpeech of a class ('noun' -> 'n')."""
-    if cls is None:
-        return 'u'
-    return LMF_POS.get(cls, 'x')
+# A class's WN-LMF 1.4 partOfSpeech ('noun' -> 'n'; the DTD has no letter
+# for most of the closed classes: they are 'x', other).
+lmf_pos = cyg.lmf_pos
 
 
 def lmf_rel_type(kind: str, name: str) -> str:

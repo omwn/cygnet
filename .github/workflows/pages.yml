@@ -87,7 +87,7 @@ jobs:
           main=$(jq -r '.databases.main.filename // "cygnet.db.gz"' web/local.json)
           provenance=$(jq -r '.databases.provenance.filename // "provenance.db.gz"' web/local.json)
           needed=()
-          has '.format == 2 and .packs and .graph and .forms and .glosses' || needed+=("$main")
+          has '.packs and .graph and .forms and .glosses' || needed+=("$main")
           has '.packs.sources and .packs.ids' || needed+=("$provenance")
           for file in "${needed[@]}"; do
             echo "::warning::The static data of $TAG is incomplete; deploying $file"

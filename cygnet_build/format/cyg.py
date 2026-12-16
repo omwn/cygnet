@@ -48,10 +48,38 @@ CLASS_OF_POS = {
     'i': 'pron', 'l': 'part', 'm': 'punct', 'o': 'sconj', 'y': 'sym', 'z': 'phrase',
     't': 'phrase',
 }
+# A class's WN-LMF 1.4 partOfSpeech: the DTD has no letter for most of the
+# closed classes, so they are 'x' (other).
+LMF_POS = {'noun': 'n', 'verb': 'v', 'adj': 'a', 'adv': 'r', 'adp': 'p', 'cconj': 'c',
+           'sconj': 'c', 'phrase': 't'}
+# The partOfSpeech letters the WN-LMF 1.4 DTD allows.
+LMF_1_4_POS = frozenset('nvarstcpxu')
+
+
+def lmf_pos(cls: str | None, source_pos: str | None = None) -> str:
+    """The WN-LMF 1.4 partOfSpeech to write for a class.
+
+    Args:
+        cls: The class ('noun', ...); None for none.
+        source_pos: The letter the source gave, kept when it names the
+            same class and the DTD allows it (so 's', an adjective
+            satellite, stays 's').
+
+    Returns:
+        The letter: LMF_POS, 'x' for a closed class without one, 'u' for
+        no class.
+    """
+    if cls is None:
+        return 'u'
+    if source_pos in LMF_1_4_POS and CLASS_OF_POS.get(source_pos) == cls:
+        return source_pos
+    return LMF_POS.get(cls, 'x')
+
+
 LAYERS = ('ConceptLayer', 'LexemeLayer', 'SenseLayer', 'GlossLayer', 'ExampleLayer',
           'SenseRelationLayer', 'ConceptRelationLayer')
 _HEADER_ATTRS = ('id', 'label', 'version', 'language', 'licence', 'licence_url', 'url',
-                 'citation', 'email', 'built_by', 'translates', 'inventory')
+                 'citation', 'email', 'built_by')
 
 
 def is_cyg(name: str | Path) -> bool:
@@ -86,8 +114,6 @@ class Header:
     citation: str | None = None
     email: str | None = None
     built_by: str | None = None
-    translates: str | None = None   # a translation file: the wordnet it translates
-    inventory: str | None = None    # ... and the hash of the glosses it covers
 
 
 @dataclass
@@ -518,6 +544,22 @@ def languages(path: Path | str) -> set[str]:
         elif isinstance(rec, Example):
             break   # nothing after the glosses carries a language
     return codes
+
+
+def count_examples(path: Path | str) -> int:
+    """How many Example records a .cyg file has.  Only the records are
+    read, so this is quicker than iter_records()."""
+    n = 0
+    with _open_in(path) as f:
+        for _event, elem in etree.iterparse(f, events=('end',), tag=_RECORD_TAGS, **_PARSER):
+            parent = elem.getparent()
+            if parent is None or parent.tag not in LAYERS:
+                continue
+            n += elem.tag == 'Example'
+            elem.clear(keep_tail=True)
+            while elem.getprevious() is not None:
+                del parent[0]
+    return n
 
 
 # --------------------------------------------------------------- validation

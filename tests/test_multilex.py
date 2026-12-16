@@ -226,26 +226,30 @@ def test_unusable_languages_are_skipped(tmp_path, capsys):
     assert "private use language code 'qgu'" in capsys.readouterr().out
 
 
-def _translation(path: Path, wordnet: str) -> Path:
-    """A translation file (Step 4) with only its header."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return _write(path, f'<CygnetResource id="mtg" label="t" version="m" language="en" '
-                        f'translates="{wordnet}" inventory="0"/>')
-
-
 def test_synthesise_merges_only_planned_files(tmp_path, capsys):
-    for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "kin-0.1.cyg", "mtg.cyg"):
+    from cygnet_build.format import cyg
+    from cygnet_build.mtg import SourceGloss, Translation, write_translations
+
+    for name in ("cili.cyg", "oewn-2025+.cyg", "oewn-2025.cyg", "mtg.cyg"):
         _cyg(tmp_path / name, name.split("-")[0].removesuffix(".cyg"))
+    cyg.write_cyg(tmp_path / "kin-0.1.cyg", cyg.Header("kin", "K", "0.1", "da"),
+                  [cyg.Concept("kin.s1", "noun"), cyg.Gloss("kin.s1", "da", "en far")])
     _write(tmp_path / "manifest.txt", "oewn-2025+.cyg\nkin-0.1.cyg\n")
-    _translation(tmp_path / "translations" / "kin.cyg", "kin")
-    _translation(tmp_path / "translations" / "gone.cyg", "gone")
-    names = [f.name for f in synth.select_files(tmp_path)]
-    # CILI is always merged, and the translations of the planned wordnets;
-    # the stale base edition, an old mtg.cyg and a translation of a
-    # wordnet not in the build are not
-    assert names == ["cili.cyg", "kin-0.1.cyg", "oewn-2025+.cyg", "kin.cyg"]
+    # one translation file, with a translation of a gloss of a wordnet
+    # not in the build (gone)
+    glosses = [SourceGloss("kin.s1", "da", "en far"), SourceGloss("gone.s1", "da", "en mor")]
+    write_translations(tmp_path / "translations.cyg.gz", glosses,
+                       {g.key: Translation(g.text.upper(), "m") for g in glosses}, "m")
+    files = synth.select_files(tmp_path, tmp_path / "sel")
+    # CILI is always merged, and the translations of the planned wordnets'
+    # glosses; the stale base edition and an old mtg.cyg are not
+    assert [f.name for f in files] == ["cili.cyg", "kin-0.1.cyg", "oewn-2025+.cyg",
+                                       "translations-selected.cyg.gz"]
+    assert files[-1].parent == tmp_path / "sel"
+    assert [r.definiendum for r in cyg.iter_records(files[-1])] == ["kin.s1"]
     out = capsys.readouterr().out
     assert "oewn-2025.cyg" in out and "mtg.cyg" in out
+    assert "translations.cyg.gz" not in out.split("Ignoring")[1].splitlines()[0]
 
 
 def test_synthesise_without_manifest_merges_everything(tmp_path):
@@ -288,8 +292,8 @@ class _FakeCleaner:
 
 
 def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str],
-               with_clmf: bool = True) -> Path:
-    """Run Step 1 (with --with-clmf unless told otherwise) on the test
+               with_lmf: bool = True) -> Path:
+    """Run Step 1 (with --with-lmf unless told otherwise) on the test
     release with presynth_files already in place (each .xml with the .cyg
     file and log a reusable output has)."""
     raw, toml = _raw_release(tmp_path)
@@ -307,7 +311,7 @@ def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str],
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
     monkeypatch.setattr(batch.clean, "LmfCleaner", _FakeCleaner)
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
-                    with_clmf=with_clmf)
+                    with_lmf=with_lmf)
     return out
 
 
@@ -372,7 +376,7 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
     monkeypatch.setattr(batch.clean, "LmfCleaner", Suffixing)
 
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
-                    with_clmf=True)
+                    with_lmf=True)
 
     assert list(seen)[0] == "kin-0.1.xml"
     assert seen["kin-ar-0.1.xml"].requires == ("kin", "0.1" + CHANGED_SUFFIX)
@@ -428,12 +432,12 @@ def test_batch_reconverts_output_of_other_converter(tmp_path, monkeypatch, manif
     assert (out / "kin-ar-0.1.xml").read_text() == "<LexicalResource/>"
 
 
-def test_batch_without_clmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
-    """Without --with-clmf no cleaned WN-LMF file is written, one left by
+def test_batch_without_lmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
+    """Without --with-lmf no cleaned WN-LMF file is written, one left by
     an earlier build is removed, and the logs and .cyg files still are."""
     manifest = f"# converter {_current_converter()}\nkin-ar-0.1.xml\n"
     out = _run_batch(tmp_path, monkeypatch, {
-        "manifest.txt": manifest, "kin-ar-0.1.xml": "<old/>"}, with_clmf=False)
+        "manifest.txt": manifest, "kin-ar-0.1.xml": "<old/>"}, with_lmf=False)
     assert not list(out.glob("*-0.1.xml"))
     assert (out / "kin-ar-0.1_log.json").exists()
     assert sorted(p.name for p in (tmp_path / "cyg").glob("*-0.1.cyg")) == [
@@ -445,7 +449,7 @@ def test_batch_without_clmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
 def test_batch_writes_cili_cyg(tmp_path, monkeypatch):
     """Step 1 writes CILI as cili.cyg beside the cleaned files."""
     from cygnet_build.format import cyg
-    _run_batch(tmp_path, monkeypatch, {}, with_clmf=False)
+    _run_batch(tmp_path, monkeypatch, {}, with_lmf=False)
     records = cyg.read_cyg(tmp_path / "cyg" / "cili.cyg")[1]
     assert [r.id for r in records if isinstance(r, cyg.Concept)] == ["cili.i100"]
 
@@ -489,7 +493,7 @@ def test_batch_in_worker_processes_matches_one_at_a_time(tmp_path):
         cili = _write(work / "cili.tsv", cili_text)
         out = work / "presynth"
         errors = batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
-                                 output_dir=out, jobs=jobs, with_clmf=True)
+                                 output_dir=out, jobs=jobs, with_lmf=True)
         assert errors == 0
         outputs[jobs] = {p.name: p.read_bytes() for p in sorted(out.iterdir())
                          if p.suffix in (".xml", ".json") and not p.name.endswith("_log.json")}

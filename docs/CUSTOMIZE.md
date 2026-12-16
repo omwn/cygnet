@@ -164,19 +164,25 @@ gloss the wordnet gives itself is kept.
 ### Machine-translated glosses
 
 A concept that only has glosses in other languages can get an English one
-by machine translation (Step 4, `cygnet_build/mtg.py`).  The translations
-of each wordnet are kept in one file,
-`<work dir>/bin/cyg/translations/<wordnet id>.cyg.gz`, and every build
-checks it: a file whose recorded hash of the source glosses and MT model
-still match is used as it is, a stale one is reported.  To translate, pass
+by machine translation (Step 4, `cygnet_build/mtg.py`).  All the
+translations are kept in one file, `<work dir>/bin/cyg/translations.cyg.gz`,
+each with the concept, language and exact text of the gloss it
+translates.  Every build compares it with the glosses, and the merge uses
+the translations whose gloss is unchanged.  To translate, pass
 `--with-translate` to `build.sh` (it needs `argostranslate`, installed with
-`uv sync --extra translate`, and takes hours for a large wordnet); only the
-glosses that are new or changed since the last run are translated, so
-keep the `translations/` directory and `bin/translated_glosses.jsonl`
-between builds.  Without it the build goes on without the translations it
-lacks.  Cygnet's own release takes the files from its `translated-glosses`
-GitHub release (`python -m cygnet_build.mtg fetch` downloads them), which
-`scripts/upload_translations.sh` keeps up to date.
+`uv sync --extra translate`, which downloads a model per language and
+takes hours for a large wordnet): only the glosses without a translation
+of their current text are translated, and the translations of glosses
+that have gone are dropped, so keep `translations.cyg.gz` between builds.
+`bin/translated_glosses.jsonl` is a journal of every gloss translated: if
+a run is interrupted, the next one picks up where it stopped.
+`--translate-budget MINUTES` stops translating after so long and builds
+with what there is; `--retranslate-all` translates everything again.
+Without `--with-translate` the build goes on without the translations it
+lacks.  To start from Cygnet's own translations, download its file
+(`uv run python -m cygnet_build.mtg fetch <work dir>/bin/cyg/translations.cyg.gz`,
+from the `translated-glosses` GitHub release); a wordnet that is in
+Cygnet's build then needs only the glosses Cygnet's file lacks.
 
 ---
 
@@ -240,12 +246,16 @@ All fields are optional — omit anything you don't need to override.
 
 ### Header layout
 
-The header has two sides that are independently customisable:
+The header is one row on a wide screen, with two parts that are
+independently customisable at its ends:
 
 ```
-[ icon  title ]                          [ logo.name  logo.src ]
-  (left side)                               (right side)
+[ icon  title ]  [ tabs ]  [ search box  ⓘ ] [ ⚙ ]  [ logo.name  logo.src ]
+  (left side)                                           (right side)
 ```
+
+On a narrower screen it wraps: the left and right sides on the first line,
+then the tabs, then the search box.
 
 - **Left side**: controlled by `icon`, `title`, and optionally `url`.
   By default clicking the title resets the search.  Set `url` to link
@@ -270,7 +280,7 @@ The header has two sides that are independently customisable:
 | `databases.provenance.filename` | `"provenance.db.gz"` | Provenance DB filename; same directory as `index.html` |
 | `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
 | `databases.provenance.description` | — | One-line description shown in About tab |
-| `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet, made only by `build.sh --with-clmf`) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
+| `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet, made only by `build.sh --with-lmf`) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
 | `data.wholeFileMax` | `1048576` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request; larger ones are read in parts. GitHub Pages answers `Range`. On a host that does not, set this above the size of your largest pack (`data/manifest.json` lists them), so that every pack is fetched whole |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
@@ -425,11 +435,14 @@ format, `$CYGNET_WORK/bin/cyg/mywn-VERSION.cyg` (`CYG_FORMAT.md`), with
 changed or dropped; the merge reads the `.cyg` files only.
 `uv run python scripts/report.py --md <file>` (run in the cygnet
 directory) turns the log into a report of the issues found, phrased for
-the wordnet's maintainers — see `REPORT.md`.  With `build.sh --with-clmf`
+the wordnet's maintainers — see `REPORT.md`.  With `build.sh --with-lmf`
 (off by default), Step 1 also writes a cleaned WN-LMF copy,
-`bin/cygnets_presynth/mywn-VERSION.xml` (version suffixed `.clmf`), which
-loads in the `wn` library and validates against the WN-LMF 1.4 DTD, and
-the pipeline's `06_package_lmf.py` packages each cleaned file with that log, the release's `citation.bib`, `README` and
+`bin/cygnets_presynth/mywn-VERSION.xml` (version suffixed `.cyg-lmf`), which
+loads in the `wn` library and validates against the WN-LMF 1.4 DTD; after
+the merge, the pipeline's `06_package_lmf.py` removes from it the hyponymy
+the merge removed, writes the result to
+`$CYGNET_WORK/bin/lmf/mywn-VERSION.xml` (the file to send upstream), and
+packages it with its log, the release's `citation.bib`, `README` and
 `LICENSE` (a `citation.bib` is made from the header when the release has
 none) as `$CYGNET_WORK/web/lmf/mywn-VERSION.tar.gz`, which the wordnet's
 summary page in the UI then offers for download beside the original release

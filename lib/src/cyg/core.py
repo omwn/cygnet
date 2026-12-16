@@ -646,8 +646,8 @@ class Lexeme(_Item):
     @property
     def index(self) -> str:
         """The lexeme's Cygnet index, made from its data: ``"en:dog"``, with
-        ``~`` and a hash of its variants when another lexeme of the language
-        has the same lemma (``"en:colour~1a2b3c4d"``)."""
+        ``~`` and a hash of its variants if it has any
+        (``"en:colour~1a2b3c4d"``)."""
         return self._index
 
     @property

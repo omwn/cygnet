@@ -159,9 +159,9 @@ hot.related("extension_of")       # metaphors, metonyms, ... of this sense
 ```python
 db.lexemes(form="run", langs="en")      # one lexeme per language and set of wordforms
 lx = db.lexemes(form="ran")[0]
-lx.index            # "en:run~…": its Cygnet index, made from its data
-                    # ("en:dog"; "~" and a hash of the variants when another
-                    # lexeme of the language has the same lemma)
+lx.index            # "en:run~…": its Cygnet index, made from its own data
+                    # ("en:cat" for a lexeme with no variants; else "~" and
+                    # a hash of the variants follow)
 lx.lemma            # "run"
 lx.lang             # "en"
 lx.class_           # Class.VERB: the class of its first sense's concept

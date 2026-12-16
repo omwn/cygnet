@@ -8,8 +8,11 @@ files it planned.  Step 5 and the reporting scripts read them back.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+
+from cygnet_build.format import cyg
 
 # Lists the outputs Step 1 planned, one per line, after a comment line naming
 # the cleaner version that made them; anything else in the directory is left over
@@ -21,7 +24,13 @@ MANIFEST_NAME = "manifest.txt"
 # lexicon a member of a multi-lexicon release depends on.  Step 6 packages
 # from it and Step 5 puts the URL in the wordnet summaries.
 SOURCES_NAME = "sources.json"
+# What the merge's "no cross-class hyponymy" did (Step 5's
+# MergeBuilder.write_class_report()), by resource; Step 6 leaves the
+# relations it removed out of the cleaned WN-LMF files.
+CLASS_REPORT_NAME = "cross_class_hyponymy.json"
 _CONVERTER_PREFIX = "# converter "
+# Step 1's default output directory, beside bin/cyg
+PRESYNTH_DIR_NAME = "cygnets_presynth"
 
 
 def log_path(xml_path: Path | str) -> Path:
@@ -157,3 +166,29 @@ def read_left_out(presynth: Path, sources: Mapping[str, dict]) -> dict[str, dict
         if log.exists():
             left_out.update(json.loads(log.read_text(encoding="utf-8")).get("left_out", {}))
     return {code: left_out[code] for code in sources if code in left_out}
+
+
+def example_counts(cyg_path: Path | str) -> tuple[int, int]:
+    """How many examples Step 1 kept in a .cyg file, and how many of the
+    source's it discarded (no sense's word found, a bad span, a sense left
+    out: an example in Cygnet belongs to senses only).
+
+    The counts are the cleaning log's ``cyg.examples`` (the log of
+    ``bin/cyg/<stem>.cyg`` is ``bin/cygnets_presynth/<stem>_log.json``).
+    A file with no such log (a .cyg source copied as it is) discarded
+    nothing: its examples are counted in the file.
+
+    Args:
+        cyg_path: A .cyg file of bin/cyg.
+
+    Returns:
+        (kept, discarded).
+    """
+    cyg_path = Path(cyg_path)
+    stem = cyg_path.name.split(".cyg")[0]
+    log = cyg_path.parent.parent / PRESYNTH_DIR_NAME / f"{stem}_log.json"
+    if log.exists():
+        counts = json.loads(log.read_text(encoding="utf-8")).get("cyg", {}).get("examples")
+        if counts is not None:
+            return counts.get("kept", 0), counts.get("discarded", 0)
+    return cyg.count_examples(cyg_path), 0
