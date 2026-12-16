@@ -50,6 +50,59 @@
             from { opacity: 0; transform: scale(0.96); }
             to   { opacity: 1; transform: scale(1); }
         }
+        @keyframes sheet-in {
+            from { transform: translateY(100%); }
+            to   { transform: translateY(0); }
+        }
+        .tip-sheet { animation: sheet-in 0.15s ease-out; }
+        .tip { cursor: help; }
+        /* Long words (URLs, code in examples) break rather than widen the page. */
+        .wrap-anywhere { overflow-wrap: anywhere; }
+
+        /* Touch screens (no hover): what shows on hover elsewhere is always
+           shown, or opens with a tap. */
+        @media (hover: none) {
+            .rg-expand[data-side="down"][aria-expanded="false"] { opacity: 1; }
+            .hover-preview { display: none !important; }
+            .tip { text-decoration: underline dotted; text-underline-offset: 2px; }
+        }
+        @media (pointer: coarse) {
+            .rg-hit { r: 13px; }
+        }
+
+        /* Phones (narrower than Tailwind's sm, 640px). */
+        @media (max-width: 639px) {
+            /* 16px text in fields: iOS zooms into anything smaller. */
+            input, select, textarea { font-size: 16px !important; }
+            /* Primary controls are at least 44px square to tap. */
+            .tap { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
+            .tap-row { min-height: 44px; }
+            .tap.justify-center { justify-content: center; }
+            /* The tabs on one line, scrolled sideways if they do not fit. */
+            [data-testid="tabs"] { scrollbar-width: none; }
+            [data-testid="tabs"]::-webkit-scrollbar { display: none; }
+            /* A table of class "rtable" becomes a list of cards: one per row,
+               each cell on a line of its own after its column's name
+               (data-label). */
+            table.rtable, .rtable tbody, .rtable td { display: block; width: 100%; }
+            .rtable thead { display: none; }
+            .rtable tr { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; }
+            .rtable td { padding: 0.125rem 0 !important; text-align: left !important;
+                         white-space: normal !important; overflow-wrap: anywhere; }
+            .rtable td[data-label]::before { content: attr(data-label) ": "; color: #64748b; font-size: 0.75rem;
+                                              font-weight: 600; text-transform: uppercase; letter-spacing: 0.025em; }
+            .rtable td.rtable-title { font-size: 1rem; order: -1; }
+            .rtable td.rtable-title::before { content: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
+        }
     </style>
 </head>
 <body>
@@ -1263,11 +1316,22 @@
                 minX = Math.min(minX, left); maxX = Math.max(maxX, left + c.w);
                 minY = Math.min(minY, c.y - 12); maxY = Math.max(maxY, c.y + 4);
             }
-            const half = Math.max(-minX, maxX) + RG.margin;
-            const w = Math.max(width, Math.ceil(2 * half));
+            // The centre in the middle of the box; on a narrow screen (a
+            // phone) the box only as wide as what is drawn, so that a graph
+            // with parts on one side only still fits.
+            let x0, w;
+            if (narrow) {
+                const span = Math.ceil(maxX - minX + 2 * RG.margin);
+                w = Math.max(width, span);
+                x0 = span <= width ? Math.floor((minX + maxX - width) / 2) : Math.floor(minX - RG.margin);
+            } else {
+                const half = Math.max(-minX, maxX) + RG.margin;
+                w = Math.max(width, Math.ceil(2 * half));
+                x0 = -w / 2;
+            }
             return {
                 nodes, edges: edgeList, captions,
-                box: { x: -w / 2, y: Math.floor(minY - RG.margin), w, h: Math.ceil(maxY - minY + 2 * RG.margin) },
+                box: { x: x0, y: Math.floor(minY - RG.margin), w, h: Math.ceil(maxY - minY + 2 * RG.margin) },
             };
         }
 
@@ -1335,6 +1399,9 @@
             const outerRef = useRef(null);
             const scrollRef = useRef(null);
             const centredRef = useRef(false);
+            // Until the reader scrolls the box, each layout puts the centre
+            // in view (labels read later make the layout wider).
+            const touchedRef = useRef(false);
             const [width, setWidth] = useState(0);
             const [limits, setLimits] = useState({});
             const [expanded, setExpanded] = useState(() => new Map());
@@ -1378,9 +1445,9 @@
             useLayoutEffect(() => {
                 if (!layout) return;
                 const scroller = scrollRef.current;
-                if (!centredRef.current && scroller) {
+                if ((!centredRef.current || !touchedRef.current) && scroller) {
                     centredRef.current = true;
-                    scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+                    scroller.scrollLeft = Math.max(0, -layout.box.x - scroller.clientWidth / 2);
                     scroller.scrollTop = Math.max(0, -layout.box.y - scroller.clientHeight / 2);
                 }
                 const renders = window._graphTestHook.renders;
@@ -1425,7 +1492,9 @@
             return (
                 <div ref={outerRef} className="relation-graph" data-kind={kind} onClick={e => e.stopPropagation()}>
                     <div ref={scrollRef} className="rg-scroll overflow-auto rounded-lg border border-slate-200 bg-white"
-                        style={{ maxHeight, scrollbarGutter: 'stable' }}>
+                        onPointerDown={() => { touchedRef.current = true; }} onWheel={() => { touchedRef.current = true; }}
+                        onKeyDown={() => { touchedRef.current = true; }}
+                        style={{ maxHeight: `min(${maxHeight}px, 70vh)`, scrollbarGutter: 'stable' }}>
                         {layout && (
                             <svg width={box.w} height={box.h} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
                                 role="group" aria-label={`Relations of ${centreLabel || ''}`}
@@ -1500,6 +1569,8 @@
                                                         onKeyDown={e => activate(e, () => toggleExpand(n.id))}
                                                         style={{ cursor: 'pointer' }}>
                                                         <title>{n.expanded ? 'Hide' : 'Show'} {n.side === 'up' ? 'hypernyms' : 'hyponyms'}</title>
+                                                        {/* A larger, invisible target for a finger (pointer: coarse). */}
+                                                        <circle className="rg-hit" cx={n.x} cy={handleY(n)} r="7" fill="transparent" />
                                                         <circle cx={n.x} cy={handleY(n)} r="7" fill="#fff" stroke="#94a3b8" />
                                                         <text x={n.x} y={handleY(n)} textAnchor="middle" dominantBaseline="central" fontSize="12" fill="#475569">
                                                             {pending.has(n.id) ? '…' : n.expanded ? '−' : '+'}
@@ -2466,6 +2537,21 @@
             const helpRef = useRef(null);
             const tooltipTimerRef = useRef(null);
             const [conceptTooltip, setConceptTooltip] = useState(null); // { id, x, y }
+            // A note opened by a click or tap on a Tip: { text, left, top, bottom }.
+            const [tip, setTip] = useState(null);
+            useEffect(() => {
+                if (!tip) return undefined;
+                const close = () => setTip(null);
+                const onKey = e => { if (e.key === 'Escape') close(); };
+                document.addEventListener('keydown', onKey);
+                window.addEventListener('scroll', close, true);
+                window.addEventListener('resize', close);
+                return () => {
+                    document.removeEventListener('keydown', onKey);
+                    window.removeEventListener('scroll', close, true);
+                    window.removeEventListener('resize', close);
+                };
+            }, [tip]);
 
 
             useClickOutside(settingsRef, settingsOpen, () => setSettingsOpen(false));
@@ -2791,15 +2877,32 @@
             // Unobtrusive note on a machine-translated gloss, e.g. "(from Hungarian)".
             const TranslatedBadge = ({ fromLang, ml = 'ml-1' }) =>
                 fromLang
-                    ? <span className={`text-xs text-slate-500 ${ml}`} title="Machine-translated gloss">(from {getLangName(fromLang)})</span>
+                    ? <Tip text="Machine-translated gloss" className={`text-xs text-slate-500 ${ml}`}>(from {getLangName(fromLang)})</Tip>
                     : null;
+
+            // A note that explains itself: on hover (its title), and with a
+            // click, a tap or Enter, which opens the explanation as a
+            // popover, or as a sheet at the bottom of a phone's screen.
+            const openTip = (e, text) => {
+                e.preventDefault();
+                e.stopPropagation();
+                hideTooltip();
+                const r = e.currentTarget.getBoundingClientRect();
+                setTip(t => t && t.text === text ? null : { text, left: r.left, top: r.top, bottom: r.bottom });
+            };
+            const Tip = ({ text, className = '', children, ...rest }) => (
+                <span role="button" tabIndex={0} title={text} {...rest}
+                    className={`tip ${className}`}
+                    onClick={e => openTip(e, text)}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') openTip(e, text); }}>{children}</span>
+            );
 
             // "(truncated)" after a gloss the source cut short, or after a
             // machine translation of one (see glossTruncation()).
             const TruncatedNote = ({ concept, lang, ml = 'ml-1' }) => {
                 const note = glossTruncation(concept, lang);
                 return note
-                    ? <span className={`text-xs text-slate-500 ${ml}`} title={note} data-truncated="true">(truncated)</span>
+                    ? <Tip text={note} className={`text-xs text-slate-500 ${ml}`} data-truncated="true">(truncated)</Tip>
                     : null;
             };
 
@@ -3369,6 +3472,8 @@
             };
 
             const showTooltip = (id, e) => {
+                // No hover on a touch screen: a tap follows the link.
+                if (window.matchMedia && window.matchMedia('(hover: none)').matches) return;
                 if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current);
                 const x = e.clientX, y = e.clientY;
                 tooltipTimerRef.current = setTimeout(() => {
@@ -3445,7 +3550,7 @@
                     <div className="sense-graph">
                         <button type="button" data-sense-graph-toggle={sid} aria-expanded={open}
                             onClick={e => { e.stopPropagation(); toggleSenseGraph(sid); }}
-                            className="text-xs text-indigo-600 hover:underline">
+                            className="tap text-xs text-indigo-600 hover:underline">
                             {open ? 'Hide graph' : 'Show as a graph'}
                         </button>
                         {open && (
@@ -3563,9 +3668,9 @@
                         (<button onClick={() => { setSelectedWordnet(first.code); setActiveTab('wordnets'); }}
                             className="hover:text-indigo-500 hover:underline">
                             {first.code}{first.version ? `:${shownVersion(first.version)}` : ''}
-                        </button>{rest.length > 0 && <span> +{rest.length}</span>})
+                        </button>{rest.length > 0 && <>{' '}<Tip text={'Sources: ' + rows.map(s => s.code + (s.version ? `:${shownVersion(s.version)}` : '')).join(', ')}>+{rest.length}</Tip></>})
                         {rest.length > 0 && (
-                            <span className="absolute bottom-full left-0 hidden group-hover:flex flex-col bg-white border border-slate-200 rounded shadow-lg text-xs p-1.5 z-10 whitespace-nowrap gap-0.5">
+                            <span className="hover-preview absolute bottom-full left-0 hidden group-hover:flex flex-col bg-white border border-slate-200 rounded shadow-lg text-xs p-1.5 z-10 whitespace-nowrap gap-0.5">
                                 {rows.map((s, i) => (
                                     <button key={i} onClick={() => { setSelectedWordnet(s.code); setActiveTab('wordnets'); }}
                                         className="text-left hover:text-indigo-500 hover:underline">
@@ -3626,9 +3731,9 @@
 
             return (
                 <div className="min-h-screen bg-slate-50 flex flex-col">
-                    <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
-                        <div className="max-w-4xl mx-auto px-4 py-3">
-                            <div className="flex items-center justify-between">
+                    <header className="bg-white border-b border-slate-200 relative sm:sticky top-0 z-10">
+                        <div className="max-w-4xl mx-auto px-4 py-2 sm:py-3">
+                            <div className="flex items-center justify-between gap-3 min-w-0">
                                 <div className="flex items-center gap-3">
                                     {siteConfig.url
                                         ? <a href={siteConfig.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-1.5">
@@ -3647,22 +3752,23 @@
                                             siteConfig.logo.url
                                                 ? <a href={siteConfig.logo.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-2">
                                                       {siteConfig.logo.name && <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800">{siteConfig.logo.name}</span>}
-                                                      <img src={siteConfig.logo.src} alt={siteConfig.logo.alt || ''} className="h-10" />
+                                                      <img src={siteConfig.logo.src} alt={siteConfig.logo.alt || ''} className="h-8 sm:h-10" />
                                                   </a>
                                                 : <span className="flex items-center gap-2">
                                                       {siteConfig.logo.name && <span className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800">{siteConfig.logo.name}</span>}
-                                                      <img src={siteConfig.logo.src} alt={siteConfig.logo.alt || ''} className="h-10" />
+                                                      <img src={siteConfig.logo.src} alt={siteConfig.logo.alt || ''} className="h-8 sm:h-10" />
                                                   </span>
                                           )
                                         : null
                                 )}
                             </div>
-                            <nav className="flex flex-col lg:flex-row lg:items-center gap-3 mt-3 mb-3">
-                                <div className="inline-flex flex-wrap sm:flex-nowrap lg:shrink-0 self-start gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
+                            <nav className="flex flex-col lg:flex-row lg:items-center gap-2 sm:gap-3 mt-2 sm:mt-3 mb-1 sm:mb-3">
+                                {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
+                                <div className="flex sm:inline-flex flex-nowrap overflow-x-auto sm:overflow-visible lg:shrink-0 self-stretch sm:self-start gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
                                     {[['browser','Browse'],['about','About'],['publications','Publications'],['wordnets','Wordnets']].map(([tab, label]) => (
                                         <button key={tab}
                                             onClick={() => { setActiveTab(tab); if (tab === 'wordnets') setSelectedWordnet(null); }}
-                                            className={`px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
+                                            className={`tap justify-center flex-auto sm:flex-none px-2 sm:px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                                                 activeTab === tab
                                                     ? 'bg-white text-slate-900 shadow-sm'
                                                     : 'text-slate-600 hover:text-slate-900'
@@ -3676,7 +3782,7 @@
                                         onKeyPress={handleKeyPress}
                                         placeholder={dbReady ? "word, hot*, *ness, i1234, def:bright" : "Loading…"}
                                         disabled={!dbReady}
-                                        className="flex-grow min-w-0 lg:w-80 h-11 px-4 text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
+                                        className="flex-grow min-w-0 lg:w-80 h-11 px-4 text-base sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
                                     />
                                 <div className="relative group" ref={helpRef}>
                                     <button onClick={() => setHelpOpen(o => !o)}
@@ -3685,7 +3791,7 @@
                                         <InfoIcon className="w-5 h-5" />
                                     </button>
                                     {!helpOpen && (
-                                        <div onClick={() => setHelpOpen(true)} className="absolute right-0 top-full mt-1 hidden group-hover:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-30 w-64 space-y-1.5 cursor-pointer">
+                                        <div onClick={() => setHelpOpen(true)} className="hover-preview absolute right-0 top-full mt-1 hidden group-hover:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-30 w-64 space-y-1.5 cursor-pointer">
                                             <div><span className="font-mono font-semibold">word</span> — exact match</div>
                                             <div><span className="font-mono font-semibold">hot*</span> or <span className="font-mono font-semibold">*ness</span> — glob (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
                                             <div><span className="font-mono font-semibold">i1234</span> or <span className="font-mono font-semibold">cili.i1234</span> — look up concept by ILI</div>
@@ -3697,7 +3803,7 @@
                                         <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-20 sm:top-full sm:mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-black/5 z-20 sm:w-96 max-h-[75vh] overflow-y-auto">
                                             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
                                                 <h3 className="text-sm font-semibold text-slate-900">Search help</h3>
-                                                <button onClick={() => setHelpOpen(false)} aria-label="Close" className="sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-1">
+                                                <button onClick={() => setHelpOpen(false)} aria-label="Close" className="tap justify-center sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-2">
                                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5"><path d="M18 6 6 18M6 6l12 12" /></svg>
                                                 </button>
                                             </div>
@@ -3723,7 +3829,7 @@
                                         a select laid over the label, so the label stays as narrow
                                         as the language's name. */}
                                     <label title="Change display language" data-testid="display-language"
-                                        className="relative h-11 px-3 flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-600 text-sm font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-2">
+                                        className="relative h-11 px-3 hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-600 text-sm font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-2">
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
                                             <circle cx="12" cy="12" r="10" />
                                             <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
@@ -3751,7 +3857,7 @@
                                         <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-20 sm:top-full sm:mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-black/5 z-20 sm:w-96 max-h-[75vh] overflow-y-auto">
                                             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 sticky top-0 bg-white">
                                                 <h3 className="text-sm font-semibold text-slate-900">Settings</h3>
-                                                <button onClick={() => setSettingsOpen(false)} aria-label="Close" className="sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-1">
+                                                <button onClick={() => setSettingsOpen(false)} aria-label="Close" className="tap justify-center sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-2">
                                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5"><path d="M18 6 6 18M6 6l12 12" /></svg>
                                                 </button>
                                             </div>
@@ -3771,13 +3877,13 @@
                                                         {glossLanguage !== 'en' && (
                                                             <p className="text-xs text-slate-500 pl-1">Labels and glosses fall back to English if unavailable</p>
                                                         )}
-                                                        <label className="flex items-center gap-2 cursor-pointer">
+                                                        <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
                                                             <input type="checkbox" checked={showPronunciation}
                                                                 onChange={e => { setShowPronunciation(e.target.checked); localStorage.setItem('showPronunciation', e.target.checked); }}
                                                                 className="cursor-pointer" />
                                                             <span className="text-sm text-slate-600">Show pronunciation</span>
                                                         </label>
-                                                        <label className="flex items-center gap-2 cursor-pointer">
+                                                        <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
                                                             <input type="checkbox" checked={compactView}
                                                                 onChange={e => { setCompactView(e.target.checked); localStorage.setItem('compactView', e.target.checked); }}
                                                                 className="cursor-pointer" />
@@ -3793,7 +3899,7 @@
                                                                 <option value="none">Hidden</option>
                                                             </select>
                                                         </div>
-                                                        <label className="flex items-center gap-2 cursor-pointer">
+                                                        <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
                                                             <input type="checkbox" checked={showProvenance}
                                                                 onChange={e => {
                                                                     setShowProvenance(e.target.checked);
@@ -3819,9 +3925,9 @@
                                                                         className="text-xs text-indigo-600 hover:underline">clear</button>
                                                                 )}
                                                             </div>
-                                                            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 max-h-48 overflow-y-auto pr-1 border border-slate-100 rounded-lg p-2">
+                                                            <div className="grid grid-cols-2 gap-x-3 gap-y-0 sm:gap-y-1.5 max-h-48 overflow-y-auto pr-1 border border-slate-100 rounded-lg p-2">
                                                                 {allLanguages.sort((a, b) => getLangName(a).localeCompare(getLangName(b))).map(lang => (
-                                                                    <label key={lang} className="flex items-center gap-1.5 cursor-pointer">
+                                                                    <label key={lang} className="flex items-center gap-1.5 cursor-pointer py-1.5 sm:py-0">
                                                                         <input type="checkbox" checked={languageFilter.has(lang)}
                                                                             onChange={() => {
                                                                                 const nf = new Set(languageFilter);
@@ -3830,7 +3936,7 @@
                                                                                 setSenseFilter(null);
                                                                                 if (currentSearch) performSearch(currentSearch, nf, posFilter, null);
                                                                             }} className="cursor-pointer shrink-0" />
-                                                                        <span className="text-xs truncate">{getLangFullName(lang)}</span>
+                                                                        <span className="text-sm sm:text-xs truncate">{getLangFullName(lang)}</span>
                                                                     </label>
                                                                 ))}
                                                             </div>
@@ -3843,9 +3949,9 @@
                                                                         className="text-xs text-indigo-600 hover:underline">clear</button>
                                                                 )}
                                                             </div>
-                                                            <div className="flex flex-wrap gap-2">
+                                                            <div className="flex flex-wrap gap-x-3 gap-y-0 sm:gap-2">
                                                                 {allPosValues.map(pos => (
-                                                                    <label key={pos} className="flex items-center gap-1 cursor-pointer" data-class={pos}>
+                                                                    <label key={pos} className="flex items-center gap-1 cursor-pointer py-1.5 sm:py-0" data-class={pos}>
                                                                         <input type="checkbox" checked={posFilter.has(pos)}
                                                                             onChange={() => {
                                                                                 const nf = new Set(posFilter);
@@ -3854,7 +3960,7 @@
                                                                                 setSenseFilter(null);
                                                                                 if (currentSearch) performSearch(currentSearch, languageFilter, nf, null);
                                                                             }} className="cursor-pointer" />
-                                                                        <span className="text-xs">{className(pos, true)}</span>
+                                                                        <span className="text-sm sm:text-xs">{className(pos, true)}</span>
                                                                     </label>
                                                                 ))}
                                                             </div>
@@ -3894,7 +4000,7 @@
                         </div>
                     )}
 
-                    <main className="w-full max-w-4xl mx-auto px-4 pt-6 pb-4 flex-grow">
+                    <main className="w-full max-w-4xl mx-auto px-4 pt-4 sm:pt-6 pb-4 flex-grow">
                         {dbError && (
                             // Rendered unconditionally (not nested under any
                             // activeTab block) — the useEffect above switches
@@ -3930,7 +4036,7 @@
                                     </div>
                                 )}
                                 {view === 'search' && dbReady && !currentSearch && !senseFilter && (
-                                    <div className="max-w-lg mx-auto mt-16 text-slate-600 space-y-5">
+                                    <div className="max-w-lg mx-auto mt-6 sm:mt-16 text-slate-600 space-y-5">
                                         <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Each result shows the word and its sense index, then its concept: label, class and gloss. Click the concept to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages; click elsewhere on the result to open its details: pronunciations, pictogram, variants, synonyms, examples and sense relations.</p>
                                         <p className="text-sm">A <strong>core concept</strong> is one of the 4,960 widely-known concepts of the OMWN core set: its concept view is headed “Core concept”. A gloss marked “(truncated)” is only the start of the gloss its source gives.</p>
                                         <div className="bg-slate-50 border border-slate-200 rounded p-4 space-y-1.5 text-sm">
@@ -3957,7 +4063,7 @@
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-base text-slate-700">Filtered to a single sense</span>
                                                     <button onClick={() => { setSenseFilter(null); performSearch(currentSearch, languageFilter, posFilter, null); }}
-                                                        className="text-sm text-indigo-600 hover:underline font-medium">Clear filter</button>
+                                                        className="tap text-sm text-indigo-600 hover:underline font-medium">Clear filter</button>
                                                 </div>
                                             </div>
                                         )}
@@ -4039,7 +4145,7 @@
                                                                     <div key={pos} className="pl-1">
                                                                         {!senseFilter && (
                                                                             <button onClick={() => toggleSection(`pos-${lang}-${pos}`)}
-                                                                                className="sr-pos-head w-full flex items-center justify-between py-2 hover:bg-slate-50">
+                                                                                className="sr-pos-head tap w-full flex items-center justify-between py-2 hover:bg-slate-50">
                                                                                 <h4 className="font-semibold text-slate-700">{className(pos, true)}</h4>
                                                                                 <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`pos-${lang}-${pos}`]} className="w-3.5 h-3.5" /></span>
                                                                             </button>
@@ -4078,7 +4184,7 @@
                                                                                                         className={`px-1 py-1.5 border-t border-slate-100 first:border-t-0 sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
                                                                                                         <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-0">
-                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:pr-3 sm:max-w-[14rem] break-words">
+                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:pr-3 sm:max-w-[14rem] wrap-anywhere">
                                                                                                                 <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
                                                                                                             </div>
                                                                                                             <div className="sr-concept flex-1 min-w-0 sm:border-l sm:border-slate-200 sm:pl-3">
@@ -4089,7 +4195,7 @@
                                                                                                                         onMouseLeave={hideTooltip}
                                                                                                                         style={{textDecoration:'none',color:'inherit'}}
                                                                                                                         className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                                                                                                                        <span className="sr-def text-base break-words leading-6">
+                                                                                                                        <span className="sr-def text-base wrap-anywhere leading-6">
                                                                                                                             {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
                                                                                                                             {/* sr-pos: hidden in the compact view, but only under a class heading */}
                                                                                                                             <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
@@ -4103,7 +4209,7 @@
                                                                                                                     )}
                                                                                                                 </div>
                                                                                                                 {isExpanded && (
-                                                                                                                    <div className="sr-details mt-2 px-1.5 flex items-start gap-3">
+                                                                                                                    <div className="sr-details wrap-anywhere mt-2 px-1.5 flex items-start gap-3">
                                                                                                                         <div className="flex-1 min-w-0 space-y-2">
                                                                                                                             {prons && (
                                                                                                                                 <div className="sr-prons text-sm text-slate-600">
@@ -4165,7 +4271,7 @@
                                                                                                                                 className="sr-picto-link flex-shrink-0"
                                                                                                                                 title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}>
                                                                                                                                 <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
-                                                                                                                                    alt="" className={`sr-picto h-16 w-16 object-contain${pictoBorrowed ? ' picto-borrowed' : ''}`}
+                                                                                                                                    alt="" className={`sr-picto h-12 w-12 sm:h-16 sm:w-16 object-contain${pictoBorrowed ? ' picto-borrowed' : ''}`}
                                                                                                                                     onError={e => { e.target.parentElement.style.display = 'none'; }} />
                                                                                                                             </a>
                                                                                                                         )}
@@ -4244,13 +4350,14 @@
 
                                     return (
                                         <div>
-                                            <button onClick={handleBackToSearch} className="mb-4 text-indigo-600 hover:underline">← Back to search</button>
-                                            <div className="mb-4 flex gap-4 items-start">
-                                                <div className="flex-1">
+                                            <button onClick={handleBackToSearch} className="tap mb-4 text-indigo-600 hover:underline">← Back to search</button>
+                                            <div className="mb-4 flex gap-3 sm:gap-4 items-start">
+                                                <div className="flex-1 min-w-0 wrap-anywhere">
                                                     <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1"
-                                                        title={isCoreConcept ? 'A widely-known concept: one of the 4,960 OMWN core concepts' : undefined}
                                                         data-core={isCoreConcept ? 'true' : undefined}>
-                                                        {isCoreConcept ? 'Core concept' : 'Concept'}
+                                                        {isCoreConcept
+                                                            ? <Tip text="A widely-known concept: one of the 4,960 OMWN core concepts">Core concept</Tip>
+                                                            : 'Concept'}
                                                     </p>
                                                     <p className="text-base">
                                                         {conceptLabel && <><span className="font-medium">{conceptLabel}</span>{' · '}</>}<span className="text-slate-600 italic">{className(concept.class)}</span>{' · '}
@@ -4276,9 +4383,9 @@
                                                 {(() => {
                                                     const { ids, isIndirect } = getArasaacFallback(concept);
                                                     if (!ids) return null;
-                                                    const imgClass = `h-24 w-24 object-contain${isIndirect ? ' picto-borrowed' : ''}`;
+                                                    const imgClass = `h-16 w-16 sm:h-24 sm:w-24 object-contain${isIndirect ? ' picto-borrowed' : ''}`;
                                                     return (
-                                                        <div className="flex flex-wrap gap-2 shrink-0">
+                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 shrink-0">
                                                             {ids.map(id => (
                                                                 <a key={id} href={`https://arasaac.org/pictograms/en/${id}`} target="_blank" rel="noopener noreferrer" title={`ARASAAC pictogram ${id}${isIndirect ? ' (from hypernym)' : ''}`}>
                                                                     <img
@@ -4315,13 +4422,14 @@
 
                                                 return (
                                                 <div className="mb-4">
-                                                    <div className="flex items-center gap-3 mb-2">
+                                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
                                                         <h3 className="font-semibold text-base">Related Concepts</h3>
-                                                        <div className="flex rounded border border-slate-300 overflow-hidden text-xs">
+                                                        <div className="flex rounded border border-slate-300 overflow-hidden text-sm sm:text-xs" role="group" aria-label="Show related concepts as">
                                                             {['graph','text','none'].map(mode => (
                                                                 <button key={mode}
                                                                     onClick={() => { setRelationsView(mode); localStorage.setItem('relationsView', mode); }}
-                                                                    className={`px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                                                                    aria-pressed={relationsView === mode}
+                                                                    className={`tap justify-center px-3 sm:px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
                                                                     {mode.charAt(0).toUpperCase() + mode.slice(1)}
                                                                 </button>
                                                             ))}
@@ -4392,11 +4500,9 @@
                                                                         {li?.form || `#${rel.to}`}
                                                                         {<LangBadge lang={li?.lang} currentLang={glossLanguage} ml="ml-0.5" />}
                                                                     </a>
-                                                                    {rel.subtypeLabel && (
-                                                                        <span className="text-slate-400 text-xs italic" title={rel.subtype || ''}>
-                                                                            ({rel.subtypeLabel})
-                                                                        </span>
-                                                                    )}
+                                                                    {rel.subtypeLabel && (rel.subtype
+                                                                        ? <Tip text={rel.subtype} className="text-slate-400 text-xs italic">({rel.subtypeLabel})</Tip>
+                                                                        : <span className="text-slate-400 text-xs italic">({rel.subtypeLabel})</span>)}
                                                                     {renderCompactProvenance('concepts', rel.to)}
                                                                 </span>
                                                             );
@@ -4425,11 +4531,9 @@
                                                                     {li?.lang && li.lang !== glossLanguage && conceptLabel === targetLabel && (
                                                                         <LangBadge lang={li.lang} currentLang={glossLanguage} ml="" />
                                                                     )}
-                                                                    {subtypeLabel && (
-                                                                        <span className="text-slate-400 text-xs italic" title={subtype || ''}>
-                                                                            ({subtypeLabel})
-                                                                        </span>
-                                                                    )}
+                                                                    {subtypeLabel && (subtype
+                                                                        ? <Tip text={subtype} className="text-slate-400 text-xs italic">({subtypeLabel})</Tip>
+                                                                        : <span className="text-slate-400 text-xs italic">({subtypeLabel})</span>)}
                                                                     {renderCompactProvenance('senses', parseInt(toSenseId))}
                                                                 </span>
                                                             );
@@ -4518,12 +4622,12 @@
                                                                 loadMainDb().catch(() => {}).finally(() => setPathDbLoading(false));
                                                             }}
                                                             disabled={pathDbLoading}
-                                                            className="px-3 py-1.5 text-sm rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                                                            className="tap px-3 py-1.5 text-sm rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
                                                             {pathDbLoading ? (dbProgress || 'Loading…') : 'Load full dataset to find a path'}
                                                         </button>
                                                     ) : (
                                                     <div className="flex gap-2 mb-2 items-center flex-wrap">
-                                                        <div className="relative">
+                                                        <div className="relative flex-1 min-w-0 sm:flex-none">
                                                             <input
                                                                 type="text"
                                                                 value={pathTargetIli}
@@ -4540,12 +4644,12 @@
                                                                 }}
                                                                 onKeyDown={e => { if (e.key === 'Enter' && pathTargetRowid) runPath(pathTargetRowid); if (e.key === 'Escape') setPathWordSuggestions([]); }}
                                                                 placeholder="word or ILI (e.g. dog, i46360)"
-                                                                className="w-52 h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                                                                className="w-full sm:w-52 h-11 sm:h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                                                             />
                                                             {pathWordSuggestions.length > 0 && (
-                                                                <div className="absolute z-50 top-full left-0 mt-1 w-80 bg-white border border-slate-300 rounded shadow-lg text-sm max-h-48 overflow-y-auto">
+                                                                <div className="absolute z-50 top-full left-0 mt-1 w-80 max-w-[calc(100vw-2rem)] bg-white border border-slate-300 rounded shadow-lg text-sm max-h-48 overflow-y-auto">
                                                                     {pathWordSuggestions.map((s, i) => (
-                                                                        <button key={i} className="w-full text-left px-3 py-1.5 hover:bg-indigo-50 flex gap-2 items-baseline"
+                                                                        <button key={i} className="tap-row w-full text-left px-3 py-1.5 hover:bg-indigo-50 flex gap-2 items-baseline"
                                                                             onMouseDown={e => { e.preventDefault();
                                                                                 setPathTargetRowid(s.rowid);
                                                                                 setPathTargetIli(s.form);
@@ -4564,7 +4668,7 @@
                                                         <button
                                                             onClick={() => pathTargetRowid && runPath(pathTargetRowid)}
                                                             disabled={!pathTargetRowid || pathDbLoading}
-                                                            className="px-3 py-1 text-sm rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                                                            className="tap justify-center px-3 py-1 text-sm rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
                                                             {pathDbLoading ? 'Finding…' : 'Find path'}
                                                         </button>
                                                     </div>
@@ -4663,10 +4767,10 @@
                                     }
                                     return (
                                         <div>
-                                            <button onClick={handleBackToSearch} className="mb-4 text-indigo-600 hover:underline">← Back to search</button>
+                                            <button onClick={handleBackToSearch} className="tap mb-4 text-indigo-600 hover:underline">← Back to search</button>
                                             <div className="mb-4">
                                                 <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1">Sense</p>
-                                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1">{sense.l}</h2>
+                                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1 wrap-anywhere">{sense.l}</h2>
                                                 {showPronunciation && sense.p && sense.p.length > 0 && (
                                                     <div className="text-base text-slate-500 mb-1">
                                                         {sense.p.map((p, i) => (
@@ -4713,7 +4817,7 @@
                                                     <h3 className="font-semibold mb-2">Examples:</h3>
                                                     <div className="ml-2 space-y-1">
                                                         {sense.ex.map((ex, i) => (
-                                                            <div key={i} className="text-slate-700">"{renderExample(ex)}"</div>
+                                                            <div key={i} className="text-slate-700 wrap-anywhere">"{renderExample(ex)}"</div>
                                                         ))}
                                                     </div>
                                                 </div>
@@ -4783,7 +4887,7 @@
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                             <h3 className="text-base font-semibold text-slate-900 mb-3">Wordnets in this build</h3>
                                             <div className="overflow-x-auto">
-                                            <table className="w-full text-sm">
+                                            <table className="rtable w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Language</th>
@@ -4796,16 +4900,16 @@
                                                     {wns.map((r, i) => (
                                                         <tr key={r.code}
                                                             className={`border-b border-slate-100 last:border-b-0 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2 whitespace-nowrap">
+                                                            <td className="px-3 py-2 whitespace-nowrap" data-label="Language">
                                                                 {r.language ? getLangFullName(r.language) : '—'}
                                                             </td>
-                                                            <td className="px-3 py-2 font-medium">
+                                                            <td className="rtable-title px-3 py-2 font-medium">
                                                                 {r.url
                                                                     ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{r.label || r.code}</a>
                                                                     : (r.label || r.code)}
                                                             </td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Concepts">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Senses">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -4939,7 +5043,7 @@
                                 <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Publications</h2>
                                 <ul className="space-y-4 mb-8">
                                     {(siteConfig.publications || []).map((pub, i) => (
-                                        <li key={`cfg-pub-${i}`} className="text-sm text-slate-800"
+                                        <li key={`cfg-pub-${i}`} className="text-sm text-slate-800 wrap-anywhere"
                                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(pub) }} />
                                     ))}
                                 </ul>
@@ -4961,7 +5065,7 @@
                                                 {!prefix && labels.length > 1 && <span className="text-slate-500"> ({labels.length} wordnets)</span>}
                                             </>;
                                             return (
-                                                <li key={g.resources[0].code} className="text-sm text-slate-800">
+                                                <li key={g.resources[0].code} className="text-sm text-slate-800 wrap-anywhere">
                                                     {heading}<span className="font-medium">:</span>{' '}
                                                     <span dangerouslySetInnerHTML={{ __html: rstToHtml(g.citation) }} />
                                                 </li>
@@ -4993,7 +5097,7 @@
                                 return (
                                 <div data-testid="wordnet-summary">
                                     <button onClick={() => setSelectedWordnet(null)}
-                                            className="text-sm text-indigo-600 hover:underline mb-4 block">
+                                            className="tap text-sm text-indigo-600 hover:underline mb-4 sm:block">
                                         ← Back to Wordnets
                                     </button>
                                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1">{r.label || r.code}</h2>
@@ -5002,11 +5106,11 @@
                                     <div className="space-y-6">
                                     <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                         <h3 className="text-base font-semibold text-slate-900 mb-2">Metadata</h3>
-                                        <dl className="grid grid-cols-[8rem_1fr] gap-x-2 gap-y-1 text-sm">
+                                        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] sm:grid-cols-[8rem_minmax(0,1fr)] gap-x-2 gap-y-1 text-sm">
                                             {metaRows.map(([label, value, link]) => (
                                                 <React.Fragment key={label}>
                                                     <dt className="font-medium text-slate-500">{label}</dt>
-                                                    <dd className="text-slate-800 break-words">
+                                                    <dd className="text-slate-800 wrap-anywhere">
                                                         {link || /^https?:\/\//.test(value)
                                                             ? <a href={link || value} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{value}</a>
                                                             : String(value)}
@@ -5067,7 +5171,7 @@
                                         )}
                                         {summary?.classStats && (
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                                            <table className="w-full text-sm">
+                                            <table className="rtable w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Class</th>
@@ -5079,11 +5183,11 @@
                                                 <tbody>
                                                     {summary.classStats.map((row, i) => (
                                                         <tr key={row.class} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{className(row.class, true)}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.iliCount.toLocaleString()}</td>
-                                                            <td className="px-3 py-2">
-                                                                <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                                                            <td className="rtable-title px-3 py-2 font-medium sm:font-normal">{className(row.class, true)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Concepts">{row.count.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="With ILI">{row.iliCount.toLocaleString()}</td>
+                                                            <td className="px-3 py-2" data-label="Examples">
+                                                                <div className="inline-flex sm:flex flex-wrap gap-x-3 gap-y-0.5">
                                                                     {(byClass[row.class] || []).map((item, j) => (
                                                                         <a key={j}
                                                                             href={conceptHref(item.concept)}
@@ -5108,7 +5212,7 @@
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                             <h3 className="text-base font-semibold text-slate-900 mb-3">Concept relations</h3>
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                                            <table className="w-full text-sm">
+                                            <table className="rtable w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Relation</th>
@@ -5122,9 +5226,9 @@
                                                         const tgtLabel = row.target ? getConceptLabelDual(row.target, r.language)?.form : null;
                                                         return (
                                                         <tr key={row.type} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{getRelLabel(row.type)}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-xs">
+                                                            <td className="rtable-title px-3 py-2 font-medium sm:font-normal">{getRelLabel(row.type)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Count">{row.count.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-xs" data-label="Example">
                                                                 {srcLabel && tgtLabel ? (
                                                                     <>
                                                                         <a href={conceptHref(row.source)} onClick={e => { onConceptLinkClick(e, row.source); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.source, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{srcLabel}</a>
@@ -5146,7 +5250,7 @@
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                             <h3 className="text-base font-semibold text-slate-900 mb-3">Sense relations</h3>
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                                            <table className="w-full text-sm">
+                                            <table className="rtable w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Relation</th>
@@ -5157,9 +5261,9 @@
                                                 <tbody>
                                                     {summary.senseRelations.map((row, i) => (
                                                         <tr key={row.type} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{getRelLabel(row.type, 'sense')}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.count.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-xs">
+                                                            <td className="rtable-title px-3 py-2 font-medium sm:font-normal">{getRelLabel(row.type, 'sense')}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Count">{row.count.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-xs" data-label="Example">
                                                                 {row.sourceForm && row.targetForm ? (
                                                                     <>
                                                                         <a href={senseHref(row.source)} onClick={e => { onSenseLinkClick(e, row.source); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.sourceForm}</a>
@@ -5203,7 +5307,7 @@
                                                 They were corrected automatically.
                                             </p>
                                             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                                            <table className="w-full text-sm">
+                                            <table className="rtable w-full text-sm">
                                                 <thead>
                                                     <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                         <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Relation</th>
@@ -5215,10 +5319,10 @@
                                                 <tbody>
                                                     {summary.directionSwaps.map((row, i) => (
                                                         <tr key={row.relationType} className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2">{getRelLabel(row.relationType)}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.reversed.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{row.comparable.toLocaleString()}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums">{(row.reversedShare * 100).toFixed(1)}%</td>
+                                                            <td className="rtable-title px-3 py-2 font-medium sm:font-normal">{getRelLabel(row.relationType)}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Reversed">{row.reversed.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Comparable pairs">{row.comparable.toLocaleString()}</td>
+                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Reversed %">{(row.reversedShare * 100).toFixed(1)}%</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -5268,8 +5372,19 @@
                                 {tableResources.length === 0 ? (
                                     <p className="text-slate-600">No resource metadata available.</p>
                                 ) : (
+                                    <>
+                                    {/* A phone shows the rows as cards, without the headings to sort by. */}
+                                    <label className="sm:hidden flex items-center gap-2 mb-3 text-sm text-slate-600">
+                                        Sort by
+                                        <select value={wnSort.col || ''} data-testid="wordnets-sort"
+                                            onChange={e => setWnSort({ col: e.target.value || null, asc: true })}
+                                            className="h-11 px-3 rounded-lg border border-slate-300 bg-white shadow-sm">
+                                            <option value="">—</option>
+                                            {['Language', 'Name', 'Concepts', 'Senses', 'Version', 'Licence'].map(c => <option key={c} value={c}>{c}</option>)}
+                                        </select>
+                                    </label>
                                     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-                                    <table className="w-full text-sm">
+                                    <table className="rtable w-full text-sm" data-testid="wordnets-table">
                                         <thead>
                                             <tr className="bg-slate-50 text-left border-b border-slate-200">
                                                 {sortTh('Language')}
@@ -5290,26 +5405,26 @@
                                                 <tr key={r.code + '|' + i} data-wordnet={r.code}
                                                     onClick={e => { if (!e.target.closest('a, details')) openWordnet(r.code); }}
                                                     className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 cursor-pointer ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                    <td className="px-3 py-2 whitespace-nowrap">
+                                                    <td className="px-3 py-2 whitespace-nowrap" data-label="Language">
                                                         {r.language
                                                             ? <span title={r.language}>{getLangFullName(r.language)}</span>
                                                             : '—'}
                                                     </td>
-                                                    <td className="px-3 py-2 font-medium">
+                                                    <td className="rtable-title px-3 py-2 font-medium">
                                                         <a href={`#/wordnet/${encodeURIComponent(r.code)}`}
                                                             onClick={e => { e.preventDefault(); openWordnet(r.code); }}
                                                             title="Show this wordnet's summary"
                                                             className="text-indigo-600 hover:underline">{r.label || r.code}</a>
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
-                                                    <td className="px-3 py-2 whitespace-nowrap">{shownVersion(r.version) || '—'}</td>
-                                                    <td className="px-3 py-2">
+                                                    <td className="px-3 py-2 text-right tabular-nums" data-label="Concepts">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums" data-label="Senses">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
+                                                    <td className="px-3 py-2 whitespace-nowrap" data-label="Version">{shownVersion(r.version) || '—'}</td>
+                                                    <td className="px-3 py-2" data-label="Citation">
                                                         {r.citation
-                                                            ? <details><summary className="cursor-pointer text-indigo-600 hover:underline list-none w-fit">cite</summary><p className="mt-1 text-xs text-slate-600 max-w-sm">{r.citation}</p></details>
+                                                            ? <details className="inline-block sm:block align-top"><summary className="cursor-pointer text-indigo-600 hover:underline list-none w-fit">cite</summary><p className="mt-1 text-xs text-slate-600 max-w-sm">{r.citation}</p></details>
                                                             : '—'}
                                                     </td>
-                                                    <td className="px-3 py-2 whitespace-nowrap" data-licence>
+                                                    <td className="px-3 py-2 whitespace-nowrap" data-licence data-label="Licence">
                                                         {!licence ? '—'
                                                             : licence.url
                                                             ? <a href={licence.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{licence.name}</a>
@@ -5321,6 +5436,7 @@
                                         </tbody>
                                     </table>
                                     </div>
+                                    </>
                                 )}
                             </div>
                             );
@@ -5351,6 +5467,42 @@
                     </footer>
                     )}
 
+                {tip && (() => {
+                    // A phone's (or any touch screen's): a sheet at the bottom.
+                    const sheet = window.matchMedia && window.matchMedia('(max-width: 639px), (hover: none)').matches;
+                    const close = () => setTip(null);
+                    const closeButton = (
+                        <button type="button" onClick={close} aria-label="Close"
+                            className="tap justify-center flex-shrink-0 -m-2 p-2 text-slate-400 hover:text-slate-700">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                        </button>
+                    );
+                    if (sheet) return (
+                        <div className="fixed inset-0 z-[10000]" onClick={close}>
+                            <div className="absolute inset-0 bg-slate-900/20" />
+                            <div role="dialog" aria-label="Note" data-testid="tip" onClick={e => e.stopPropagation()}
+                                className="tip-sheet absolute inset-x-0 bottom-0 bg-white rounded-t-2xl shadow-2xl border-t border-slate-200 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex items-start gap-3">
+                                <p className="flex-1 text-base text-slate-700 pt-0.5 wrap-anywhere">{tip.text}</p>
+                                {closeButton}
+                            </div>
+                        </div>
+                    );
+                    const W = 288;
+                    const left = Math.max(8, Math.min(tip.left, window.innerWidth - W - 8));
+                    const below = tip.bottom + 6 + 80 < window.innerHeight;
+                    return (
+                        <div className="fixed inset-0 z-[10000]" onClick={close}>
+                            <div role="dialog" aria-label="Note" data-testid="tip" onClick={e => e.stopPropagation()}
+                                style={{ position: 'fixed', left, maxWidth: W, ...(below ? { top: tip.bottom + 6 } : { bottom: window.innerHeight - tip.top + 6 }) }}
+                                className="bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 pl-3 pr-2 py-2 text-sm text-slate-700 flex items-start gap-2 animate-[tooltip-in_0.1s_ease-out]">
+                                <p className="flex-1 wrap-anywhere">{tip.text}</p>
+                                <button type="button" onClick={close} aria-label="Close" className="text-slate-400 hover:text-slate-700 -mt-0.5">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-4 h-4"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })()}
                 {conceptTooltip && (() => {
                     const ct = conceptTooltip;
                     const concept = getConceptData(ct.id.toString());

@@ -712,8 +712,9 @@ class TestPathFinder:
             page_ready.locator('button', has_text='Find path')
         ).to_be_enabled(timeout=5_000)
         page_ready.locator('button', has_text='Find path').click()
+        # The relation graph also has an "animal" node; look in the path.
         expect(
-            page_ready.locator('a, button').filter(has_text='animal')
+            page_ready.locator('a:not(.rg-node), button').filter(has_text='animal')
         ).to_be_visible(timeout=5_000)
 
     def test_path_includes_start_and_end(self, page_ready: Page):
@@ -3426,3 +3427,213 @@ class TestSenseRelationGraph:
         toggle.click()
         expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('gleaming')
         expect(page_ready.locator(f'{_GRAPH} [data-rg-node] text')).to_have_text('glowing')
+
+
+# ---------------------------------------------------------------------------
+# A phone (375 x 812, touch, no hover): every view fits the width, the
+# controls are large enough to tap, and what shows on hover elsewhere opens
+# with a tap.
+# ---------------------------------------------------------------------------
+
+_PHONE_WIDTH = 375
+
+
+def _fits_the_phone(page: Page) -> None:
+    """Nothing is wider than the screen: no sideways scroll of the page.
+    (A mobile browser widens the layout to fit what overflows, so the
+    width is checked against the phone's, not innerWidth alone.)"""
+    widths = page.evaluate("""() => ({
+        scroll: document.documentElement.scrollWidth, inner: window.innerWidth,
+        wide: [...document.querySelectorAll('body *')]
+            .filter(e => e.getBoundingClientRect().right > 376 && !e.closest('.rg-scroll'))
+            .slice(0, 5).map(e => e.tagName + ' ' + String(e.className).slice(0, 60)),
+    })""")
+    assert widths['inner'] == _PHONE_WIDTH, widths
+    assert widths['scroll'] <= widths['inner'], widths
+
+
+def _tall_enough_to_tap(locator) -> None:
+    for i in range(locator.count()):
+        box = locator.nth(i).bounding_box()
+        assert box['height'] >= 44 and box['width'] >= 44, (locator.nth(i).inner_text(), box)
+
+
+@pytest.fixture()
+def phone(phone_page: Page, http_server_with_parts) -> Page:
+    """The wn-parts build (from its static data) on a phone."""
+    return _open(phone_page, http_server_with_parts)
+
+
+def _site(page: Page) -> str:
+    return page.url.split('#')[0].rstrip('/')
+
+
+class TestPhone:
+    def test_the_start_page(self, phone: Page):
+        _fits_the_phone(phone)
+        box = phone.locator('input[placeholder*="word"]')
+        expect(box).to_be_visible()
+        assert box.bounding_box()['width'] >= 220
+        assert box.evaluate('el => parseFloat(getComputedStyle(el).fontSize)') >= 16     # iOS does not zoom
+        tops = phone.evaluate("""() => [...document.querySelectorAll('[data-testid="tabs"] button')]
+                                    .map(b => Math.round(b.getBoundingClientRect().top))""")
+        assert len(tops) == 4 and len(set(tops)) == 1                                     # one line
+        _tall_enough_to_tap(phone.locator('[data-testid="tabs"] button'))
+        _tall_enough_to_tap(phone.locator('button[title="Help"], button[title="Settings"]'))
+        content = phone.locator('meta[name="viewport"]').get_attribute('content')
+        assert 'width=device-width' in content and 'initial-scale=1' in content
+
+    def test_the_settings_fit(self, phone: Page):
+        phone.locator('button[title="Settings"]').tap()
+        expect(phone.locator('text=Display results in')).to_be_visible()
+        _fits_the_phone(phone)
+        _tall_enough_to_tap(phone.locator('button[aria-label="Close"]'))
+        phone.locator('label[data-class="num"] input').tap()
+        expect(phone.locator('label[data-class="num"] input')).to_be_checked()
+
+    def test_search_results_stack(self, phone: Page):
+        _search(phone, 'dog')
+        card = phone.locator('.sense-box').first
+        expect(card).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
+        _fits_the_phone(phone)
+        lemma = card.locator('.sr-lemma').bounding_box()
+        concept = card.locator('.concept-inner').bounding_box()
+        assert lemma['y'] + lemma['height'] <= concept['y'] + 2           # the lemma above the concept box
+        divider = card.locator('.sr-concept').evaluate('el => getComputedStyle(el).borderLeftWidth')
+        assert divider == '0px'
+        _tall_enough_to_tap(phone.locator('.sr-lang-head, .sr-pos-head'))
+
+        _expand_first_result(phone)
+        details = card.locator('.sr-details')
+        expect(details).to_contain_text('Variants')
+        # The long example (a literal <script> payload) wraps, the pictogram is small.
+        expect(details).to_contain_text('dangerous')
+        _fits_the_phone(phone)
+        assert abs(details.bounding_box()['x'] - card.locator('.concept-inner').bounding_box()['x']) <= 2
+        picto = details.locator('img.sr-picto')
+        expect(picto).to_be_visible()
+        assert picto.bounding_box()['width'] <= 48
+
+    def test_the_concept_page_graph_and_text(self, phone: Page):
+        _search(phone, 'tail')
+        phone.locator('.concept-inner').first.tap()
+        graph = phone.locator(f'{_GRAPH} [data-rg-centre]')
+        graph.wait_for(timeout=10_000)
+        _wait_for_labels(phone)
+        _fits_the_phone(phone)
+        scroller = phone.locator('.rg-scroll').bounding_box()
+        assert scroller['x'] >= 0 and scroller['x'] + scroller['width'] <= _PHONE_WIDTH
+        # tail's wholes, on one side, are drawn within the box without scrolling.
+        for label in ('mouse', 'dog'):
+            node = _node(phone, label).bounding_box()
+            assert scroller['x'] <= node['x'] and node['x'] + node['width'] <= scroller['x'] + scroller['width']
+        modes = phone.locator('[aria-label="Show related concepts as"] button')
+        _tall_enough_to_tap(modes)
+        _tall_enough_to_tap(phone.locator('button', has_text='Back to search'))
+
+        modes.filter(has_text='Text').tap()
+        expect(phone.locator('[data-relation-group]').first).to_be_visible()
+        expect(phone.locator(_GRAPH)).to_have_count(0)
+        _fits_the_phone(phone)
+
+    def test_the_expand_handles_show_without_hover(self, phone: Page):
+        """animal's hyponym dog has a + that a mouse sees on hover only."""
+        _search(phone, 'animal')
+        phone.locator('.concept-inner').first.tap()
+        handle = phone.locator(f'{_GRAPH} .rg-expand[data-side="down"]').first
+        handle.wait_for(timeout=10_000)
+        assert handle.evaluate('el => getComputedStyle(el).opacity') == '1'
+        hit = handle.locator('circle.rg-hit')
+        assert hit.evaluate('el => el.getBoundingClientRect().width') >= 26
+        _fits_the_phone(phone)
+
+    def test_a_note_opens_with_a_tap(self, phone: Page):
+        """tail's "(truncated)" explains itself in a sheet at the bottom."""
+        _search(phone, 'tail')
+        phone.locator('.concept-inner').first.tap()
+        phone.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        phone.locator('[data-truncated]').first.tap()
+        sheet = phone.locator('[data-testid="tip"]')
+        expect(sheet).to_have_text(re.compile('The source gives only the start'))
+        sheet.evaluate('el => Promise.all(el.getAnimations().map(a => a.finished))')    # slid in
+        box = sheet.bounding_box()
+        assert abs(box['y'] + box['height'] - 812) <= 1 and box['width'] == _PHONE_WIDTH
+        expect(phone.locator(_CONCEPT_LOADED)).to_be_visible()             # the tap followed nothing
+        close = sheet.locator('button[aria-label="Close"]')
+        _tall_enough_to_tap(close)
+        close.tap()
+        expect(sheet).to_have_count(0)
+
+    def test_a_note_in_a_search_result_opens_and_does_not_follow_the_link(self, phone: Page):
+        _search(phone, 'tail')
+        note = phone.locator('.sense-box .concept-inner [data-truncated]')
+        note.wait_for(timeout=_SEARCH_TIMEOUT)
+        note.tap()
+        expect(phone.locator('[data-testid="tip"]')).to_be_visible()
+        expect(phone.locator('.sense-box').first).to_be_visible()        # still on the results
+        phone.locator('[data-testid="tip"] button[aria-label="Close"]').tap()
+
+    def test_the_sense_view(self, phone: Page):
+        _search(phone, 'gleaming')
+        _expand_first_result(phone)
+        sense = phone.locator('.sr-details [data-sense-relations]').get_attribute('data-sense-relations')
+        phone.goto(f'{_site(phone)}/#/search?sense={sense}')
+        phone.reload()
+        toggle = phone.locator(f'[data-sense-graph-toggle="{sense}"]')
+        toggle.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        expect(phone.locator('p.uppercase', has_text='Sense')).to_be_visible()
+        _tall_enough_to_tap(toggle)
+        toggle.tap()
+        expect(phone.locator(f'{_GRAPH} [data-rg-node] text')).to_have_text('glowing')
+        _fits_the_phone(phone)
+
+    def test_the_wordnets_table_is_cards(self, phone: Page):
+        phone.locator('[data-testid="tabs"] button', has_text='Wordnets').tap()
+        row = phone.locator('tr[data-wordnet="wn-parts"]')
+        row.wait_for(timeout=_SEARCH_TIMEOUT)
+        _fits_the_phone(phone)
+        expect(phone.locator('[data-testid="wordnets-table"] thead')).to_be_hidden()
+        assert row.evaluate('el => getComputedStyle(el).display') == 'flex'
+        # The name first, then each field after its column's name.
+        name = row.locator('td.rtable-title').bounding_box()
+        licence = row.locator('td[data-licence]')
+        assert name['y'] < licence.bounding_box()['y']
+        assert licence.evaluate("el => getComputedStyle(el, '::before').content") == '"Licence: "'
+        # Sorting, without the headings.
+        phone.locator('[data-testid="wordnets-sort"]').select_option('Concepts')
+        expect(phone.locator('tr[data-wordnet]').first).to_have_attribute('data-wordnet', 'wn-fr')
+
+    def test_a_wordnet_summary(self, phone: Page):
+        phone.goto(f'{_site(phone)}/#/wordnet/wn-parts')
+        phone.reload()
+        summary = phone.locator('[data-testid="wordnet-summary"]')
+        summary.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        expect(summary.locator('tr', has_text='part of').first).to_be_visible(timeout=10_000)
+        _fits_the_phone(phone)
+        _tall_enough_to_tap(phone.locator('button', has_text='Back to Wordnets'))
+
+    def test_about(self, phone: Page):
+        phone.locator('[data-testid="tabs"] button', has_text='About').tap()
+        expect(phone.locator('h2', has_text='About')).to_be_visible()
+        expect(phone.locator('text=Wordnets in this build')).to_be_visible(timeout=10_000)
+        _fits_the_phone(phone)
+
+    def test_publications(self, phone: Page):
+        phone.locator('[data-testid="tabs"] button', has_text='Publications').tap()
+        expect(phone.locator('h2', has_text='Publications')).to_be_visible()
+        _fits_the_phone(phone)
+
+
+def _seconds(duration: str) -> float:
+    """A CSS time ("0.15s", "150ms", "1e-05s") in seconds."""
+    return float(duration[:-2]) / 1000 if duration.endswith('ms') else float(duration[:-1])
+
+
+class TestReducedMotion:
+    _TAB = """() => getComputedStyle(document.querySelector('[data-testid="tabs"] button')).transitionDuration"""
+
+    def test_transitions_are_off_when_motion_is_reduced(self, page: Page, http_server):
+        _open(page, http_server)
+        assert _seconds(page.evaluate(self._TAB)) >= 0.1
+        page.emulate_media(reduced_motion='reduce')
+        assert _seconds(page.evaluate(self._TAB)) < 0.001

@@ -204,7 +204,8 @@ One React component, defined outside `App`, draws a concept's relations (the con
 - **Layout** (`relationGraphLayout()`): deterministic, no simulation, worked out in one `useMemo` from the centre, its links, the labels, the groups' limits, the expanded items and the width.  The centre is in the middle; hypernyms (the `hyponym_of` family read from the centre) above, hyponyms below, in rows wrapped to the width; wholes (`meronym_of`) on the right and parts (`-meronym_of`) on the left; every other group in a column on the shorter side.  Edges run along a trunk and a bus per row or column, coloured by the relation (`colour`), with a caption per group (its labels, or inverse labels) and a legend of the relations drawn.
 - **Caps**: `RG.cap` (12) items per group, then a "+N more" node that shows `RG.step` (36) more.  A concept with thousands of neighbours costs as much as one with 12: only the drawn nodes are labelled and measured.
 - **Labels**: a concept node's label comes from the label files (`conceptLabelNow()`, synchronous once `ensureConceptLabels()` has read them) or the database; until then it shows "…", never an empty box.  A sense node's is the relation's `toForm`.  Text widths are measured with a canvas `measureText`, once per string and font (`textWidth()`), and long labels are cut with an ellipsis.
-- **Interaction**: a node is an SVG `<a>` (focusable, with an `aria-label` of its label and relation) that goes to its concept or sense.  The `+`/`−` handle on a hypernym (on a hyponym, shown on hover or focus) adds that item's own hypernyms (hyponyms) as a further level; its record is read first (`loadConceptLinks()`), and one that could not be read is not kept, so a later click tries again.
+- **Interaction**: a node is an SVG `<a>` (focusable, with an `aria-label` of its label and relation) that goes to its concept or sense.  The `+`/`−` handle on a hypernym (on a hyponym, shown on hover or focus, and always on a touch screen) adds that item's own hypernyms (hyponyms) as a further level; its record is read first (`loadConceptLinks()`), and one that could not be read is not kept, so a later click tries again.
+- **Narrow screens**: below 600 px the labels and gaps are smaller and the box is only as wide as what is drawn (elsewhere it is symmetric about the centre), so a concept with relations on one side fits a phone.  The box scrolls both ways (at most 70% of the screen high), and until the reader scrolls it each layout brings the centre into view.
 - **Test hook**: `window._graphTestHook.renders` (each render's `layoutMs`, `renderMs`, `items`, `more`) and `layout(n)` (the layout alone, for n synthetic neighbours).
 
 **To add a relation or change a label**: edit `cygnet_build/relations.toml` and regenerate `web/relations.json` (`uv run python -c "from cygnet_build.relations import write_web_relations; write_web_relations('web/relations.json')"`).
@@ -238,7 +239,7 @@ results) surfaces it yet.
 
 ### Wordnets table
 
-One row per wordnet in `resources` (the manifest's, or the database's), CILI left out: it is the index the concepts are linked through, not a wordnet.  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the name, and the row, open the summary page.
+One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI left out: it is the index the concepts are linked through, not a wordnet.  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the name, and the row, open the summary page.
 
 ### Wordnet summary page
 
@@ -266,6 +267,18 @@ A gloss the source gives only the start of (`glosses.truncated`) is followed by 
 
 Results are grouped by language, then by class.  A result card has two parts: the lemma with its sense index, then, after a thin grey divider (`.sr-concept`'s left border), the concept box (`.concept-inner`: label, class, gloss), which opens the concept view.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box, with no divider.  *Compact results* (Settings) keeps the layout and tightens the spacing.
 
+### Phones and touch screens
+
+Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the rules are in the `<style>` block at the top of `index.html`.
+
+- **Header**: not sticky; the tabs on one line (scrolled sideways if they do not fit), the search box nearly the full width beside Help and Settings.  The display-language badge is hidden: Settings has the same menu, and its dot shows that a language other than English is chosen.
+- **Sizes**: fields have 16 px text (iOS zooms into anything smaller).  Primary controls carry the class `tap`, which makes them at least 44 × 44 px on a phone (tabs, Help, Settings, the panels' Close, Back, the class headings of the results, Graph/Text/None, Find path, Show as a graph); filter checkboxes get taller rows.
+- **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller (48 px in a result, 64 px on the concept view).
+- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table, About's small-build table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
+- **No hover** (`@media (hover: none)`): the hyponyms' expand handles are always shown, and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
+- **Notes** (`Tip`): "(truncated)", "(from …)", "Core concept", a relation's subtype and the "+N" of the sources explain themselves on hover (`title`) and with a click, a tap or Enter, which opens the explanation: a popover beside the note on a desktop, a sheet at the bottom of the screen on a phone or touch screen (`[data-testid="tip"]`).  Escape, a tap outside, scrolling or Close shuts it.  A note inside a link does not follow the link.
+- **Motion**: under `prefers-reduced-motion: reduce` animations and transitions are cut to nothing.
+
 ---
 
 ## ARASAAC images
@@ -292,7 +305,9 @@ Run all UI tests:
 uv run pytest tests/test_ui.py -v
 ```
 
-**When adding a new UI feature**, add a corresponding test class in `test_ui.py`.  Use `window._relTestHook` (or similar `window.*` test hooks) to test JS logic without relying on fragile DOM text matching when the feature involves asynchronously-loaded config.
+`TestPhone` opens each main view in the `phone_page` fixture (`tests/conftest.py`: 375 × 812, `has_touch`, `is_mobile`) and checks that nothing is wider than the screen (a mobile browser widens its layout to fit, so `window.innerWidth` must still be 375 and `scrollWidth` no more), that primary controls are 44 px, and that notes open with a tap.
+
+**When adding a new UI feature**, add a corresponding test class in `test_ui.py`, and check it at 375 px.  Use `window._relTestHook` (or similar `window.*` test hooks) to test JS logic without relying on fragile DOM text matching when the feature involves asynchronously-loaded config.
 
 ---
 

@@ -502,6 +502,27 @@ def context(context, request, tmp_path_factory):
     return context
 
 
+# A phone: 375 x 812 CSS pixels, a touch screen and no hover (iPhone-sized).
+PHONE = {
+    'viewport': {'width': 375, 'height': 812},
+    'device_scale_factor': 2,
+    'has_touch': True,
+    'is_mobile': True,
+}
+
+
+@pytest.fixture
+def phone_page(browser, request, tmp_path_factory):
+    """A page in a browser context the size of a phone, with touch, and
+    the CDN files served from disk as for ``context``."""
+    phone = browser.new_context(**PHONE)
+    cdn = _cache_dir(request, tmp_path_factory, 'cdn')
+    phone.route(_CDN_URLS, lambda route: _serve_from_cdn_cache(cdn, route))
+    page = phone.new_page()
+    yield page
+    phone.close()
+
+
 def _copy_serve_dir(src: Path, dst: Path, skip: set[str] = frozenset()) -> None:
     """Copy a test-server directory's entries into *dst*, skipping *skip*.
 

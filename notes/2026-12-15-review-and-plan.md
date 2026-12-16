@@ -968,3 +968,24 @@ record first and keeping nothing when the read fails.  Tests:
 `wn-hub`, 611 neighbours: ~10 ms a render), `TestSenseRelationGraph`.
 The concept page has no per-sense drop-down; its sense relations stay in
 the text view.
+
+## Phase 5c done (2026-12-16)
+
+Phone layout below 640 px (rules in `web/index.html`'s `<style>`;
+`docs/WEB_UI.md`, "Phones and touch screens"): the header is not sticky, the
+tabs fill one line (scrolling sideways if they must), the search box sits
+beside Help and Settings (the display-language badge is hidden; Settings has
+the menu).  Fields are 16 px; primary controls have the class `tap`
+(44 × 44 px).  Result cards stack (lemma above the concept box, no divider),
+long words wrap (`wrap-anywhere`), pictograms are smaller.  Tables with the
+class `rtable` (Wordnets, About's small build, the summary's) become cards,
+the Wordnets table with a "Sort by" menu.  The relation graph's box is only
+as wide as what is drawn when narrow, and recentres until the reader scrolls
+it; hyponym expand handles always show under `(hover: none)`, with a larger
+hit circle under `(pointer: coarse)`.  Notes ("(truncated)", "(from …)",
+"Core concept", subtypes, the sources' "+N") are `Tip`s: a click or tap opens
+a popover, or a bottom sheet on a phone or touch screen; hover previews are
+off on touch.  `prefers-reduced-motion` cuts animations and transitions.
+Tests: `TestPhone` (fixture `phone_page`, 375 × 812, touch, mobile; every
+main view checked for overflow against 375 px, tap sizes, a note opened by a
+tap) and `TestReducedMotion`.
