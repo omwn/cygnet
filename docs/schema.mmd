@@ -7,12 +7,16 @@ erDiagram
 
     concepts {
         INTEGER rowid PK
+        TEXT id UK "Cygnet index, e.g. cili.i85041"
         TEXT ili "e.g. i85041"
         TEXT class "noun, verb, adj, adv, ..."
+        INTEGER core "1 = OMW core set"
+        INTEGER arasaac_id "ARASAAC pictogram"
     }
 
     lexemes {
         INTEGER rowid PK
+        TEXT id UK "Cygnet index, e.g. en:dog"
         INTEGER language_rowid FK
     }
 
@@ -36,7 +40,7 @@ erDiagram
         INTEGER rowid PK
         INTEGER lexeme_rowid FK
         INTEGER concept_rowid FK
-        INTEGER sense_index "disambiguation index"
+        INTEGER sense_number "bank 1, bank 2, ..."
     }
 
     glosses {
@@ -86,12 +90,6 @@ erDiagram
         TEXT example
     }
 
-    sense_examples {
-        INTEGER rowid PK
-        INTEGER sense_rowid FK
-        INTEGER example_rowid FK
-    }
-
     example_annotations {
         INTEGER rowid PK
         INTEGER example_rowid FK
@@ -115,15 +113,6 @@ erDiagram
         INTEGER sense_count
     }
 
-    core_concepts {
-        INTEGER concept_rowid FK
-    }
-
-    arasaac {
-        INTEGER concept_rowid FK
-        INTEGER arasaac_id
-    }
-
     build_info {
         TEXT version
         INTEGER schema_version "2"
@@ -139,14 +128,10 @@ erDiagram
     concepts ||--o{ glosses : "concept_rowid"
     concepts ||--o{ concept_relations : "source_rowid"
     concepts ||--o{ concept_relations : "target_rowid"
-    concepts ||--o{ core_concepts : "concept_rowid"
-    concepts ||--o{ arasaac : "concept_rowid"
     senses ||--o{ sense_relations : "source_rowid"
     senses ||--o{ sense_relations : "target_rowid"
-    senses ||--o{ sense_examples : "sense_rowid"
     senses ||--o{ example_annotations : "sense_rowid"
     senses ||--o{ gloss_annotations : "sense_rowid"
-    examples ||--o{ sense_examples : "example_rowid"
     examples ||--o{ example_annotations : "example_rowid"
     glosses ||--o{ gloss_annotations : "gloss_rowid"
     relation_types ||--o{ concept_relations : "type_rowid"

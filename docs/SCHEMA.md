@@ -18,9 +18,11 @@ format (`docs/CYG_FORMAT.md`): **concept**, **lexeme**, **wordform**,
 relation**, **class**.  "Synset" names only a WN-LMF element of a source
 file.
 
-The schema is kept small: no text id columns (the web interface uses
-integer rowids, and provenance.db keeps the source ids), language codes in
-a lookup table, and only the indexes the build and the page need.
+The schema is kept small: language codes in a lookup table, and only the
+indexes the build and the page need.  Rows join by integer rowids, which
+change from build to build; concepts and lexemes also have a stable text
+index (`concepts.id`, `lexemes.id`), and provenance.db keeps the source
+ids.
 
 ![ER diagram](schema.svg)
 
@@ -61,25 +63,58 @@ hyponymy" below changes it.
 
 ```sql
 CREATE TABLE concepts (
-    rowid INTEGER PRIMARY KEY,
-    ili   TEXT,            -- bare ILI identifier: "i85041"; NULL for a local concept
-    class TEXT NOT NULL    -- noun, verb, adj, adv, ...
+    rowid      INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL UNIQUE,  -- the Cygnet index: "cili.i85041", "omw-kin.KINx003Abrother"
+    ili        TEXT,                  -- bare ILI identifier: "i85041"; NULL for a local concept
+    class      TEXT NOT NULL,         -- noun, verb, adj, adv, ...
+    core       INTEGER NOT NULL DEFAULT 0,  -- 1 for the OMW core set
+    arasaac_id INTEGER                -- its ARASAAC pictogram, if it has one
 );
 ```
 
+`id` is the concept's **Cygnet index** (the paper's "index" of a
+concept): its id in the `.cyg` files, by which the merge joins concepts
+across files.  It is `cili.<ili>` for a CILI concept, the id of the
+shared concept of a multi-lexicon release, or `<resource>.<source synset
+id>` for any other (`docs/CYG_FORMAT.md`, "Id formats and scope").  It
+depends on the data only, so it is the same in every build.  `ili` is
+NULL for a concept with no ILI; a source's `ili=""`, `ili="in"` (a
+proposed new ILI) or any value that is not `i` and digits means none (the
+cleaner drops and logs it).
+
+`core` is 1 for the 4,960 concepts of the OMW core set (the ILIs in
+`cygnet_build/data/wn-core-ili.tab`).  `arasaac_id` is a pictogram of
+[ARASAAC](https://arasaac.org) (CC BY-NC-SA 4.0), from
+`data/araasac-ili.json` (Step 8, or the merge when the file is there).
+The mapping gives several pictograms to many concepts (of 8,402 ILIs,
+3,675 have more than one, up to 121); the build keeps the first, as it
+always has, so one column is enough.
+
 ### lexemes
 
-A lexeme is a word of one language.  Its senses all have concepts of one
-class: a source entry whose senses are of two classes becomes two lexemes,
-so the class of a lexeme is the class of its senses' concepts.  Lexemes
-are unified across sources by (language, class, wordforms).
+A lexeme is a word of one language: its language and its wordforms (the
+lemma, then the variants in rank order).  **No two lexemes hold the same
+data**: the merge unifies lexemes across sources by (language, wordforms),
+and after the steps that change wordforms it merges any lexemes that have
+become identical (`finish_lexemes()`), with their senses, pronunciations
+and provenance.  A lexeme has no class: its senses may have concepts of
+several classes (*run* the noun and the verb is one lexeme).
 
 ```sql
 CREATE TABLE lexemes (
     rowid          INTEGER PRIMARY KEY,
+    id             TEXT NOT NULL UNIQUE,  -- the Cygnet index: "en:dog", "en:colour~1a2b3c4d"
     language_rowid INTEGER NOT NULL REFERENCES languages(rowid)
 );
 ```
+
+`id` is the lexeme's **Cygnet index**, made from its data alone:
+`<language>:<lemma>`, and, when another lexeme of the language has the
+same lemma but other variants, `~` and the first 8 hex digits of the
+SHA-256 of its variants (joined by U+001F); of such lexemes, one with no
+variants keeps the plain index.  The same data gives the same index in
+every build.  The build asserts that no two lexemes have the same index
+or the same language and wordforms.
 
 ### wordforms
 
@@ -110,19 +145,22 @@ CREATE TABLE pronunciations (
 
 ### senses
 
-A sense pairs a lexeme with a concept: one meaning of a word.
+A sense pairs a lexeme with a concept: one meaning of a word.  There is
+at most one sense per (lexeme, concept), and a unique index enforces it.
 
 ```sql
 CREATE TABLE senses (
     rowid         INTEGER PRIMARY KEY,
     lexeme_rowid  INTEGER NOT NULL REFERENCES lexemes(rowid),
     concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    sense_index   INTEGER DEFAULT 1   -- bank_1 vs bank_2
+    sense_number  INTEGER DEFAULT 1   -- bank_1 vs bank_2
 );
 ```
 
-`sense_index` is computed per (language, lemma, class) group, so English
-"bank" as a noun has indices 1 to 18 while German "Bank" has 1 to 3.
+`sense_number` is computed per (language, lemma, class) group, so English
+"bank" as a noun has numbers 1 to 18 while German "Bank" has 1 to 3.  A
+sense has no stored index of its own: the pair (`lexemes.id`,
+`concepts.id`) identifies it across builds.
 
 ### glosses
 
@@ -154,18 +192,16 @@ has is dropped.
 
 ### examples
 
-Example sentences, stored once and linked to the senses they illustrate.
-An example of a concept alone is not merged.
+Example sentences, each stored once, whatever files and senses bring it.
+An example belongs to the senses its annotations name, and to nothing
+else: every example has at least one annotation, and there are no
+examples of a concept (the cleaner discards a source's example in which
+no sense's word is found; `docs/CYG_FORMAT.md`, "Example").
 
 ```sql
 CREATE TABLE examples (
     rowid   INTEGER PRIMARY KEY,
     example TEXT NOT NULL
-);
-CREATE TABLE sense_examples (
-    rowid         INTEGER PRIMARY KEY,
-    sense_rowid   INTEGER NOT NULL REFERENCES senses(rowid),
-    example_rowid INTEGER NOT NULL REFERENCES examples(rowid)
 );
 CREATE TABLE example_annotations (
     rowid         INTEGER PRIMARY KEY,
@@ -177,7 +213,14 @@ CREATE TABLE example_annotations (
 ```
 
 An annotation (start, end, sense) marks characters `start` to `end` of
-the example as a use of the sense.
+the example as a use of the sense (code points, end exclusive).  The
+examples of a sense are those with an annotation of it:
+
+```sql
+SELECT DISTINCT e.rowid, e.example FROM examples e
+JOIN example_annotations a ON a.example_rowid = e.rowid
+WHERE a.sense_rowid = ?;
+```
 
 ### concept_relations and sense_relations
 
@@ -261,23 +304,6 @@ CREATE TABLE resources (
 );
 ```
 
-### core_concepts and arasaac
-
-```sql
-CREATE TABLE core_concepts (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid)
-);
-CREATE TABLE arasaac (
-    concept_rowid INTEGER NOT NULL REFERENCES concepts(rowid),
-    arasaac_id    INTEGER NOT NULL
-);
-```
-
-`core_concepts` marks the 4,960 concepts of the OMW core set (the ILIs in
-`cygnet_build/data/wn-core-ili.tab`).  `arasaac` gives a concept its
-ARASAAC pictogram (Step 5 from `bin/araasac-ili.json`, refreshed by
-Step 8).
-
 ### build_info
 
 ```sql
@@ -298,9 +324,10 @@ section 5.1):
 2. walks the hierarchy from its roots down, and gives a concept without an
    ILI whose hypernyms all have one class, other than its own, that class
    (a chain of such concepts is relabelled in one pass);
-3. removes every hyponymy relation that still joins two classes;
-4. moves the senses of a relabelled concept to the lexeme of its new
-   class.
+3. removes every hyponymy relation that still joins two classes.
+
+A lexeme has no class, so a relabelled concept's senses stay with their
+lexemes.
 
 Every relabelling and removal is logged, and written by resource to
 `bin/cygnets_presynth/cross_class_hyponymy.json`:
@@ -313,29 +340,31 @@ Every relabelling and removal is logged, and written by resource to
 |---|---|---|
 | `idx_wordforms_normalized` | `wordforms.normalized_form` | Word search |
 | `idx_wordforms_lexeme` | `wordforms.lexeme_rowid` | Wordforms of a lexeme |
-| `idx_wordforms_lower` | `LOWER(form), rank, lexeme_rowid` | Build only (case variants, sense indices): dropped before the database is written |
-| `idx_senses_lexeme` | `senses.lexeme_rowid` | Senses of a lexeme |
+| `idx_wordforms_lower` | `LOWER(form), rank, lexeme_rowid` | Build only (case variants, sense numbers): dropped before the database is written |
+| (automatic) | `concepts.id`, `lexemes.id` | The UNIQUE indexes: a concept or lexeme by its Cygnet index |
+| `idx_senses_lexeme_concept` | `senses.lexeme_rowid, concept_rowid` | UNIQUE: one sense per lexeme and concept; senses of a lexeme |
 | `idx_senses_concept` | `senses.concept_rowid` | Senses of a concept |
 | `idx_glosses_concept` | `glosses.concept_rowid` | Glosses of a concept |
 | `idx_concept_relations_source`, `_target` | `concept_relations.source_rowid`, `target_rowid` | Relations from and to a concept |
 | `idx_sense_relations_source`, `_target` | `sense_relations.source_rowid`, `target_rowid` | Relations from and to a sense |
-| `idx_sense_examples_sense` | `sense_examples.sense_rowid` | Examples of a sense |
 | `idx_example_annotations_example`, `_sense` | `example_annotations` | Annotations of an example, uses of a sense |
 | `idx_gloss_annotations_gloss`, `_sense` | `gloss_annotations` | The same for glosses |
 | `idx_pronunciations_wordform` | `pronunciations.wordform_rowid` | Pronunciations of a wordform |
-| `idx_arasaac_concept`, `idx_core_concepts` | `concept_rowid` | Pictograms, the core set |
 
 ## Example queries
 
 ```sql
 -- The English senses of "bank"
-SELECT s.rowid, f.form, c.class, s.sense_index
+SELECT s.rowid, f.form, c.class, s.sense_number
 FROM wordforms f
 JOIN lexemes x ON x.rowid = f.lexeme_rowid
 JOIN languages l ON l.rowid = x.language_rowid
 JOIN senses s ON s.lexeme_rowid = x.rowid
 JOIN concepts c ON c.rowid = s.concept_rowid
 WHERE f.normalized_form = 'bank' AND l.code = 'en';
+
+-- A concept by its index, which is the same in every build
+SELECT rowid, ili, class FROM concepts WHERE id = 'cili.i35545';
 
 -- The glosses of a concept
 SELECT l.code, g.gloss
@@ -557,9 +586,9 @@ Both off by default, Step 9 (`09_export.py`, `cygnet_build/export.py`)
 writes the merged database back out:
 
 - `--with-cyg-xml`: `cygnet.cyg`, the whole database as one `.cyg` file,
-  validated against `docs/cygnet.xsd`.  Concepts keep `cili.<ili>`, a
-  concept without an ILI is `cygnet.<rowid>`, lexemes and senses are
-  `cygnet.l<rowid>` and `cygnet.s<rowid>`; each relation is written once,
+  validated against `docs/cygnet.xsd`.  Concepts and lexemes are written
+  under their Cygnet index (`concepts.id`, `lexemes.id`), senses as
+  `cygnet.s<rowid>`; each relation is written once,
   as stored, and every record carries its provenance.
 - `--with-lmf-xml`: WN-LMF 1.4, `cygnet.xml` with every contributing
   source in `dc:source` as space-separated `resource:version:original_id`
@@ -568,8 +597,8 @@ writes the merged database back out:
   lexicon `cygnet` (language `mul`) holds every concept once, with its
   glosses in every language and its relations, and one lexicon
   `cygnet-<lang>` per language, which `Requires` it, holds that language's
-  lexemes and senses.  A concept without an ILI is identified by
-  `dc:identifier="cyg:<rowid>"`.  Each relation is written once, as
+  lexemes and senses.  Every concept's synsets carry its Cygnet index
+  (`concepts.id`) in `dc:identifier`.  Each relation is written once, as
   stored, under the first of its registry `lmf` names (`class_hyponym_of`
   as `hypernym`, `part_meronym_of` as `holo_part`); one with none
   (`hyponym_of`, `specialization_of`, ...) as `relType="other"` with its

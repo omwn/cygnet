@@ -28,7 +28,8 @@ Contents: [Where .cyg files come from](#where-cyg-files-come-from) ·
 [Rules beyond the schema](#rules-beyond-the-schema) ·
 [Translation files](#translation-files) ·
 [The merged export](#the-merged-export-cygnetcyg) ·
-[Reading and writing in Python](#reading-and-writing-in-python)
+[Reading and writing in Python](#reading-and-writing-in-python) ·
+[Changes since the LREC 2026 paper](#changes-since-the-lrec-2026-paper)
 
 ## Where `.cyg` files come from
 
@@ -58,7 +59,7 @@ name: `.cyg`, `.cyg.gz` or `.cyg.xz` (`cyg.is_cyg()`).
 | wordform | One written form of a lexeme, with its pronunciations |
 | sense | A lexeme (the *signifier*) meaning a concept (the *signified*) |
 | gloss | A definition of a concept (the *definiendum*) in one language |
-| example | A sentence using a sense (or, when no sense could be found in it, a concept) |
+| example | A sentence illustrating one or more senses, whose words it marks |
 | concept relation, sense relation | A typed, directed link between two concepts or two senses |
 | provenance | Where an element came from: a resource, its version and the element's id there |
 
@@ -109,8 +110,8 @@ element.  The ids and ILIs are only illustrations.
     <Gloss definiendum="ex-en.ex-en-90000001-n" language="en"><AnnotatedSentence>a mean and contemptible <AnnotatedToken sense="ex-en-hound-90000001-n">person</AnnotatedToken></AnnotatedSentence></Gloss>
   </GlossLayer>
   <ExampleLayer>
-    <Example sense="ex-en-dog-02084071-n"><AnnotatedSentence>the <AnnotatedToken sense="ex-en-dog-02084071-n">dog</AnnotatedToken> barked all night</AnnotatedSentence></Example>
-    <Example concept="cili.i46311">wolves, foxes and jackals</Example>
+    <Example><AnnotatedSentence>the <AnnotatedToken sense="ex-en-dog-02084071-n">dog</AnnotatedToken> barked all night</AnnotatedSentence></Example>
+    <Example><AnnotatedSentence>a <AnnotatedToken sense="ex-en-canine-02083346-n">canine</AnnotatedToken> such as a <AnnotatedToken sense="ex-en-hound-02084071-n">hound</AnnotatedToken></AnnotatedSentence></Example>
   </ExampleLayer>
   <SenseRelationLayer>
     <SenseRelation relation_type="metaphor_of" source="ex-en-hound-90000001-n" target="ex-en-hound-02084071-n"/>
@@ -125,7 +126,9 @@ Read as data: the concept `cili.i46360` (a noun) is signified by two
 lexemes, *dog* and *hound*.  It is a class hyponym of `cili.i46311`.  A
 second sense of *hound*, signifying a concept with no ILI, is a metaphor
 of the first.  The second gloss tags the characters 24–30 (`person`) with
-that sense.
+that sense.  The first example illustrates the sense *dog* of `cili.i46360`;
+the second illustrates two senses, *canine* and *hound*, and is stored once
+with a token for each.
 
 ## Element tree
 
@@ -148,11 +151,11 @@ CygnetResource  @id @label @version @language
 │       └── Provenance*
 ├── GlossLayer?
 │   └── Gloss*                  @definiendum @language @translated_from @source_text @truncated
-│       ├── (text) | AnnotatedSentence?
+│       ├── text, or AnnotatedSentence (AnnotatedToken*)
 │       └── Provenance*
 ├── ExampleLayer?
-│   └── Example*                @sense @concept @language
-│       ├── (text) | AnnotatedSentence?
+│   └── Example*                (no attributes)
+│       ├── AnnotatedSentence   (AnnotatedToken+)
 │       └── Provenance*
 ├── SenseRelationLayer?
 │   └── SenseRelation*          @relation_type @source @target @subtype @subtype_label
@@ -203,7 +206,7 @@ its `resources` table, which the site shows on the wordnet's pages.
 |---|---|---|---|
 | `id` | NonEmpty | yes | The concept's id, a key ([Identifiers](#identifiers-and-cross-references)) |
 | `class` | Class | yes | Its class ([Classes](#classes)).  There is no "unknown" class. |
-| `ili` | `i[0-9]+` | no | Its CILI id.  When present, `id` is `cili.<ili>` (in the merged export, see there). |
+| `ili` | `i[0-9]+` | no | Its CILI id.  When present, `id` is `cili.<ili>`.  WN-LMF's `ili=""` and `ili="in"` (a proposed new ILI), and any other value that is not an ILI, mean the concept has none: the attribute is left out. |
 | `identifier` | string | no | A source's own key for a concept shared across the lexicons of a multi-lexicon release (the source's `dc:identifier`).  The merge uses it to join concepts ([Rules](#concepts-and-classes)). |
 
 Children: `Provenance*`.
@@ -223,7 +226,7 @@ each class was found.
 
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
-| `id` | NonEmpty | yes | The lexeme's id, a key: the source's LexicalEntry id, or `cygnet.l<n>` in the export |
+| `id` | NonEmpty | yes | The lexeme's id, a key: the source's LexicalEntry id, or in the export its Cygnet index (`en:dog`, see [Id formats](#id-formats-and-scope)) |
 | `language` | LanguageCode | yes | Its language: its Lexicon's, canonical.  It can differ from the root's in a multi-lexicon file. |
 
 Children: `Wordform+` (the lemma first, then the other forms), then
@@ -263,9 +266,10 @@ Children: `Provenance*`.  A lexeme's senses come in its order of senses.
 
 ### `GlossLayer` / `Gloss`
 
-A gloss's text is either the element's own text or a single
-`AnnotatedSentence` when words of it are tagged with senses
-([Text and annotations](#text-and-annotations)).  After the text comes
+A gloss's text is the element's own text or, as the source has it, an
+`AnnotatedSentence` whose `AnnotatedToken`s tag words of it with senses
+([Text and annotations](#text-and-annotations)).  The writer writes a
+gloss with no tagged word as plain text.  After the text comes
 `Provenance*`.
 
 | Attribute | Type | Req. | Meaning |
@@ -276,32 +280,52 @@ A gloss's text is either the element's own text or a single
 | `source_text` | string | no | On a machine translation: the text it translates |
 | `truncated` | boolean | no (default `false`) | `true` marks a gloss the source cut short (`truncated_suffixes` in `wordnets.toml`: the text ends in one of them), or a translation of one.  The writer leaves the attribute out when it is false. |
 
-The cleaner writes plain glosses.  CILI's glosses carry sense annotations
-(from GlossTag, Step 3).
+The cleaner writes glosses without tokens.  CILI's glosses carry sense
+annotations (from GlossTag, Step 3).
 
 ### `ExampleLayer` / `Example`
 
-A usage example.  Its text is the element's own text, or an
-`AnnotatedSentence` marking the word(s) of its sense.  After the text
-comes `Provenance*`.
+A usage example: a sentence illustrating one or more senses, as in the
+Cygnet paper (§4, class 6).  It is an `AnnotatedSentence` with at least
+one `AnnotatedToken`; each token marks the words of a sense the sentence
+illustrates.  The example belongs to those senses and to nothing else: it
+has no attribute, and there are no examples of a concept.  Its language is
+its senses' lexemes' language.  After the sentence comes `Provenance*`.
 
-| Attribute | Type | Req. | Meaning |
-|---|---|---|---|
-| `sense` | NonEmpty | no¹ | The sense it exemplifies: a `Sense@id` of this file (keyref) |
-| `concept` | NonEmpty | no¹ | For an example the cleaner could not link to a sense (a source synset example in which no sense's word was found): the concept, a `Concept@id` of this file (keyref) |
-| `language` | LanguageCode | no | The example's language, if it needs saying.  The cleaner does not write it, and the merge does not read it. |
+A sentence that illustrates several senses is one `Example` with a token
+for each.  Tokens cannot overlap, so where two senses claim the same
+words (a source that gives one example to two senses of a word) the
+second sense's token is in a second `Example` with the same text; the
+merge stores the sentence once (`cyg.examples_of()`).
 
-¹ Exactly one of `sense` and `concept` (a rule beyond the schema).
+How the cleaner makes examples from a source's (Cygnet paper §5.1,
+"Example Annotation", and Appendix A):
+* for an `Example` of a `Sense`, it looks for the sense's wordforms (the
+  lemma and the variants, with their inflections) in the sentence;
+* for an `Example` of a `Synset`, it tries every sense of the synset and
+  gives the example to the one whose word it finds;
+* the match is widened to whole tokens, and becomes the token's span.  A
+  source's own `note="offsets=start,end"` on a sense's example is used if
+  the word is not found;
+* an example in which no sense's word is found, or whose span does not fit
+  the text, is **discarded and logged**: the cleaning log's
+  `cyg.examples` gives `in_source`, `kept`, `discarded` and
+  `discarded_by_reason` (`wordform_not_found`, `bad_span`,
+  `sense_left_out`), and `statistics.examples.failed_matches` lists up to
+  1,000 sentences not matched.  `scripts/report.py` reports them, and
+  `paper/paper_facts.py` sums them (`examples.excluded`, `included`).
 
 ### `AnnotatedSentence` and `AnnotatedToken`
 
 `AnnotatedSentence` has mixed content: text with `AnnotatedToken`
 elements in it, which do not nest.  The sentence's text is all of its
-character data in order, tokens included.
+character data in order, tokens included.  In a `Gloss` it has any
+number of tokens; in an `Example`, at least one (the schema's
+`ExampleSentence` type).
 
 | `AnnotatedToken` attribute | Type | Req. | Meaning |
 |---|---|---|---|
-| `sense` | NonEmpty | yes | The sense the token's words are an instance of.  This is not a keyref ([Identifiers](#identifiers-and-cross-references)). |
+| `sense` | NonEmpty | yes | The sense the token's words are an instance of: in an example, a `Sense@id` of this file (keyref); in a gloss, not a keyref ([Identifiers](#identifiers-and-cross-references)). |
 
 Text content: the tagged words, at least one character.
 
@@ -431,8 +455,8 @@ its log (`cyg.relations_dropped`).
 
 Every language code a file carries is in Cygnet's canonical form, the
 form `cygnet_build.languages.normalise_language()` returns.  That covers
-the root's `language`, each `Lexeme@language`, each `Gloss@language` and
-`@translated_from`, and each `Example@language`.  The rule:
+the root's `language`, each `Lexeme@language`, and each `Gloss@language` and
+`@translated_from`.  The rule:
 
 1. known fixes are applied (`ua` → `uk`, `no` → `nb`);
 2. the code takes its BCP 47 canonical form with macrolanguage folding.
@@ -460,40 +484,44 @@ canonical form and levels are [rules beyond the schema](#language-codes-1).
 | `SenseKey` | key | `SenseLayer/Sense/@id` |
 | `SenseSignifierRef` | keyref → LexemeKey | `Sense/@signifier` |
 | `SenseSignifiedRef` | keyref → ConceptKey | `Sense/@signified` |
-| `ExampleSenseRef` | keyref → SenseKey | `Example/@sense` |
-| `ExampleConceptRef` | keyref → ConceptKey | `Example/@concept` |
+| `ExampleTokenSenseRef` | keyref → SenseKey | `Example/AnnotatedSentence/AnnotatedToken/@sense` |
 | `SenseRelationSourceRef`, `SenseRelationTargetRef` | keyref → SenseKey | `SenseRelation/@source`, `@target` |
 | `ConceptRelationSourceRef`, `ConceptRelationTargetRef` | keyref → ConceptKey | `ConceptRelation/@source`, `@target` |
 
 So concept ids are unique among a file's concepts, lexeme ids among its
 lexemes and sense ids among its senses.  Each kind is its own key, so a
 concept and a lexeme could share an id, though no writer makes such
-files.  A sense, an example and a relation name only items of their own
-file.
+files.  A sense, an example's tokens and a relation name only items of
+their own file.
 
-`Gloss@definiendum` and `AnnotatedToken@sense` are **not** keyrefs.  A
-file of glosses alone (a translation file, CILI's sense-tagged glosses)
-defines concepts of other files and names senses of other files.
+`Gloss@definiendum` and a gloss's `AnnotatedToken@sense` are **not**
+keyrefs.  A file of glosses alone (a translation file, CILI's sense-tagged
+glosses) defines concepts of other files and names senses of other files.
 
 ### Id formats and scope
 
 | Item | Id in a cleaned source file | In the merged export | Scope |
 |---|---|---|---|
 | concept with an ILI | `cili.<ili>` | `cili.<ili>` | **global**: the same id is the same concept in every file |
-| concept of a multi-lexicon release (`dc:identifier`, no ILI) | `<concepts lexicon id>.<identifier>`, the identifier encoded with `multilex.encode_for_xml_id()` (ASCII letters and digits kept, any other character `xHHHH`) | `cygnet.<n>` | global |
-| other concept | `<lexicon id>.<source synset id>` | `cygnet.<n>` | global |
-| lexeme | the source's LexicalEntry id | `cygnet.l<n>` | the file only |
+| concept of a multi-lexicon release (`dc:identifier`, no ILI) | `<concepts lexicon id>.<identifier>`, the identifier encoded with `multilex.encode_for_xml_id()` (ASCII letters and digits kept, any other character `xHHHH`) | the same | global |
+| other concept | `<lexicon id>.<source synset id>` | the same | global |
+| lexeme | the source's LexicalEntry id | its Cygnet index: `<language>:<lemma>` (`en:dog`), with `~` and 8 hex digits of the SHA-256 of its variants when another lexeme of the language has the same lemma | the file only; the index is global |
 | sense | the source's Sense id | `cygnet.s<n>` | the file only |
 
 The merge joins concepts by id across files.  A `cili.i46360` in two
 wordnets is one concept, and the `<resource>.` prefix keeps the other
-concepts of different resources apart.  Lexeme and sense ids mean nothing
-outside their file: the merge makes its own lexemes and senses
-([Rules](#lexemes-and-senses)).
+concepts of different resources apart: two concepts without an ILI are
+never joined for lacking one.  The database keeps the id as the concept's
+Cygnet index (`concepts.id`), so it is stable across builds.  Lexeme and
+sense ids mean nothing outside their file: the merge makes its own
+lexemes and senses ([Rules](#lexemes-and-senses)).  A merged lexeme's
+index (`lexemes.id`) is made from its language and wordforms alone, so it
+too is the same in every build that has the same data.
 
 `AnnotatedToken@sense` is resolved as follows:
-* **in an Example**, it names a sense of the same file.  The merge drops
-  a token whose sense is not in the file;
+* **in an Example**, it names a sense of the same file (the schema checks
+  it).  The merge drops a token whose sense it did not merge, and an
+  example left with no token;
 * **in a Gloss**, it names a sense of the same file, or a sense of
   another file by its **original id**: the `original_id` of that sense's
   provenance.  CILI's glosses name OEWN's senses by their OEWN sense ids.
@@ -503,15 +531,12 @@ outside their file: the merge makes its own lexemes and senses
 
 ## Text and annotations
 
-* **Whitespace is significant.**  The text of a `Gloss` or `Example` is
-  exactly its character data before its first child element: the
-  `AnnotatedSentence`, or the first `Provenance` of a plain gloss.
-  Nothing is stripped.  Write `Provenance` directly after the text
-  (`…</AnnotatedSentence><Provenance …/>` or `text<Provenance …/>`).
-  Indentation before it would become part of the text.  The writer
-  never indents inside a gloss or example.
-* When there is an `AnnotatedSentence`, it holds the whole text.  The
-  reader ignores any other character data of the `Gloss` or `Example`.
+* **Whitespace is significant.**  The text of an `Example`, or of a
+  `Gloss` with an `AnnotatedSentence`, is exactly the character data of
+  the `AnnotatedSentence`, tokens included; that of a plain `Gloss` is the
+  element's text before any `Provenance`.  Nothing is stripped.  The
+  writer never indents inside a text.  Whitespace between an
+  `AnnotatedSentence` and a `Provenance` is not part of the text.
 * The cleaner writes text in Unicode NFC, with HTML entities decoded and
   runs of whitespace collapsed to one space (`clean.normalise_text()`).
 * **Offsets.**  The reader turns annotated text into a plain string plus
@@ -519,10 +544,14 @@ outside their file: the merge makes its own lexemes and senses
   `str` indices), and `end` is exclusive.  In the example above,
   `(24, 30, 'ex-en-hound-90000001-n')` covers `person`.  The spans of
   one text are in order, do not overlap and are not empty.  The writer
-  refuses spans that overlap or fall outside the text.  The cleaner drops
-  an example span that overlaps an earlier one; CILI drops a gloss
-  annotation that does.
-* An `AnnotatedSentence` with no token is valid, and reads as plain text.
+  refuses spans that overlap or fall outside the text
+  (`cyg.span_error()`).  The cleaner discards (and logs) an example whose
+  span does not fit its text; `cyg.examples_of()` puts a span that
+  overlaps another sense's in a second `Example`; CILI drops a gloss
+  annotation that overlaps another.
+* A gloss is plain text or an `AnnotatedSentence`; both read as a string
+  and its spans (none for plain text).  An example's `AnnotatedSentence`
+  must have a token.
 
 ## Rules beyond the schema
 
@@ -550,9 +579,10 @@ as described.
 4. **Every concept has exactly one class**; a source concept with none
    is left out (not written), never given an "unknown" class.
 5. **The `ili` and the id agree.**  A concept has `ili="iN"` if and only
-   if its id is `cili.iN`.  The cleaner writes no ILI for `in` (a
-   proposed new ILI) and clears repeated or unknown ILIs.  (The merged
-   export differs slightly, see there.)
+   if its id is `cili.iN`.  The cleaner writes no ILI for `""`, `in` (a
+   proposed new ILI) or any value that is not `i` and digits (it logs
+   those, `junk_ili`), and clears repeated or unknown ILIs.  Such a
+   concept keeps its own id.
 6. **One class per concept across files.**  When two files give one
    concept different classes, the first file merged decides.  The merge
    order is CILI, the English base wordnet, the multi-lexicon concepts
@@ -570,11 +600,11 @@ as described.
    pronunciations.  A pronunciation has text, an `audio`, or both.
 9. **Every lexeme has at least one sense.**  The cleaner writes no
    lexeme without one, and the merge skips such a lexeme.
-10. **A lexeme's class is its senses' concepts' class.**  In a source
-    file a lexeme's senses may signify concepts of several classes.  The
-    merge makes one lexeme per class, with its id built from language,
-    class and forms.  In the merged export a lexeme's senses all signify
-    concepts of one class.
+10. **A lexeme is its language and wordforms.**  It has no class: its
+    senses may signify concepts of several classes.  The merge makes one
+    lexeme per distinct (language, lemma, variants), the variants in
+    code-point order, and merges any two that later hold the same data;
+    the database refuses two lexemes with one index.
 11. **One sense per lexeme and concept.**  The cleaner collapses
     duplicate senses into one, with a `Provenance` for each.  The merge
     would join them in any case: a merged sense is identified by its
@@ -586,9 +616,11 @@ as described.
 
 ### Glosses and examples
 
-13. **An example names exactly one of `sense` and `concept`.**  The
-    merge keeps only examples of a sense.  It skips an example of a
-    concept, and one whose sense is not in the file.
+13. **An example belongs to senses only, through its tokens.**  There are
+    no examples of a concept.  The merge stores each sentence once (the
+    same text from several senses or files is one row), with an
+    annotation per token whose sense it merged, and skips an example with
+    none.
 14. A gloss's `definiendum` should be a concept of some file of the
     build.  The merge drops a gloss of a concept it does not have.
 15. **Glosses per concept and language.**  In a source file a concept
@@ -654,7 +686,7 @@ file with a `GlossLayer` only:
                 language="en" built_by="cygnet-mt argostranslate 1.9.6"
                 translates="dn" inventory="3f9c0a1b2c4d5e6f">
   <GlossLayer>
-    <Gloss definiendum="dn.synset-16705" language="en" translated_from="da" source_text="(større) virksomhed hvor der på industriel vis fremstilles" truncated="true">(larger) company where industrially produced<Provenance resource="mtg" version="argos-1"/></Gloss>
+    <Gloss definiendum="dn.synset-16705" language="en" translated_from="da" source_text="(større) virksomhed hvor der på industriel vis fremstilles" truncated="true"><AnnotatedSentence>(larger) company where industrially produced</AnnotatedSentence><Provenance resource="mtg" version="argos-1"/></Gloss>
   </GlossLayer>
 </CygnetResource>
 ```
@@ -698,15 +730,16 @@ schema.  It is the same format, with these differences:
 | | Merged export |
 |---|---|
 | root | `id="cygnet" label="Cygnet" language="mul"`, `version` the build version, `licence="CC BY 4.0"` with its URL, Cygnet's `url`, `citation` and `email`, `built_by="cygnet_build.export"` |
-| concept ids | `cili.<ili>`, or `cygnet.<n>` for a concept without an ILI (*n* is the database rowid).  If two merged concepts ever carried one ILI, the second would be written as `cygnet.<n>` with that `ili`: rule 5 is then broken, and `ili` is not a key. |
-| lexeme, sense ids | `cygnet.l<n>`, `cygnet.s<n>` |
-| lexemes | one per language, class and forms.  Its wordforms are the lemma, then the other forms in the merge's order.  A lexeme without wordforms is left out. |
-| senses | a lexeme's senses all signify concepts of one class |
+| concept ids | the concept's Cygnet index (`concepts.id`): `cili.<ili>`, or the id it had in its .cyg file |
+| lexeme ids | the lexeme's Cygnet index (`lexemes.id`): `en:dog`, `en:colour~1a2b3c4d` ([Id formats](#id-formats-and-scope)) |
+| sense ids | `cygnet.s<n>` (*n* is the database rowid) |
+| lexemes | one per language and wordforms: the lemma, then the variants in code-point order.  A lexeme without wordforms is left out. |
+| senses | one per (lexeme, concept); a lexeme's senses may signify concepts of several classes |
 | glosses | at most one per (concept, language).  Annotations name `cygnet.s<n>` senses of the file.  `source_text` is not written. |
-| examples | only examples of a sense, never of a concept.  An example the merge shares between several senses is written once per sense, with the same text and annotations. |
+| examples | each sentence once, with a token per sense it illustrates (a second `Example` of the same text where two senses' tokens overlap) |
 | relations | rules 17–22 hold; no hyponymy joins two classes and none forms a cycle |
 | provenance | every element carries the `Provenance` of every source that contributed it, from `provenance.db` (none if the build has no provenance database) |
-| not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`, `Example@language`, `translates`, `inventory`.  The merge does not keep them. |
+| not written | `Concept@identifier`, `Wordform@script`, `Pronunciation@notation` and `@phonemic`, `translates`, `inventory`.  The merge does not keep them. |
 
 ## Reading and writing in Python
 
@@ -717,7 +750,9 @@ needs the memory of one record:
   `Lexeme` (with `Wordform` and `Pronunciation`), `Sense`, `Gloss`,
   `Example` and `Relation` (`kind` `'concept'` or `'sense'`), each with
   a list of `Provenance`.  Annotated text is `text` plus `annotations`,
-  a list of `(start, end, sense)` spans.
+  a list of `(start, end, sense)` spans; an `Example` has at least one.
+  `examples_of(text, spans)` makes the `Example`s of one sentence, and
+  `span_error(text, start, end)` says what is wrong with a span.
 * `CygWriter(path, header)` takes records in any order and writes each
   to its layer; `close()` puts the layers together in schema order.
   `write_cyg(path, header, records)` does it in one call.  The file
@@ -728,3 +763,39 @@ needs the memory of one record:
   returns the errors.  `languages(path)` gives every language code the
   file carries.  The rules beyond the schema are not checked here: Step 1
   checks the language rules, and the merge handles the rest as above.
+
+## Changes since the LREC 2026 paper
+
+The paper (Maudslay and Bond, LREC 2026) describes the format of its
+schema of November 2025 (`git show 0b41b9a9:cygnet.xsd`).  The format
+has kept its seven layers, their order and the paper's model; these are
+the differences.  `notes/2026-12-16-spec-divergences.md` has the full
+comparison, the database included.
+
+* **Concept**: `class` (17 classes, see [Classes](#classes)) replaces
+  `ontological_category` (NOUN ... UNK: there is no "unknown" class, and
+  a concept without a class is left out).  `ili` and `identifier` are new;
+  `status` and `superseded_by` are gone.  The `id` is the paper's concept
+  index, kept in the database as `concepts.id`.
+* **Lexeme**: no `grammatical_category`.  A lexeme has no class at all;
+  its senses may have concepts of several classes.  `Wordform` has a
+  `script` attribute instead of the paper's `Script` tag, and
+  `Pronunciation` adds `notation`, `phonemic` and `audio`.
+* **Gloss**: plain text or an `AnnotatedSentence` (the paper required the
+  latter); `translated_from`, `source_text` and `truncated` are new;
+  `definiendum` and a gloss's tokens are not keyrefs, so a file may gloss
+  another file's concepts.
+* **Example**: as in the paper (an `AnnotatedSentence` and provenance),
+  except that it must have at least one token: an example belongs to the
+  senses its tokens name, and there are no examples of a concept.
+* **Relations**: the names are the relation registry's
+  (`relations.toml`): `class_hyponym_of` for the paper's `class_hypernym`,
+  each relation in one direction, with subtypes, and `subtype` /
+  `subtype_label` for a source's finer types.  Symmetric relations are
+  stored once, from the lower id.
+* **Root and layers**: the root adds `language` (required), the licence,
+  `url`, `citation`, `email`, `built_by`, and on translation files
+  `translates` and `inventory`.  The layers' `requires_*` attributes are
+  gone.  Ids are non-empty strings rather than `xs:ID`, and language codes
+  are checked.  `Provenance` is an empty element (`resource`, `version`,
+  `original_id`); the paper's could nest further `Provenance`.

@@ -247,14 +247,14 @@ Clicking a row of the Wordnets table (or the wordnet's name) sets `selectedWordn
 
 The summary page shows:
 - **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation
-- **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count, and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense index)
+- **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count, and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense number)
 - **Concept relations** and **Sense relations** — each relation type once, in its stored direction, labelled from `relations.json`, with count and a clickable example pair (`source → target`); example selection prefers core concepts and pairs where the target has a lemma in the wordnet's language
 
 The data is the wordnet's summary file (`summaries/<code>.json`, written by `write_wordnet_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
 
-### Core concepts (`core_concepts` table)
+### Core concepts (`concepts.core`)
 
-The `core_concepts` table is populated from `cygnet_build/data/wn-core-ili.tab` (4 960 ILI codes from the OMWN core set).  It is used in two places:
+The `core` column of `concepts` is 1 for the concepts in `cygnet_build/data/wn-core-ili.tab` (4 960 ILI codes from the OMWN core set).  It is used in two places:
 
 1. **Summary page** — core concepts are preferred when selecting example lemmas and relation pairs
 2. **Concept view** — the heading above the gloss says "Core concept" (shown in capitals, CORE CONCEPT) instead of "Concept", with the tooltip "A widely-known concept: one of the 4,960 OMWN core concepts".  No symbol marks a core concept anywhere else
@@ -283,7 +283,7 @@ Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the 
 
 ## ARASAAC images
 
-The `arasaac` table in `cygnet.db` maps concept rowids to ARASAAC pictogram IDs.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss; a search result only in its open drop-down.
+The `arasaac_id` column of `concepts` in `cygnet.db` gives a concept its ARASAAC pictogram ID.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss; a search result only in its open drop-down.
 
 Image URL pattern: `https://static.arasaac.org/pictograms/{id}/{id}_500.png`
 Attribution link: `https://arasaac.org/en/pictograms/{id}/`

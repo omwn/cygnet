@@ -140,13 +140,14 @@ The script combines three sources, using whichever are available:
 | Issue | Cause | What Cygnet does |
 |---|---|---|
 | **Contradictory relations within this file** | Same directed relation asserted in both directions (e.g. `A hypernym B` and `B hypernym A`) | First accepted; second skipped. Concept IDs are shown with their wordforms (e.g. `dog hypernym animal`) |
-| **Example sentences with no matching sense annotations** | `<Example>` is still under its `<Synset>`: the cleaner found no sense's word in it to move it under | Not merged |
+| **Example sentences with no matching sense annotations** | `<Example>` is still under its `<Synset>`: the cleaner found no sense's word in it to move it under | Discarded (not in the `.cyg` file): Cygnet has no examples of concepts |
+| **ili values that are not ILIs** | An `ili` attribute that is not `i` and digits, `""` or `"in"` (e.g. with spaces) | Treated as no ILI: the concept gets its own id |
 | **Self-referential relations** | A `<SynsetRelation>` or `<SenseRelation>` targets the element it sits in | Dropped by the cleaner |
 | **POS mismatches: synset vs CILI concept** | Synset's declared POS differs from CILI's record for the same concept | CILI's class is used; the synset's POS is ignored |
-| **POS mismatches: lexeme vs its concept** | An entry's POS differs from the POS of a concept it senses | Cygnet keeps one class, on the concept: the sense joins the lexeme of the concept's class; may indicate a wrong sense link |
+| **POS mismatches: lexeme vs its concept** | An entry's POS differs from the POS of a concept it senses | Cygnet keeps one class, on the concept; the lexeme has none, so the sense stays with it; may indicate a wrong sense link |
 | **Relations with incompatible POS categories** | Source and target have POS categories that are incompatible for the relation type | Relation skipped |
 | **Senses with unresolvable synset (cleaning time)** | `<Sense synset="…">` named a synset not in the source file | Sense absent from the cleaned file |
-| **Example sentences not matched to a sense (cleaning time)** | Two sub-cases: (1) the synset had no senses so no wordforms could be identified — marked `no senses/wordforms found`; (2) the target lemma could not be matched in the sentence after morphological analysis | Example left under its `<Synset>` in the cleaned file; not merged |
+| **Example sentences not matched to a sense (cleaning time)** | Two sub-cases: (1) the synset had no senses so no wordforms could be identified — marked `no senses/wordforms found`; (2) the target lemma could not be matched in the sentence after morphological analysis | Discarded, and counted in the log's `cyg.examples` |
 
 ### INFO issues — for awareness
 
