@@ -1,8 +1,8 @@
 """Core implementation: the Cygnet client, the domain model and its SQL.
 
 The vocabulary is the Cygnet paper's (Maudslay & Bond, LREC 2026): a
-**concept** is a meaning shared across languages and has one **class**; a
-**lexeme** is a word of one language, written as one or more
+**concept** is a meaning shared across languages and has one class, its
+**pos**; a **lexeme** is a word of one language, written as one or more
 **wordforms**; a **sense** pairs a lexeme with a concept; a concept has
 **glosses** (at most one per language) and a sense has **examples**.
 Concepts are linked by **concept relations**, senses by **sense
@@ -11,7 +11,9 @@ relations**.
 
 from __future__ import annotations
 
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Sequence
 from enum import Enum
 from typing import Any, NamedTuple, Union
@@ -20,10 +22,11 @@ from .storage import SCHEMA_VERSION, Storage
 
 
 class Class(str, Enum):
-    """The class of a concept (and so of its lexemes): the Cygnet paper's
-    ontological categories, with the closed classes of WN-LMF 2026.
+    """The class of a concept (and so of its senses), given as ``pos``: the
+    Cygnet paper's ontological categories, with the closed classes of
+    WN-LMF 2026.
 
-    The members are strings, so ``concept.class_ == "noun"`` holds.
+    The members are strings, so ``concept.pos == "noun"`` holds.
     """
 
     NOUN = "noun"
@@ -49,7 +52,7 @@ class Class(str, Enum):
 
 
 Langs = Union[str, Iterable[str], None]
-ClassArg = Union[Class, str, None]
+PosArg = Union[Class, str, None]
 
 
 class RelationType(NamedTuple):
@@ -106,40 +109,122 @@ class Resource(NamedTuple):
 
 
 # ---------------------------------------------------------------------------
+# Normalized forms
+# ---------------------------------------------------------------------------
+
+# The combining marks the build strips (cygnet_build.merge._COMBINING_RE).
+_COMBINING_RE = re.compile("[̀-ͯ᷀-᷿⃐-⃿︠-︯]")
+# The highest code point, and the surrogates (which SQLite cannot store).
+_MAX_CHAR = 0x10FFFF
+_SURROGATES = (0xD800, 0xDFFF)
+
+
+def _normalize(text: str) -> str:
+    """``text`` as the build writes ``wordforms.normalized_form``: lower case,
+    without accents (``cygnet_build.merge``: ``remove_accents(form.lower())``)."""
+    text = text.lower()
+    if text.isascii():
+        return text
+    return _COMBINING_RE.sub("", unicodedata.normalize("NFD", text))
+
+
+def _safe_prefix(prefix: str) -> str:
+    """A prefix of the normalized form of every form that starts with ``prefix``.
+
+    ``_normalize(prefix)`` is not always one: lower-casing a final capital
+    sigma gives ``ς`` or ``σ`` by what follows it, and combining marks that
+    follow may be reordered with the prefix's last ones.  So the result
+    stops before the first ``ς`` and drops trailing combining marks.
+    """
+    key = _normalize(prefix)
+    sigma = key.find("ς")
+    if sigma >= 0:
+        key = key[:sigma]
+    while key and unicodedata.combining(key[-1]):
+        key = key[:-1]
+    return key
+
+
+def _successor(key: str) -> str | None:
+    """The least string greater than every string that starts with ``key``,
+    or ``None`` if there is none (``key`` is empty or all U+10FFFF)."""
+    while key:
+        last = ord(key[-1])
+        if last < _MAX_CHAR:
+            following = last + 1
+            if _SURROGATES[0] <= following <= _SURROGATES[1]:
+                following = _SURROGATES[1] + 1
+            return key[:-1] + chr(following)
+        key = key[:-1]
+    return None
+
+
+def _glob_escape(text: str) -> str:
+    """``text`` with ``[`` escaped for GLOB; ``*`` and ``?`` stay wildcards."""
+    return text.replace("[", "[[]")
+
+
+def _like_escape(text: str) -> str:
+    """``text`` as a LIKE pattern matching it literally (with ``ESCAPE '\\'``)."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _literal_prefix(pattern: str) -> str:
+    """The part of a wildcard pattern before its first ``*`` or ``?``."""
+    match = re.search(r"[*?]", pattern)
+    return pattern[: match.start()] if match else pattern
+
+
+# ---------------------------------------------------------------------------
 # SQL
 # ---------------------------------------------------------------------------
 
-_CONCEPT_COLUMNS = "c.rowid AS rowid, c.id AS cid, c.ili AS ili, c.class AS class"
-_SENSE_COLUMNS = (
-    "s.rowid AS rowid, s.lexeme_rowid AS lexeme_rowid, s.concept_rowid AS concept_rowid, "
-    "s.sense_number AS sense_index, l.code AS lang"
+_CONCEPT_COLUMNS = (
+    "c.rowid AS rowid, c.id AS cid, c.ili AS ili, c.class AS class, "
+    "c.core AS core, c.arasaac_id AS arasaac_id"
 )
 _LEMMA = (
     "(SELECT f0.form FROM wordforms f0 WHERE f0.lexeme_rowid = x.rowid "
     "ORDER BY f0.rank, f0.rowid LIMIT 1) AS lemma"
 )
+# A sense's index: the stored senses.id where the database has it, else
+# computed from its lexeme's and concept's (Cygnet._execute fills it in).
+_SENSE_INDEX = "@sense_index@"
+_SENSE_INDEX_STORED = "s.id"
+_SENSE_INDEX_COMPUTED = "(x.id || '::' || c.id)"
+# A sense row carries what its properties need: no query per sense.
+_SENSE_COLUMNS = (
+    "s.rowid AS rowid, s.lexeme_rowid AS lexeme_rowid, s.concept_rowid AS concept_rowid, "
+    f"s.sense_number AS sense_number, l.code AS lang, {_SENSE_INDEX} AS sid, "
+    f"c.class AS class, {_LEMMA}"
+)
+_SENSE_JOINS = (
+    " JOIN lexemes x ON x.rowid = s.lexeme_rowid"
+    " JOIN languages l ON l.rowid = x.language_rowid"
+    " JOIN concepts c ON c.rowid = s.concept_rowid"
+)
 _LEXEME_COLUMNS = f"x.rowid AS rowid, x.id AS lid, l.code AS lang, {_LEMMA}"
 
-_SQL_CONCEPT_BY_ILI = f"SELECT {_CONCEPT_COLUMNS} FROM concepts c WHERE c.ili = ?"
-_SQL_CONCEPT_BY_ROWID = f"SELECT {_CONCEPT_COLUMNS} FROM concepts c WHERE c.rowid = ?"
-
-_SQL_SENSE_BY_ROWID = f"""
-    SELECT {_SENSE_COLUMNS}
-    FROM senses s
-    JOIN lexemes x ON x.rowid = s.lexeme_rowid
-    JOIN languages l ON l.rowid = x.language_rowid
-    WHERE s.rowid = ?
-"""
-
-_SQL_LEXEME_BY_ROWID = f"""
+_SQL_CONCEPT_BY = f"SELECT {_CONCEPT_COLUMNS} FROM concepts c WHERE c.{{column}} = ?"
+_SQL_SENSE_BY_INDEX = f"SELECT {_SENSE_COLUMNS} FROM senses s{_SENSE_JOINS} WHERE s.id = ?"
+_SQL_SENSE_BY_PAIR = (
+    f"SELECT {_SENSE_COLUMNS} FROM senses s{_SENSE_JOINS} WHERE x.id = ? AND c.id = ?"
+)
+_SQL_LEXEME_BY = f"""
     SELECT {_LEXEME_COLUMNS}
     FROM lexemes x JOIN languages l ON l.rowid = x.language_rowid
-    WHERE x.rowid = ?
+    WHERE x.{{column}} = ?
 """
 
-_SQL_LEXEME_CLASS = """
+_SQL_LEXEME_CONCEPTS = f"""
+    SELECT {_CONCEPT_COLUMNS}
+    FROM senses s JOIN concepts c ON c.rowid = s.concept_rowid
+    WHERE s.lexeme_rowid = ? ORDER BY s.sense_number, s.rowid
+"""
+
+_SQL_LEXEME_POS = """
     SELECT c.class FROM senses s JOIN concepts c ON c.rowid = s.concept_rowid
-    WHERE s.lexeme_rowid = ? ORDER BY s.rowid LIMIT 1
+    WHERE s.lexeme_rowid = ? ORDER BY s.sense_number, s.rowid
 """
 
 _SQL_WORDFORMS = """
@@ -153,56 +238,53 @@ _SQL_PRONUNCIATIONS = """
 """
 
 _SQL_GLOSSES = """
-    SELECT g.rowid AS rowid, g.gloss AS gloss, l.code AS lang,
-           tf.code AS translated_from, g.truncated AS truncated
+    SELECT g.rowid AS rowid, g.concept_rowid AS concept_rowid, g.gloss AS gloss,
+           l.code AS lang, tf.code AS translated_from, g.truncated AS truncated
     FROM glosses g
     JOIN languages l ON l.rowid = g.language_rowid
     LEFT JOIN languages tf ON tf.rowid = g.translated_from_rowid
-    WHERE g.concept_rowid = ?
 """
 
-_SQL_GLOSS_ANNOTATIONS = """
-    SELECT sense_rowid, start_offset, end_offset FROM gloss_annotations
-    WHERE gloss_rowid = ? ORDER BY start_offset, end_offset, rowid
+_SQL_GLOSS_ANNOTATIONS = f"""
+    SELECT {_SENSE_COLUMNS}, a.start_offset AS start_offset, a.end_offset AS end_offset
+    FROM gloss_annotations a
+    JOIN senses s ON s.rowid = a.sense_rowid{_SENSE_JOINS}
+    WHERE a.gloss_rowid = ?
+    ORDER BY a.start_offset, a.end_offset, a.rowid
 """
 
-# An example belongs to the senses its annotations name; each example of the
-# sense comes with all its annotations (those of other senses too).
-_SQL_EXAMPLES = """
-    SELECT e.rowid AS rowid, e.example AS example, l.code AS lang,
-           a.sense_rowid AS sense_rowid, a.start_offset AS start_offset,
-           a.end_offset AS end_offset
-    FROM senses s
-    JOIN lexemes x ON x.rowid = s.lexeme_rowid
-    JOIN languages l ON l.rowid = x.language_rowid
-    JOIN examples e
-      ON e.rowid IN (SELECT example_rowid FROM example_annotations WHERE sense_rowid = s.rowid)
+# An example belongs to the senses its annotations name; each example comes
+# with all its annotations (those of other senses too), with their senses.
+_SQL_EXAMPLES = f"""
+    SELECT e.rowid AS example_rowid, e.example AS example, {_SENSE_COLUMNS},
+           a.start_offset AS start_offset, a.end_offset AS end_offset
+    FROM examples e
     JOIN example_annotations a ON a.example_rowid = e.rowid
-    WHERE s.rowid = ?
+    JOIN senses s ON s.rowid = a.sense_rowid{_SENSE_JOINS}
+    WHERE {{where}}
     ORDER BY e.rowid, a.start_offset, a.end_offset, a.rowid
 """
 
-_SQL_CORE = "SELECT 1 FROM concepts WHERE rowid = ? AND core = 1"
-_SQL_PICTOGRAMS = "SELECT arasaac_id FROM concepts WHERE rowid = ? AND arasaac_id IS NOT NULL"
-
 # Relations are stored once: a symmetric one with source < target, any other
 # in the direction its name reads.  Both columns are read; a relation found
-# through target_rowid is an inverse unless its type is symmetric.
+# through target_rowid is an inverse unless its type is symmetric.  The item
+# at the other end is joined in, so that one query gives every relation.
 _SQL_RELATIONS = """
-    SELECT x.other AS other, x.type_rowid AS type_rowid, x.inverse AS inverse
+    SELECT {columns}, rel.type_rowid AS type_rowid, rel.inverse AS inverse
     FROM (
         SELECT r.target_rowid AS other, r.type_rowid AS type_rowid, 0 AS inverse, r.rowid AS r
         FROM {table} r WHERE r.source_rowid = :id
         UNION ALL
         SELECT r.source_rowid, r.type_rowid, 1, r.rowid
         FROM {table} r WHERE r.target_rowid = :id
-    ) x
+    ) rel
+    {joins}
     {where}
-    ORDER BY x.other, x.type_rowid, x.r
+    ORDER BY rel.other, rel.type_rowid, rel.r
 """
 # A type and every type below it in the registry's hierarchy.
 _SQL_SUBTREE_WHERE = """
-    WHERE x.type_rowid IN (
+    WHERE rel.type_rowid IN (
         WITH RECURSIVE sub(rowid) AS (
             SELECT rowid FROM relation_types WHERE type = :type
             UNION
@@ -225,6 +307,12 @@ _SQL_RESOURCES = """
     ORDER BY r.rowid
 """
 
+#: The separator of a sense's index: ``"<lexeme index>::<concept index>"``.
+#: A concept index never contains it (it is an XML id, without colons); a
+#: lemma may, so an index is split at its last one.
+SENSE_INDEX_SEPARATOR = "::"
+_ILI_RE = re.compile(r"i\d+")
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -237,14 +325,18 @@ def _lang_list(langs: Langs) -> list[str] | None:
     return [langs] if isinstance(langs, str) else list(langs)
 
 
-def _to_class(value: ClassArg) -> Class | None:
+def _to_pos(value: PosArg) -> Class | None:
     if value is None:
         return None
     try:
         return Class(value)
     except ValueError:
         names = ", ".join(c.value for c in Class)
-        raise ValueError(f"Invalid class {value!r}; the classes are: {names}") from None
+        raise ValueError(f"Invalid pos {value!r}; the classes are: {names}") from None
+
+
+def _in(column: str, values: Sequence[object]) -> str:
+    return f"{column} IN ({','.join('?' * len(values))})"
 
 
 class _Filter:
@@ -254,31 +346,68 @@ class _Filter:
         self.conditions: list[str] = []
         self.params: list[object] = []
 
-    def forms(
-        self, alias: str, form: str | None, startswith: str | None, contains: str | None
-    ) -> bool:
-        """Conditions on the wordforms ``alias``; whether any was added."""
-        if form is not None:
-            self.conditions.append(f"{alias}.form = ?")
-            self.params.append(form)
-        if startswith is not None:
-            self.conditions.append(f"substr({alias}.form, 1, length(?)) = ?")
-            self.params.extend([startswith, startswith])
-        if contains is not None:
-            self.conditions.append(f"instr({alias}.form, ?) > 0")
-            self.params.append(contains)
-        return form is not None or startswith is not None or contains is not None
+    def _add(self, condition: str, *params: object) -> None:
+        self.conditions.append(condition)
+        self.params.extend(params)
 
-    def langs(self, langs: list[str] | None) -> bool:
+    def _prefix_range(self, alias: str, key: str) -> None:
+        """Forms whose normalized form starts with ``key``: an index range."""
+        self._add(f"{alias}.normalized_form >= ?", key)
+        upper = _successor(key)
+        if upper is not None:
+            self._add(f"{alias}.normalized_form < ?", upper)
+
+    def forms(
+        self,
+        alias: str,
+        form: str | None,
+        startswith: str | None,
+        contains: str | None,
+        pattern: str | None,
+        normalized: bool,
+    ) -> bool:
+        """Conditions on the wordforms ``alias``; whether any was added.
+
+        Exact and prefix matches (and a pattern's literal prefix) are read
+        through the index on ``normalized_form``; a match on ``form`` is
+        then checked on the form itself.
+        """
+        if form is not None:
+            if normalized:
+                self._add(f"{alias}.normalized_form = ?", _normalize(form))
+            else:
+                self._add(
+                    f"{alias}.normalized_form = ? AND {alias}.form = ?", _normalize(form), form
+                )
+        if startswith is not None:
+            if normalized:
+                self._prefix_range(alias, _normalize(startswith))
+            else:
+                self._prefix_range(alias, _safe_prefix(startswith))
+                self._add(f"substr({alias}.form, 1, length(?)) = ?", startswith, startswith)
+        if contains is not None:
+            column, text = (
+                ("normalized_form", _normalize(contains)) if normalized else ("form", contains)
+            )
+            self._add(f"instr({alias}.{column}, ?) > 0", text)
+        if pattern is not None:
+            if normalized:
+                folded = _normalize(pattern)
+                self._prefix_range(alias, _literal_prefix(folded))
+                self._add(f"{alias}.normalized_form GLOB ?", _glob_escape(folded))
+            else:
+                self._prefix_range(alias, _safe_prefix(_literal_prefix(pattern)))
+                self._add(f"{alias}.form GLOB ?", _glob_escape(pattern))
+        return any(arg is not None for arg in (form, startswith, contains, pattern))
+
+    def langs(self, langs: list[str] | None, column: str = "l.code") -> bool:
         if not langs:
             return False
-        self.conditions.append(f"l.code IN ({','.join('?' * len(langs))})")
-        self.params.extend(langs)
+        self._add(_in(column, langs), *langs)
         return True
 
     def equals(self, column: str, value: object) -> None:
-        self.conditions.append(f"{column} = ?")
-        self.params.append(value)
+        self._add(f"{column} = ?", value)
 
     def sql(self) -> str:
         return " WHERE " + " AND ".join(self.conditions) if self.conditions else ""
@@ -318,24 +447,30 @@ class _Related(_Item):
 
     __slots__ = ()
     _table = ""
+    _columns = ""
+    _joins = ""
 
-    def _make(self, rowid: int) -> Any:
+    def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
         raise NotImplementedError  # pragma: no cover
 
-    def _relation_rows(self, type: str | None) -> list[tuple[int, RelationType, bool]]:
-        """(other rowid, relation type, inverse) for each relation, both ways."""
+    def _relation_rows(self, type: str | None) -> list[tuple[Any, RelationType, bool]]:
+        """(other item, relation type, inverse) for each relation, both ways,
+        in one query."""
         params: dict[str, object] = {"id": self._rowid}
         if type is None:
             where = ""
         else:
             self._db._relation_type(type)  # raises for an unknown type
             where, params["type"] = _SQL_SUBTREE_WHERE, type
-        sql = _SQL_RELATIONS.format(table=self._table, where=where)
+        sql = _SQL_RELATIONS.format(
+            columns=self._columns, table=self._table, joins=self._joins, where=where
+        )
         types = self._db._relation_types_by_rowid()
         rows = []
-        for row in self._db._storage.execute(sql, params):
+        for row in self._db._execute(sql, params):
             rel = types[int(row["type_rowid"])]
-            rows.append((int(row["other"]), rel, bool(row["inverse"]) and not rel.symmetric))
+            inverse = bool(row["inverse"]) and not rel.symmetric
+            rows.append((self.__class__(row, self._db), rel, inverse))
         return rows
 
     def related(self, type: str, inverse: bool = False) -> list[Any]:
@@ -357,11 +492,11 @@ class _Related(_Item):
         Raises:
             ValueError: If ``type`` is not a relation type.
         """
-        seen: dict[int, None] = {}
+        seen: dict[int, Any] = {}
         for other, rel, inv in self._relation_rows(type):
             if rel.symmetric or inv == inverse:
-                seen.setdefault(other)
-        return [self._make(rowid) for rowid in seen]
+                seen.setdefault(other.id, other)
+        return list(seen.values())
 
     def relations(self, type: str | None = None) -> list[Relation]:
         """All relations of this concept (or sense), in both directions.
@@ -372,29 +507,27 @@ class _Related(_Item):
         Returns:
             One :class:`Relation` per stored relation, as seen from here.
         """
-        return [
-            Relation(rel.name, self._make(other), inv)
-            for other, rel, inv in self._relation_rows(type)
-        ]
+        return [Relation(rel.name, other, inv) for other, rel, inv in self._relation_rows(type)]
 
 
 class Concept(_Related):
-    """A meaning, shared across languages, with one class."""
+    """A meaning, shared across languages, with one class (its ``pos``)."""
 
-    __slots__ = ("_index", "_ili", "_class")
+    __slots__ = ("_index", "_ili", "_pos", "_core", "_arasaac_id")
     _table = "concept_relations"
+    _columns = _CONCEPT_COLUMNS
+    _joins = "JOIN concepts c ON c.rowid = rel.other"
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
-        super().__init__(int(row["rowid"]), db)
+        _Item.__init__(self, int(row["rowid"]), db)
         self._index = str(row["cid"])
         self._ili: str | None = row["ili"]
-        self._class = Class(row["class"])
+        self._pos = Class(row["class"])
+        self._core = bool(row["core"])
+        self._arasaac_id: int | None = row["arasaac_id"]
 
     def __repr__(self) -> str:
-        return f"Concept(id={self._rowid}, ili={self._ili!r}, class_={self._class.value!r})"
-
-    def _make(self, rowid: int) -> Concept:
-        return self._db._concept_by_rowid(rowid)
+        return f"Concept(id={self._rowid}, ili={self._ili!r}, pos={self._pos.value!r})"
 
     @property
     def ili(self) -> str | None:
@@ -402,9 +535,9 @@ class Concept(_Related):
         return self._ili
 
     @property
-    def class_(self) -> Class:
+    def pos(self) -> Class:
         """The concept's class (``Class.NOUN``, ...)."""
-        return self._class
+        return self._pos
 
     @property
     def index(self) -> str:
@@ -417,11 +550,10 @@ class Concept(_Related):
     def glosses(self, langs: Langs = None) -> list[Gloss]:
         """The glosses of this concept, by language code (at most one per language)."""
         langs = self._db._check_langs(langs)
-        sql, params = _SQL_GLOSSES, [self._rowid]
-        if langs:
-            sql += f" AND l.code IN ({','.join('?' * len(langs))})"
-            params.extend(langs)  # type: ignore[arg-type]
-        rows = self._db._storage.execute(sql + " ORDER BY l.code", params).fetchall()
+        flt = _Filter()
+        flt.equals("g.concept_rowid", self._rowid)
+        flt.langs(langs)
+        rows = self._db._storage.execute(_SQL_GLOSSES + flt.sql() + " ORDER BY l.code", flt.params)
         return [Gloss(row, self._db) for row in rows]
 
     def gloss(self, lang: str = "en") -> Gloss | None:
@@ -440,151 +572,235 @@ class Concept(_Related):
     @property
     def is_core(self) -> bool:
         """Whether this is one of the ~5,000 core concepts."""
-        return self._db._storage.execute(_SQL_CORE, (self._rowid,)).fetchone() is not None
+        return self._core
 
     def pictograms(self) -> list[int]:
         """The ARASAAC pictogram ids of this concept (https://arasaac.org):
         none, or the one the build gave it."""
-        rows = self._db._storage.execute(_SQL_PICTOGRAMS, (self._rowid,)).fetchall()
-        return [int(row[0]) for row in rows]
+        return [] if self._arasaac_id is None else [int(self._arasaac_id)]
 
-    # --- relations: "X class_hyponym_of Y" makes Y a hypernym of X, and
-    # "X part_meronym_of Y" makes X a part of Y, so Y a holonym of X.
+    # --- relation shortcuts.  Each is related() with one registry type;
+    # every type has one, and every asymmetric type one for each direction.
+    # "X class_hyponym_of Y" makes Y a hypernym of X; "X part_meronym_of Y"
+    # makes X a part of Y, so Y a holonym of X.
 
+    # taxonomy
     def hypernyms(self) -> list[Concept]:
-        """More general concepts: ``hyponym_of``, class and instance hyponymy included."""
+        """The concepts this one is a hyponym of: ``hyponym_of``, with its subtypes."""
         return self.related("hyponym_of")
 
     def hyponyms(self) -> list[Concept]:
-        """More specific concepts: the inverse of ``hyponym_of`` and its subtypes."""
+        """The hyponyms of this concept: ``hyponym_of``, with its subtypes, inverted."""
         return self.related("hyponym_of", inverse=True)
 
     def class_hypernyms(self) -> list[Concept]:
-        """The concepts this is a class hyponym of (``class_hyponym_of``)."""
+        """The concepts this one is a class hyponym of: ``class_hyponym_of``."""
         return self.related("class_hyponym_of")
 
     def class_hyponyms(self) -> list[Concept]:
-        """The class hyponyms of this concept."""
+        """The class hyponyms of this concept: ``class_hyponym_of``, inverted."""
         return self.related("class_hyponym_of", inverse=True)
 
     def instance_hypernyms(self) -> list[Concept]:
-        """The concepts this is an instance of (``instance_hyponym_of``)."""
+        """The concepts this one is an instance of: ``instance_hyponym_of``."""
         return self.related("instance_hyponym_of")
 
     def instance_hyponyms(self) -> list[Concept]:
-        """The instances of this concept."""
+        """The instances of this concept: ``instance_hyponym_of``, inverted."""
         return self.related("instance_hyponym_of", inverse=True)
 
+    # parts
     def holonyms(self) -> list[Concept]:
-        """The wholes this is a part, member, ... of (``meronym_of`` and its subtypes)."""
+        """The wholes this concept is a part, member, ... of: ``meronym_of``,
+        with its subtypes."""
         return self.related("meronym_of")
 
     def meronyms(self) -> list[Concept]:
-        """The parts, members, ... of this concept (``meronym_of`` and its subtypes, inverted)."""
+        """The parts, members, ... of this concept: ``meronym_of``, with its
+        subtypes, inverted."""
         return self.related("meronym_of", inverse=True)
 
     def part_holonyms(self) -> list[Concept]:
-        """The wholes this is a part of (``part_meronym_of``)."""
+        """The wholes this concept is a part of: ``part_meronym_of``."""
         return self.related("part_meronym_of")
 
     def part_meronyms(self) -> list[Concept]:
-        """The parts of this concept."""
+        """The parts of this concept: ``part_meronym_of``, inverted."""
         return self.related("part_meronym_of", inverse=True)
 
     def member_holonyms(self) -> list[Concept]:
-        """The groups this is a member of (``member_meronym_of``)."""
+        """The groups this concept is a member of: ``member_meronym_of``."""
         return self.related("member_meronym_of")
 
     def member_meronyms(self) -> list[Concept]:
-        """The members of this concept."""
+        """The members of this concept: ``member_meronym_of``, inverted."""
         return self.related("member_meronym_of", inverse=True)
 
     def substance_holonyms(self) -> list[Concept]:
-        """What this is a substance of (``substance_meronym_of``)."""
+        """What this concept is a substance of: ``substance_meronym_of``."""
         return self.related("substance_meronym_of")
 
     def substance_meronyms(self) -> list[Concept]:
-        """The substances this concept is made of."""
+        """The substances this concept is made of: ``substance_meronym_of``, inverted."""
         return self.related("substance_meronym_of", inverse=True)
 
     def location_holonyms(self) -> list[Concept]:
-        """The places this is a location in (``location_meronym_of``)."""
+        """The places this concept is a location in: ``location_meronym_of``."""
         return self.related("location_meronym_of")
 
     def location_meronyms(self) -> list[Concept]:
-        """The locations in this concept."""
+        """The locations in this concept: ``location_meronym_of``, inverted."""
         return self.related("location_meronym_of", inverse=True)
 
     def portion_holonyms(self) -> list[Concept]:
-        """What this is a portion of (``portion_meronym_of``)."""
+        """What this concept is a portion of: ``portion_meronym_of``."""
         return self.related("portion_meronym_of")
 
     def portion_meronyms(self) -> list[Concept]:
-        """The portions of this concept."""
+        """The portions of this concept: ``portion_meronym_of``, inverted."""
         return self.related("portion_meronym_of", inverse=True)
 
+    # opposites (symmetric)
     def opposites(self) -> list[Concept]:
-        """Opposite concepts (``opposite`` and its subtypes; symmetric)."""
+        """The opposites of this concept: ``opposite``, with its subtypes (symmetric)."""
         return self.related("opposite")
 
+    def gradable_opposites(self) -> list[Concept]:
+        """The gradable opposites of this concept: ``gradable_opposite`` (symmetric)."""
+        return self.related("gradable_opposite")
+
+    def complementary_opposites(self) -> list[Concept]:
+        """The complementary opposites of this concept: ``complementary_opposite``
+        (symmetric)."""
+        return self.related("complementary_opposite")
+
+    def converse_opposites(self) -> list[Concept]:
+        """The converse opposites of this concept: ``converse_opposite`` (symmetric)."""
+        return self.related("converse_opposite")
+
+    # similarity (symmetric)
     def similar(self) -> list[Concept]:
-        """Similar concepts (``similar``; symmetric)."""
+        """The concepts similar to this one: ``similar`` (symmetric)."""
         return self.related("similar")
 
     def see_also(self) -> list[Concept]:
-        """Related concepts (``see_also``; symmetric)."""
+        """The concepts to see also: ``see_also`` (symmetric)."""
         return self.related("see_also")
 
+    # attributes
+    def value_of(self) -> list[Concept]:
+        """The attributes this concept is a value of: ``value_of``."""
+        return self.related("value_of")
+
+    def values(self) -> list[Concept]:
+        """The values of this attribute: ``value_of``, inverted."""
+        return self.related("value_of", inverse=True)
+
+    def state_of(self) -> list[Concept]:
+        """The concepts this one is a state of: ``state_of``."""
+        return self.related("state_of")
+
+    def states(self) -> list[Concept]:
+        """The states of this concept: ``state_of``, inverted."""
+        return self.related("state_of", inverse=True)
+
+    def distinguished_by(self) -> list[Concept]:
+        """The concepts that distinguish this one: ``distinguished_by``."""
+        return self.related("distinguished_by")
+
+    def distinguishes(self) -> list[Concept]:
+        """The concepts this one distinguishes: ``distinguished_by``, inverted."""
+        return self.related("distinguished_by", inverse=True)
+
+    # events
     def causes(self) -> list[Concept]:
-        """What this concept causes (``causes``)."""
+        """What this concept causes: ``causes``."""
         return self.related("causes")
 
     def caused_by(self) -> list[Concept]:
-        """What causes this concept."""
+        """What causes this concept: ``causes``, inverted."""
         return self.related("causes", inverse=True)
 
     def entails(self) -> list[Concept]:
-        """What this concept entails (``entails``)."""
+        """What this concept entails: ``entails``."""
         return self.related("entails")
 
     def entailed_by(self) -> list[Concept]:
-        """What entails this concept."""
+        """What entails this concept: ``entails``, inverted."""
         return self.related("entails", inverse=True)
+
+    def subevent_of(self) -> list[Concept]:
+        """The events this concept is a subevent of: ``subevent_of``."""
+        return self.related("subevent_of")
+
+    def subevents(self) -> list[Concept]:
+        """The subevents of this concept: ``subevent_of``, inverted."""
+        return self.related("subevent_of", inverse=True)
+
+    # classifiers
+    def classifier_of(self) -> list[Concept]:
+        """The concepts this classifier classifies: ``classifier_of``."""
+        return self.related("classifier_of")
+
+    def classified_by(self) -> list[Concept]:
+        """The classifiers of this concept: ``classifier_of``, inverted."""
+        return self.related("classifier_of", inverse=True)
+
+    def restrictor_of(self) -> list[Concept]:
+        """The concepts this one restricts: ``restrictor_of``."""
+        return self.related("restrictor_of")
+
+    def restricted_by(self) -> list[Concept]:
+        """The restrictors of this concept: ``restrictor_of``, inverted."""
+        return self.related("restrictor_of", inverse=True)
 
 
 class Sense(_Related):
     """A lexeme in one of its meanings: a pairing of a lexeme and a concept."""
 
-    __slots__ = ("_lexeme_rowid", "_concept_rowid", "_sense_index", "_lang")
+    __slots__ = (
+        "_lexeme_rowid",
+        "_concept_rowid",
+        "_sense_number",
+        "_lang",
+        "_index",
+        "_pos",
+        "_lemma",
+    )
     _table = "sense_relations"
+    _columns = _SENSE_COLUMNS
+    _joins = "JOIN senses s ON s.rowid = rel.other" + _SENSE_JOINS
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
-        super().__init__(int(row["rowid"]), db)
+        _Item.__init__(self, int(row["rowid"]), db)
         self._lexeme_rowid = int(row["lexeme_rowid"])
         self._concept_rowid = int(row["concept_rowid"])
-        self._sense_index = int(row["sense_index"] or 1)
+        self._sense_number = int(row["sense_number"] or 1)
         self._lang = str(row["lang"])
+        self._index = str(row["sid"])
+        self._pos = Class(row["class"])
+        self._lemma = str(row["lemma"]) if row["lemma"] is not None else ""
 
     def __repr__(self) -> str:
         return f"Sense(id={self._rowid})"
 
-    def _make(self, rowid: int) -> Sense:
-        return self._db._sense_by_rowid(rowid)
-
     @property
     def index(self) -> str:
-        """The sense's id in the database, as a string."""
-        return str(self._rowid)
+        """The sense's index, stable across builds: its lexeme's index and its
+        concept's, joined by ``::`` (``"en:dog::cili.i46360"``): ``senses.id``
+        where the database stores it, else computed from the two."""
+        return self._index
 
     @property
-    def sense_index(self) -> int:
-        """The sense's number among its lemma's senses of its class (bank₁, bank₂, ...)."""
-        return self._sense_index
+    def sense_number(self) -> int:
+        """The sense's number among the senses of its lemma, language and
+        class (bank₁, bank₂, ...)."""
+        return self._sense_number
 
     @property
-    def class_(self) -> Class:
+    def pos(self) -> Class:
         """The class of the sense's concept."""
-        return self.concept().class_
+        return self._pos
 
     @property
     def lang(self) -> str:
@@ -602,29 +818,88 @@ class Sense(_Related):
     @property
     def lemma(self) -> str:
         """The lemma of the sense's lexeme."""
-        return self.lexeme().lemma
+        return self._lemma
 
     def examples(self) -> list[AnnotatedString]:
-        """Example sentences of this sense, with their sense annotations."""
-        rows = self._db._storage.execute(_SQL_EXAMPLES, (self._rowid,)).fetchall()
-        examples: dict[int, AnnotatedString] = {}
-        for row in rows:
-            example = examples.get(int(row["rowid"]))
-            if example is None:
-                example = AnnotatedString(str(row["example"]), str(row["lang"]), [], self._db)
-                examples[int(row["rowid"])] = example
-            example._offsets.append(
-                (int(row["sense_rowid"]), int(row["start_offset"]), int(row["end_offset"]))
-            )
-        return list(examples.values())
+        """Example sentences of this sense: those with an annotation of it,
+        each with all its sense annotations."""
+        where = "e.rowid IN (SELECT example_rowid FROM example_annotations WHERE sense_rowid = ?)"
+        return self._db._examples(where, [self._rowid], lang=self._lang)
 
+    # --- relation shortcuts, as on Concept.
+
+    # opposites (symmetric)
     def antonyms(self) -> list[Sense]:
-        """Antonymous senses (``antonym`` and its subtypes; symmetric)."""
+        """The antonyms of this sense: ``antonym``, with its subtypes (symmetric)."""
         return self.related("antonym")
 
+    def gradable_antonyms(self) -> list[Sense]:
+        """The gradable antonyms of this sense: ``gradable_antonym`` (symmetric)."""
+        return self.related("gradable_antonym")
+
+    def complementary_antonyms(self) -> list[Sense]:
+        """The complementary antonyms of this sense: ``complementary_antonym``
+        (symmetric)."""
+        return self.related("complementary_antonym")
+
+    def converse_antonyms(self) -> list[Sense]:
+        """The converse antonyms of this sense: ``converse_antonym`` (symmetric)."""
+        return self.related("converse_antonym")
+
+    # similarity (symmetric)
     def see_also(self) -> list[Sense]:
-        """Related senses (``see_also``; symmetric)."""
+        """The senses to see also: ``see_also`` (symmetric)."""
         return self.related("see_also")
+
+    # extensions
+    def extension_of(self) -> list[Sense]:
+        """The senses this one is an extension of: ``extension_of``, with its subtypes."""
+        return self.related("extension_of")
+
+    def extensions(self) -> list[Sense]:
+        """The extensions of this sense: ``extension_of``, with its subtypes, inverted."""
+        return self.related("extension_of", inverse=True)
+
+    def metaphor_of(self) -> list[Sense]:
+        """The senses this one is a metaphor of: ``metaphor_of``."""
+        return self.related("metaphor_of")
+
+    def metaphors(self) -> list[Sense]:
+        """The metaphors of this sense: ``metaphor_of``, inverted."""
+        return self.related("metaphor_of", inverse=True)
+
+    def metonym_of(self) -> list[Sense]:
+        """The senses this one is a metonym of: ``metonym_of``, with its subtype
+        ``synecdoche_of``."""
+        return self.related("metonym_of")
+
+    def metonyms(self) -> list[Sense]:
+        """The metonyms of this sense: ``metonym_of``, with its subtype, inverted."""
+        return self.related("metonym_of", inverse=True)
+
+    def synecdoche_of(self) -> list[Sense]:
+        """The senses this one is a synecdoche of: ``synecdoche_of``."""
+        return self.related("synecdoche_of")
+
+    def synecdoches(self) -> list[Sense]:
+        """The synecdoches of this sense: ``synecdoche_of``, inverted."""
+        return self.related("synecdoche_of", inverse=True)
+
+    def generalization_of(self) -> list[Sense]:
+        """The senses this one is a generalization of: ``generalization_of``."""
+        return self.related("generalization_of")
+
+    def generalizations(self) -> list[Sense]:
+        """The generalizations of this sense: ``generalization_of``, inverted."""
+        return self.related("generalization_of", inverse=True)
+
+    def specialization_of(self) -> list[Sense]:
+        """The senses this one is a specialization of: ``specialization_of``."""
+        return self.related("specialization_of")
+
+    def specializations(self) -> list[Sense]:
+        """The specializations of this sense: ``specialization_of``, inverted."""
+        return self.related("specialization_of", inverse=True)
 
 
 class Lexeme(_Item):
@@ -660,13 +935,11 @@ class Lexeme(_Item):
         """The citation form of this lexeme."""
         return self._lemma
 
-    @property
-    def class_(self) -> Class | None:
-        """The class of its first sense's concept (``None`` if it has no
-        senses).  A lexeme whose senses have concepts of several classes has
-        several; this gives one."""
-        row = self._db._storage.execute(_SQL_LEXEME_CLASS, (self._rowid,)).fetchone()
-        return Class(row[0]) if row else None
+    def poses(self) -> list[Class]:
+        """The classes of this lexeme's senses, each once, in sense order
+        (``[]`` if it has no senses)."""
+        rows = self._db._storage.execute(_SQL_LEXEME_POS, (self._rowid,))
+        return list(dict.fromkeys(Class(row[0]) for row in rows))
 
     def wordforms(self) -> list[Wordform]:
         """The wordforms of this lexeme, lemma first."""
@@ -678,12 +951,13 @@ class Lexeme(_Item):
         return [wordform.form for wordform in self.wordforms()]
 
     def senses(self) -> list[Sense]:
-        """The senses of this lexeme, in sense-index order."""
+        """The senses of this lexeme, in sense-number order."""
         return self._db._senses(_Filter(), None, lexeme=self._rowid)
 
     def concepts(self) -> list[Concept]:
-        """The concepts of this lexeme's senses, in sense-index order."""
-        return [sense.concept() for sense in self.senses()]
+        """The concepts of this lexeme's senses, in sense-number order."""
+        rows = self._db._storage.execute(_SQL_LEXEME_CONCEPTS, (self._rowid,))
+        return [Concept(row, self._db) for row in rows]
 
 
 class Wordform(_Item):
@@ -707,7 +981,8 @@ class Wordform(_Item):
 
     @property
     def normalized_form(self) -> str | None:
-        """The form as Cygnet's search folds it (lower case), if stored."""
+        """The form as Cygnet's search folds it (lower case, without
+        accents), if stored."""
         return self._normalized_form
 
     @property
@@ -732,7 +1007,7 @@ class AnnotatedString:
     __slots__ = ("_text", "_lang", "_offsets", "_db")
 
     def __init__(
-        self, text: str, lang: str, offsets: list[tuple[int, int, int]], db: Cygnet
+        self, text: str, lang: str, offsets: list[tuple[Sense, int, int]], db: Cygnet
     ) -> None:
         self._text = text
         self._lang = lang
@@ -758,17 +1033,18 @@ class AnnotatedString:
     def sense_offsets(self) -> list[tuple[Sense, int, int]]:
         """The sense-tagged spans: ``(sense, start, end)``, with ``text[start:end]``
         the tagged token."""
-        return [(self._db._sense_by_rowid(s), start, end) for s, start, end in self._offsets]
+        return list(self._offsets)
 
 
 class Gloss(AnnotatedString):
     """The gloss (definition) of a concept in one language."""
 
-    __slots__ = ("_rowid", "_truncated", "_translated_from", "_loaded")
+    __slots__ = ("_rowid", "_concept_rowid", "_truncated", "_translated_from", "_loaded")
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
         super().__init__(str(row["gloss"]), str(row["lang"]), [], db)
         self._rowid = int(row["rowid"])
+        self._concept_rowid = int(row["concept_rowid"])
         self._truncated = bool(row["truncated"])
         self._translated_from: str | None = row["translated_from"]
         self._loaded = False
@@ -783,10 +1059,17 @@ class Gloss(AnnotatedString):
         """The language code this gloss was machine-translated from, or ``None``."""
         return self._translated_from
 
+    def concept(self) -> Concept:
+        """The concept this gloss defines."""
+        return self._db._concept_by_rowid(self._concept_rowid)
+
     def sense_offsets(self) -> list[tuple[Sense, int, int]]:
         if not self._loaded:
-            rows = self._db._storage.execute(_SQL_GLOSS_ANNOTATIONS, (self._rowid,)).fetchall()
-            self._offsets = [(int(r[0]), int(r[1]), int(r[2])) for r in rows]
+            rows = self._db._execute(_SQL_GLOSS_ANNOTATIONS, (self._rowid,))
+            self._offsets = [
+                (Sense(row, self._db), int(row["start_offset"]), int(row["end_offset"]))
+                for row in rows
+            ]
             self._loaded = True
         return super().sense_offsets()
 
@@ -817,9 +1100,9 @@ class Cygnet:
     Example:
         >>> from cyg import Cygnet
         >>> db = Cygnet()
-        >>> dog = db.concepts(form="dog", langs="en", class_="noun")[0]
+        >>> dog = db.concepts(form="dog", langs="en", pos="noun")[0]
         >>> dog.hypernyms()
-        [Concept(id=..., ili='i46360', class_='noun')]
+        [Concept(id=..., ili='i46360', pos='noun')]
     """
 
     def __init__(
@@ -833,6 +1116,7 @@ class Cygnet:
         self._lang_codes: frozenset[str] | None = None
         self._rel_types: dict[int, RelationType] | None = None
         self._rel_by_name: dict[str, RelationType] = {}
+        self._sense_index_stored = self._has_sense_ids()
 
     def __repr__(self) -> str:
         return f"Cygnet(storage={self._storage!r})"
@@ -866,9 +1150,20 @@ class Cygnet:
         tag = self._storage.upgrade(version)
         self._lang_codes = None
         self._rel_types = None
+        self._sense_index_stored = self._has_sense_ids()
         return tag
 
     # --- lookups used by the model
+
+    def _has_sense_ids(self) -> bool:
+        """Whether the database stores the senses' index (``senses.id``)."""
+        rows = self._storage.execute("SELECT name FROM pragma_table_info('senses')")
+        return any(row[0] == "id" for row in rows)
+
+    def _execute(self, sql: str, params: Any = ()) -> sqlite3.Cursor:
+        """Execute ``sql``, with the senses' index read or computed."""
+        index = _SENSE_INDEX_STORED if self._sense_index_stored else _SENSE_INDEX_COMPUTED
+        return self._storage.execute(sql.replace(_SENSE_INDEX, index), params)
 
     def _check_langs(self, langs: Langs) -> list[str] | None:
         codes = _lang_list(langs)
@@ -901,19 +1196,13 @@ class Cygnet:
             ) from None
 
     def _concept_by_rowid(self, rowid: int) -> Concept:
-        row = self._storage.execute(_SQL_CONCEPT_BY_ROWID, (rowid,)).fetchone()
+        row = self._storage.execute(_SQL_CONCEPT_BY.format(column="rowid"), (rowid,)).fetchone()
         if row is None:
             raise LookupError(f"No concept with id {rowid}")
         return Concept(row, self)
 
-    def _sense_by_rowid(self, rowid: int) -> Sense:
-        row = self._storage.execute(_SQL_SENSE_BY_ROWID, (rowid,)).fetchone()
-        if row is None:
-            raise LookupError(f"No sense with id {rowid}")
-        return Sense(row, self)
-
     def _lexeme_by_rowid(self, rowid: int) -> Lexeme:
-        row = self._storage.execute(_SQL_LEXEME_BY_ROWID, (rowid,)).fetchone()
+        row = self._storage.execute(_SQL_LEXEME_BY.format(column="rowid"), (rowid,)).fetchone()
         if row is None:
             raise LookupError(f"No lexeme with id {rowid}")
         return Lexeme(row, self)
@@ -923,37 +1212,34 @@ class Cygnet:
         flt: _Filter,
         langs: Langs,
         *,
-        class_: ClassArg = None,
+        pos: PosArg = None,
         concept: int | None = None,
         lexeme: int | None = None,
     ) -> list[Sense]:
-        cls = _to_class(class_)
+        cls = _to_pos(pos)
         joins = " JOIN wordforms f ON f.lexeme_rowid = x.rowid" if flt.conditions else ""
         flt.langs(self._check_langs(langs))
         if cls is not None:
-            joins += " JOIN concepts c ON c.rowid = s.concept_rowid"
             flt.equals("c.class", cls.value)
         if concept is not None:
             flt.equals("s.concept_rowid", concept)
         if lexeme is not None:
             flt.equals("s.lexeme_rowid", lexeme)
         sql = (
-            f"SELECT DISTINCT {_SENSE_COLUMNS} FROM senses s"
-            " JOIN lexemes x ON x.rowid = s.lexeme_rowid"
-            " JOIN languages l ON l.rowid = x.language_rowid"
+            f"SELECT DISTINCT {_SENSE_COLUMNS} FROM senses s{_SENSE_JOINS}"
             f"{joins}{flt.sql()} ORDER BY s.sense_number, s.rowid"
         )
-        return [Sense(row, self) for row in self._storage.execute(sql, flt.params)]
+        return [Sense(row, self) for row in self._execute(sql, flt.params)]
 
     def _lexemes(
         self,
         flt: _Filter,
         langs: Langs,
         *,
-        class_: ClassArg = None,
+        pos: PosArg = None,
         concept: int | None = None,
     ) -> list[Lexeme]:
-        cls = _to_class(class_)
+        cls = _to_pos(pos)
         joins = " JOIN wordforms f ON f.lexeme_rowid = x.rowid" if flt.conditions else ""
         flt.langs(self._check_langs(langs))
         if cls is not None or concept is not None:
@@ -970,33 +1256,62 @@ class Cygnet:
         )
         return [Lexeme(row, self) for row in self._storage.execute(sql, flt.params)]
 
+    def _examples(
+        self, where: str, params: list[object], *, lang: str | None = None
+    ) -> list[AnnotatedString]:
+        """The examples ``where`` selects, each with all its annotations; the
+        language is ``lang``, or that of the example's first annotation."""
+        rows = self._execute(_SQL_EXAMPLES.format(where=where), params)
+        examples: dict[int, AnnotatedString] = {}
+        for row in rows:
+            example = examples.get(int(row["example_rowid"]))
+            if example is None:
+                text = str(row["example"])
+                example = AnnotatedString(text, lang or str(row["lang"]), [], self)
+                examples[int(row["example_rowid"])] = example
+            example._offsets.append(
+                (Sense(row, self), int(row["start_offset"]), int(row["end_offset"]))
+            )
+        return list(examples.values())
+
     # --- public queries
 
     def concepts(
         self,
         form: str | None = None,
         langs: Langs = None,
-        class_: ClassArg = None,
+        pos: PosArg = None,
         startswith: str | None = None,
         contains: str | None = None,
+        *,
+        pattern: str | None = None,
+        normalized: bool = False,
+        core: bool | None = None,
     ) -> list[Concept]:
-        """Find concepts, by their lexemes' forms and languages and by class.
+        """Find concepts, by their lexemes' forms and languages, by class and
+        by being core.
 
         Args:
             form: A written form (exact, case-sensitive match) of one of the
                 concept's lexemes.
             langs: A language code or codes the lexeme must be in.
-            class_: The concept's class (``"noun"`` or ``Class.NOUN``, ...).
+            pos: The concept's class (``"noun"`` or ``Class.NOUN``, ...).
             startswith: A prefix of a written form.
             contains: A substring of a written form.
+            pattern: A written form with wildcards: ``*`` for any characters,
+                ``?`` for one (``"hot*"``, ``"*ness"``, ``"c?t"``).
+            normalized: Match ``form``, ``startswith``, ``contains`` and
+                ``pattern`` as Cygnet's search does, ignoring case and
+                accents (against ``Wordform.normalized_form``).
+            core: ``True`` for the core concepts only, ``False`` for the others.
 
         Raises:
             ValueError: For an unknown language code or class.
         """
-        cls = _to_class(class_)
+        cls = _to_pos(pos)
         flt = _Filter()
         joins = ""
-        has_forms = flt.forms("f", form, startswith, contains)
+        has_forms = flt.forms("f", form, startswith, contains, pattern, normalized)
         codes = self._check_langs(langs)
         if has_forms or codes:
             joins = (
@@ -1009,43 +1324,117 @@ class Cygnet:
                 joins += " JOIN languages l ON l.rowid = x.language_rowid"
         if cls is not None:
             flt.equals("c.class", cls.value)
+        if core is not None:
+            flt.equals("c.core", int(core))
         sql = (
             f"SELECT DISTINCT {_CONCEPT_COLUMNS} FROM concepts c{joins}{flt.sql()} ORDER BY c.rowid"
         )
         return [Concept(row, self) for row in self._storage.execute(sql, flt.params)]
 
-    def concept(self, ili: str) -> Concept | None:
-        """The concept with the ILI ``ili`` (``"i46360"``), or ``None``."""
-        row = self._storage.execute(_SQL_CONCEPT_BY_ILI, (ili,)).fetchone()
+    def concept(self, index: str) -> Concept | None:
+        """The concept with the Cygnet index ``index`` (``"cili.i46360"``,
+        ``"<wordnet>.<synset id>"``) or the ILI ``index`` (``"i46360"``), or
+        ``None``."""
+        column = "ili" if _ILI_RE.fullmatch(index) else "id"
+        row = self._storage.execute(_SQL_CONCEPT_BY.format(column=column), (index,)).fetchone()
         return Concept(row, self) if row is not None else None
+
+    def lexeme(self, index: str) -> Lexeme | None:
+        """The lexeme with the Cygnet index ``index`` (``"en:dog"``,
+        ``"en:colour~1a2b3c4d"``), or ``None``."""
+        row = self._storage.execute(_SQL_LEXEME_BY.format(column="id"), (index,)).fetchone()
+        return Lexeme(row, self) if row is not None else None
+
+    def sense(self, index: str) -> Sense | None:
+        """The sense with the index ``index``, ``"<lexeme index>::<concept
+        index>"`` (``Sense.index``: ``"en:dog::cili.i46360"``), or ``None``."""
+        if self._sense_index_stored:
+            row = self._execute(_SQL_SENSE_BY_INDEX, (index,)).fetchone()
+        else:
+            lexeme, sep, concept = index.rpartition(SENSE_INDEX_SEPARATOR)
+            if not sep:
+                return None
+            row = self._execute(_SQL_SENSE_BY_PAIR, (lexeme, concept)).fetchone()
+        return Sense(row, self) if row is not None else None
 
     def senses(
         self,
         form: str | None = None,
         langs: Langs = None,
-        class_: ClassArg = None,
+        pos: PosArg = None,
         startswith: str | None = None,
         contains: str | None = None,
+        *,
+        pattern: str | None = None,
+        normalized: bool = False,
     ) -> list[Sense]:
         """Find senses, by their lexemes' forms and languages and by class
         (arguments as for :meth:`concepts`)."""
         flt = _Filter()
-        flt.forms("f", form, startswith, contains)
-        return self._senses(flt, langs, class_=class_)
+        flt.forms("f", form, startswith, contains, pattern, normalized)
+        return self._senses(flt, langs, pos=pos)
 
     def lexemes(
         self,
         form: str | None = None,
         langs: Langs = None,
-        class_: ClassArg = None,
+        pos: PosArg = None,
         startswith: str | None = None,
         contains: str | None = None,
+        *,
+        pattern: str | None = None,
+        normalized: bool = False,
     ) -> list[Lexeme]:
-        """Find lexemes, by their forms, language and class (arguments as
-        for :meth:`concepts`)."""
+        """Find lexemes, by their forms, language and the classes of their
+        senses (arguments as for :meth:`concepts`)."""
         flt = _Filter()
-        flt.forms("f", form, startswith, contains)
-        return self._lexemes(flt, langs, class_=class_)
+        flt.forms("f", form, startswith, contains, pattern, normalized)
+        return self._lexemes(flt, langs, pos=pos)
+
+    def glosses(self, contains: str, langs: Langs = None) -> list[Gloss]:
+        """Find glosses by their text, as the site's ``def:`` search does.
+
+        Args:
+            contains: A substring of the gloss, matched ignoring the case of
+                ASCII letters (SQLite's ``LIKE``).
+            langs: A language code or codes of the gloss.
+
+        Returns:
+            The glosses, by concept and language; ``gloss.concept()`` is the
+            concept each defines.
+        """
+        flt = _Filter()
+        flt._add("g.gloss LIKE ? ESCAPE '\\'", f"%{_like_escape(contains)}%")
+        flt.langs(self._check_langs(langs))
+        sql = _SQL_GLOSSES + flt.sql() + " ORDER BY g.concept_rowid, l.code"
+        return [Gloss(row, self) for row in self._storage.execute(sql, flt.params)]
+
+    def examples(self, contains: str, langs: Langs = None) -> list[AnnotatedString]:
+        """Find examples by their text.
+
+        Args:
+            contains: A substring of the example, matched ignoring the case
+                of ASCII letters (SQLite's ``LIKE``).
+            langs: A language code or codes: only examples with a sense of
+                a lexeme in one of them.
+
+        Returns:
+            The examples, each with all its sense annotations
+            (``sense_offsets()``: the senses it is an example of).
+        """
+        where = "e.example LIKE ? ESCAPE '\\'"
+        params: list[object] = [f"%{_like_escape(contains)}%"]
+        codes = self._check_langs(langs)
+        if codes:
+            where += (
+                " AND e.rowid IN (SELECT a2.example_rowid FROM example_annotations a2"
+                " JOIN senses s2 ON s2.rowid = a2.sense_rowid"
+                " JOIN lexemes x2 ON x2.rowid = s2.lexeme_rowid"
+                " JOIN languages l2 ON l2.rowid = x2.language_rowid"
+                f" WHERE {_in('l2.code', codes)})"
+            )
+            params.extend(codes)
+        return self._examples(where, params)
 
     def langs(self) -> dict[str, str | None]:
         """The languages of the database: a dict from language code to name."""

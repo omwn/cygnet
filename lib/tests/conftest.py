@@ -1,8 +1,9 @@
 """Shared fixtures: a small Cygnet database of schema version 2.
 
 The database is made here, from a copy of the schema DDL of
-``cygnet_build/merge.py`` (``SCHEMA``) and of the relation registry
-(``cygnet_build/relations.toml``); ``test_fixture.py`` checks both copies
+``cygnet_build/merge.py`` (``SCHEMA``), of the indexes a released database
+has (``INDEXES``) and of the relation registry
+(``cygnet_build/relations.toml``); ``test_fixture.py`` checks the copies
 against the repository when it is there.  The library never imports
 ``cygnet_build``.
 
@@ -14,6 +15,7 @@ The data (``python -c`` friendly names are the lemmas)::
     steel  substance_meronym_of car        door meronym_of (untyped) car
     hot gradable_opposite cold (stored once, hot < cold)   warm similar hot (stored hot, warm)
     car see_also wheel    kill causes die    snore entails sleep
+    coffee: en coffee, fr café, de Kaffee (an accent and a capital for normalized search)
     senses: hot/en antonym cold/en;  chaud/fr gradable_antonym froid/fr;
             dog/en synecdoche_of animal/en (synecdoche_of < metonym_of < extension_of)
 """
@@ -30,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from cyg import Cygnet
+from cyg.core import _normalize
 
 # A copy of cygnet_build.merge.SCHEMA (comments left out).
 SCHEMA = """
@@ -139,6 +142,26 @@ CREATE TABLE build_info (
 );
 """
 
+# The indexes of a released database: cygnet_build.merge.INDEXES without
+# idx_wordforms_lower (dropped by finalize()), and the two made with the
+# tables (comments left out).
+INDEXES = """
+CREATE INDEX idx_wordforms_lexeme ON wordforms(lexeme_rowid);
+CREATE INDEX idx_pronunciations_wordform ON pronunciations(wordform_rowid);
+CREATE INDEX idx_wordforms_normalized  ON wordforms(normalized_form);
+CREATE UNIQUE INDEX idx_senses_lexeme_concept ON senses(lexeme_rowid, concept_rowid);
+CREATE INDEX idx_senses_concept        ON senses(concept_rowid);
+CREATE INDEX idx_glosses_concept       ON glosses(concept_rowid);
+CREATE INDEX idx_concept_relations_source ON concept_relations(source_rowid);
+CREATE INDEX idx_concept_relations_target ON concept_relations(target_rowid);
+CREATE INDEX idx_sense_relations_source   ON sense_relations(source_rowid);
+CREATE INDEX idx_sense_relations_target   ON sense_relations(target_rowid);
+CREATE INDEX idx_example_annotations_example ON example_annotations(example_rowid);
+CREATE INDEX idx_example_annotations_sense ON example_annotations(sense_rowid);
+CREATE INDEX idx_gloss_annotations_gloss  ON gloss_annotations(gloss_rowid);
+CREATE INDEX idx_gloss_annotations_sense  ON gloss_annotations(sense_rowid);
+"""
+
 # A copy of cygnet_build/relations.toml, as the merge writes it to
 # relation_types: (type, parent, symmetric), parents first, rowids from 1.
 RELATION_TYPES = [
@@ -201,6 +224,7 @@ CONCEPTS = {
     "run_n": ("i17", "noun"),
     "run_v": ("i18", "verb"),
     "and": ("i19", "cconj"),
+    "coffee": ("i20", "noun"),
 }
 
 # (language, [forms], [concepts]); the first form is the lemma (rank 0).
@@ -231,6 +255,9 @@ LEXEMES = [
     ("fr", ["voiture"], ["car"]),
     ("de", ["Auto"], ["car"]),
     ("de", ["Hund"], []),  # a lexeme without senses
+    ("en", ["coffee"], ["coffee"]),
+    ("fr", ["café"], ["coffee"]),
+    ("de", ["Kaffee"], ["coffee"]),
 ]
 
 
@@ -275,6 +302,7 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
     conn = sqlite3.connect(str(path))
     cur = conn.cursor()
     cur.executescript(SCHEMA)
+    cur.executescript(INDEXES)
     if not build_info:
         cur.execute("DROP TABLE build_info")
     elif schema_version is not None:
@@ -311,7 +339,7 @@ def make_db(path: Path, *, schema_version: object = 2, build_info: bool = True) 
             cur.execute(
                 "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
                 " VALUES (?, ?, ?, ?)",
-                (lexeme, form, form.lower(), rank),
+                (lexeme, form, _normalize(form), rank),
             )
         for name in concepts:
             key = (code, forms[0], CONCEPTS[name][1])

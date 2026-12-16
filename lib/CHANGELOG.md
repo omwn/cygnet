@@ -21,10 +21,59 @@ collections, or take arguments.  There are no compatibility aliases.
   - `Cygnet.release()` → `db.release`
   - `Storage.current_release()` → `Storage.release`
 - Unchanged: the members that were properties already (`id`, `ili`,
-  `class_`, `sense_index`, `truncated`, `translated_from`, `form`,
-  `normalized_form`, `rank`, `is_lemma`, `db_path`, `build_version`,
-  `schema_version`) and every method that returns items or collections or
-  takes arguments.
+  `truncated`, `translated_from`, `form`, `normalized_form`, `rank`,
+  `is_lemma`, `db_path`, `build_version`, `schema_version`) and every
+  method that returns items or collections or takes arguments.
+- **Renamed** (breaking):
+  - `class_` → `pos` on `Concept` and `Sense`; the `class_=` argument of
+    `concepts()`, `senses()` and `lexemes()` → `pos=`.  The enum keeps its
+    name, `Class`.  An invalid value says `Invalid pos ...`.  `repr()` of a
+    concept shows `pos=`.
+  - `Sense.sense_index` → `Sense.sense_number` (the column's name).
+  - `Lexeme.class_` (the class of its first sense) is removed:
+    `Lexeme.poses()` gives the classes of all its senses, each once, in
+    sense order.
+- **`Sense.index`** is now `"<lexeme index>::<concept index>"`
+  (`"en:dog::cili.i46360"`), the same in every build: `senses.id` where the
+  database stores it, else made from the two.  It was the rowid as a string.
+- **`Cygnet.concept(index)`** takes a concept's index (`"cili.i46360"`,
+  `"<wordnet>.<id>"`) as well as an ILI (`"i46360"`).
+- New lookups: `Cygnet.lexeme(index)` and `Cygnet.sense(index)` (split at
+  the last `::`).
+- New search arguments of `concepts()`, `senses()` and `lexemes()`,
+  keyword-only: `pattern=` (wildcards `*` and `?`, as the site),
+  `normalized=True` (ignore case and accents, through `normalized_form`, as
+  the site); and `core=` on `concepts()` (`core=True`: the core concepts).
+- New searches: `Cygnet.glosses(contains, langs=None)` (the site's `def:`)
+  and `Cygnet.examples(contains, langs=None)`, both ignoring ASCII case;
+  `Gloss.concept()`.
+- New relation shortcuts, so that every registry type has one, and every
+  asymmetric type one each way: `gradable_opposites()`,
+  `complementary_opposites()`, `converse_opposites()`, `value_of()`,
+  `values()`, `state_of()`, `states()`, `distinguished_by()`,
+  `distinguishes()`, `subevent_of()`, `subevents()`, `classifier_of()`,
+  `classified_by()`, `restrictor_of()`, `restricted_by()` on concepts;
+  `gradable_antonyms()`, `complementary_antonyms()`, `converse_antonyms()`,
+  `extension_of()`, `extensions()`, `metaphor_of()`, `metaphors()`,
+  `metonym_of()`, `metonyms()`, `synecdoche_of()`, `synecdoches()`,
+  `generalization_of()`, `generalizations()`, `specialization_of()`,
+  `specializations()` on senses.  Their docstrings name their type.
+- **Faster searches**: exact, prefix and wildcard searches on forms read the
+  index on `wordforms.normalized_form` (they scanned every wordform).
+- **Fewer queries**: `relations()`, `related()` and the shortcuts read their
+  targets in one query; `Lexeme.concepts()`, `Gloss.sense_offsets()` and
+  `Sense.examples()` in one; `Sense.lemma`, `Sense.pos`, `Sense.index`,
+  `Concept.is_core` and `Concept.pictograms()` run none.  Results are the
+  same, except that a relation to a missing item is skipped (it raised
+  `LookupError`).
+- **The release check** (`Cygnet()` with the cache directory) runs at most
+  once a day (the time is kept in `<cache>/cyg/last-update-check`), with a
+  5-second timeout, and not at all with `CYG_NO_UPDATE_CHECK=1`.  Offline,
+  or on a failure, the cached release is used.
+- New: `cyg.prune_cache(keep=1)` removes old releases from the cache
+  directory, never the one `Cygnet()` opens.
+- A download is checked against the SHA-256 digest GitHub gives for the
+  release asset, when it gives one, before it replaces anything.
 - The README and the changelog say that cyg is a beta.
 - Schema 2 as finally released: an example belongs to the senses its
   annotations name (no `sense_examples` table), so every example has at
@@ -39,9 +88,8 @@ collections, or take arguments.  There are no compatibility aliases.
   lexeme's index (`lexemes.id`: `"en:cat"`, with `~` and a hash of the
   variants if it has any); it was the
   rowid.  A lexeme is no longer split by class: its senses may have
-  concepts of several classes, and `Lexeme.class_` gives that of its first
-  sense.  The senses' number is read from `senses.sense_number`
-  (`Sense.sense_index` keeps its name).
+  concepts of several classes (see `Lexeme.poses()` above).  The senses'
+  number is read from `senses.sense_number`.
 - The package ships a `py.typed` marker, so type checkers use its annotations.
 
 0.1.0 was never published to PyPI, so 0.2.0 is the first release on PyPI

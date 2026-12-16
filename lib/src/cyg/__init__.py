@@ -12,10 +12,10 @@ Basic usage::
 
     db = Cygnet()
     for concept in db.concepts(form="cheek", langs="en"):
-        print(concept.ili, concept.class_, concept.gloss("en"))
+        print(concept.ili, concept.pos, concept.gloss("en"))
         print(concept.hypernyms(), concept.holonyms())
         for sense in concept.senses("en"):
-            print(sense.lemma, sense.sense_index)
+            print(sense.lemma, sense.sense_number)
 
 .. _Cygnet: https://github.com/omwn/cygnet
 """
@@ -42,6 +42,7 @@ from .storage import (
     DatabaseNotFoundError,
     DownloadError,
     latest_release,
+    prune_cache,
     releases,
 )
 
@@ -66,5 +67,6 @@ __all__ = [
     "Wordform",
     "__version__",
     "latest_release",
+    "prune_cache",
     "releases",
 ]

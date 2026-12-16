@@ -23,10 +23,18 @@ In the cache directory every release has its own directory, so several can
 coexist.
 
 When the cache directory is used and no release is named, opening checks for
-a newer release and installs it; if that fails (no network, or a release
-this version of ``cyg`` cannot read), the newest release present locally is
-used.  A database given by path is never replaced except by an explicit
-:meth:`Storage.upgrade`.
+a newer release, at most once a day (:data:`UPDATE_CHECK_INTERVAL`, recorded
+in the cache directory) and with a short timeout
+(:data:`UPDATE_CHECK_TIMEOUT`), and installs it; if that fails (no network,
+or a release this version of ``cyg`` cannot read), the newest release
+present locally is used.  Setting ``CYG_NO_UPDATE_CHECK=1`` turns the check
+off.  A database given by path is never replaced except by an explicit
+:meth:`Storage.upgrade`.  :func:`prune_cache` removes old releases from the
+cache directory.
+
+A download is checked before it replaces anything: against the SHA-256
+digest GitHub gives for the asset, when there is one, then as a database of
+schema :data:`SCHEMA_VERSION`.
 
 Every database must have schema version :data:`SCHEMA_VERSION`
 (``build_info.schema_version``); any other is refused with a
@@ -39,6 +47,8 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
+import http.client
 import json
 import logging
 import os
@@ -46,7 +56,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-import urllib.error
+import time
 import urllib.request
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
@@ -72,8 +82,16 @@ RELEASE_DOWNLOAD_URL = "https://github.com/omwn/cygnet/releases/download/{versio
 RELEASE_TAG_SUFFIX = ".tag"
 #: User-Agent header sent to GitHub.
 USER_AGENT = "cyg"
+#: Environment variable that turns off the automatic check for a newer release.
+ENV_NO_UPDATE_CHECK = "CYG_NO_UPDATE_CHECK"
 #: Seconds to wait for downloads and GitHub API requests.
 DOWNLOAD_TIMEOUT = 300
+#: Seconds to wait for the GitHub API in the automatic check for a newer release.
+UPDATE_CHECK_TIMEOUT = 5
+#: Seconds between two automatic checks for a newer release (a day).
+UPDATE_CHECK_INTERVAL = 24 * 60 * 60
+#: File in the cache directory that records the time of the last check.
+UPDATE_CHECK_FILE = "last-update-check"
 #: Releases asked for per GitHub API page.
 RELEASES_PER_PAGE = 100
 #: SQLite file header magic bytes, used to validate downloaded databases.
@@ -132,7 +150,7 @@ def _fetch_json(url: str, *, timeout: int = DOWNLOAD_TIMEOUT) -> Any:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise DownloadError(f"Could not fetch releases from {url}: {exc}") from exc
 
 
@@ -158,6 +176,23 @@ def _iter_releases(*, timeout: int = DOWNLOAD_TIMEOUT) -> Iterator[str]:
         if len(data) < RELEASES_PER_PAGE:
             return
         page += 1
+
+
+def _asset_digest(version: str, *, timeout: int) -> str | None:
+    """The SHA-256 digest (hex) GitHub gives for the database asset of
+    release ``version``, or ``None`` if it gives none or cannot be asked."""
+    try:
+        data = _fetch_json(f"{RELEASES_API}/tags/{version}", timeout=timeout)
+    except DownloadError as exc:
+        LOGGER.warning("Cannot check the download against a digest: %s", exc)
+        return None
+    assets = data.get("assets") if isinstance(data, dict) else None
+    for asset in assets or []:
+        if isinstance(asset, dict) and asset.get("name") == RELEASE_ASSET_NAME:
+            digest = asset.get("digest")
+            if isinstance(digest, str) and digest.startswith("sha256:"):
+                return digest[len("sha256:") :].lower()
+    return None
 
 
 def releases(*, timeout: int = DOWNLOAD_TIMEOUT) -> list[str]:
@@ -246,6 +281,81 @@ def check_database(path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The cache directory
+# ---------------------------------------------------------------------------
+
+
+def prune_cache(keep: int = 1) -> list[Path]:
+    """Remove old releases from the cache directory.
+
+    The ``keep`` newest release directories are kept, and so is the newest
+    release this version of ``cyg`` can read (the one :class:`Cygnet`
+    opens), whatever ``keep`` is.  A database given by path or ``CYG_DB``
+    is never touched.  A release that cannot be removed (a file open on
+    Windows) is left, with a warning.
+
+    Args:
+        keep: How many of the newest releases to keep.
+
+    Returns:
+        The paths removed: release directories, and the database (with its
+        tag file) of the layout before 0.0.1b1.
+
+    Raises:
+        ValueError: If ``keep`` is negative.
+    """
+    if keep < 0:
+        raise ValueError(f"keep must be 0 or more, not {keep}")
+    cache = Storage._cache_dir()
+    directories = sorted(
+        (p.parent for p in cache.glob(f"*/{DATABASE_FILE_NAME}")),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    legacy = cache / DATABASE_FILE_NAME
+    entries = [*directories, legacy] if legacy.exists() else directories
+    used = Storage._newest_local()
+    kept = set(entries[:keep])
+    if used is not None:
+        kept.add(used[0] if used[0] == legacy else used[0].parent)
+    removed = []
+    for entry in entries:
+        if entry in kept:
+            continue
+        try:
+            if entry == legacy:
+                entry.unlink()
+                Storage._tag_path_for(entry).unlink(missing_ok=True)
+            else:
+                shutil.rmtree(entry)
+        except OSError as exc:
+            LOGGER.warning("Could not remove %s: %s", entry, exc)
+            continue
+        removed.append(entry)
+    return removed
+
+
+def _update_check_due(stamp: Path) -> bool:
+    """Whether the automatic check for a newer release is due: not turned
+    off, and not made in the last :data:`UPDATE_CHECK_INTERVAL` seconds."""
+    if os.environ.get(ENV_NO_UPDATE_CHECK, "") not in ("", "0"):
+        return False
+    try:
+        last = float(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not 0 <= time.time() - last < UPDATE_CHECK_INTERVAL
+
+
+def _record_update_check(stamp: Path) -> None:
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(f"{time.time()}\n", encoding="utf-8")
+    except OSError as exc:
+        LOGGER.info("Could not record the update check in %s: %s", stamp, exc)
+
+
+# ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
 
@@ -259,7 +369,8 @@ class Storage:
             cache directory.
         download: When ``True`` (the default) a missing database is
             downloaded, and in the cache directory a newer release is looked
-            for.  When ``False`` nothing is downloaded and a missing database
+            for (at most once a day, unless ``CYG_NO_UPDATE_CHECK`` is set).
+            When ``False`` nothing is downloaded and a missing database
             raises :class:`DatabaseNotFoundError`.
         version: The release tag (e.g. ``"2026.12.20"``) to use or download.
             When ``None``, the newest release (in the cache directory), or
@@ -442,9 +553,15 @@ class Storage:
         return self._version
 
     def _try_auto_upgrade(self) -> None:
-        """Move to the newest upstream release, keeping the local one on failure."""
+        """Move to the newest upstream release, keeping the local one on
+        failure.  Done at most once a day, with a short timeout, and not at
+        all if ``CYG_NO_UPDATE_CHECK`` is set."""
+        stamp = self._cache_dir() / UPDATE_CHECK_FILE
+        if not _update_check_due(stamp):
+            return
+        _record_update_check(stamp)
         try:
-            tag = latest_release()
+            tag = latest_release(timeout=UPDATE_CHECK_TIMEOUT)
             if tag != self._version:
                 LOGGER.warning("Installing Cygnet release %s (was %s)", tag, self._version)
                 self.upgrade(tag)
@@ -496,8 +613,9 @@ class Storage:
     # ------------------------------------------------------------------
 
     def _install_release(self, target: Path, version: str, *, timeout: int) -> None:
-        """Download release ``version`` to ``target``, checking it before it
-        replaces anything."""
+        """Download release ``version`` to ``target``, checking it (against
+        GitHub's digest, if any, and as a database) before it replaces
+        anything."""
         created = not target.parent.exists()
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -507,7 +625,13 @@ class Storage:
         temp_gz = temp_dir / RELEASE_ASSET_NAME
         temp_db = temp_dir / DATABASE_FILE_NAME
         try:
-            self._stream_download(temp_gz, version, timeout=timeout)
+            expected = _asset_digest(version, timeout=timeout)
+            digest = self._stream_download(temp_gz, version, timeout=timeout)
+            if expected is not None and digest != expected:
+                raise DownloadError(
+                    f"The download of release {version} is corrupt: its SHA-256 is "
+                    f"{digest}, the release's {expected}"
+                )
             self._decompress(temp_gz, temp_db)
             check_database(temp_db)
             os.replace(temp_db, target)
@@ -522,8 +646,10 @@ class Storage:
                     target.parent.rmdir()  # an empty release directory
 
     @staticmethod
-    def _stream_download(target: Path, version: str, *, timeout: int) -> None:
+    def _stream_download(target: Path, version: str, *, timeout: int) -> str:
+        """Download the release asset to ``target``; return its SHA-256 (hex)."""
         url = RELEASE_DOWNLOAD_URL.format(version=version, name=RELEASE_ASSET_NAME)
+        sha256 = hashlib.sha256()
         LOGGER.info("Downloading Cygnet database %s from %s", version, url)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
@@ -534,6 +660,7 @@ class Storage:
                 with target.open("wb") as out:
                     while chunk := response.read(1024 * 256):
                         out.write(chunk)
+                        sha256.update(chunk)
                         done += len(chunk)
                         if show_progress:
                             print(
@@ -545,8 +672,9 @@ class Storage:
                             )
                 if show_progress:
                     print(file=sys.stderr)
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             raise DownloadError(f"Could not download the Cygnet database: {exc}") from exc
+        return sha256.hexdigest()
 
     @staticmethod
     def _decompress(source: Path, target: Path) -> None:

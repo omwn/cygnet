@@ -5,10 +5,13 @@ urlopen is always mocked (conftest refuses real network access).
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import io
 import json
 import logging
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -22,16 +25,21 @@ from conftest import gzipped, make_db
 from cyg import Cygnet
 from cyg.storage import (
     ENV_DATABASE_PATH,
+    ENV_NO_UPDATE_CHECK,
     RELEASE_DOWNLOAD_URL,
     RELEASE_TAG_SUFFIX,
     RELEASES_API,
     RELEASES_PER_PAGE,
+    UPDATE_CHECK_FILE,
+    UPDATE_CHECK_INTERVAL,
+    UPDATE_CHECK_TIMEOUT,
     DatabaseError,
     DatabaseNotFoundError,
     DownloadError,
     Storage,
     check_database,
     latest_release,
+    prune_cache,
     releases,
 )
 
@@ -58,11 +66,13 @@ class FakeWeb:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, routes: dict[str, Payload]) -> None:
         self.routes = routes
         self.calls: list[str] = []
+        self.timeouts: list[int] = []
         monkeypatch.setattr("cyg.storage.urllib.request.urlopen", self)
 
     def __call__(self, request: urllib.request.Request, timeout: int = 0) -> _Response:
         url = request.full_url
         self.calls.append(url)
+        self.timeouts.append(timeout)
         payload = self.routes.get(url, urllib.error.HTTPError(url, 404, "Not Found", {}, None))  # type: ignore[arg-type]
         if isinstance(payload, Exception):
             raise payload
@@ -80,6 +90,10 @@ def release(tag: str, *, asset: bool = True, **extra: object) -> dict[str, objec
 
 def releases_json(*tags: str) -> bytes:
     return json.dumps([release(t) for t in tags]).encode()
+
+
+def tag_url(tag: str) -> str:
+    return f"{RELEASES_API}/tags/{tag}"
 
 
 def asset_url(tag: str) -> str:
@@ -162,7 +176,7 @@ def test_open_explicit_path(db_file: Path) -> None:
         assert store.path == db_file
         assert store.release is None
         assert repr(store) == f"Storage({str(db_file)!r})"
-        assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 20
+        assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 21
         assert store.execute("SELECT ? + ?", (1, 2)).fetchone()[0] == 3
         assert store.execute("SELECT :a", {"a": 7}).fetchone()[0] == 7
     with pytest.raises(DatabaseError, match="closed"):
@@ -316,7 +330,7 @@ def test_download_latest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset:
         assert target.exists()
         assert store.release == "2026.12.20"
         assert Path(str(target) + RELEASE_TAG_SUFFIX).read_text() == "2026.12.20\n"
-    assert web.calls == [api_page(1), asset_url("2026.12.20")]
+    assert web.calls == [api_page(1), tag_url("2026.12.20"), asset_url("2026.12.20")]
     assert not list(target.parent.glob("cyg-*"))  # temporary directory removed
 
 
@@ -328,7 +342,7 @@ def test_download_specific_version(
     with Cygnet(db_path=str(target), version="2026.03.01") as db:
         assert db.release == "2026.03.01"
         assert db.concept("i3") is not None
-    assert web.calls == [asset_url("2026.03.01")]
+    assert web.calls == [tag_url("2026.03.01"), asset_url("2026.03.01")]
 
 
 def test_existing_file_is_not_downloaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -513,7 +527,7 @@ def test_cache_specific_version(cache: Path, monkeypatch: pytest.MonkeyPatch, as
     assert web.calls == []
     with Storage(version="2026.12.20") as store:
         assert store.path == cache / "2026.12.20" / "cygnet.db"
-    assert web.calls == [asset_url("2026.12.20")]
+    assert web.calls == [tag_url("2026.12.20"), asset_url("2026.12.20")]
     with pytest.raises(DatabaseNotFoundError):
         Storage(version="2025.01.01", download=False)
 
@@ -564,7 +578,7 @@ def test_upgrade_explicit_path_in_place(
         assert store.upgrade() == "2026.12.20"
         assert store.path == target
         assert store.release == "2026.12.20"
-        assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 20
+        assert store.execute("SELECT COUNT(*) FROM concepts").fetchone()[0] == 21
 
 
 def test_upgrade_explicit_path_failure_keeps_old(
@@ -600,3 +614,207 @@ def test_no_network_guard() -> None:
     open_url: Callable[..., object] = urllib.request.urlopen
     with pytest.raises(AssertionError, match="network access"):
         open_url("https://example.org")
+
+
+# ---------------------------------------------------------------------------
+# the automatic update check
+# ---------------------------------------------------------------------------
+
+
+def test_update_check_once_a_day(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put_release(cache, "2026.12.20")
+    web = FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20")})
+    Storage().close()
+    assert web.calls == [api_page(1)]
+    assert web.timeouts == [UPDATE_CHECK_TIMEOUT]
+    assert (cache / UPDATE_CHECK_FILE).exists()
+    Storage().close()  # checked less than a day ago
+    assert web.calls == [api_page(1)]
+    # a day later
+    (cache / UPDATE_CHECK_FILE).write_text(f"{time.time() - UPDATE_CHECK_INTERVAL - 1}\n")
+    Storage().close()
+    assert web.calls == [api_page(1), api_page(1)]
+    # a time in the future (the clock moved back) does not stop the checks
+    (cache / UPDATE_CHECK_FILE).write_text(f"{time.time() + 3600}\n")
+    Storage().close()
+    assert len(web.calls) == 3
+
+
+def test_update_check_offline_once_a_day(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put_release(cache, "2026.05.12")
+    web = FakeWeb(monkeypatch, {api_page(1): TimeoutError("timed out")})
+    with Storage() as store:
+        assert store.release == "2026.05.12"
+    with Storage() as store:
+        assert store.release == "2026.05.12"
+    assert web.calls == [api_page(1)]  # a failed check counts too
+
+
+def test_update_check_unreadable_stamp(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put_release(cache, "2026.12.20")
+    (cache / UPDATE_CHECK_FILE).write_text("yesterday\n")
+    web = FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20")})
+    Storage().close()
+    assert web.calls == [api_page(1)]
+
+
+def test_update_check_stamp_not_writable(
+    cache: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    put_release(cache, "2026.12.20")
+    (cache / UPDATE_CHECK_FILE).mkdir()  # cannot be written (nor read) as a file
+    web = FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20")})
+    with caplog.at_level(logging.INFO, logger="cyg.storage"), Storage() as store:
+        assert store.release == "2026.12.20"
+    assert web.calls == [api_page(1)]
+    assert "Could not record the update check" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["1", "yes"])
+def test_update_check_opt_out(cache: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    put_release(cache, "2026.05.12")
+    monkeypatch.setenv(ENV_NO_UPDATE_CHECK, value)
+    web = FakeWeb(monkeypatch, {})
+    with Storage() as store:
+        assert store.release == "2026.05.12"
+    assert web.calls == []
+    assert not (cache / UPDATE_CHECK_FILE).exists()
+
+
+def test_update_check_opt_out_zero_checks(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put_release(cache, "2026.12.20")
+    monkeypatch.setenv(ENV_NO_UPDATE_CHECK, "0")
+    web = FakeWeb(monkeypatch, {api_page(1): releases_json("2026.12.20")})
+    Storage().close()
+    assert web.calls == [api_page(1)]
+
+
+def test_releases_incomplete_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeWeb(monkeypatch, {api_page(1): http.client.IncompleteRead(b"[")})
+    with pytest.raises(DownloadError, match="Could not fetch releases"):
+        releases()
+
+
+# ---------------------------------------------------------------------------
+# the checksum of a download
+# ---------------------------------------------------------------------------
+
+
+def tag_json(tag: str, digest: object) -> bytes:
+    return json.dumps(
+        {
+            "tag_name": tag,
+            "assets": [{"name": "data.tar"}, {"name": "cygnet.db.gz", "digest": digest}],
+        }
+    ).encode()
+
+
+def test_download_checksum_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset: bytes
+) -> None:
+    digest = "sha256:" + hashlib.sha256(asset).hexdigest().upper()
+    FakeWeb(monkeypatch, {tag_url("x"): tag_json("x", digest), asset_url("x"): asset})
+    with Storage(db_path=str(tmp_path / "cygnet.db"), version="x") as store:
+        assert store.release == "x"
+
+
+def test_download_checksum_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset: bytes
+) -> None:
+    target = make_db(tmp_path / "cygnet.db")
+    before = target.read_bytes()
+    FakeWeb(monkeypatch, {tag_url("x"): tag_json("x", "sha256:" + "0" * 64), asset_url("x"): asset})
+    with Storage(db_path=str(target)) as store:
+        with pytest.raises(DownloadError, match="corrupt: its SHA-256 is"):
+            store.upgrade("x")
+        assert store.release is None
+    assert target.read_bytes() == before
+    assert not list(tmp_path.glob("cyg-*"))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [tag_json("x", "md5:abc"), tag_json("x", None), b'{"assets": null}', b"[]"],
+    ids=["other-algorithm", "no-digest", "no-assets", "not-a-release"],
+)
+def test_download_without_a_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset: bytes, answer: bytes
+) -> None:
+    FakeWeb(monkeypatch, {tag_url("x"): answer, asset_url("x"): asset})
+    with Storage(db_path=str(tmp_path / "cygnet.db"), version="x") as store:
+        assert store.release == "x"
+
+
+def test_download_checksum_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asset: bytes,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    FakeWeb(monkeypatch, {asset_url("x"): asset})  # the API answers 404
+    with caplog.at_level(logging.WARNING, logger="cyg.storage"):
+        Storage(db_path=str(tmp_path / "cygnet.db"), version="x").close()
+    assert "Cannot check the download against a digest" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# prune_cache()
+# ---------------------------------------------------------------------------
+
+
+def test_prune_cache(cache: Path) -> None:
+    for tag in ("2026.01.01", "2026.05.12", "2026.12.20"):
+        put_release(cache, tag)
+    (cache / "incomplete").mkdir()  # no database: never touched
+    assert prune_cache() == [cache / "2026.05.12", cache / "2026.01.01"]
+    assert sorted(p.name for p in cache.iterdir()) == ["2026.12.20", "incomplete"]
+    assert prune_cache() == []
+    assert cyg.prune_cache is prune_cache
+
+
+def test_prune_cache_keep(cache: Path) -> None:
+    for tag in ("2026.01.01", "2026.05.12", "2026.12.20"):
+        put_release(cache, tag)
+    assert prune_cache(keep=2) == [cache / "2026.01.01"]
+    with pytest.raises(ValueError, match="keep must be 0 or more"):
+        prune_cache(keep=-1)
+
+
+def test_prune_cache_keeps_the_release_in_use(cache: Path) -> None:
+    put_release(cache, "2026.05.12")
+    put_release(cache, "2027.01.01", schema_version=3)  # newer, but not readable by this cyg
+    assert prune_cache(keep=1) == []  # keeps the newest and the one in use
+    put_release(cache, "2026.01.01")
+    assert prune_cache(keep=1) == [cache / "2026.01.01"]
+    assert prune_cache(keep=0) == [cache / "2027.01.01"]  # the one in use stays
+    assert (cache / "2026.05.12" / "cygnet.db").exists()
+
+
+def test_prune_cache_empty(cache: Path) -> None:
+    assert prune_cache() == []
+
+
+def test_prune_cache_legacy_layout(cache: Path) -> None:
+    legacy = make_db(cache / "cygnet.db")
+    Path(str(legacy) + RELEASE_TAG_SUFFIX).write_text("2026.01.01\n")
+    assert prune_cache(keep=0) == []  # the only one: in use
+    put_release(cache, "2026.12.20")
+    assert prune_cache() == [legacy]
+    assert not legacy.exists() and not Path(str(legacy) + RELEASE_TAG_SUFFIX).exists()
+    make_db(cache / "cygnet.db")  # without a tag file
+    assert prune_cache() == [legacy]
+
+
+def test_prune_cache_cannot_remove(
+    cache: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    put_release(cache, "2026.05.12")
+    put_release(cache, "2026.12.20")
+
+    def refuse(path: object) -> None:
+        raise OSError("in use")
+
+    monkeypatch.setattr("cyg.storage.shutil.rmtree", refuse)
+    with caplog.at_level(logging.WARNING, logger="cyg.storage"):
+        assert prune_cache() == []
+    assert "Could not remove" in caplog.text

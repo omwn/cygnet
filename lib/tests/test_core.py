@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
+from pathlib import Path
 
 import pytest
 
+from conftest import make_db
 from cyg import (
     AnnotatedString,
     Class,
@@ -46,6 +49,7 @@ ENTITY, ANIMAL, DOG, PUPPY = "i1", "i2", "i3", "i4"
 CAR, WHEEL, FLEET, STEEL, DOOR = "i5", "i6", "i7", "i8", "i9"
 HOT, COLD, WARM = "i10", "i11", "i12"
 KILL, DIE, SNORE, SLEEP = "i13", "i14", "i15", "i16"
+COFFEE = "i20"
 
 
 # ---------------------------------------------------------------------------
@@ -79,36 +83,56 @@ def test_class_enum_values() -> None:
 
 
 def test_concept_class(db: Cygnet) -> None:
-    assert c(db, DOG).class_ is Class.NOUN
-    assert c(db, HOT).class_ == "adj"
-    assert c(db, "i19").class_ is Class.CCONJ
+    assert c(db, DOG).pos is Class.NOUN
+    assert c(db, HOT).pos == "adj"
+    assert c(db, "i19").pos is Class.CCONJ
 
 
 def test_concepts_filtered_by_class(db: Cygnet) -> None:
-    assert ilis(db.concepts(class_="adj")) == [HOT, COLD, WARM]
-    assert ilis(db.concepts(class_=Class.CCONJ)) == ["i19"]
-    assert db.concepts(class_="phrase") == []
+    assert ilis(db.concepts(pos="adj")) == [HOT, COLD, WARM]
+    assert ilis(db.concepts(pos=Class.CCONJ)) == ["i19"]
+    assert db.concepts(pos="phrase") == []
 
 
-def test_invalid_class_raises(db: Cygnet) -> None:
-    with pytest.raises(ValueError, match="Invalid class 'n'"):
-        db.concepts(class_="n")
-    with pytest.raises(ValueError, match="Invalid class"):
-        db.senses(class_="NOUN")
-    with pytest.raises(ValueError, match="Invalid class"):
-        db.lexemes(class_="conj")
+def test_invalid_pos_raises(db: Cygnet) -> None:
+    with pytest.raises(ValueError, match="Invalid pos 'n'; the classes are: noun, verb"):
+        db.concepts(pos="n")
+    with pytest.raises(ValueError, match="Invalid pos"):
+        db.senses(pos="NOUN")
+    with pytest.raises(ValueError, match="Invalid pos"):
+        db.lexemes(pos="conj")
 
 
-def test_lexemes_split_by_class(db: Cygnet) -> None:
+def test_lexeme_poses(db: Cygnet) -> None:
     runs = db.lexemes(form="run")
-    assert [lx.class_ for lx in runs] == [Class.NOUN, Class.VERB]
-    assert db.lexemes(form="run", class_="verb")[0].all_forms() == ["run", "ran", "runs"]
-    assert db.lexemes(form="Hund")[0].class_ is None  # no senses
+    assert [lx.poses() for lx in runs] == [[Class.NOUN], [Class.VERB]]
+    assert db.lexemes(form="run", pos="verb")[0].all_forms() == ["run", "ran", "runs"]
+    assert db.lexemes(form="Hund")[0].poses() == []  # no senses
+
+
+def test_lexeme_of_several_classes(tmp_path: Path) -> None:
+    """A lexeme's senses may have concepts of several classes: poses() gives
+    each once, in sense order."""
+    path = make_db(tmp_path / "cygnet.db")
+    with sqlite3.connect(str(path)) as conn:
+        # "run" (en, the noun's lexeme) gets a sense of the verb concept too
+        conn.execute(
+            "INSERT INTO senses (lexeme_rowid, concept_rowid, sense_number)"
+            " SELECT x.rowid, c.rowid, 2 FROM lexemes x, concepts c"
+            " WHERE x.id = 'en:run~' || ? AND c.ili = 'i18'",
+            (hashlib.sha256(b"runs").hexdigest()[:8],),
+        )
+    conn.close()
+    with Cygnet(db_path=str(path), download=False) as other:
+        (noun_run,) = other.lexemes(form="run", pos="noun")
+        assert noun_run.poses() == [Class.NOUN, Class.VERB]
+        assert [s.pos for s in noun_run.senses()] == [Class.NOUN, Class.VERB]
+        assert [c.ili for c in noun_run.concepts()] == ["i17", "i18"]
 
 
 def test_senses_filtered_by_class(db: Cygnet) -> None:
-    (sense,) = db.senses(form="run", class_="noun")
-    assert sense.class_ is Class.NOUN
+    (sense,) = db.senses(form="run", pos="noun")
+    assert sense.pos is Class.NOUN
     assert sense.concept().ili == "i17"
 
 
@@ -122,7 +146,7 @@ def test_concept_attributes(db: Cygnet) -> None:
     assert dog.ili == DOG
     assert dog.index == f"cili.{DOG}"
     assert dog.id == 3
-    assert repr(dog) == "Concept(id=3, ili='i3', class_='noun')"
+    assert repr(dog) == "Concept(id=3, ili='i3', pos='noun')"
 
 
 def test_local_concept_has_no_ili(db: Cygnet) -> None:
@@ -135,8 +159,44 @@ def test_concept_lookup_by_unknown_ili(db: Cygnet) -> None:
     assert db.concept("i999") is None
 
 
+def test_concept_lookup_by_index(db: Cygnet) -> None:
+    assert db.concept("cili.i3") == c(db, DOG)
+    (rex,) = db.concepts(form="Rex")
+    assert db.concept("test.rex") == rex
+    assert db.concept(rex.index) == rex
+    assert db.concept("cili.i999") is None
+    assert db.concept("rex") is None
+    assert db.concept("I3") is None  # neither an ILI nor an index
+
+
+def test_lexeme_lookup_by_index(db: Cygnet) -> None:
+    (dog,) = db.lexemes(form="dog")
+    assert db.lexeme(dog.index) == dog
+    assert db.lexeme("en:cold") == db.lexemes(form="cold")[0]
+    assert db.lexeme("en:dog") is None  # "dog" has a variant: its index has a hash
+    assert db.lexeme("xx:nothing") is None
+
+
+def test_sense_lookup_by_index(db: Cygnet) -> None:
+    for sense in db.senses():
+        assert db.sense(sense.index) == sense
+    assert db.sense("en:cold::cili.i11") == only_sense(db, "cold", "en")
+    assert db.sense("en:cold::cili.i10") is None  # no such pair
+    assert db.sense("en:cold") is None  # no separator
+    assert db.sense("en:cold|cili.i11") is None  # not the separator
+    assert db.sense("") is None
+
+
+def test_core_concepts(db: Cygnet) -> None:
+    assert ilis(db.concepts(core=True)) == [DOG]
+    assert DOG not in ilis(db.concepts(core=False))
+    assert len(db.concepts(core=False)) == 20
+    assert db.concepts(core=True, pos="verb") == []
+    assert ilis(db.concepts(form="dog", core=True)) == [DOG]
+
+
 def test_concepts_all(db: Cygnet) -> None:
-    assert len(db.concepts()) == 20
+    assert len(db.concepts()) == 21
 
 
 def test_concepts_by_form_and_lang(db: Cygnet) -> None:
@@ -144,16 +204,57 @@ def test_concepts_by_form_and_lang(db: Cygnet) -> None:
     assert ilis(db.concepts(form="dogs")) == [DOG]  # any wordform
     assert ilis(db.concepts(form="chien", langs="fr")) == [DOG]
     assert db.concepts(form="chien", langs="en") == []
-    assert ilis(db.concepts(langs="de")) == [CAR]
-    assert ilis(db.concepts(langs=["fr", "de"])) == [DOG, CAR, HOT, COLD]
+    assert ilis(db.concepts(langs="de")) == [CAR, COFFEE]
+    assert ilis(db.concepts(langs=["fr", "de"])) == [DOG, CAR, HOT, COLD, COFFEE]
     assert db.concepts(form="Dog") == []  # case-sensitive
+    assert db.concepts(form="cafe") == []  # and accent-sensitive
+    assert ilis(db.concepts(form="café")) == [COFFEE]
+    assert ilis(db.concepts(form="Kaffee")) == [COFFEE]
+    assert db.concepts(form="kaffee") == []
 
 
 def test_concepts_by_prefix_and_substring(db: Cygnet) -> None:
     assert ilis(db.concepts(startswith="do")) == [DOG, DOOR]
-    assert ilis(db.concepts(contains="ee")) == [WHEEL, FLEET, STEEL, SLEEP]
+    assert ilis(db.concepts(contains="ee")) == [WHEEL, FLEET, STEEL, SLEEP, COFFEE]
     assert ilis(db.concepts(contains="%")) == []  # no LIKE wildcards
-    assert ilis(db.concepts(startswith="r", class_="verb")) == ["i18"]
+    assert ilis(db.concepts(startswith="r", pos="verb")) == ["i18"]
+    assert ilis(db.concepts(startswith="R")) == [None]  # Rex: case-sensitive
+    assert ilis(db.concepts(startswith="caf")) == [COFFEE]
+    assert ilis(db.concepts(startswith="café")) == [COFFEE]
+    assert db.concepts(startswith="cafe") == []
+    assert db.concepts(startswith="K", langs="en") == []
+    assert ilis(db.concepts(startswith="")) == ilis(db.concepts(langs=["en", "fr", "de"]))
+
+
+def test_concepts_normalized(db: Cygnet) -> None:
+    """normalized=True matches as the site's search: case and accents ignored."""
+    assert ilis(db.concepts(form="Dog", normalized=True)) == [DOG]
+    assert ilis(db.concepts(form="CAFE", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(form="kaffee", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(form="rex", normalized=True)) == [None]
+    assert ilis(db.concepts(startswith="Ca", normalized=True)) == [CAR, COFFEE]
+    assert ilis(db.concepts(startswith="CAFÉ", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(contains="FE", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(contains="fé", normalized=True)) == [COFFEE]
+    assert ilis(db.lexemes(form="Café", normalized=True, langs="fr")[0].concepts()) == [COFFEE]
+    assert lemmas(db.senses(form="AUTO", normalized=True)) == ["Auto"]
+
+
+def test_concepts_by_pattern(db: Cygnet) -> None:
+    """Wildcards: * for any characters, ? for one; case-sensitive unless normalized."""
+    assert ilis(db.concepts(pattern="do*")) == [DOG, DOOR]
+    assert ilis(db.concepts(pattern="*eel")) == [WHEEL, STEEL]
+    assert ilis(db.concepts(pattern="c?r")) == [CAR]
+    assert ilis(db.concepts(pattern="c?r*")) == [CAR]
+    assert ilis(db.concepts(pattern="dog")) == [DOG]  # no wildcard: an exact form
+    assert db.concepts(pattern="R*", pos="adj") == []
+    assert db.concepts(pattern="caf?") == [c(db, COFFEE)]
+    assert db.concepts(pattern="cafe") == []
+    assert db.concepts(pattern="[dc]og") == []  # "[" is literal, not a GLOB class
+    assert ilis(db.concepts(pattern="CAF*", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(pattern="*FE?", normalized=True)) == [COFFEE]
+    assert lemmas(db.senses(pattern="*oi*", langs="fr")) == ["froid", "voiture"]
+    assert [lx.lemma for lx in db.lexemes(pattern="?a*", langs="de")] == ["Kaffee"]
 
 
 def test_concepts_invalid_lang(db: Cygnet) -> None:
@@ -246,17 +347,18 @@ def test_sense_tagged_gloss(db: Cygnet) -> None:
 
 def test_sense_attributes(db: Cygnet) -> None:
     sense = only_sense(db, "dog", "en")
-    assert sense.index == str(sense.id)
+    assert sense.index == sense.lexeme().index + "::" + sense.concept().index
+    assert sense.index == "en:dog~" + hashlib.sha256(b"dogs").hexdigest()[:8] + "::cili.i3"
     assert repr(sense) == f"Sense(id={sense.id})"
     assert sense.lang == "en"
-    assert sense.sense_index == 1
+    assert sense.sense_number == 1
     assert sense.concept().ili == DOG
     assert sense.lexeme().lemma == "dog"
-    assert sense.class_ is Class.NOUN
+    assert sense.pos is Class.NOUN
 
 
 def test_senses_search(db: Cygnet) -> None:
-    assert len(db.senses()) == 25
+    assert len(db.senses()) == 28
     assert lemmas(db.senses(form="run")) == ["run", "run"]
     assert lemmas(db.senses(startswith="ch", langs="fr")) == ["chien", "chaud"]
     assert lemmas(db.senses(contains="oi", langs=["fr"])) == ["froid", "voiture"]
@@ -290,18 +392,18 @@ def test_lexeme(db: Cygnet) -> None:
     assert lexeme.lang == "en"
     assert lexeme.index == "en:dog~" + hashlib.sha256(b"dogs").hexdigest()[:8]  # variant: dogs
     assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
-    assert lexeme.class_ is Class.NOUN
+    assert lexeme.poses() == [Class.NOUN]
     assert lexeme.all_forms() == ["dog", "dogs"]
     assert [s.concept().ili for s in lexeme.senses()] == [DOG]
     assert ilis(lexeme.concepts()) == [DOG]
 
 
 def test_lexemes_search(db: Cygnet) -> None:
-    assert len(db.lexemes()) == 26
-    assert [lx.lemma for lx in db.lexemes(langs="de")] == ["Auto", "Hund"]
+    assert len(db.lexemes()) == 29
+    assert [lx.lemma for lx in db.lexemes(langs="de")] == ["Auto", "Hund", "Kaffee"]
     assert [lx.lemma for lx in db.lexemes(startswith="ca", langs=["en"])] == ["car"]
     assert [lx.lemma for lx in db.lexemes(contains="ol")] == ["cold"]
-    assert [lx.lemma for lx in db.lexemes(class_="adj", langs="fr")] == ["chaud", "froid"]
+    assert [lx.lemma for lx in db.lexemes(pos="adj", langs="fr")] == ["chaud", "froid"]
 
 
 def test_wordforms_and_pronunciations(db: Cygnet) -> None:
@@ -500,8 +602,6 @@ def test_build_info(db: Cygnet, db_file: object) -> None:
 def test_missing_rows_raise_lookup_error(db: Cygnet) -> None:
     with pytest.raises(LookupError, match="No concept with id 999"):
         db._concept_by_rowid(999)
-    with pytest.raises(LookupError, match="No sense with id 999"):
-        db._sense_by_rowid(999)
     with pytest.raises(LookupError, match="No lexeme with id 999"):
         db._lexeme_by_rowid(999)
 
@@ -521,9 +621,9 @@ def test_context_manager_closes(db_file: object) -> None:
 
 #: The properties of each class: single values about the item, no arguments.
 PROPERTIES: dict[type, set[str]] = {
-    Concept: {"id", "ili", "class_", "index", "is_core"},
-    Sense: {"id", "index", "sense_index", "class_", "lang", "lemma"},
-    Lexeme: {"id", "index", "lang", "lemma", "class_"},
+    Concept: {"id", "ili", "pos", "index", "is_core"},
+    Sense: {"id", "index", "sense_number", "pos", "lang", "lemma"},
+    Lexeme: {"id", "index", "lang", "lemma"},
     Wordform: {"id", "form", "normalized_form", "rank", "is_lemma"},
     AnnotatedString: {"text", "lang"},
     Gloss: {"text", "lang", "truncated", "translated_from"},
@@ -549,3 +649,167 @@ def test_api_conventions(cls: type) -> None:
         params = list(inspect.signature(value).parameters)[1:]
         returns = value.__annotations__["return"]
         assert params or returns.startswith(("list[", "dict[")) or returns in ITEMS, name
+
+
+def test_sense_index_stored(tmp_path: Path) -> None:
+    """A database with senses.id: Sense.index and db.sense() read it."""
+    path = make_db(tmp_path / "cygnet.db")
+    with sqlite3.connect(str(path)) as conn:
+        conn.execute("ALTER TABLE senses ADD COLUMN id TEXT")
+        conn.execute(
+            "UPDATE senses SET id = (SELECT x.id FROM lexemes x WHERE x.rowid = lexeme_rowid)"
+            " || '::' || (SELECT c.id FROM concepts c WHERE c.rowid = concept_rowid)"
+        )
+        conn.execute("UPDATE senses SET id = 'stored' WHERE rowid = 1")
+        conn.execute("CREATE UNIQUE INDEX idx_senses_id ON senses(id)")
+    conn.close()
+    with Cygnet(db_path=str(path), download=False) as other:
+        assert other._sense_index_stored
+        assert other.sense("en:cold::cili.i11") == only_sense(other, "cold", "en")
+        (entity,) = other.senses(form="entity")
+        assert entity.index == "stored"
+        assert other.sense("stored") == entity
+        assert other.sense("en:entity::cili.i1") is None  # the stored index is read
+        for sense in other.senses():
+            assert other.sense(sense.index) == sense
+
+
+def test_sense_index_with_colons_in_the_lemma(tmp_path: Path) -> None:
+    """A lemma may contain "::": the index is split at its last one."""
+    path = make_db(tmp_path / "cygnet.db")
+    with sqlite3.connect(str(path)) as conn:
+        lexeme = conn.execute(
+            "INSERT INTO lexemes (id, language_rowid) VALUES ('en:a::b', 1)"
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+            " VALUES (?, 'a::b', 'a::b', 0)",
+            (lexeme,),
+        )
+        conn.execute("INSERT INTO senses (lexeme_rowid, concept_rowid) VALUES (?, 1)", (lexeme,))
+    conn.close()
+    with Cygnet(db_path=str(path), download=False) as other:
+        (sense,) = other.senses(form="a::b")
+        assert sense.index == "en:a::b::cili.i1"
+        assert other.sense("en:a::b::cili.i1") == sense
+
+
+def test_sense_index_computed(db: Cygnet) -> None:
+    assert not db._sense_index_stored
+    assert only_sense(db, "cold", "en").index == "en:cold::cili.i11"
+
+
+# ---------------------------------------------------------------------------
+# Relation shortcuts: one per registry type and direction
+# ---------------------------------------------------------------------------
+
+#: method: (relation type, inverse), for every concept and sense type of the registry.
+CONCEPT_SHORTCUTS = {
+    "hypernyms": ("hyponym_of", False),
+    "hyponyms": ("hyponym_of", True),
+    "class_hypernyms": ("class_hyponym_of", False),
+    "class_hyponyms": ("class_hyponym_of", True),
+    "instance_hypernyms": ("instance_hyponym_of", False),
+    "instance_hyponyms": ("instance_hyponym_of", True),
+    "holonyms": ("meronym_of", False),
+    "meronyms": ("meronym_of", True),
+    "member_holonyms": ("member_meronym_of", False),
+    "member_meronyms": ("member_meronym_of", True),
+    "part_holonyms": ("part_meronym_of", False),
+    "part_meronyms": ("part_meronym_of", True),
+    "substance_holonyms": ("substance_meronym_of", False),
+    "substance_meronyms": ("substance_meronym_of", True),
+    "location_holonyms": ("location_meronym_of", False),
+    "location_meronyms": ("location_meronym_of", True),
+    "portion_holonyms": ("portion_meronym_of", False),
+    "portion_meronyms": ("portion_meronym_of", True),
+    "opposites": ("opposite", False),
+    "gradable_opposites": ("gradable_opposite", False),
+    "complementary_opposites": ("complementary_opposite", False),
+    "converse_opposites": ("converse_opposite", False),
+    "similar": ("similar", False),
+    "see_also": ("see_also", False),
+    "value_of": ("value_of", False),
+    "values": ("value_of", True),
+    "state_of": ("state_of", False),
+    "states": ("state_of", True),
+    "distinguished_by": ("distinguished_by", False),
+    "distinguishes": ("distinguished_by", True),
+    "causes": ("causes", False),
+    "caused_by": ("causes", True),
+    "entails": ("entails", False),
+    "entailed_by": ("entails", True),
+    "subevent_of": ("subevent_of", False),
+    "subevents": ("subevent_of", True),
+    "classifier_of": ("classifier_of", False),
+    "classified_by": ("classifier_of", True),
+    "restrictor_of": ("restrictor_of", False),
+    "restricted_by": ("restrictor_of", True),
+}
+SENSE_SHORTCUTS = {
+    "antonyms": ("antonym", False),
+    "gradable_antonyms": ("gradable_antonym", False),
+    "complementary_antonyms": ("complementary_antonym", False),
+    "converse_antonyms": ("converse_antonym", False),
+    "extension_of": ("extension_of", False),
+    "extensions": ("extension_of", True),
+    "metaphor_of": ("metaphor_of", False),
+    "metaphors": ("metaphor_of", True),
+    "metonym_of": ("metonym_of", False),
+    "metonyms": ("metonym_of", True),
+    "synecdoche_of": ("synecdoche_of", False),
+    "synecdoches": ("synecdoche_of", True),
+    "generalization_of": ("generalization_of", False),
+    "generalizations": ("generalization_of", True),
+    "specialization_of": ("specialization_of", False),
+    "specializations": ("specialization_of", True),
+    "see_also": ("see_also", False),
+}
+#: The sense types of the registry (relations.toml [sense.*]); the rest are concept types.
+SENSE_TYPES = {
+    "antonym", "gradable_antonym", "complementary_antonym", "converse_antonym",
+    "extension_of", "metaphor_of", "metonym_of", "synecdoche_of",
+    "generalization_of", "specialization_of", "see_also",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("cls", "shortcuts"), [(Concept, CONCEPT_SHORTCUTS), (Sense, SENSE_SHORTCUTS)]
+)
+def test_relation_shortcuts(
+    db: Cygnet,
+    cls: type,
+    shortcuts: dict[str, tuple[str, bool]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from conftest import RELATION_TYPES
+
+    symmetric = {name for name, _, sym in RELATION_TYPES if sym}
+    concept_types = {name for name, _, _ in RELATION_TYPES} - (SENSE_TYPES - {"see_also"})
+    types = SENSE_TYPES if cls is Sense else concept_types
+    # every type has a shortcut, an asymmetric one in both directions
+    expected = {(t, False) for t in types} | {(t, True) for t in types - symmetric}
+    assert set(shortcuts.values()) == expected
+    # the shortcuts are the class's only methods that call related()
+    calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(cls, "related", lambda self, t, inverse=False: calls.append((t, inverse)))
+    item = c(db, DOG) if cls is Concept else only_sense(db, "dog", "en")
+    for name, call in shortcuts.items():
+        calls.clear()
+        getattr(item, name)()
+        assert calls == [call], name
+        assert getattr(cls, name).__doc__.count(f"``{call[0]}``") == 1, name
+
+
+def test_new_shortcuts_on_data(db: Cygnet) -> None:
+    dog, animal = only_sense(db, "dog", "en"), only_sense(db, "animal", "en")
+    assert lemmas(dog.synecdoche_of()) == ["animal"]
+    assert lemmas(dog.metonym_of()) == ["animal"]
+    assert lemmas(animal.extensions()) == ["dog"]
+    assert lemmas(animal.synecdoches()) == ["dog"]
+    assert animal.metaphors() == []
+    assert ilis(c(db, HOT).gradable_opposites()) == [COLD]
+    assert c(db, HOT).complementary_opposites() == []
+    froid = only_sense(db, "froid", "fr")
+    assert lemmas(froid.gradable_antonyms()) == ["chaud"]
+    assert froid.converse_antonyms() == []
