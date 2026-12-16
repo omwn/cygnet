@@ -220,7 +220,77 @@ class TestMetadata:
                         + _synset('y1', 'i1', '    <Definition language="ar">d</Definition>\n'),
                         language='ar')
         _r, tree, _log = _clean(tmp_path, text, options=CleanOptions(language='arb'))
-        assert tree.getroot()[0].get('language') == 'arb'
+        assert tree.getroot()[0].get('language') == 'ar'   # made canonical
+
+
+class TestLmfFixes:
+    """What the cleaned WN-LMF file takes from Cygnet's decisions: the clean
+    licence and language code, and a partOfSpeech where there is none."""
+
+    def test_the_licence_and_language_are_made_clean(self, tmp_path):
+        text = _lexicon(_entry('e1', 'w', _sense('s1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition>d</Definition>\n'),
+                        language='cmn-Hans')
+        text = text.replace('license="https://creativecommons.org/licenses/by/4.0/"',
+                            'license="CC BY 4.0"')
+        result, tree, log = _clean(tmp_path, text)
+        lexicon = tree.getroot()[0]
+        assert lexicon.get('language') == 'zh'
+        assert lexicon.get('license') == 'https://creativecommons.org/licenses/by/4.0/'
+        assert lexicon.get(f'{{{_DC}}}rights') == 'CC BY 4.0'
+        assert tree.find('.//Definition').get('language') == 'zh'
+        assert log['metadata_changes']['language'] == {'from': 'cmn-Hans', 'to': 'zh'}
+        assert log['metadata_changes']['license'] == {
+            'from': 'CC BY 4.0', 'to': 'https://creativecommons.org/licenses/by/4.0/'}
+        assert lexicon.get('version') == '1.0' + CHANGED_SUFFIX
+        assert validate_lmf(result.output)[0] == []
+
+    def test_a_missing_part_of_speech_is_inferred_and_a_given_one_kept(self, tmp_path):
+        """y1 ('u') takes CILI's class, y2 (none) its lemma's; y3 keeps 's'
+        and y4 keeps 'v' although CILI says noun; y5 keeps 't' (phrase),
+        which the database does not know.  The entries with none take
+        their synsets' class."""
+        d = '    <Definition language="tt">d</Definition>\n'
+        text = _lexicon(
+            _entry('e1', 'a', _sense('s1', 'y1'), pos='u')
+            + _entry('e2', 'b', _sense('s2', 'y2'), pos='v')
+            + _entry('e3', 'c', _sense('s3', 'y3') + _sense('s6', 'y6'), pos='')
+            + _entry('e4', 'd', _sense('s4', 'y4'))
+            + _entry('e5', 'e f', _sense('s5', 'y5'), pos='t')
+            + _synset('y1', 'i1', d, pos='u') + _synset('y2', '', d, pos='')
+            + _synset('y3', 'i3', d, pos='s') + _synset('y4', 'i4', d, pos='v')
+            + _synset('y5', '', d, pos='t') + _synset('y6', '', d, pos='a'))
+        _r, tree, log = _clean(tmp_path, text)
+        synsets = {s.get('id'): s.get('partOfSpeech') for s in tree.iter('Synset')}
+        assert synsets == {'y1': 'n', 'y2': 'v', 'y3': 's', 'y4': 'v', 'y5': 't', 'y6': 'a'}
+        lemmas = {e.get('id'): e.find('Lemma').get('partOfSpeech')
+                  for e in tree.iter('LexicalEntry')}
+        assert lemmas == {'e1': 'n', 'e2': 'v', 'e3': 'a', 'e4': 'n', 'e5': 't'}
+        assert log['changes']['synsets.pos_inferred'] == 2
+        assert log['changes']['entries.pos_inferred'] == 2
+
+    def test_an_entry_whose_synsets_disagree_stays_unknown(self, tmp_path):
+        d = '    <Definition language="tt">d</Definition>\n'
+        text = _lexicon(_entry('e1', 'a', _sense('s1', 'y1') + _sense('s2', 'y2'), pos='u')
+                        + _synset('y1', '', d, pos='n') + _synset('y2', '', d, pos='v'))
+        _r, tree, _log = _clean(tmp_path, text)
+        assert tree.find('.//Lemma').get('partOfSpeech') == 'u'
+        assert [s.get('partOfSpeech') for s in tree.iter('Synset')] == ['n', 'v']
+
+    def test_a_synset_with_no_class_goes_with_its_senses(self, tmp_path):
+        """No ILI, no partOfSpeech, a lemma of none and no hyponymy: no
+        class, so it is left out (as in the .cyg file), and its entry too."""
+        d = '    <Definition language="tt">d</Definition>\n'
+        text = _lexicon(_entry('e1', 'a', _sense('s1', 'y1'))
+                        + _entry('e2', 'b', _sense('s2', 'y2', '      <SenseRelation relType="antonym" target="s1"/>\n'), pos='u')
+                        + _synset('y1', 'i1', d)
+                        + _synset('y2', '', d + '    <SynsetRelation relType="similar" target="y1"/>\n', pos='u'))
+        result, tree, log = _clean(tmp_path, text)
+        assert [s.get('id') for s in tree.iter('Synset')] == ['y1']
+        assert [e.get('id') for e in tree.iter('LexicalEntry')] == ['e1']
+        assert list(tree.iter('SenseRelation')) == [] and list(tree.iter('SynsetRelation')) == []
+        assert log['changes']['synsets.no_class'] == 1
+        assert validate_lmf(result.output)[0] == []
 
 
 class TestTrimming:
@@ -312,14 +382,15 @@ class TestTrimming:
         assert [d.text for d in tree.iter('ILIDefinition')] == ['a proposed concept']
         assert log['changes']['synsets.ili_definition_spurious'] == 1
 
-    def test_invalid_pos_becomes_u_and_blank_text_goes(self, tmp_path):
+    def test_invalid_pos_is_inferred_and_blank_text_goes(self, tmp_path):
         text = _lexicon(
             _entry('e1', 'w', _sense('s1', 'y1', '      <Example>   </Example>\n'), pos='')
             + _synset('y1', 'i1', '    <Definition language="tt">  spaced   out </Definition>\n'
                                   '    <Definition language="tt"></Definition>\n', pos='q'))
         _r, tree, log = _clean(tmp_path, text)
-        assert tree.find('.//Lemma').get('partOfSpeech') == 'u'
-        assert tree.find('.//Synset').get('partOfSpeech') == 'u'
+        # recorded as invalid, then inferred from CILI's class (noun)
+        assert tree.find('.//Lemma').get('partOfSpeech') == 'n'
+        assert tree.find('.//Synset').get('partOfSpeech') == 'n'
         assert [d.text for d in tree.iter('Definition')] == ['spaced out']
         assert list(tree.iter('Example')) == []
         assert log['invalid_pos_values'] == {'': 1, 'q': 1}

@@ -89,7 +89,7 @@ def test_writes_a_cyg_file_per_source(tmp_path):
     assert header.built_by.startswith("cygnet-clean ")
     gloss = next(r for r in records if type(r).__name__ == "Gloss")
     assert gloss.truncated                     # truncated_suffixes from wordnets.toml
-    # the cleaned WN-LMF is only written with --with-clmf; the log is
+    # the cleaned WN-LMF is only written with --with-lmf; the log is
     assert not (out / "omw-arb-0.1.xml").exists()
     assert (out / "omw-arb-0.1_log.json").exists()
 

@@ -270,7 +270,7 @@ The header has two sides that are independently customisable:
 | `databases.provenance.filename` | `"provenance.db.gz"` | Provenance DB filename; same directory as `index.html` |
 | `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
 | `databases.provenance.description` | — | One-line description shown in About tab |
-| `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet, made only by `build.sh --with-clmf`) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
+| `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet, made only by `build.sh --with-lmf`) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
 | `data.wholeFileMax` | `1048576` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request; larger ones are read in parts. GitHub Pages answers `Range`. On a host that does not, set this above the size of your largest pack (`data/manifest.json` lists them), so that every pack is fetched whole |
 | `logo` | OMW logo | Header logo object `{src, url, alt, name}`; `null` to hide right side |
@@ -425,11 +425,14 @@ format, `$CYGNET_WORK/bin/cyg/mywn-VERSION.cyg` (`CYG_FORMAT.md`), with
 changed or dropped; the merge reads the `.cyg` files only.
 `uv run python scripts/report.py --md <file>` (run in the cygnet
 directory) turns the log into a report of the issues found, phrased for
-the wordnet's maintainers — see `REPORT.md`.  With `build.sh --with-clmf`
+the wordnet's maintainers — see `REPORT.md`.  With `build.sh --with-lmf`
 (off by default), Step 1 also writes a cleaned WN-LMF copy,
-`bin/cygnets_presynth/mywn-VERSION.xml` (version suffixed `.clmf`), which
-loads in the `wn` library and validates against the WN-LMF 1.4 DTD, and
-the pipeline's `06_package_lmf.py` packages each cleaned file with that log, the release's `citation.bib`, `README` and
+`bin/cygnets_presynth/mywn-VERSION.xml` (version suffixed `.cyg-lmf`), which
+loads in the `wn` library and validates against the WN-LMF 1.4 DTD; after
+the merge, the pipeline's `06_package_lmf.py` removes from it the hyponymy
+the merge removed, writes the result to
+`$CYGNET_WORK/bin/lmf/mywn-VERSION.xml` (the file to send upstream), and
+packages it with its log, the release's `citation.bib`, `README` and
 `LICENSE` (a `citation.bib` is made from the header when the release has
 none) as `$CYGNET_WORK/web/lmf/mywn-VERSION.tar.gz`, which the wordnet's
 summary page in the UI then offers for download beside the original release

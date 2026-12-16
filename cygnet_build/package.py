@@ -1,13 +1,14 @@
 """Package each cleaned WN-LMF file for download (Step 6).
 
 A wordnet's page in the web UI links to the release its project
-published (the wordnets.toml URL) and to the file Cygnet actually merges:
-``<id>-<version>.tar.gz`` holding, under ``<id>-<version>/``, the cleaned
-LMF, its cleaning log, and the supporting files the source archive came
-with (``citation.bib``, ``README``, ``LICENSE``).  A source without a
-``citation.bib`` gets one made from the Lexicon header.  A member of a
-multi-lexicon release also carries the concepts lexicon it Requires, so
-the archive loads on its own.
+published (the wordnets.toml URL) and to its cleaned WN-LMF file, the
+source with Cygnet's fixes (Step 1's, and the merge's applied by
+cygnet_build.lmf_fix): ``<id>-<version>.tar.gz`` holding, under
+``<id>-<version>/``, the cleaned LMF, its log, and the supporting files the
+source archive came with (``citation.bib``, ``README``, ``LICENSE``).  A
+source without a ``citation.bib`` gets one made from the Lexicon header.  A
+member of a multi-lexicon release also carries the concepts lexicon it
+Requires, so the archive loads on its own.
 """
 
 from __future__ import annotations
@@ -71,12 +72,13 @@ def citation_bib(attrs: dict[str, str]) -> str:
             f'@misc{{{key},\n' + '\n'.join(lines) + '\n}\n')
 
 
-def package_one(presynth: Path, extras_root: Path, out_dir: Path, lexicon: str,
+def package_one(files_dir: Path, extras_root: Path, out_dir: Path, lexicon: str,
                 entry: dict, sources: dict[str, dict]) -> Path | None:
     """Write one wordnet's archive, unless it is already up to date.
 
     Args:
-        presynth: The cleaned files' directory.
+        files_dir: The directory of the files to package and their logs
+            (bin/lmf, where cygnet_build.lmf_fix writes them).
         extras_root: ``bin/raw_wns/extras``, holding ``<stem>/`` per archive URL.
         out_dir: Where the archive goes.
         lexicon: The lexicon id.
@@ -87,7 +89,7 @@ def package_one(presynth: Path, extras_root: Path, out_dir: Path, lexicon: str,
         The archive written, or None when the existing one is newer than
         its inputs.
     """
-    xml = presynth / entry['file']
+    xml = files_dir / entry['file']
     stem = xml.stem
     members: list[Path] = [xml]
     log = log_path(xml)
@@ -98,7 +100,7 @@ def package_one(presynth: Path, extras_root: Path, out_dir: Path, lexicon: str,
         members.extend(sorted(p for p in extras.iterdir() if p.is_file()))
     concepts = sources.get(entry['requires'] or '')
     if concepts:
-        members.append(presynth / concepts['file'])
+        members.append(files_dir / concepts['file'])
     out = out_dir / package_name(entry['file'])
     if out.exists() and out.stat().st_mtime >= max(p.stat().st_mtime for p in members):
         return None
@@ -120,31 +122,34 @@ def package_one(presynth: Path, extras_root: Path, out_dir: Path, lexicon: str,
     return out
 
 
-def package_all(presynth: Path, extras_root: Path, out_dir: Path) -> tuple[int, int, int]:
+def package_all(presynth: Path, extras_root: Path, out_dir: Path,
+                files_dir: Path | None = None) -> tuple[int, int, int]:
     """Package every cleaned file sources.json lists, and remove the
     archives of wordnets it no longer lists.
 
-    The release workflow uploads every archive in the output directory, so
-    one left over from a wordnet since dropped or re-versioned would keep
-    being published.
+    An archive left over from a wordnet since dropped or re-versioned
+    would otherwise keep being offered.
 
     Args:
-        presynth: The cleaned files' directory (with sources.json).
+        presynth: The directory with sources.json (bin/cygnets_presynth).
         extras_root: ``bin/raw_wns/extras``.
         out_dir: Where the archives go (``web/lmf``).
+        files_dir: Where the files to package are, each with its log
+            (bin/lmf); *presynth* if not given.
 
     Returns:
         (archives written, archives already up to date, stale archives removed).
     """
     sources = read_sources(presynth)
+    files_dir = presynth if files_dir is None else files_dir
     written = kept = 0
     current: set[str] = set()
     for lexicon, entry in sorted(sources.items()):
-        if not (presynth / entry['file']).exists():
-            print(f'  {entry["file"]} missing, not packaged')
+        if not (files_dir / entry['file']).exists():
+            print(f'  {entry['file']} missing, not packaged')
             continue
         current.add(package_name(entry['file']))
-        if package_one(presynth, extras_root, out_dir, lexicon, entry, sources) is None:
+        if package_one(files_dir, extras_root, out_dir, lexicon, entry, sources) is None:
             kept += 1
         else:
             written += 1

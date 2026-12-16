@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from cygnet_build.format import cyg
 from cygnet_build.merge import PROV_SCHEMA, SCHEMA
 from cygnet_build.wordnets import WordnetSource
 
@@ -40,16 +41,26 @@ def _seed_db(path: Path) -> None:
     con.close()
 
 
+def _write_examples(path: Path, of_sense: int, of_concept: int) -> None:
+    """A .cyg file with examples of a sense and examples of a concept only."""
+    records: list = [cyg.Concept("cili.i1", "noun", "i1"),
+                     cyg.Lexeme("x", "en", [cyg.Wordform("x")]),
+                     cyg.Sense("x-1", "x", "cili.i1")]
+    records += [cyg.Example(f"x {n}", sense="x-1") for n in range(of_sense)]
+    records += [cyg.Example(f"y {n}", concept="cili.i1") for n in range(of_concept)]
+    cyg.write_cyg(path, cyg.Header(path.stem, path.stem, "1.0", "en"), records)
+
+
 def _seed_build(tmp_path: Path) -> dict:
-    """A minimal build tree: DB, presynth logs with a manifest, conflicts, toml."""
+    """A minimal build tree: DB, .cyg files with a manifest, conflicts, toml."""
     db = tmp_path / "cygnet.db"
     _seed_db(db)
-    presynth = tmp_path / "presynth"
-    presynth.mkdir()
-    (presynth / "manifest.txt").write_text("a-1.0.xml\nb-1.0.xml\nc-1.0.xml\n")
-    for name, skipped in [("a-1.0", 5), ("b-1.0", 0), ("c-1.0", 7), ("stale-1.0", 100)]:
-        log = {"statistics": {"examples": {"skipped": skipped}}}
-        (presynth / f"{name}_log.json").write_text(json.dumps(log))
+    cyg_dir = tmp_path / "cyg"
+    cyg_dir.mkdir()
+    (cyg_dir / "manifest.txt").write_text("a-1.0.cyg\nb-1.0.cyg\nc-1.0.cyg\n")
+    for name, of_sense, of_concept in [("a-1.0", 3, 5), ("b-1.0", 2, 0), ("c-1.0", 0, 7),
+                                       ("stale-1.0", 0, 100)]:
+        _write_examples(cyg_dir / f"{name}.cyg", of_sense, of_concept)
     conflicts = tmp_path / "conflicts.json"
     conflicts.write_text(json.dumps({
         "reversed_relations": [{"resource_id": "x"}, {"resource_id": "x"},
@@ -69,7 +80,7 @@ def _seed_build(tmp_path: Path) -> dict:
                  "omw-kin-0.1.xml", "omw-kin-en-0.1.xml", "omw-kin-ja-0.1.xml",
                  "omw-kin-zu-0.1.xml", "omw-kin-zu-0.0.xml"]:
         (raw / name).write_text("")
-    return {"db": db, "presynth": presynth, "conflicts": conflicts, "toml": toml,
+    return {"db": db, "cyg_dir": cyg_dir, "conflicts": conflicts, "toml": toml,
             "raw_wns": raw}
 
 
@@ -83,8 +94,51 @@ def test_coverage_counts_languages_and_wordnets(tmp_path):
 
 
 def test_examples_use_only_planned_files(tmp_path):
+    """Excluded examples are those of a concept only, in the .cyg files
+    of the manifest (not stale-1.0.cyg); examples of a sense are merged."""
     facts = build_facts(**_seed_build(tmp_path))
     assert facts["examples"] == {"excluded": 12, "wordnets": 2}
+
+
+def test_size_keys_keep_the_papers_names(tmp_path):
+    """The table sizes are cygnet.synsets, cygnet.entries and
+    cygnet.definitions, as the paper cites them, counted from schema 2's
+    concepts, lexemes and glosses."""
+    facts = build_facts(**_seed_build(tmp_path))
+    assert {k: facts["cygnet"][k] for k in
+            ("synsets", "senses", "entries", "definitions", "examples")} == {
+        "synsets": 0, "senses": 0, "entries": 3, "definitions": 0, "examples": 0}
+    tex = render_tex(facts)
+    assert r"\csname fact@cygnet.entries\endcsname{3}" in tex
+    assert "fact@cygnet.lexemes" not in tex and "fact@cygnet.concepts" not in tex
+
+
+def test_schema_1_baseline_is_read_under_its_own_table_names(tmp_path):
+    """An earlier release (schema 1: synsets, entries, definitions) is
+    measured as this build is."""
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE languages (code TEXT);
+        CREATE TABLE resources (code TEXT, version TEXT);
+        CREATE TABLE synsets (pos TEXT);
+        CREATE TABLE entries (language_rowid INTEGER, pos TEXT);
+        CREATE TABLE senses (entry_rowid INTEGER);
+        CREATE TABLE definitions (definition TEXT);
+        CREATE TABLE examples (example TEXT);
+        INSERT INTO languages VALUES ('en'), ('mul');
+        INSERT INTO resources VALUES ('cili', '1'), ('oewn', '1');
+        INSERT INTO synsets VALUES ('n'), ('v');
+        INSERT INTO entries VALUES (1, 'n'), (1, 'v'), (2, 'n');
+        INSERT INTO senses VALUES (1);
+        INSERT INTO definitions VALUES ('a'), ('b'), ('c');
+    """)
+    con.commit()
+    con.close()
+    facts = baseline_facts(db, ())
+    assert facts == {"languages": 1, "wordnets": 1, "tufs": 0, "lexicons": 1,
+                     "synsets": 2, "senses": 1, "entries": 3, "definitions": 3,
+                     "examples": 0}
 
 
 def test_relations_count_rows_and_resources(tmp_path):
@@ -185,15 +239,15 @@ def test_unreleased_dannet_and_its_rows_not_counted(tmp_path):
     cygnet = baseline_facts(db, (), prov)
     assert cygnet["wordnets"] == 3        # omw-arb, tufs-ar, omw-da; not dn
     assert cygnet["lexicons"] == 3
-    assert cygnet["lexemes"] == 3         # lexeme 4 came from dn alone
-    assert cygnet["concepts"] == 1        # concept 2 came from dn alone
+    assert cygnet["entries"] == 3         # lexeme 4 came from dn alone
+    assert cygnet["synsets"] == 1         # concept 2 came from dn alone
 
 
 def test_unreleased_without_provenance_omits_sizes(tmp_path):
     db, _ = _seed_dannet(tmp_path)
     cygnet = baseline_facts(db, ())
     assert cygnet["wordnets"] == 3
-    assert "lexemes" not in cygnet and "concepts" not in cygnet
+    assert "entries" not in cygnet and "synsets" not in cygnet
 
 
 def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):

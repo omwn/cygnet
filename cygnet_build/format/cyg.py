@@ -45,6 +45,34 @@ CLASS_OF_POS = {
     'i': 'pron', 'l': 'part', 'm': 'punct', 'o': 'sconj', 'y': 'sym', 'z': 'phrase',
     't': 'phrase',
 }
+# A class's WN-LMF 1.4 partOfSpeech: the DTD has no letter for most of the
+# closed classes, so they are 'x' (other).
+LMF_POS = {'noun': 'n', 'verb': 'v', 'adj': 'a', 'adv': 'r', 'adp': 'p', 'cconj': 'c',
+           'sconj': 'c', 'phrase': 't'}
+# The partOfSpeech letters the WN-LMF 1.4 DTD allows.
+LMF_1_4_POS = frozenset('nvarstcpxu')
+
+
+def lmf_pos(cls: str | None, source_pos: str | None = None) -> str:
+    """The WN-LMF 1.4 partOfSpeech to write for a class.
+
+    Args:
+        cls: The class ('noun', ...); None for none.
+        source_pos: The letter the source gave, kept when it names the
+            same class and the DTD allows it (so 's', an adjective
+            satellite, stays 's').
+
+    Returns:
+        The letter: LMF_POS, 'x' for a closed class without one, 'u' for
+        no class.
+    """
+    if cls is None:
+        return 'u'
+    if source_pos in LMF_1_4_POS and CLASS_OF_POS.get(source_pos) == cls:
+        return source_pos
+    return LMF_POS.get(cls, 'x')
+
+
 LAYERS = ('ConceptLayer', 'LexemeLayer', 'SenseLayer', 'GlossLayer', 'ExampleLayer',
           'SenseRelationLayer', 'ConceptRelationLayer')
 _HEADER_ATTRS = ('id', 'label', 'version', 'language', 'licence', 'licence_url', 'url',
@@ -457,6 +485,33 @@ def languages(path: Path | str) -> set[str]:
         elif isinstance(rec, Example) and rec.language:
             codes.add(rec.language)
     return codes
+
+
+def example_counts(path: Path | str) -> tuple[int, int]:
+    """How many examples a .cyg file has of a sense, and of a concept only.
+
+    The merge takes an example of a sense; one that names only a concept
+    (a synset example no sense was found for) is not merged.  Only the
+    Example elements are read, so this is quicker than iter_records().
+
+    Returns:
+        (examples of a sense, examples of a concept only).
+    """
+    of_sense = of_concept = 0
+    with _open_in(path) as f:
+        for _event, elem in etree.iterparse(f, events=('end',), tag=_RECORD_TAGS, **_PARSER):
+            parent = elem.getparent()
+            if parent is None or parent.tag not in LAYERS:
+                continue
+            if elem.tag == 'Example':
+                if elem.get('sense'):
+                    of_sense += 1
+                else:
+                    of_concept += 1
+            elem.clear(keep_tail=True)
+            while elem.getprevious() is not None:
+                del parent[0]
+    return of_sense, of_concept
 
 
 # --------------------------------------------------------------- validation

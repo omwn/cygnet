@@ -276,8 +276,8 @@ class _FakeCleaner:
 
 
 def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str],
-               with_clmf: bool = True) -> Path:
-    """Run Step 1 (with --with-clmf unless told otherwise) on the test
+               with_lmf: bool = True) -> Path:
+    """Run Step 1 (with --with-lmf unless told otherwise) on the test
     release with presynth_files already in place (each .xml with the .cyg
     file and log a reusable output has)."""
     raw, toml = _raw_release(tmp_path)
@@ -295,7 +295,7 @@ def _run_batch(tmp_path, monkeypatch, presynth_files: dict[str, str],
                   "i100\t1\t\tpwn-3.0:00000001-n\td\n")
     monkeypatch.setattr(batch.clean, "LmfCleaner", _FakeCleaner)
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
-                    with_clmf=with_clmf)
+                    with_lmf=with_lmf)
     return out
 
 
@@ -360,7 +360,7 @@ def test_batch_members_require_the_cleaned_concepts_version(tmp_path, monkeypatc
     monkeypatch.setattr(batch.clean, "LmfCleaner", Suffixing)
 
     batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out,
-                    with_clmf=True)
+                    with_lmf=True)
 
     assert list(seen)[0] == "kin-0.1.xml"
     assert seen["kin-ar-0.1.xml"].requires == ("kin", "0.1" + CHANGED_SUFFIX)
@@ -416,12 +416,12 @@ def test_batch_reconverts_output_of_other_converter(tmp_path, monkeypatch, manif
     assert (out / "kin-ar-0.1.xml").read_text() == "<LexicalResource/>"
 
 
-def test_batch_without_clmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
-    """Without --with-clmf no cleaned WN-LMF file is written, one left by
+def test_batch_without_lmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
+    """Without --with-lmf no cleaned WN-LMF file is written, one left by
     an earlier build is removed, and the logs and .cyg files still are."""
     manifest = f"# converter {_current_converter()}\nkin-ar-0.1.xml\n"
     out = _run_batch(tmp_path, monkeypatch, {
-        "manifest.txt": manifest, "kin-ar-0.1.xml": "<old/>"}, with_clmf=False)
+        "manifest.txt": manifest, "kin-ar-0.1.xml": "<old/>"}, with_lmf=False)
     assert not list(out.glob("*-0.1.xml"))
     assert (out / "kin-ar-0.1_log.json").exists()
     assert sorted(p.name for p in (tmp_path / "cyg").glob("*-0.1.cyg")) == [
@@ -433,7 +433,7 @@ def test_batch_without_clmf_writes_no_lmf_but_the_logs(tmp_path, monkeypatch):
 def test_batch_writes_cili_cyg(tmp_path, monkeypatch):
     """Step 1 writes CILI as cili.cyg beside the cleaned files."""
     from cygnet_build.format import cyg
-    _run_batch(tmp_path, monkeypatch, {}, with_clmf=False)
+    _run_batch(tmp_path, monkeypatch, {}, with_lmf=False)
     records = cyg.read_cyg(tmp_path / "cyg" / "cili.cyg")[1]
     assert [r.id for r in records if isinstance(r, cyg.Concept)] == ["cili.i100"]
 
@@ -477,7 +477,7 @@ def test_batch_in_worker_processes_matches_one_at_a_time(tmp_path):
         cili = _write(work / "cili.tsv", cili_text)
         out = work / "presynth"
         errors = batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
-                                 output_dir=out, jobs=jobs, with_clmf=True)
+                                 output_dir=out, jobs=jobs, with_lmf=True)
         assert errors == 0
         outputs[jobs] = {p.name: p.read_bytes() for p in sorted(out.iterdir())
                          if p.suffix in (".xml", ".json") and not p.name.endswith("_log.json")}

@@ -1,5 +1,5 @@
 """Clean one source wordnet into a ``.cyg`` file, and (with ``build.sh
---with-clmf``) into the best WN-LMF 1.4 file we can make of it.
+--with-lmf``) into the best WN-LMF 1.4 file we can make of it.
 
 Step 1 of the pipeline (docs/history/2026-11-lmf-migration.md, "Replace
 the Cygnet XML schema with GWA WN-LMF").  The cleaner edits the source
@@ -14,21 +14,34 @@ examples are linked to senses with :class:`cygnet_build.linker.ExampleLinker`.
 
 The passes, in order of importance (later ones see clean input):
 
-1. metadata (language fix or override, known licence errors, the exact
-   header ``wn`` requires);
+1. metadata (language fix or override, made canonical as in the .cyg
+   file; the clean licence URL in ``license``, with its name in
+   ``dc:rights`` where the URL replaces the source's value; known licence
+   errors; the exact header ``wn`` requires);
 2. text normalisation (NFC, whitespace, double-encoded HTML entities,
    blank Definitions and Examples);
-3. structure (invalid POS -> ``u``, entries without a lemma, senses whose
-   synset is missing, explicit Definition language);
+3. structure (a synset or entry with no partOfSpeech, or ``u``, gets one
+   inferred from its concept's class, decided as for the .cyg file below;
+   one that has a partOfSpeech keeps it, ``s`` included; a synset with no
+   class is left out with its senses; entries without a lemma, senses
+   whose synset is missing; explicit, canonical Definition language);
 4. dedup and trimming (entries with the same forms merged, duplicate
    senses collapsed, low-confidence elements dropped, repeated or unknown
    ILIs cleared, a mul member's ILIs filled in from its concepts lexicon);
 5. relations (direction swaps, forward direction only, symmetric once,
-   duplicates, self-loops and dangling targets removed);
+   duplicates, self-loops and dangling targets removed; the source's own
+   relation types, none renamed or dropped);
 6. example linking (a synset-level Example moves under the Sense whose
    word it contains, the word's span in ``note="offsets=start,end"``);
-7. version and write (``.clmf`` appended to the version of a changed file,
+7. version and write (``.cyg-lmf`` appended to the version of a changed file,
    a pass-through copied as-is).
+
+The WN-LMF file is written only with ``build.sh --with-lmf``.  The
+hyponymy the merge removes (between concepts of two classes, closing a
+cycle, or the reverse of an earlier file's) is removed from it by Step 6
+(cygnet_build.lmf_fix), as it is known only after the merge.  The classes
+the merge gives concepts are not carried back: the WN-LMF file keeps the
+source's partOfSpeech letters wherever it has them.
 
 Then, given an output directory for it, the ``.cyg`` writer (pass C,
 :meth:`LmfCleaner._write_cyg`) streams the source a third time and writes
@@ -102,6 +115,7 @@ from cygnet_build.multilex import (
 )
 from cygnet_build.format.cyg import (
     CLASS_OF_POS,
+    lmf_pos,
     Concept,
     CygWriter,
     Example,
@@ -125,7 +139,7 @@ logger = logging.getLogger(__name__)
 # Appended to Lexicon@version when the cleaner changed the file, so a
 # cleaned WN-LMF file is never taken for the source (or for its .cyg file,
 # whose version is the source's own).
-CHANGED_SUFFIX = '.clmf'
+CHANGED_SUFFIX = '.cyg-lmf'
 # Version suffixes earlier cleaners wrote, taken off a version read back.
 _OLD_SUFFIXES = (CHANGED_SUFFIX, '.\U0001f9a2')
 # CILI's part-of-speech labels -> class.
@@ -156,6 +170,21 @@ def normalise_text(text: str | None) -> str:
     if not text:
         return ''
     return collapse_whitespace(html.unescape(unicodedata.normalize('NFC', text)))
+
+
+@functools.cache
+def lmf_language(code: str | None) -> str | None:
+    """A language code as the cleaned WN-LMF file writes it: the known
+    fixes, then the canonical form the .cyg file has
+    (cygnet_build.languages); a code that cannot be made valid is written
+    as the known fixes leave it."""
+    fixed = fix_language(code)
+    if not fixed:
+        return fixed
+    try:
+        return normalise_language(fixed)
+    except LanguageCodeError:
+        return fixed
 
 
 @dataclass
@@ -296,6 +325,10 @@ class LmfCleaner:
         self.given_offsets: dict[tuple[str, int], str] = {}
         self.dc_ns = DC_NS
         self.header_ok = False
+        # How each concept's class was decided (_decide_classes()), and the
+        # class of each kept synset that has one
+        self.class_from: dict[str, int] = {'cili': 0, 'synset': 0, 'lemmas': 0, 'neighbours': 0}
+        self.classes: dict[str, str] = {}
 
     # ------------------------------------------------------------------ log
 
@@ -380,7 +413,7 @@ class LmfCleaner:
             out_dir: Where the cleaned WN-LMF file and its log go.
             cyg_dir: Where the .cyg file goes; None writes none.
             write_lmf: Write the cleaned WN-LMF file (``build.sh
-                --with-clmf``).  Without it only the log goes in
+                --with-lmf``).  Without it only the log goes in
                 *out_dir*, named as if the file were there.
 
         Returns:
@@ -398,6 +431,8 @@ class LmfCleaner:
             self._cyg_languages()
         self._decide_synsets()
         self._decide_relations()
+        self.classes = self._decide_classes()
+        self._decide_lmf()
         self._link_examples()
         lexicon = self.lexicons[0]
         version = source_version(lexicon['version'])
@@ -523,7 +558,7 @@ class LmfCleaner:
                 self.log['statistics']['glosses']['created'] += 1
                 if not definition.get('language'):
                     self._changed('definitions.language_added')
-                elif fix_language(definition.get('language')) != definition.get('language'):
+                elif lmf_language(definition.get('language')) != definition.get('language'):
                     self._changed('definitions.language_fixed')
         if info.ili not in ('', 'in') and elem.find('ILIDefinition') is not None:
             self._changed('synsets.ili_definition_spurious')
@@ -782,6 +817,87 @@ class LmfCleaner:
                 rel: self.options.swap_stats.get(rel)
                 for rel in sorted(self.options.direction_swaps)}
 
+    def _decide_lmf(self) -> None:
+        """What the cleaned WN-LMF file takes from the .cyg file's decisions.
+
+        * Each Lexicon's language is the canonical code, and its licence
+          the clean URL (``license``) of cygnet_build.licences, with the
+          licence's name in ``dc:rights`` where the URL replaces what the
+          source wrote (unless the source has its own ``dc:rights``); a
+          licence already clean, or one the table does not know, is
+          written as given.
+        * A synset with no partOfSpeech, ``u``, or a letter WN-LMF does not
+          have gets one inferred from its class (_decide_classes(): CILI's,
+          else its lemmas', else its hyponymy neighbours'), as a WN-LMF 1.4
+          letter.  A synset that has a partOfSpeech keeps it, even where
+          its class differs (``s`` stays ``s``).  A synset with no class is
+          left out with its senses, as in the .cyg file (an entry left with
+          no sense goes too).
+        * An entry with no partOfSpeech (or ``u`` ...) gets one when its
+          senses' synsets agree on a class: their letter if they share one,
+          else the class's.  Entries are not split or regrouped.
+
+        Fixes known only after the merge (hyponymy it removed) are left to
+        Step 6 (cygnet_build.lmf_fix).
+        """
+        changes = self.log['metadata_changes']
+        for lexicon in self.lexicons:
+            attrs = dict(lexicon['attrs'])
+            language = lmf_language(lexicon['language'])
+            if language != attrs.get('language'):
+                original = changes.get('language', {}).get('from', attrs.get('language'))
+                changes['language'] = {'from': original, 'to': language}
+                attrs['language'] = language
+                self._changed('metadata.language')
+            raw = attrs.get('license')
+            try:
+                name, url = normalise_licence(raw)
+            except UnknownLicence:
+                name = url = None
+            if url and url != raw:
+                changes.setdefault('license', {'from': raw, 'to': url})
+                attrs['license'] = url
+                self._changed('metadata.license')
+                if name and not any(key.endswith('}rights') for key in attrs):
+                    changes.setdefault('rights', {'from': None, 'to': name})
+                    attrs[f'{{{self.dc_ns}}}rights'] = name
+                    self._changed('metadata.rights')
+            lexicon['lmf_attrs'] = attrs
+        for sid, info in self.synsets.items():
+            if not info.kept:
+                continue
+            cls = self.classes.get(sid)
+            if cls is None:
+                self._changed('synsets.no_class')
+            elif info.pos == 'u':   # none, 'u', or a letter WN-LMF has not
+                info.pos = lmf_pos(cls, info.source_pos)
+                if info.pos != info.source_pos:
+                    self._changed('synsets.pos_inferred')
+        letters: dict[str, set[str]] = defaultdict(set)
+        for sense in self.senses.values():
+            if sense.survivor == sense.id and sense.synset in self.classes:
+                entry = self._entry_of(sense)
+                if entry.pos == 'u':
+                    letters[entry.id].add(self.synsets[sense.synset].pos)
+        for eid, found in letters.items():
+            entry = self.entries[eid]
+            classes = {CLASS_OF_POS.get(letter) for letter in found}
+            if len(classes) != 1 or None in classes:
+                continue
+            cls = classes.pop()
+            pos = lmf_pos(cls, entry.source_pos)
+            if pos != entry.source_pos and len(found) == 1:
+                pos = next(iter(found))
+            entry.pos = pos
+            if pos != entry.source_pos:
+                self._changed('entries.pos_inferred')
+
+    def _lmf_sense(self, sid: str) -> bool:
+        """Whether a surviving sense is in the cleaned WN-LMF file: its
+        synset has a class."""
+        info = self.senses.get(sid)
+        return info is not None and info.synset in self.classes
+
     def _clean_relations(self, collected, target_of, reverse, forward_of, key
                          ) -> dict[str, dict[tuple, tuple]]:
         rp = self.log['relation_processing']
@@ -951,7 +1067,7 @@ class LmfCleaner:
         tmp.replace(output)
 
     def _lexicon_start(self, lexicon: dict, stem: str) -> str:
-        attrs = dict(lexicon['attrs'])
+        attrs = dict(lexicon['lmf_attrs'])
         attrs['version'] = source_version(attrs.get('version')) + CHANGED_SUFFIX
         note = LEXICON_NOTE.format(stem=stem)
         existing = attrs.get('note')
@@ -975,7 +1091,8 @@ class LmfCleaner:
         if elem.tag == 'Synset':
             return self._rewrite_synset(elem)
         if elem.tag == 'SyntacticBehaviour' and elem.get('senses'):
-            kept = dict.fromkeys(s for s in map(self._sense_target, elem.get('senses').split()) if s)
+            kept = dict.fromkeys(s for s in map(self._sense_target, elem.get('senses').split())
+                                 if s and self._lmf_sense(s))
             elem.set('senses', ' '.join(kept))
         return self._serialize(elem)
 
@@ -1001,6 +1118,8 @@ class LmfCleaner:
         for extra in self.extra_senses.get(eid, ()):
             if self._rewrite_sense(extra):
                 self._insert_sense(elem, extra)
+        if elem.find('Sense') is None:
+            return None   # its senses' synsets have no class
         return self._serialize(elem)
 
     def _merge_form_extras(self, form: etree._Element, key: tuple[str, str]) -> None:
@@ -1047,7 +1166,7 @@ class LmfCleaner:
         """
         sid = sense.get('id')
         info = self.senses.get(sid)
-        if info is None or info.survivor != sid:
+        if info is None or info.survivor != sid or not self._lmf_sense(sid):
             return False
         own_examples = [c for c in sense if c.tag == 'Example']
         for child in list(sense):
@@ -1057,7 +1176,7 @@ class LmfCleaner:
         sense.extend(child for _dup, child in extras if child.tag not in ('SenseRelation', 'Example'))
         pieces = [relation_element('SenseRelation', rel_type, tgt, attrs=attrs)
                   for (_resolved, tgt), (rel_type, attrs)
-                  in self.final_sense_rels.get(sid, {}).items()]
+                  in self.final_sense_rels.get(sid, {}).items() if self._lmf_sense(tgt)]
         pieces += self._sense_examples(sid, own_examples)
         for dup in self.collapsed_senses.get(sid, ()):
             pieces += self._sense_examples(
@@ -1091,7 +1210,7 @@ class LmfCleaner:
     def _rewrite_synset(self, elem: etree._Element) -> str | None:
         sid = elem.get('id')
         info = self.synsets.get(sid)
-        if info is None or not info.kept:
+        if info is None or not info.kept or sid not in self.classes:
             return None
         elem.set('ili', info.ili)
         elem.set('partOfSpeech', info.pos)
@@ -1101,7 +1220,8 @@ class LmfCleaner:
                 elem.remove(definition)
                 continue
             definition.text = text
-            definition.set('language', fix_language(definition.get('language')) or info.language)
+            definition.set('language', lmf_language(definition.get('language'))
+                           or lmf_language(info.language))
         for ili_def in list(elem.iterchildren('ILIDefinition')):
             # an ILIDefinition proposes a definition for a *new* ILI; one on a
             # synset that has an ILI is spurious (wn's W304)
@@ -1110,7 +1230,8 @@ class LmfCleaner:
             elif ili_def.text:
                 ili_def.text = normalise_text(ili_def.text)
         if elem.get('members'):
-            kept = dict.fromkeys(m for m in map(self._sense_target, elem.get('members').split()) if m)
+            kept = dict.fromkeys(m for m in map(self._sense_target, elem.get('members').split())
+                                 if m and self._lmf_sense(m))
             elem.set('members', ' '.join(kept))
         for rel in list(elem.iterchildren('SynsetRelation')):
             elem.remove(rel)
@@ -1127,6 +1248,8 @@ class LmfCleaner:
             n += 1
         remaining = [c for c in elem if c.tag == 'Example']
         for (_resolved, tgt), (rel_type, attrs) in self.final_synset_rels.get(sid, {}).items():
+            if tgt not in self.classes:
+                continue
             rel = relation_element('SynsetRelation', rel_type, tgt, attrs=attrs)
             if remaining:
                 remaining[0].addprevious(rel)
@@ -1187,7 +1310,7 @@ class LmfCleaner:
         Returns:
             synset id -> class, for the synsets that have one.
         """
-        counts = self._cyg_log['class_from']
+        counts = self.class_from
         classes: dict[str, str] = {}
         undecided: list[str] = []
         for sid, info in self.synsets.items():
@@ -1285,7 +1408,7 @@ class LmfCleaner:
         self._cyg_log = self.log['cyg'] = {
             'output': path.name,
             'languages': [],
-            'class_from': {'cili': 0, 'synset': 0, 'lemmas': 0, 'neighbours': 0},
+            'class_from': self.class_from,
             'without_class': {'concepts': 0, 'senses': 0, 'lexemes': 0},
             'invalid_gloss_languages': {},
             'relations_dropped': {'concept': {}, 'sense': {}},
@@ -1294,7 +1417,7 @@ class LmfCleaner:
             'gaps_and_placeholders': 0,
             'written': {},
         }
-        classes = self._decide_classes()
+        classes = self.classes
         without = self._cyg_log['without_class']
         for sid, info in self.synsets.items():
             if info.kept and sid not in classes:

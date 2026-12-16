@@ -103,7 +103,7 @@ def test_source_version_strips_the_old_suffixes():
     assert source_version('1.0' + CHANGED_SUFFIX) == '1.0'
     assert source_version('1.0.\U0001f9a2') == '1.0'
     assert source_version('1.0') == '1.0'
-    assert CHANGED_SUFFIX == '.clmf'
+    assert CHANGED_SUFFIX == '.cyg-lmf'
 
 
 @pytest.mark.parametrize('code, expected', [

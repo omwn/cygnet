@@ -1621,7 +1621,7 @@ class TestViewTypeLabels:
 
     def test_download_links_for_original_and_cleaned_lmf(self, page_ready: Page):
         """The summary offers the release the project published (its
-        wordnets.toml URL) and the cleaned archive Step 6 packages (build.sh --with-clmf), served
+        wordnets.toml URL) and the cleaned archive Step 6 packages (build.sh --with-lmf), served
         from lmf/ next to index.html unless local.json says otherwise."""
         _open_wordnet_summary(page_ready)
         downloads = page_ready.locator('[data-testid="wordnet-downloads"]')
@@ -1633,7 +1633,7 @@ class TestViewTypeLabels:
         expect(downloads).to_contain_text('example.org')
 
     def test_no_cleaned_link_when_the_build_made_no_archive(self, page: Page, http_server_mutable):
-        """A build without --with-clmf names no archive in the summary, so
+        """A build without --with-lmf names no archive in the summary, so
         only the original release is offered: never a link to an archive
         that was not made."""
         url, directory = http_server_mutable

@@ -226,7 +226,7 @@ class TestWriteWordnetSummaries:
         sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz',
                                                 'extras': 'wn-a', 'requires': None}}))
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources, with_clmf=True)
+        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources, with_lmf=True)
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['sourceUrl'] == 'https://x/wn-a-1.0.tar.xz'
         assert summary['lmfFile'] == 'wn-a-1.0.tar.gz'
@@ -236,7 +236,7 @@ class TestWriteWordnetSummaries:
 
     def test_no_archive_name_unless_the_build_packages_the_cleaned_files(
             self, builder_summaries, tmp_path):
-        """Without build.sh --with-clmf no archive is made (Step 6 does not
+        """Without build.sh --with-lmf no archive is made (Step 6 does not
         run), so the summary must not name one for the page to link to; the
         original release is still named."""
         sources = tmp_path / 'sources.json'

@@ -24,13 +24,16 @@ from cygnet_build.format import cyg
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
 from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
 from cygnet_build.mtg import MT_RESOURCE, TRANSLATIONS_DIR, select_translations
-from cygnet_build.presynth import MANIFEST_NAME, SOURCES_NAME, read_manifest
+from cygnet_build.presynth import (
+    CLASS_REPORT_NAME,
+    MANIFEST_NAME,
+    SOURCES_NAME,
+    read_manifest,
+)
 from cygnet_build.relations import write_web_relations
 
 # {ILI: {lemma: [ARASAAC pictogram ids]}}, committed; 08_arasaac.py makes it.
 ARASAAC_MAPPING_PATH = Path('data/araasac-ili.json')
-# What remove_cross_class_hyponymy() did, beside the cleaning logs.
-CLASS_REPORT_NAME = 'cross_class_hyponymy.json'
 
 
 def select_files(cyg_dir: Path) -> list[Path]:
@@ -114,7 +117,7 @@ def main() -> None:
                         help='pre-synth directory: cleaning logs, sources.json, direction swaps')
     parser.add_argument('--web-dir', type=Path, default=Path('web'),
                         help='where cygnet.db, provenance.db, summaries/ and data/ go')
-    parser.add_argument('--with-clmf', action='store_true',
+    parser.add_argument('--with-lmf', action='store_true',
                         help='the build packages the cleaned files (Step 6): name each '
                              "one's archive in its wordnet's summary")
     args = parser.parse_args()
@@ -238,7 +241,7 @@ def main() -> None:
     direction_swaps_path = input_dir / DIRECTION_SWAP_CONFIG_FILENAME
     n_summaries = builder.write_wordnet_summaries(summaries_dir, direction_swaps_path,
                                                   input_dir / SOURCES_NAME,
-                                                  with_clmf=args.with_clmf)
+                                                  with_lmf=args.with_lmf)
     print(f'  {n_summaries:,} summary file(s) written to {summaries_dir}')
 
     # One build version for everything this run produces -- generated here

@@ -102,7 +102,8 @@ class TestFixedClasses:
         b.write_class_report(out)
         removed, = json.loads(out.read_text(encoding='utf-8'))['wn-x']['removed']
         assert removed == {'source': 'cili.i2', 'type': 'class_hyponym_of', 'target': 'cili.i1',
-                           'classes': ['verb', 'noun']}
+                           'classes': ['verb', 'noun'],
+                           'ids': {'wn-x': {'source': [], 'target': []}}}
 
     def test_hypernyms_of_two_classes_leave_the_class_and_drop_the_odd_edge(self, tmp_path):
         b, counts = _merge(tmp_path, [
