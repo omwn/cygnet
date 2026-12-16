@@ -36,7 +36,8 @@
         .compact-view .sr-pos-head { padding: 0.125rem 0 !important; }
         .compact-view .sr-pos-head h4 { font-size: 0.875rem !important; line-height: 1.25rem !important; }
         .compact-view .sr-rows { margin-top: 0 !important; }
-        .compact-view .sr-rows > * + *, .compact-view .sr-group > * + * { margin-top: 0 !important; }
+        /* Cards are outlined, so they keep a sliver of space between them. */
+        .compact-view .sr-rows > * + *, .compact-view .sr-group > * + * { margin-top: 0.25rem !important; }
         .compact-view .sense-box { padding: 0 0.25rem !important; }
         .compact-view .sr-lemma { padding: 0.125rem 0 !important; }
         .compact-view .sr-lemma strong, .compact-view .sr-def { font-size: 0.875rem !important; line-height: 1.25rem !important; }
@@ -60,6 +61,9 @@
         .tip { cursor: help; }
         /* Long words (URLs, code in examples) break rather than widen the page. */
         .wrap-anywhere { overflow-wrap: anywhere; }
+        /* A link in the footer (local.json's "footer") looks like the text
+           around it until it is hovered. */
+        .site-footer a:hover { text-decoration: underline; color: #334155; }
 
         /* Touch screens (no hover): what shows on hover elsewhere is always
            shown, or opens with a tap. */
@@ -4105,20 +4109,24 @@
             return (
                 <div className="min-h-screen bg-slate-50 flex flex-col">
                     <header className="bg-white border-b border-slate-200 relative sm:sticky top-0 z-10">
-                        <div className="max-w-4xl mx-auto px-4 py-2 sm:py-3">
-                            <div className="flex items-center justify-between gap-3 min-w-0">
-                                <div className="flex items-center gap-3">
-                                    {siteConfig.url
-                                        ? <a href={siteConfig.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-1.5">
-                                              {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
-                                              {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
-                                          </a>
-                                        : <button onClick={handleLogoClick} className="text-left hover:opacity-80 flex items-center gap-1.5">
-                                              {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
-                                              {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
-                                          </button>
-                                    }
-                                </div>
+                        {/* One row on a wide screen: the title, the tabs, the search box (with
+                            Help inside it) and Settings, then the logo on the right.  Narrower,
+                            it wraps: the title and the logo, then the tabs, then the search box. */}
+                        <div className="max-w-6xl mx-auto px-4 py-2 sm:py-3 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2" data-testid="header-row">
+                            <div className="order-1 flex items-center gap-3 flex-shrink-0">
+                                {siteConfig.url
+                                    ? <a href={siteConfig.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-1.5">
+                                          {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
+                                          {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
+                                      </a>
+                                    : <button onClick={handleLogoClick} className="text-left hover:opacity-80 flex items-center gap-1.5">
+                                          {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
+                                          {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
+                                      </button>
+                                }
+                            </div>
+                            {/* The logo: on the right of the row, or of the first line when it wraps. */}
+                            <div className="order-2 lg:order-4 ml-auto flex-shrink-0 flex items-center" data-testid="header-logo">
                                 {siteConfig.logo !== null && (
                                     siteConfig.logo
                                         ? (
@@ -4135,9 +4143,9 @@
                                         : null
                                 )}
                             </div>
-                            <nav className="flex flex-col lg:flex-row lg:items-center gap-2 sm:gap-3 mt-2 sm:mt-3 mb-1 sm:mb-3">
-                                {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
-                                <div className="flex sm:inline-flex flex-nowrap overflow-x-auto sm:overflow-visible lg:shrink-0 self-stretch sm:self-start gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
+                            {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
+                            <nav aria-label="Tabs" className="order-3 lg:order-2 basis-full lg:basis-auto min-w-0 flex">
+                                <div className="flex flex-1 sm:flex-none flex-nowrap overflow-x-auto sm:overflow-visible gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
                                     {[['browser','Browse'],['about','About'],['publications','Publications'],['wordnets','Wordnets']].map(([tab, label]) => (
                                         <button key={tab}
                                             onClick={() => { setActiveTab(tab); if (tab === 'wordnets') setSelectedWordnet(null); }}
@@ -4149,74 +4157,60 @@
                                         >{label}</button>
                                     ))}
                                 </div>
-                                <div className="flex items-center gap-2 flex-grow min-w-0 lg:justify-end">
+                            </nav>
+                            <div className="order-4 lg:order-3 basis-full lg:basis-auto flex-grow min-w-0 flex items-center gap-2">
+                                {/* The search box, with Help (its hover summary and its panel)
+                                    inside it on the right. */}
+                                <div className="relative flex-grow min-w-0" data-testid="search-box">
                                     <input type="text" value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         onKeyPress={handleKeyPress}
                                         placeholder={dbReady ? "word, hot*, *ness, i1234, def:bright" : "Loading…"}
                                         disabled={!dbReady}
-                                        className="flex-grow min-w-0 lg:w-80 h-11 px-4 text-base sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
+                                        className="w-full min-w-0 h-11 pl-4 pr-12 text-base sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors disabled:opacity-50"
                                     />
-                                <div className="relative group" ref={helpRef}>
-                                    <button onClick={() => setHelpOpen(o => !o)}
-                                        title="Help" aria-label="Help"
-                                        className={`h-11 w-11 flex items-center justify-center rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${helpOpen ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
-                                        <InfoIcon className="w-5 h-5" />
-                                    </button>
-                                    {!helpOpen && (
-                                        <div onClick={() => setHelpOpen(true)} className="hover-preview absolute right-0 top-full mt-1 hidden group-hover:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-30 w-64 space-y-1.5 cursor-pointer">
-                                            <div><span className="font-mono font-semibold">word</span> — exact match</div>
-                                            <div><span className="font-mono font-semibold">hot*</span> or <span className="font-mono font-semibold">*ness</span> — glob (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
-                                            <div><span className="font-mono font-semibold">i1234</span> or <span className="font-mono font-semibold">cili.i1234</span> — look up concept by ILI</div>
-                                            <div><span className="font-mono font-semibold">def:word</span> — search inside glosses</div>
-                                            <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for more</div>
-                                        </div>
-                                    )}
-                                    {helpOpen && (
-                                        <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-20 sm:top-full sm:mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-black/5 z-20 sm:w-96 max-h-[75vh] overflow-y-auto">
-                                            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-                                                <h3 className="text-sm font-semibold text-slate-900">Search help</h3>
-                                                <button onClick={() => setHelpOpen(false)} aria-label="Close" className="tap justify-center sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-2">
-                                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5"><path d="M18 6 6 18M6 6l12 12" /></svg>
-                                                </button>
+                                    <div className="absolute right-0 top-0 h-11 group" ref={helpRef} data-testid="search-help">
+                                        <button onClick={() => setHelpOpen(o => !o)}
+                                            title="Help" aria-label="Help"
+                                            className={`h-11 w-11 flex items-center justify-center rounded-r-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 disabled:opacity-50 ${helpOpen ? 'text-indigo-700' : 'text-slate-400 hover:text-slate-700'}`}>
+                                            <InfoIcon className="w-5 h-5" />
+                                        </button>
+                                        {!helpOpen && (
+                                            <div onClick={() => setHelpOpen(true)} className="hover-preview absolute right-0 top-full mt-1 hidden group-hover:block bg-white border border-slate-200 rounded-lg shadow-xl ring-1 ring-black/5 p-3 text-xs text-slate-700 z-30 w-64 space-y-1.5 cursor-pointer">
+                                                <div><span className="font-mono font-semibold">word</span> — exact match</div>
+                                                <div><span className="font-mono font-semibold">hot*</span> or <span className="font-mono font-semibold">*ness</span> — glob (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
+                                                <div><span className="font-mono font-semibold">i1234</span> or <span className="font-mono font-semibold">cili.i1234</span> — look up concept by ILI</div>
+                                                <div><span className="font-mono font-semibold">def:word</span> — search inside glosses</div>
+                                                <div className="pt-1 border-t border-slate-100 text-slate-500 italic">Click for more</div>
                                             </div>
-                                            <div className="p-4 text-sm text-slate-700 space-y-4">
-                                                <p>Type in the search box and press <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-xs">Enter</kbd> to search. Results are <strong>senses</strong> — a word in a specific meaning. Click a sense to open its <strong>concept view</strong>, which shows relations (hypernyms, hyponyms, …) and lexicalizations across all languages.</p>
-                                                <div className="space-y-1">
-                                                    <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Search syntax</p>
-                                                    <div><span className="font-mono font-semibold">dog</span> — exact word match</div>
-                                                    <div><span className="font-mono font-semibold">dog*</span> or <span className="font-mono font-semibold">*ness</span> — wildcard (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
-                                                    <div><span className="font-mono font-semibold">def:bright</span> — search inside glosses</div>
-                                                    <div><span className="font-mono font-semibold">i1234</span> — look up concept by ILI</div>
+                                        )}
+                                        {helpOpen && (
+                                            <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-20 sm:top-full sm:mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-black/5 z-20 sm:w-96 max-h-[75vh] overflow-y-auto">
+                                                <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+                                                    <h3 className="text-sm font-semibold text-slate-900">Search help</h3>
+                                                    <button onClick={() => setHelpOpen(false)} aria-label="Close" className="tap justify-center sm:hidden text-slate-400 hover:text-slate-700 p-1 -m-2">
+                                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                                                    </button>
                                                 </div>
-                                                <div className="space-y-1">
-                                                    <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Filtering &amp; display</p>
-                                                    <p>Use <strong>⚙ Settings</strong> to filter results by language or class, and to set the display language for glosses and concept labels.</p>
+                                                <div className="p-4 text-sm text-slate-700 space-y-4">
+                                                    <p>Type in the search box and press <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-xs">Enter</kbd> to search. Results are <strong>senses</strong> — a word in a specific meaning. Click a sense to open its <strong>concept view</strong>, which shows relations (hypernyms, hyponyms, …) and lexicalizations across all languages.</p>
+                                                    <div className="space-y-1">
+                                                        <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Search syntax</p>
+                                                        <div><span className="font-mono font-semibold">dog</span> — exact word match</div>
+                                                        <div><span className="font-mono font-semibold">dog*</span> or <span className="font-mono font-semibold">*ness</span> — wildcard (<span className="font-mono">*</span> = any characters, <span className="font-mono">?</span> = one)</div>
+                                                        <div><span className="font-mono font-semibold">def:bright</span> — search inside glosses</div>
+                                                        <div><span className="font-mono font-semibold">i1234</span> — look up concept by ILI</div>
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Filtering &amp; display</p>
+                                                        <p>Use <strong>⚙ Settings</strong> to filter results by language or class, and to set the display language for glosses and concept labels.</p>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                    )}
+                                        )}
+                                    </div>
                                 </div>
                                 <div className="relative flex items-center gap-1.5" ref={settingsRef}>
-                                    {/* The display language, and a menu to change it: the menu is
-                                        a select laid over the label, so the label stays as narrow
-                                        as the language's name. */}
-                                    <label title="Change display language" data-testid="display-language"
-                                        className="relative h-11 px-3 hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-600 text-sm font-medium hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-2">
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 flex-shrink-0">
-                                            <circle cx="12" cy="12" r="10" />
-                                            <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" />
-                                        </svg>
-                                        <span className="whitespace-nowrap">{getLangName(glossLanguage)}</span>
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 flex-shrink-0 text-slate-400">
-                                            <path d="m6 9 6 6 6-6" />
-                                        </svg>
-                                        <select value={glossLanguage} aria-label="Display language"
-                                            onChange={(e) => setGlossLanguage(e.target.value)}
-                                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
-                                            {displayLanguageOptions}
-                                        </select>
-                                    </label>
                                     <button onClick={() => setSettingsOpen(o => !o)}
                                         title="Settings" aria-label="Settings"
                                         className={`h-11 w-11 flex items-center justify-center rounded-xl border transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${settingsOpen ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
@@ -4344,8 +4338,7 @@
                                         </div>
                                     )}
                                 </div>
-                                </div>
-                            </nav>
+                            </div>
                         </div>
                     </header>
 
@@ -4409,9 +4402,8 @@
                                     </div>
                                 )}
                                 {view === 'search' && dbReady && !currentSearch && !senseFilter && (
-                                    <div className="max-w-lg mx-auto mt-6 sm:mt-16 text-slate-600 space-y-5">
-                                        <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Each result shows the word and its sense index, then its concept: label, class and gloss. Click the concept to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages; click elsewhere on the result to open its details: pronunciations, pictogram, variants, synonyms, examples and sense relations.</p>
-                                        <p className="text-sm">A <strong>core concept</strong> is one of the 4,960 widely-known concepts of the OMWN core set: its concept view is headed “Core concept”. A gloss marked “(truncated)” is only the start of the gloss its source gives.</p>
+                                    <div className="max-w-lg mx-auto mt-2 sm:mt-4 text-slate-600 space-y-5" data-testid="front-page">
+                                        <p className="text-base">Search for a word, gloss, or concept ILI — results are <strong>senses</strong> (a word in a specific meaning). Click any sense to open its <strong>concept view</strong>, which shows how concepts relate to each other and how they are expressed across languages.</p>
                                         <div className="bg-slate-50 border border-slate-200 rounded p-4 space-y-1.5 text-sm">
                                             <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide mb-2">Search syntax</p>
                                             <div><span className="font-mono font-semibold text-slate-800">dog</span> — exact word match</div>
@@ -4549,25 +4541,26 @@
                                                                                                 const hasExtra = !!(prons || araId || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
                                                                                                 const isExpanded = synonymsCollapsed[sense.id] === false;
                                                                                                 return (
-                                                                                                    // A result card: the lemma and its sense index, then (after a thin
-                                                                                                    // divider) the concept box.  The drop-down sits under the concept
-                                                                                                    // box, lined up with it, and holds the pronunciations, the
-                                                                                                    // pictogram, variants, synonyms, examples and sense relations.
+                                                                                                    // A result card, outlined: the lemma and its sense index, then the
+                                                                                                    // concept box, outlined too (its own link, grey on hover).  The
+                                                                                                    // drop-down sits under the concept box, lined up with it, and holds
+                                                                                                    // the pronunciations, the pictogram, variants, synonyms, examples
+                                                                                                    // and sense relations.
                                                                                                     <div key={sense.id}
-                                                                                                        className={`px-1 py-1.5 border-t border-slate-100 first:border-t-0 sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
+                                                                                                        className={`px-2 py-1.5 bg-white border border-slate-200 rounded-lg sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
                                                                                                         <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-0">
-                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:pr-3 sm:max-w-[14rem] wrap-anywhere">
+                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:py-[7px] sm:pr-3 sm:max-w-[14rem] wrap-anywhere">
                                                                                                                 <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
                                                                                                             </div>
-                                                                                                            <div className="sr-concept flex-1 min-w-0 sm:border-l sm:border-slate-200 sm:pl-3">
+                                                                                                            <div className="sr-concept flex-1 min-w-0">
                                                                                                                 <div className="flex items-start justify-between gap-2">
                                                                                                                     <a href={conceptHref(group.conceptId)}
                                                                                                                         onClick={(e) => { e.stopPropagation(); onConceptLinkClick(e, group.conceptId); }}
                                                                                                                         onMouseEnter={e => showTooltip(group.conceptId, e)}
                                                                                                                         onMouseLeave={hideTooltip}
                                                                                                                         style={{textDecoration:'none',color:'inherit'}}
-                                                                                                                        className="rounded-lg p-1.5 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                                                                                                                        className="rounded-lg p-1.5 border border-slate-200 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
                                                                                                                         <span className="sr-def text-base wrap-anywhere leading-6">
                                                                                                                             {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
                                                                                                                             {/* sr-pos: hidden in the compact view, but only under a class heading */}
@@ -5197,7 +5190,7 @@
                                             )}
                                             {sense.sr && sense.sr.length > 0 && (
                                                 <div className="mb-4">
-                                                    <h3 className="font-semibold mb-2">Sense relations:</h3>
+                                                    <h3 className="font-semibold mb-2">Sense Relations:</h3>
                                                     <div className="ml-2 space-y-1 text-sm">
                                                         {[...sense.sr].sort((a, b) => relOrder(a.t, 'sense') - relOrder(b.t, 'sense')).map((rel, i) => {
                                                             const toId = rel.to.toString();
@@ -5251,46 +5244,6 @@
                                         </div>
                                     </div>
                                 )}
-                                {dbStats && dbStats.wordnets > 0 && dbStats.wordnets < 6 && (() => {
-                                    // A small build (e.g. one target language plus English
-                                    // for context) makes the aggregate totals above hard to
-                                    // read -- break them down per wordnet instead.
-                                    const wns = resourcesThatAreWordnets(allResources);
-                                    return (
-                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                            <h3 className="text-base font-semibold text-slate-900 mb-3">Wordnets in this build</h3>
-                                            <div className="overflow-x-auto">
-                                            <table className="rtable w-full text-sm">
-                                                <thead>
-                                                    <tr className="bg-slate-50 text-left border-b border-slate-200">
-                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Language</th>
-                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Name</th>
-                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">Concepts</th>
-                                                        <th className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 text-right">Senses</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {wns.map((r, i) => (
-                                                        <tr key={r.code}
-                                                            className={`border-b border-slate-100 last:border-b-0 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
-                                                            <td className="px-3 py-2 whitespace-nowrap" data-label="Language">
-                                                                {r.language ? getLangFullName(r.language) : '—'}
-                                                            </td>
-                                                            <td className="rtable-title px-3 py-2 font-medium">
-                                                                {r.url
-                                                                    ? <a href={r.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{r.label || r.code}</a>
-                                                                    : (r.label || r.code)}
-                                                            </td>
-                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Concepts">{r.conceptCount != null ? r.conceptCount.toLocaleString() : '—'}</td>
-                                                            <td className="px-3 py-2 text-right tabular-nums" data-label="Senses">{r.senseCount != null ? r.senseCount.toLocaleString() : '—'}</td>
-                                                        </tr>
-                                                    ))}
-                                                </tbody>
-                                            </table>
-                                            </div>
-                                        </div>
-                                    );
-                                })()}
                                 <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
                                     <h3 className="text-base font-semibold text-slate-900 mb-2">Citation</h3>
                                     {siteConfig.about?.citation &&
@@ -5742,8 +5695,7 @@
                             };
                             return (
                             <div>
-                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-2">Contributing Wordnets</h2>
-                                <p className="text-sm text-slate-600 mb-4">Click a wordnet for its summary: its metadata, coverage, classes and relations. The versions are the wordnets' own; each licence links to its text.</p>
+                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Contributing Wordnets</h2>
                                 {tableResources.length === 0 ? (
                                     <p className="text-slate-600">No resource metadata available.</p>
                                 ) : (
@@ -5826,8 +5778,8 @@
                     </main>
 
                     {siteConfig.footer && (
-                    <footer className="mt-auto py-4">
-                        <div className="max-w-4xl mx-auto px-4 border-t border-slate-200 pt-4 text-center text-sm text-slate-600">
+                    <footer className="site-footer mt-auto py-3 sm:py-4">
+                        <div className="max-w-4xl mx-auto px-4 border-t border-slate-200 pt-3 sm:pt-4 text-center text-sm text-slate-500 wrap-anywhere">
                             {typeof siteConfig.footer === 'string'
                                 ? <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.footer) }} />
                                 : <>

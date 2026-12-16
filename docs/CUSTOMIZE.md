@@ -246,12 +246,16 @@ All fields are optional — omit anything you don't need to override.
 
 ### Header layout
 
-The header has two sides that are independently customisable:
+The header is one row on a wide screen, with two parts that are
+independently customisable at its ends:
 
 ```
-[ icon  title ]                          [ logo.name  logo.src ]
-  (left side)                               (right side)
+[ icon  title ]  [ tabs ]  [ search box  ⓘ ] [ ⚙ ]  [ logo.name  logo.src ]
+  (left side)                                           (right side)
 ```
+
+On a narrower screen it wraps: the left and right sides on the first line,
+then the tabs, then the search box.
 
 - **Left side**: controlled by `icon`, `title`, and optionally `url`.
   By default clicking the title resets the search.  Set `url` to link
