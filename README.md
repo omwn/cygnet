@@ -213,8 +213,8 @@ from cyg import Cygnet
 
 db = Cygnet()
 dog = db.concepts(form="dog", langs="en", class_="noun")[0]
-print(dog.ili, dog.gloss("en").text())
-print([s.lemma() for s in dog.senses(["fr", "ja"])])
+print(dog.ili, dog.gloss("en").text)
+print([s.lemma for s in dog.senses(["fr", "ja"])])
 print(dog.hypernyms())        # hyponym_of and its subtypes
 ```
 
