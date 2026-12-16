@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The entire UI is a single file: **`web/index.html`**.  It uses React 18 (UMD build, no build step) via Babel standalone, Tailwind CSS CDN, D3 v7 for the concept graph, and sql.js to run SQLite in the browser.
+The entire UI is a single file: **`web/index.html`**.  It uses React 18 (UMD build, no build step) via Babel standalone, Tailwind CSS CDN, and sql.js to run SQLite in the browser.  The relation graph is plain SVG drawn by React (no D3).
 
 At runtime the browser fetches two gzipped databases from the same directory as `index.html`:
 
@@ -24,7 +24,7 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 | `search-<version>-NN.gz` + `.idx.json` | The **search** pack: normalized form → its matches | one group per exact search; the run of groups a prefix crosses for `prefix*` |
 | `concepts-<version>-NN.gz` + `.idx.json` | The **concepts** pack: concept rowid → everything the concept view shows | one group per concept shown |
 | `senses-<version>-NN.gz` + `.idx.json` | The **senses** pack: sense rowid → concept rowid | only for a `#/search?sense=<id>` link |
-| `labels/<language>.json` | concept rowid → the concept's label in that language | the display language's and English's, whole, on first use |
+| `labels/<language>.json` | concept rowid → the concept's label in that language | the display language's and English's, whole, on first use (also by the relation graph, for its nodes) |
 | `labels/fallback.json` | concept rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
 | `ili-index.json` | ILI → concept rowid | whole, on the first ILI search |
 | `forms-<version>.txt.gz` | Every normalized form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
@@ -148,6 +148,7 @@ The whole UI is a single `App` component.  Important state:
 | `activeTab` | `'browser'` | Top-level tab: `browser`, `about`, `publications`, `wordnets` |
 | `view` | `'search'` | Within the browser tab: `search`, `concept`, or `sense` |
 | `relationsView` | `localStorage` / `'graph'` | How concept relations are displayed: `graph`, `text`, `none` |
+| `senseGraphs` | `new Set()` | Senses whose relations are shown as a graph (drop-down or sense view) |
 | `selectedConcept` | `null` | Concept rowid of currently open concept |
 | `selectedSense` | `null` | Sense rowid of currently open sense |
 | `languageFilter` | `new Set()` | Active search language filter (BCP 47 codes); seeded from `local.json` `searchLanguage` |
@@ -193,7 +194,18 @@ The relation registry, `cygnet_build/relations.toml`, is the one source of relat
 | `category` | The group heading (the top-level relation's) |
 | `colour` | Graph edges and legend (the nearest ancestor's where the relation has none) |
 
-The concept view groups relations by their top-level relation, in registry order, and labels each row by its own relation: "part of" for `part_meronym_of`, "part or member of" for an untyped `meronym_of`, "has part" for an incoming `part_meronym_of`.  A group with more than one row has its category as a heading.  The graph's menu has one entry per top-level relation and direction ("Hyponym of", "Hypernym of", "Part or member of", …), and opens with the concept's hypernyms.
+The concept view groups relations by their top-level relation, in registry order, and labels each row by its own relation: "part of" for `part_meronym_of`, "part or member of" for an untyped `meronym_of`, "has part" for an incoming `part_meronym_of`.  A group with more than one row has its category as a heading.  The graph (below) groups by the same top-level relations and directions.
+
+### The relation graph (`RelationGraph`)
+
+One React component, defined outside `App`, draws a concept's relations (the concept view's *Graph*) and a sense's (*Show as a graph* under a sense's relations in a search result's drop-down and on the sense view).  It is mounted only when shown, keyed by its centre, and memoised: an `App` render that does not change its centre, links, language or `relations.json` does not touch it.
+
+- **Groups**: `graphGroups(links, kind)`, one per top-level relation and direction (`hyponym_of`, `-hyponym_of`, `meronym_of`, …), in registry order, each item once.  A symmetric relation has no incoming group, and an edge is keyed by relation and pair (a symmetric one unordered), so it is drawn once.
+- **Layout** (`relationGraphLayout()`): deterministic, no simulation, worked out in one `useMemo` from the centre, its links, the labels, the groups' limits, the expanded items and the width.  The centre is in the middle; hypernyms (the `hyponym_of` family read from the centre) above, hyponyms below, in rows wrapped to the width; wholes (`meronym_of`) on the right and parts (`-meronym_of`) on the left; every other group in a column on the shorter side.  Edges run along a trunk and a bus per row or column, coloured by the relation (`colour`), with a caption per group (its labels, or inverse labels) and a legend of the relations drawn.
+- **Caps**: `RG.cap` (12) items per group, then a "+N more" node that shows `RG.step` (36) more.  A concept with thousands of neighbours costs as much as one with 12: only the drawn nodes are labelled and measured.
+- **Labels**: a concept node's label comes from the label files (`conceptLabelNow()`, synchronous once `ensureConceptLabels()` has read them) or the database; until then it shows "…", never an empty box.  A sense node's is the relation's `toForm`.  Text widths are measured with a canvas `measureText`, once per string and font (`textWidth()`), and long labels are cut with an ellipsis.
+- **Interaction**: a node is an SVG `<a>` (focusable, with an `aria-label` of its label and relation) that goes to its concept or sense.  The `+`/`−` handle on a hypernym (on a hyponym, shown on hover or focus) adds that item's own hypernyms (hyponyms) as a further level; its record is read first (`loadConceptLinks()`), and one that could not be read is not kept, so a later click tries again.
+- **Test hook**: `window._graphTestHook.renders` (each render's `layoutMs`, `renderMs`, `items`, `more`) and `layout(n)` (the layout alone, for n synthetic neighbours).
 
 **To add a relation or change a label**: edit `cygnet_build/relations.toml` and regenerate `web/relations.json` (`uv run python -c "from cygnet_build.relations import write_web_relations; write_web_relations('web/relations.json')"`).
 
@@ -269,7 +281,7 @@ Attribution link: `https://arasaac.org/en/pictograms/{id}/`
 
 UI tests live in `tests/test_ui.py` and use Playwright (Chromium).  The test fixture in `tests/conftest.py`:
 
-1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral, a pronunciation; that build makes mouse, i9, a core concept)
+1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral, a pronunciation; that build makes mouse, i9, a core concept; and, for the relation graph's performance test, a synthetic `wn-hub.cyg` written by `write_hub_cyg()`: "hub" with 560 hyponyms, 30 similar concepts and 20 parts)
 2. Gzips both DBs
 3. Copies `web/index.html`, `web/relations.json`, and the gzipped DBs into a temp directory
 4. Starts a local HTTP server on port 9877 serving that directory

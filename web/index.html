@@ -6,7 +6,6 @@
     <title></title>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://d3js.org/d3.v7.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
@@ -16,6 +15,14 @@
     <style>
         body { font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
         .sense-box:has(.concept-inner:hover) { background-color: transparent !important; }
+        /* The relation graph (RelationGraph): a hyponym's expand handle shows
+           on hover and focus; keyboard focus rings on its nodes. */
+        .rg-expand[data-side="down"][aria-expanded="false"] { opacity: 0; }
+        .rg-item:hover .rg-expand, .rg-expand:focus { opacity: 1 !important; }
+        .rg-node:focus, .rg-more:focus, .rg-expand:focus { outline: none; }
+        .rg-node:focus-visible rect, .rg-more:focus-visible rect { stroke: #4f46e5; stroke-width: 2.5; }
+        .rg-expand:focus-visible circle { stroke: #4f46e5; stroke-width: 2; }
+        .rg-node:hover rect { fill: #f8fafc; }
         /* Compact results (Settings): more words on a screen.  The rules are
            !important because they override Tailwind utilities on the same
            elements, whatever order the stylesheets load in. */
@@ -49,7 +56,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const { useState, useEffect, useRef, useCallback } = React;
+        const { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } = React;
 
         // ========== RELATIONS ==========
         // The relation registry (cygnet_build/relations.toml), as the build
@@ -780,10 +787,12 @@
         // concept with no English label (write_labels_index() in
         // cygnet_build/merge.py).  manifest.labels lists the languages with a file.
         const _labelFiles = {};
+        const _labelData = {};      // the files read so far, for conceptLabelNow()
         function fetchLabels(name) {
             if (!_labelFiles[name]) {
                 _labelFiles[name] = fetchData(`labels/${name}.json`)
                     .then(r => { if (!r.ok) throw new Error(`labels/${name}.json: HTTP ${r.status}`); return r.json(); })
+                    .then(labels => { _labelData[name] = labels; return labels; })
                     .catch(err => {
                         // Not kept: the next label asked for tries again.
                         delete _labelFiles[name];
@@ -811,6 +820,33 @@
             const fallback = await fetchLabels('fallback');
             if (!fallback) return undefined;
             return fallback[key] ? { form: fallback[key][1], lang: fallback[key][0] } : null;
+        }
+
+        // A concept's label now, without waiting: as getConceptLabel() with
+        // the database, else from the label files already read.  undefined
+        // if a file it needs has not been read (ensureConceptLabels()).
+        function conceptLabelNow(conceptRowid, lang = 'en') {
+            if (_db) return getConceptLabel(Number(conceptRowid), lang);
+            const key = String(conceptRowid);
+            const languages = _manifest?.labels || [];
+            for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+                if (!languages.includes(l)) continue;
+                const labels = _labelData[l];
+                if (!labels) return undefined;
+                if (labels[key] !== undefined) return { form: labels[key], lang: l };
+            }
+            const fallback = _labelData.fallback;
+            if (!fallback) return undefined;
+            return fallback[key] ? { form: fallback[key][1], lang: fallback[key][0] } : null;
+        }
+
+        // Resolves once conceptLabelNow() can answer for every one of ids
+        // (or a file could not be read): the files are read whole, once.
+        async function ensureConceptLabels(ids, lang = 'en') {
+            if (_db) return;
+            await _manifestPromise;
+            const missing = ids.filter(id => conceptLabelNow(id, lang) === undefined);
+            if (missing.length) await Promise.all(missing.map(id => getConceptLabelStatic(id, lang)));
         }
 
         // A record's relations -- outgoing (cr, sr) and incoming (ci, si),
@@ -911,6 +947,585 @@
             }, []);
             return <div ref={element} {...props}>{children}</div>;
         }
+
+        // ========== RELATION GRAPH ==========
+        // One component draws the relations of a concept (the concept view)
+        // and of a sense (a sense's drop-down and the sense view): the item
+        // in the middle, its hypernyms (the hyponym_of family read from the
+        // item) above, its hyponyms below, wholes to the right and parts to
+        // the left, and every other top-level relation in a column on
+        // whichever side is shorter.  The layout is worked out once per
+        // change (centre, its links, labels, what was expanded), with no
+        // simulation, and drawn by React.  A group shows RG.cap items and
+        // a "+N more" node that shows RG.step more.
+        const RG = {
+            fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+            nodeH: 26, centreH: 34, padX: 9, gapX: 10, gapY: 8,
+            rowGap: 56,      // from the middle band to the first row above or below
+            levelGap: 44,    // between a row of hypernyms and the row of theirs
+            groupGap: 16, captionH: 18, margin: 18,
+            cap: 12, step: 36, colRows: 13,
+        };
+        RG.font = `13px ${RG.fontFamily}`;
+        RG.smallFont = `11px ${RG.fontFamily}`;
+        RG.centreFont = `600 15px ${RG.fontFamily}`;
+        RG.subFont = `italic 13px ${RG.fontFamily}`;
+
+        // Text widths, measured once each with a canvas (any script, any font
+        // fallback the browser picks) and kept.
+        let _measureContext = null;
+        const _textWidths = new Map();
+        function textWidth(text, font) {
+            const key = font + '\u0000' + text;
+            let width = _textWidths.get(key);
+            if (width === undefined) {
+                if (!_measureContext) _measureContext = document.createElement('canvas').getContext('2d');
+                _measureContext.font = font;
+                width = _measureContext.measureText(text).width;
+                if (_textWidths.size > 20000) _textWidths.clear();
+                _textWidths.set(key, width);
+            }
+            return width;
+        }
+        // text, cut short with an ellipsis to fit max pixels.
+        function fitText(text, font, max) {
+            if (textWidth(text, font) <= max) return text;
+            const chars = Array.from(text);
+            let lo = 0, hi = chars.length;
+            while (lo < hi) {
+                const mid = (lo + hi + 1) >> 1;
+                if (textWidth(chars.slice(0, mid).join('') + '…', font) <= max) lo = mid; else hi = mid - 1;
+            }
+            return chars.slice(0, lo).join('') + '…';
+        }
+
+        // An item's links ({ t, to, ... }) as the graph's groups: one per
+        // top-level relation and direction ('hyponym_of' for every kind of
+        // hypernym, '-hyponym_of' for every kind of hyponym), in registry
+        // order, each item once.  The text view groups by the same tops.
+        function graphGroups(links, kind) {
+            const groups = new Map();
+            const sorted = [...(links || [])].sort((a, b) => relOrder(a.t, kind) - relOrder(b.t, kind));
+            for (const link of sorted) {
+                const symmetric = !!relInfo(link.t, kind)?.symmetric;
+                const t = symmetric ? relName(link.t) : link.t;
+                const inverse = isInverseRel(t);
+                const top = relTop(t, kind);
+                const key = inverse ? '-' + top : top;
+                let group = groups.get(key);
+                if (!group) {
+                    group = { key, top, inverse, types: [], items: [], ids: new Set() };
+                    groups.set(key, group);
+                }
+                const id = String(link.to);
+                if (group.ids.has(id)) continue;
+                group.ids.add(id);
+                if (!group.types.includes(t)) group.types.push(t);
+                group.items.push({ id, t, form: link.toForm, concept: link.toConcept });
+            }
+            return [...groups.values()];
+        }
+
+        // Where a group goes: 'up', 'down', 'left', 'right', or null (the
+        // shorter side).
+        function groupSide(group) {
+            if (group.top === 'hyponym_of') return group.inverse ? 'down' : 'up';
+            if (group.top === 'meronym_of') return group.inverse ? 'left' : 'right';
+            return null;
+        }
+
+        // The point where the line from a's centre to b's centre meets b's box.
+        function boxPoint(a, b) {
+            const dx = a.x - b.x, dy = a.y - b.y;
+            const s = Math.min(dx ? (b.w / 2) / Math.abs(dx) : Infinity,
+                               dy ? (b.h / 2) / Math.abs(dy) : Infinity, 1);
+            return [b.x + dx * s, b.y + dy * s];
+        }
+
+        // An edge as an SVG path: along the trunk and bus of b's row or
+        // column when a is the item b was drawn for, else straight.
+        function edgePath(a, b) {
+            if (b.parent === a && (b.side === 'up' || b.side === 'down')) {
+                const sign = b.side === 'up' ? -1 : 1;
+                let d = `M${a.x},${a.y + sign * a.h / 2}V${b.firstBus}`;
+                if (b.bus !== b.firstBus) d += `H${b.trunkX}V${b.bus}`;
+                return d + `H${b.x}V${b.y - sign * b.h / 2}`;
+            }
+            if (b.parent === a && (b.side === 'left' || b.side === 'right')) {
+                const sign = b.side === 'right' ? 1 : -1;
+                return `M${a.x + sign * a.w / 2},${a.y}H${b.busX}V${b.y}H${b.x - sign * b.w / 2}`;
+            }
+            const [x1, y1] = boxPoint(b, a), [x2, y2] = boxPoint(a, b);
+            return `M${x1},${y1}L${x2},${y2}`;
+        }
+
+        // The whole layout, in one pass: nodes ({ key, kind: 'centre' |
+        // 'item' | 'more', id, x, y, w, h, text, ... }), edges, captions,
+        // and the box they fill.  labelOf(item, lang) gives an item's
+        // { text, lang?, placeholder? }; expanded maps an item to its own
+        // links (loaded), to continue the hypernyms or hyponyms from it.
+        function relationGraphLayout({ kind, centreId, centreLabel, centreSub, groups, limits = {},
+                                       expanded = new Map(), width, labelOf, lang, expandable }) {
+            const narrow = width < 600;
+            const maxLabel = narrow ? 130 : 180;
+            const colGap = narrow ? 40 : 72;
+            const maxRow = Math.max(240, width - 2 * RG.margin);
+            const nodes = [], captions = [];
+            const edges = new Map();
+            const placed = new Map();
+
+            const cText = fitText(centreLabel || '…', RG.centreFont, narrow ? 200 : 320);
+            const cSub = centreSub || '';
+            const centre = {
+                key: 'centre', kind: 'centre', id: String(centreId), x: 0, y: 0, h: RG.centreH,
+                w: textWidth(cText, RG.centreFont) + (cSub ? 6 + textWidth(cSub, RG.subFont) : 0) + 2 * RG.padX + 4,
+                text: cText, sub: cSub, full: centreLabel || '',
+            };
+            nodes.push(centre);
+            placed.set(centre.id, centre);
+
+            // One edge per relation: a symmetric one between two items once,
+            // another once in its stored direction.
+            const addEdge = (from, to, t) => {
+                const name = relName(t);
+                const key = relInfo(t, kind)?.symmetric
+                    ? `${name}|${[from.id, to.id].sort().join('|')}`
+                    : isInverseRel(t) ? `${name}|${to.id}|${from.id}` : `${name}|${from.id}|${to.id}`;
+                if (!edges.has(key)) edges.set(key, { key, from, to, t });
+            };
+            const itemNode = (item, group, side) => {
+                const label = labelOf(item, lang);
+                const text = fitText(label.text, RG.font, maxLabel);
+                const badge = label.lang ? `[${label.lang}]` : '';
+                const w = Math.max(32, textWidth(text, RG.font) + (badge ? 4 + textWidth(badge, RG.smallFont) : 0) + 2 * RG.padX);
+                return { key: 'n:' + item.id, kind: 'item', id: item.id, t: item.t, group, side, w, h: RG.nodeH,
+                         text, badge, full: label.text, placeholder: !!label.placeholder,
+                         expandable: expandable && (side === 'up' || side === 'down'),
+                         expanded: expanded.has(item.id) };
+            };
+            // A group's nodes: up to its limit of the items not drawn yet,
+            // then "+N more"; an item drawn already gets an edge.
+            const take = (parent, group, items, side) => {
+                const limit = limits[group] || RG.cap;
+                const out = [];
+                let hidden = 0;
+                for (const item of items) {
+                    const existing = placed.get(item.id);
+                    if (existing) { addEdge(parent, existing, item.t); continue; }
+                    if (out.length >= limit) { hidden++; continue; }
+                    const node = itemNode(item, group, side);
+                    node.parent = parent;
+                    placed.set(item.id, node);
+                    nodes.push(node);
+                    out.push(node);
+                    addEdge(parent, node, item.t);
+                }
+                if (hidden) {
+                    const text = `+${hidden} more`;
+                    const more = { key: 'more:' + group, kind: 'more', group, side, more: hidden, text, parent,
+                                   w: textWidth(text, RG.font) + 2 * RG.padX, h: RG.nodeH };
+                    nodes.push(more);
+                    out.push(more);
+                    edges.set(more.key, { key: more.key, from: parent, to: more, more: true });
+                }
+                return out;
+            };
+            const captionOf = (group) => {
+                const parts = group.types.map(t => ({ text: getRelLabel(t, kind), colour: relColour(t, kind) }));
+                const text = parts.map(p => p.text).join(' · ');
+                return { parts, w: textWidth(text, RG.smallFont) };
+            };
+
+            // The nodes, hypernyms and hyponyms first, so that an item in
+            // two groups is drawn in those.
+            const vertical = { up: [], down: [] };       // levels of nodes
+            const verticalGroup = {};
+            for (const group of groups) {
+                const side = groupSide(group);
+                if (side !== 'up' && side !== 'down') continue;
+                verticalGroup[side] = group;
+                vertical[side].push(take(centre, group.key, group.items, side));
+            }
+            const blocks = { left: [], right: [] };
+            const sideHeight = { left: 0, right: 0 };
+            const blockHeight = (n) => RG.captionH + Math.min(n, RG.colRows) * (RG.nodeH + RG.gapY) - RG.gapY;
+            const loose = [];
+            for (const group of groups) {
+                const side = groupSide(group);
+                if (side === 'up' || side === 'down') continue;
+                const block = { group, side, caption: captionOf(group) };
+                if (side) {
+                    block.nodes = take(centre, group.key, group.items, side);
+                    blocks[side].push(block);
+                    sideHeight[side] += blockHeight(block.nodes.length) + RG.groupGap;
+                } else loose.push(block);
+            }
+            for (const block of loose) {
+                const side = sideHeight.left < sideHeight.right ? 'left' : 'right';
+                block.side = side;
+                block.nodes = take(centre, block.group.key, block.group.items, side);
+                blocks[side].push(block);
+                sideHeight[side] += blockHeight(block.nodes.length) + RG.groupGap;
+            }
+            // Further levels: the hypernyms of an expanded hypernym, the
+            // hyponyms of an expanded hyponym.
+            for (const side of ['up', 'down']) {
+                const levels = vertical[side];
+                for (let k = 0; k < levels.length && k < 8; k++) {
+                    const next = [];
+                    for (const node of levels[k]) {
+                        if (node.kind !== 'item' || !expanded.has(node.id)) continue;
+                        const own = graphGroups(expanded.get(node.id), kind)
+                            .find(g => g.key === (side === 'up' ? 'hyponym_of' : '-hyponym_of'));
+                        if (own) next.push(...take(node, `${node.id}${side}`, own.items, side));
+                    }
+                    if (next.length) levels.push(next);
+                }
+            }
+
+            // Positions.  The sides first: they set the middle band's height.
+            let middle = centre.h / 2;
+            for (const side of ['left', 'right']) {
+                const list = blocks[side];
+                const total = list.reduce((h, b) => h + blockHeight(b.nodes.length), 0) + RG.groupGap * Math.max(0, list.length - 1);
+                middle = Math.max(middle, total / 2);
+                let y = -total / 2;
+                const x0 = side === 'right' ? centre.w / 2 + colGap : -(centre.w / 2 + colGap);
+                const busX = (side === 'right' ? 1 : -1) * (centre.w / 2 + colGap / 2);
+                for (const block of list) {
+                    captions.push({ key: 'cap:' + block.group.key, x: x0, y: y + 12, anchor: side === 'right' ? 'start' : 'end', ...block.caption });
+                    let offset = 0;
+                    for (let c = 0; c * RG.colRows < block.nodes.length; c++) {
+                        const column = block.nodes.slice(c * RG.colRows, (c + 1) * RG.colRows);
+                        column.forEach((node, r) => {
+                            node.x = side === 'right' ? x0 + offset + node.w / 2 : x0 - offset - node.w / 2;
+                            node.y = y + RG.captionH + r * (RG.nodeH + RG.gapY) + RG.nodeH / 2;
+                            node.busX = busX;
+                        });
+                        offset += Math.max(...column.map(n => n.w)) + 2 * RG.gapX;
+                    }
+                    y += blockHeight(block.nodes.length) + RG.groupGap;
+                }
+            }
+            // Then the rows above and below, wrapped to the width, centred.
+            const rowsOf = (list) => {
+                const rows = [];
+                let row = [], w = 0;
+                for (const node of list) {
+                    if (row.length && w + RG.gapX + node.w > maxRow) { rows.push({ nodes: row, w }); row = []; w = 0; }
+                    w += (row.length ? RG.gapX : 0) + node.w;
+                    row.push(node);
+                }
+                if (row.length) rows.push({ nodes: row, w });
+                return rows;
+            };
+            // A row's edges come down (or up) a trunk from the item they are
+            // of to a bus line beside the level's first row; a further row
+            // of the level is reached by a trunk on the left and a bus of
+            // its own.
+            const rowStep = RG.nodeH + 18;
+            for (const side of ['up', 'down']) {
+                const sign = side === 'up' ? -1 : 1;
+                let y = sign * (middle + RG.rowGap + RG.nodeH / 2);
+                vertical[side].forEach((level, k) => {
+                    if (k > 0) y += sign * (RG.levelGap - 18);
+                    const rows = rowsOf(level);
+                    const trunkX = Math.min(...rows.map(row => -row.w / 2)) - 10;
+                    const firstBus = y - sign * (RG.nodeH / 2 + 14);
+                    rows.forEach((row, r) => {
+                        let x = -row.w / 2;
+                        const bus = r === 0 ? firstBus : y - sign * (RG.nodeH / 2 + 9);
+                        for (const node of row.nodes) {
+                            Object.assign(node, { x: x + node.w / 2, y, bus, firstBus, trunkX });
+                            x += node.w + RG.gapX;
+                        }
+                        y += sign * rowStep;
+                    });
+                    if (k === 0) {
+                        const edge = sign * middle, caption = captionOf(verticalGroup[side]);
+                        captions.push({ key: 'cap:' + verticalGroup[side].key, x: 6, anchor: 'start',
+                                        y: (edge + firstBus) / 2 + 4, ...caption });
+                    }
+                });
+            }
+
+            // Edge ends on the boxes, and the box everything fills.
+            // The dashed edges of "+N more" first, under the others they share a bus with.
+            const edgeList = [...edges.values()].sort((a, b) => !!b.more - !!a.more)
+                .map(e => ({ ...e, d: edgePath(e.from, e.to) }));
+            let minX = 0, maxX = 0, minY = 0, maxY = 0;
+            for (const n of nodes) {
+                minX = Math.min(minX, n.x - n.w / 2); maxX = Math.max(maxX, n.x + n.w / 2);
+                minY = Math.min(minY, n.y - n.h / 2 - 8); maxY = Math.max(maxY, n.y + n.h / 2 + 8);
+            }
+            for (const c of captions) {
+                const left = c.anchor === 'end' ? c.x - c.w : c.x;
+                minX = Math.min(minX, left); maxX = Math.max(maxX, left + c.w);
+                minY = Math.min(minY, c.y - 12); maxY = Math.max(maxY, c.y + 4);
+            }
+            const half = Math.max(-minX, maxX) + RG.margin;
+            const w = Math.max(width, Math.ceil(2 * half));
+            return {
+                nodes, edges: edgeList, captions,
+                box: { x: -w / 2, y: Math.floor(minY - RG.margin), w, h: Math.ceil(maxY - minY + 2 * RG.margin) },
+            };
+        }
+
+        // Test hook: the layout alone, for n neighbours of one concept.
+        window._graphTestHook = {
+            renders: [],
+            layout(n, width = 900) {
+                const links = Array.from({ length: n }, (_, i) => ({
+                    t: ['-class_hyponym_of', 'class_hyponym_of', 'similar', '-part_meronym_of'][i % 4], to: 1000000 + i,
+                }));
+                const start = performance.now();
+                const layout = relationGraphLayout({
+                    kind: 'concept', centreId: 1, centreLabel: 'hub', centreSub: 'noun',
+                    groups: graphGroups(links, 'concept'), width, lang: 'en', expandable: true,
+                    labelOf: (item) => ({ text: `concept number ${item.id}` }),
+                });
+                return {
+                    ms: performance.now() - start,
+                    items: layout.nodes.filter(n => n.kind === 'item').length,
+                    more: layout.nodes.filter(n => n.kind === 'more').length,
+                };
+            },
+        };
+
+        // The labels of the graph's items.  A concept's comes from the
+        // label files (or the database); until they are read it shows "…".
+        function conceptItemLabel(item, lang) {
+            const label = conceptLabelNow(item.id, lang);
+            if (label === undefined) return { text: '…', placeholder: true };
+            if (label === null) return { text: `#${item.id}` };
+            return { text: label.form, lang: label.lang !== lang ? label.lang : null };
+        }
+        // A sense relation carries the other sense's lemma (toForm); the
+        // database is asked when it does not.
+        function senseItemLabel(item) {
+            if (item.form) return { text: item.form };
+            if (_db) {
+                const rows = cachedExec(`SELECT f.form FROM senses s JOIN wordforms f
+                    ON f.lexeme_rowid = s.lexeme_rowid AND f.rank = 0 WHERE s.rowid = ?`, [Number(item.id)]);
+                if (rows.length) return { text: rows[0].form };
+            }
+            return { text: `#${item.id}` };
+        }
+        // A concept's links, read in full first: undefined if it could not
+        // be read just now, so that nothing empty is kept for it.
+        function loadConceptLinks(id) {
+            if (_db) return Promise.resolve(queryConcept(Number(id))?.cr || []);
+            return getConceptStatic(id).then(c => c === undefined ? undefined : (c?.cr || []));
+        }
+        const conceptPath = (id) => `#/search?concept=${id}`;
+        const sensePath = (id) => `#/search?sense=${id}`;
+
+        // Props: kind ('concept' | 'sense'), centreId, centreLabel,
+        // centreSub, links (the centre's), lang, relVersion (relations.json
+        // reloads and language changes), labelOf, ensureLabels (optional:
+        // resolves when labelOf can name the ids), loadLinks (optional:
+        // lets hypernyms and hyponyms be expanded), hrefOf, onNavigate(id,
+        // label), maxHeight.  Functions are not compared: give the
+        // component a key per centre.
+        const RelationGraph = React.memo(function RelationGraph(props) {
+            const { kind, centreId, centreLabel, centreSub, links, lang, relVersion, maxHeight = 520 } = props;
+            const renderStart = performance.now();
+            const latest = useRef(props);
+            latest.current = props;
+            const outerRef = useRef(null);
+            const scrollRef = useRef(null);
+            const centredRef = useRef(false);
+            const [width, setWidth] = useState(0);
+            const [limits, setLimits] = useState({});
+            const [expanded, setExpanded] = useState(() => new Map());
+            const [pending, setPending] = useState(() => new Set());
+            const [labelsRead, setLabelsRead] = useState(0);
+
+            useLayoutEffect(() => {
+                const el = outerRef.current;
+                const measure = () => setWidth(Math.max(240, Math.floor((el.clientWidth - 16) / 8) * 8));
+                measure();
+                if (typeof ResizeObserver === 'undefined') return undefined;
+                const observer = new ResizeObserver(measure);
+                observer.observe(el);
+                return () => observer.disconnect();
+            }, []);
+
+            const layout = useMemo(() => {
+                if (!width) return null;
+                const start = performance.now();
+                const result = relationGraphLayout({
+                    kind, centreId, centreLabel, centreSub, groups: graphGroups(links, kind),
+                    limits, expanded, width, lang, labelOf: latest.current.labelOf,
+                    expandable: !!latest.current.loadLinks,
+                });
+                result.ms = performance.now() - start;
+                return result;
+            }, [kind, centreId, centreLabel, centreSub, links, lang, relVersion, limits, expanded, width, labelsRead]);
+
+            // Placeholders: read the labels, then draw once more.
+            const waiting = layout ? layout.nodes.filter(n => n.placeholder).map(n => n.id) : [];
+            const waitingKey = waiting.join(',');
+            useEffect(() => {
+                const ensure = latest.current.ensureLabels;
+                if (!ensure || !waiting.length) return undefined;
+                let live = true;
+                ensure(waiting, lang).then(() => { if (live) setLabelsRead(n => n + 1); });
+                return () => { live = false; };
+            }, [waitingKey, lang]);
+
+            // The centre in view the first time, and a record for the tests.
+            useLayoutEffect(() => {
+                if (!layout) return;
+                const scroller = scrollRef.current;
+                if (!centredRef.current && scroller) {
+                    centredRef.current = true;
+                    scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+                    scroller.scrollTop = Math.max(0, -layout.box.y - scroller.clientHeight / 2);
+                }
+                const renders = window._graphTestHook.renders;
+                renders.push({
+                    kind, centre: String(centreId), layoutMs: layout.ms, renderMs: performance.now() - renderStart,
+                    items: layout.nodes.filter(n => n.kind === 'item').length,
+                    more: layout.nodes.filter(n => n.kind === 'more').length,
+                });
+                if (renders.length > 50) renders.shift();
+            }, [layout]);
+
+            const showMore = (group) => setLimits(l => ({ ...l, [group]: (l[group] || RG.cap) + RG.step }));
+            const toggleExpand = (id) => {
+                if (expanded.has(id)) {
+                    setExpanded(m => { const next = new Map(m); next.delete(id); return next; });
+                    return;
+                }
+                if (pending.has(id)) return;
+                setPending(p => new Set(p).add(id));
+                Promise.resolve(latest.current.loadLinks(id)).then(own => {
+                    setPending(p => { const next = new Set(p); next.delete(id); return next; });
+                    if (own === undefined) return;    // not read: kept as nothing, so a later click tries again
+                    setExpanded(m => new Map(m).set(id, own));
+                });
+            };
+            const activate = (e, action) => {
+                if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                e.stopPropagation();
+                action();
+            };
+
+            const relLabelOf = (t) => getRelLabel(t, kind);
+            const legend = [];
+            if (layout) {
+                const seen = new Set();
+                for (const e of layout.edges) if (e.t && !seen.has(e.t)) { seen.add(e.t); legend.push(e.t); }
+                legend.sort((a, b) => relOrder(a, kind) - relOrder(b, kind));
+            }
+            const box = layout?.box;
+            const handleY = (n) => n.side === 'up' ? n.y - n.h / 2 : n.y + n.h / 2;
+            return (
+                <div ref={outerRef} className="relation-graph" data-kind={kind} onClick={e => e.stopPropagation()}>
+                    <div ref={scrollRef} className="rg-scroll overflow-auto rounded-lg border border-slate-200 bg-white"
+                        style={{ maxHeight, scrollbarGutter: 'stable' }}>
+                        {layout && (
+                            <svg width={box.w} height={box.h} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+                                role="group" aria-label={`Relations of ${centreLabel || ''}`}
+                                style={{ display: 'block', fontFamily: RG.fontFamily }}>
+                                <g className="rg-edges">
+                                    {layout.edges.map(e => (
+                                        <path key={e.key} d={e.d} fill="none"
+                                            stroke={e.more ? '#94a3b8' : relColour(e.t, kind)}
+                                            strokeWidth={e.more ? 1 : 1.5} strokeLinejoin="round"
+                                            strokeDasharray={e.more ? '3 3' : undefined}
+                                            data-rel={e.t || undefined} data-from={e.from.id} data-to={e.to.id}>
+                                            {e.t && <title>{`${e.from.full} — ${relLabelOf(e.t)} — ${e.to.full}`}</title>}
+                                        </path>
+                                    ))}
+                                </g>
+                                <g className="rg-captions" fontSize="11" style={{ paintOrder: 'stroke', stroke: '#fff', strokeWidth: 4, strokeLinejoin: 'round' }}>
+                                    {layout.captions.map(c => (
+                                        <text key={c.key} x={c.x} y={c.y} textAnchor={c.anchor} data-caption={c.key.slice(4)}>
+                                            {c.parts.map((p, i) => (
+                                                <tspan key={i} fill={p.colour}>{i > 0 ? ' · ' : ''}{p.text}</tspan>
+                                            ))}
+                                        </text>
+                                    ))}
+                                </g>
+                                <g className="rg-nodes">
+                                    {layout.nodes.map(n => {
+                                        const x = n.x - n.w / 2, y = n.y - n.h / 2;
+                                        if (n.kind === 'centre') return (
+                                            <g key={n.key} transform={`translate(${x},${y})`} data-rg-centre={n.id}>
+                                                <rect width={n.w} height={n.h} rx="5" fill="#eef2ff" stroke="#4338ca" strokeWidth="1.5" />
+                                                <text x={RG.padX + 2} y={n.h / 2} dominantBaseline="central" fontSize="15" fontWeight="600" fill="#1e293b">
+                                                    {n.text}
+                                                    {n.sub && <tspan dx="6" fontSize="13" fontWeight="400" fontStyle="italic" fill="#64748b">{n.sub}</tspan>}
+                                                </text>
+                                            </g>
+                                        );
+                                        if (n.kind === 'more') return (
+                                            <g key={n.key} transform={`translate(${x},${y})`} className="rg-more" data-rg-more={n.group}
+                                                role="button" tabIndex={0} aria-label={`Show ${Math.min(n.more, RG.step)} more of ${n.more}`}
+                                                onClick={e => activate(e, () => showMore(n.group))}
+                                                onKeyDown={e => activate(e, () => showMore(n.group))}
+                                                style={{ cursor: 'pointer' }}>
+                                                <rect width={n.w} height={n.h} rx="13" fill="#f8fafc" stroke="#94a3b8" strokeDasharray="3 2" />
+                                                <text x={RG.padX} y={n.h / 2} dominantBaseline="central" fontSize="13" fill="#475569">{n.text}</text>
+                                            </g>
+                                        );
+                                        const relText = relLabelOf(n.t);
+                                        return (
+                                            <g key={n.key} className="rg-item">
+                                                <a href={latest.current.hrefOf(n.id)} className="rg-node" data-rg-node={n.id} data-group={n.group}
+                                                    aria-label={`${n.full} (${relText})`}
+                                                    onClick={e => {
+                                                        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        latest.current.onNavigate(n.id, n.full);
+                                                    }}>
+                                                    <title>{`${n.full} (${relText})`}</title>
+                                                    <rect x={x} y={y} width={n.w} height={n.h} rx="4" fill="#fff"
+                                                        stroke={relColour(n.t, kind)} strokeWidth="1.25" />
+                                                    <text x={x + RG.padX} y={n.y} dominantBaseline="central" fontSize="13"
+                                                        fill={n.placeholder ? '#94a3b8' : '#1e293b'}>
+                                                        {n.text}
+                                                        {n.badge && <tspan dx="4" fontSize="11" fill="#64748b">{n.badge}</tspan>}
+                                                    </text>
+                                                </a>
+                                                {n.expandable && (
+                                                    <g className="rg-expand" data-rg-expand={n.id} data-side={n.side} role="button" tabIndex={0}
+                                                        aria-label={`${n.expanded ? 'Hide' : 'Show'} the ${n.side === 'up' ? 'hypernyms' : 'hyponyms'} of ${n.full}`}
+                                                        aria-expanded={n.expanded}
+                                                        onClick={e => activate(e, () => toggleExpand(n.id))}
+                                                        onKeyDown={e => activate(e, () => toggleExpand(n.id))}
+                                                        style={{ cursor: 'pointer' }}>
+                                                        <title>{n.expanded ? 'Hide' : 'Show'} {n.side === 'up' ? 'hypernyms' : 'hyponyms'}</title>
+                                                        <circle cx={n.x} cy={handleY(n)} r="7" fill="#fff" stroke="#94a3b8" />
+                                                        <text x={n.x} y={handleY(n)} textAnchor="middle" dominantBaseline="central" fontSize="12" fill="#475569">
+                                                            {pending.has(n.id) ? '…' : n.expanded ? '−' : '+'}
+                                                        </text>
+                                                    </g>
+                                                )}
+                                            </g>
+                                        );
+                                    })}
+                                </g>
+                            </svg>
+                        )}
+                    </div>
+                    {legend.length > 0 && (
+                        <div className="rg-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-1.5">
+                            {legend.map(t => (
+                                <span key={t} className="flex items-center gap-1 whitespace-nowrap">
+                                    <svg width="14" height="6" className="flex-shrink-0"><line x1="0" y1="3" x2="14" y2="3" stroke={relColour(t, kind)} strokeWidth="2" /></svg>
+                                    <span className="text-slate-600">{relLabelOf(t)}</span>
+                                </span>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            );
+        }, (a, b) => Object.keys(b).every(k => typeof b[k] === 'function' || a[k] === b[k]));
 
         // The Publications tab lists one entry per distinct citation, with
         // every wordnet that gives it: the OMW kinship and pronoun lexicons
@@ -1834,12 +2449,9 @@
             // For callbacks that outlive a render (performSearch).
             const glossLanguageRef = useRef(glossLanguage);
             glossLanguageRef.current = glossLanguage;
-            const [relatedConcepts, setRelatedConcepts] = useState({});
             const [expandedRelGroups, setExpandedRelGroups] = useState(() => new Set());
-            const [visibleNodes, setVisibleNodes] = useState(new Set());
-            const [hoveredNode, setHoveredNode] = useState(null);
-            const [hoverMenuPosition, setHoverMenuPosition] = useState(null);
-            const [selectedCategories, setSelectedCategories] = useState({});
+            // Senses whose relations are shown as a graph (their drop-down, the sense view).
+            const [senseGraphs, setSenseGraphs] = useState(() => new Set());
             const [pathTargetIli, setPathTargetIli] = useState('');
             const [pathTargetRowid, setPathTargetRowid] = useState(null);
             const [pathResult, setPathResult] = useState(null);
@@ -1850,34 +2462,11 @@
             const isPopStateRef = useRef(false);
             const isInitialLoadRef = useRef(true);
             const initialUrlHandledRef = useRef(false);
-            const hoverTimeoutRef = useRef(null);
-            const isLoadingRelationsRef = useRef(false);
-            const simulationRef = useRef(null);
-            const svgRef = useRef(null);
-            const gRef = useRef(null);
-            const lastConceptRef = useRef(null);
-            const setHoverMenuPositionRef = useRef(null);
-            setHoverMenuPositionRef.current = setHoverMenuPosition;
-            const menuRef = useRef(null);
-            const menuInteractionRef = useRef(false);
             const settingsRef = useRef(null);
             const helpRef = useRef(null);
-            const hoveredNodeRef = useRef(null);
-            const nodeSizeCache = useRef(new Map());
-            const MAX_CACHE_SIZE = 200;
             const tooltipTimerRef = useRef(null);
             const [conceptTooltip, setConceptTooltip] = useState(null); // { id, x, y }
 
-            const addToCache = (key, value) => {
-                const cache = nodeSizeCache.current;
-                if (cache.size >= MAX_CACHE_SIZE) {
-                    const firstKey = cache.keys().next().value;
-                    cache.delete(firstKey);
-                }
-                cache.set(key, value);
-            };
-
-            useEffect(() => { hoveredNodeRef.current = hoveredNode; }, [hoveredNode]);
 
             useClickOutside(settingsRef, settingsOpen, () => setSettingsOpen(false));
             useClickOutside(helpRef, helpOpen, () => setHelpOpen(false));
@@ -2296,73 +2885,6 @@
                 return null;
             }, [loadedSenses]);
 
-            const loadConceptRelations = useCallback((conceptId) => {
-                const concept = loadedConcepts[conceptId] || loadConcept(conceptId);
-                if (!concept) return {};
-                const relations = {};
-                if (concept.cr) {
-                    for (const rel of concept.cr) {
-                        if (!relations[rel.t]) relations[rel.t] = [];
-                        relations[rel.t].push(rel.to.toString());
-                        // With the database loaded, a target costs nothing to
-                        // read.  From static data each one is a request, and a
-                        // concept can have thousands: the relation lists need
-                        // only labels, and the graph loads the nodes it draws.
-                        if (_db) loadConcept(rel.to.toString());
-                    }
-                }
-                return relations;
-            }, [loadedConcepts, loadConcept]);
-
-            // A concept's links ({ link: [target, ...] }) by the graph menu's
-            // categories: a top-level relation read one way, the link of
-            // its top-level parent ('hyponym_of' for every kind of hypernym,
-            // '-hyponym_of' for every kind of hyponym), in registry order.
-            // Returns { category: [{ type, target }] }.
-            const categorizeRelations = useCallback((relations) => {
-                const categories = {};
-                for (const link of Object.keys(relations).sort(byRelOrder('concept'))) {
-                    const top = relTop(link);
-                    const category = isInverseRel(link) ? '-' + top : top;
-                    (categories[category] ||= []).push(...relations[link].map(t => ({ type: link, target: t })));
-                }
-                return categories;
-            }, [relConfigLoaded]);
-            // The graph menu's name for a category: its top-level relation's
-            // label (inverse label for '-'), capitalised.
-            const categoryLabel = (category) => {
-                const label = getRelLabel(category);
-                return label.charAt(0).toUpperCase() + label.slice(1);
-            };
-            // The category the graph opens with: the concept's hypernyms.
-            const INITIAL_CATEGORY = 'hyponym_of';
-
-            const loadConceptWithRelations = useCallback((conceptId) => {
-                const cid = conceptId.toString();
-                loadConcept(cid);
-                const relations = loadConceptRelations(cid);
-
-                const initialVisible = new Set([cid]);
-                const initialSelected = {};
-                const categories = categorizeRelations(relations);
-
-                if (categories[INITIAL_CATEGORY]?.length > 0) {
-                    const updates = {};
-                    categories[INITIAL_CATEGORY].forEach(rel => {
-                        initialVisible.add(rel.target);
-                        loadConcept(rel.target);
-                        updates[rel.target] = loadConceptRelations(rel.target);
-                    });
-                    initialSelected[cid] = new Set([INITIAL_CATEGORY]);
-                    setVisibleNodes(initialVisible);
-                    setSelectedCategories(initialSelected);
-                    setRelatedConcepts(prev => ({ ...prev, [cid]: relations, ...updates }));
-                } else {
-                    setVisibleNodes(initialVisible);
-                    setSelectedCategories(initialSelected);
-                    setRelatedConcepts(prev => ({ ...prev, [cid]: relations }));
-                }
-            }, [loadConcept, loadConceptRelations, categorizeRelations]);
 
             // With a sources pack, Show sources needs no database.
             useEffect(() => {
@@ -2542,7 +3064,7 @@
                             setSelectedConcept(urlConcept);
                             setSelectedSense(null);
                             setView('concept');
-                            loadConceptWithRelations(urlConcept);
+                            loadConcept(urlConcept);
                         } else if (urlSense) {
                             setSelectedSense(urlSense);
                             setSelectedConcept(null);
@@ -2577,7 +3099,7 @@
 
                 window.addEventListener('popstate', handlePopState);
                 return () => window.removeEventListener('popstate', handlePopState);
-            }, [dbReady, loadConceptWithRelations, loadSenseData]);
+            }, [dbReady, loadConcept, loadSenseData]);
 
             // #/search?id=<original synset id>[&wn=<resource>]: find the concept
             // and show it as an ordinary concept URL.  The static data's ids
@@ -2593,7 +3115,7 @@
                     setSelectedConcept(cid);
                     setSelectedSense(null);
                     setView('concept');
-                    loadConceptWithRelations(cid);
+                    loadConcept(cid);
                 };
                 if (_manifest?.packs?.ids) {
                     // Static data: one read from the ids pack, no database.
@@ -2633,7 +3155,7 @@
                     return;
                 }
                 show(rowid);
-            }, [pendingOriginalId, dbReady, provenanceReady, provLoading, loadProvenanceDb, loadConceptWithRelations]);
+            }, [pendingOriginalId, dbReady, provenanceReady, provLoading, loadProvenanceDb, loadConcept]);
 
             // Search
             // Guards against an older, slower search's deferred callbacks
@@ -2860,7 +3382,6 @@
             };
 
             const handleConceptClick = (conceptId) => {
-                nodeSizeCache.current.clear();
                 hideTooltip();
                 setSelectedConcept(conceptId.toString());
                 setSelectedSense(null);
@@ -2871,7 +3392,7 @@
                 setPathTargetIli('');
                 setPathTargetRowid(null);
                 setExpandedRelGroups(new Set());
-                loadConceptWithRelations(conceptId.toString());
+                loadConcept(conceptId.toString());
             };
 
             const handleSenseClick = (senseId) => {
@@ -2908,6 +3429,34 @@
                 setSelectedConcept(null);
                 setSelectedSense(null);
                 setSynonymsCollapsed({});
+            };
+
+            // A sense's relations as a graph, under its list of them: a
+            // button, and the graph once it is pressed (nothing before).
+            const toggleSenseGraph = (sid) => setSenseGraphs(prev => {
+                const next = new Set(prev);
+                if (next.has(sid)) next.delete(sid); else next.add(sid);
+                return next;
+            });
+            const renderSenseGraph = (sense, onNavigate) => {
+                const sid = String(sense.id);
+                const open = senseGraphs.has(sid);
+                return (
+                    <div className="sense-graph">
+                        <button type="button" data-sense-graph-toggle={sid} aria-expanded={open}
+                            onClick={e => { e.stopPropagation(); toggleSenseGraph(sid); }}
+                            className="text-xs text-indigo-600 hover:underline">
+                            {open ? 'Hide graph' : 'Show as a graph'}
+                        </button>
+                        {open && (
+                            <div className="mt-1.5">
+                                <RelationGraph key={`sense-${sid}`} kind="sense" centreId={sid} centreLabel={sense.l}
+                                    centreSub="" links={sense.sr} lang={glossLanguage} relVersion={relConfigLoaded}
+                                    labelOf={senseItemLabel} hrefOf={sensePath} onNavigate={onNavigate} maxHeight={360} />
+                            </div>
+                        )}
+                    </div>
+                );
             };
 
             const handleLogoClick = () => {
@@ -3052,391 +3601,6 @@
             ];
             const hasActiveSettings = glossLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || posFilter.size > 0;
 
-            // Concept graph
-            const relationsMap = relatedConcepts[selectedConcept];
-            let hasRelationsToDisplay = false;
-            if (relationsMap) {
-                for (const key in relationsMap) {
-                    if (Array.isArray(relationsMap[key]) && relationsMap[key].length > 0) {
-                        hasRelationsToDisplay = true;
-                        break;
-                    }
-                }
-            }
-
-            const getAvailableCategories = (conceptId) => {
-                const relations = relatedConcepts[conceptId];
-                if (!relations) return [];
-                const categories = categorizeRelations(relations);
-                return Object.keys(categories).filter(category => categories[category].length > 0);
-            };
-
-            const handleCategorySelect = (conceptId, category) => {
-                const relations = relatedConcepts[conceptId];
-                if (!relations || isLoadingRelationsRef.current) return;
-
-                const newSelectedCategories = {...selectedCategories};
-                if (!newSelectedCategories[conceptId]) newSelectedCategories[conceptId] = new Set();
-                else newSelectedCategories[conceptId] = new Set(newSelectedCategories[conceptId]);
-
-                if (newSelectedCategories[conceptId].has(category)) {
-                    newSelectedCategories[conceptId].delete(category);
-                    if (newSelectedCategories[conceptId].size === 0) delete newSelectedCategories[conceptId];
-                } else {
-                    newSelectedCategories[conceptId].add(category);
-                }
-
-                const newVisibleNodes = new Set([selectedConcept]);
-                const queue = [selectedConcept];
-                const processed = new Set();
-                while (queue.length > 0) {
-                    const currentId = queue.shift();
-                    if (processed.has(currentId)) continue;
-                    processed.add(currentId);
-                    const catsForNode = newSelectedCategories[currentId];
-                    if (!catsForNode || catsForNode.size === 0) continue;
-                    const relationsForNode = relatedConcepts[currentId];
-                    if (!relationsForNode) continue;
-                    const categorizedRels = categorizeRelations(relationsForNode);
-                    catsForNode.forEach(cat => {
-                        if (categorizedRels[cat]) {
-                            categorizedRels[cat].forEach(rel => {
-                                if (!newVisibleNodes.has(rel.target)) {
-                                    newVisibleNodes.add(rel.target);
-                                    queue.push(rel.target);
-                                }
-                            });
-                        }
-                    });
-                }
-
-                setSelectedCategories(newSelectedCategories);
-                setVisibleNodes(newVisibleNodes);
-
-                if (simulationRef.current) simulationRef.current.stop();
-
-                // Load missing nodes
-                const nodesToLoad = Array.from(newVisibleNodes).filter(nid => !relatedConcepts[nid]);
-                if (nodesToLoad.length > 0) {
-                    isLoadingRelationsRef.current = true;
-                    const updates = {};
-                    nodesToLoad.forEach(nid => {
-                        loadConcept(nid);
-                        updates[nid] = loadConceptRelations(nid);
-                    });
-                    setRelatedConcepts(prev => ({...prev, ...updates}));
-                    isLoadingRelationsRef.current = false;
-                    if (simulationRef.current) simulationRef.current.alpha(0.2).restart();
-                }
-            };
-
-            // D3 concept graph effect
-            useEffect(() => {
-                if (view !== 'concept' || !selectedConcept || !relatedConcepts[selectedConcept] || relationsView !== 'graph') return;
-
-                const container = document.getElementById('concept-graph');
-                if (!container) return;
-
-                let rafId, timeoutId;
-                timeoutId = setTimeout(() => {
-                    const width = container.clientWidth;
-                    const height = 500;
-
-                    const isNewConcept = lastConceptRef.current !== selectedConcept;
-                    lastConceptRef.current = selectedConcept;
-
-                    // Build nodes and links
-                    const nodesMap = new Map();
-                    const linksArray = [];
-
-                    const addNode = (id) => {
-                        if (nodesMap.has(id)) return;
-                        const concept = loadedConcepts[id] || loadConcept(id);
-                        const pos = className(concept?.class || '');
-                        const lblInfo = getConceptLabelDual(parseInt(id), glossLanguage);
-                        const labelBase = lblInfo?.form || concept?.g?.[glossLanguage] || concept?.g?.en || '';
-                        const labelActualLang = lblInfo?.lang;
-                        const label = (labelActualLang && labelActualLang !== glossLanguage)
-                            ? `${labelBase} [${labelActualLang}]` : labelBase;
-                        nodesMap.set(id, {
-                            id, label, pos,
-                            isCenter: id === selectedConcept
-                        });
-                    };
-
-                    addNode(selectedConcept);
-                    visibleNodes.forEach(nid => {
-                        if (!nodesMap.has(nid)) addNode(nid);
-                    });
-
-                    // Build links from relations. Each concept's own relation list
-                    // already carries both directions of a pair (the relation,
-                    // e.g. "class_hyponym_of", from the narrower concept, and the
-                    // incoming link "-class_hyponym_of" from the broader one) -- so walking every visible
-                    // node would add the same edge twice, once per direction. Since
-                    // edges are now drawn with a directional arrowhead, that would
-                    // show two overlapping arrows pointing opposite ways. Dedupe by
-                    // undirected pair + relation type, preferring the forward
-                    // (non-inverse) direction so the arrow points the natural way
-                    // (e.g. hyponym -> hypernym, the narrower to the broader concept).
-                    const edgeMap = new Map();
-                    visibleNodes.forEach(sourceId => {
-                        const rels = relatedConcepts[sourceId];
-                        if (!rels) return;
-                        for (const relType in rels) {
-                            rels[relType].forEach(targetId => {
-                                if (!visibleNodes.has(targetId)) return;
-                                const isInverse = isInverseRel(relType);
-                                const name = relName(relType);
-                                const pairKey = sourceId < targetId ? `${sourceId}|${targetId}` : `${targetId}|${sourceId}`;
-                                const key = `${pairKey}|${name}`;
-                                const existing = edgeMap.get(key);
-                                if (existing && !(existing.isInverse && !isInverse)) return;
-                                edgeMap.set(key, {
-                                    source: sourceId, target: targetId,
-                                    type: relType, isInverse,
-                                    color: relColour(name)
-                                });
-                            });
-                        }
-                    });
-                    linksArray.push(...edgeMap.values());
-
-                    const nodesArray = Array.from(nodesMap.values());
-
-                    // Reuse or create SVG
-                    let svg = d3.select(container).select('svg');
-                    if (svg.empty() || isNewConcept) {
-                        d3.select(container).selectAll('*').remove();
-                        svg = d3.select(container).append('svg')
-                            .attr('width', width).attr('height', height)
-                            .style('border', '1px solid #e5e7eb')
-                            .style('border-radius', '0.5rem');
-                        svgRef.current = svg;
-
-                        // Arrowhead marker, pointing from a relation's source to its
-                        // target (e.g. hyponym -> hypernym) so the graph shows
-                        // relation direction instead of plain undirected lines.
-                        // fill: context-stroke picks up each line's own stroke
-                        // color (Chrome 111+, Firefox 134+, Safari 18.2+); older
-                        // browsers just get an uncolored (black) arrowhead.
-                        svg.append('defs').append('marker')
-                            .attr('id', 'rel-arrow')
-                            .attr('viewBox', '0 0 10 10')
-                            .attr('refX', 9).attr('refY', 5)
-                            .attr('markerWidth', 9).attr('markerHeight', 9)
-                            .attr('markerUnits', 'userSpaceOnUse')
-                            .attr('orient', 'auto')
-                            .append('path')
-                            .attr('d', 'M0,0 L10,5 L0,10 z')
-                            .attr('fill', 'context-stroke');
-
-                        const g = svg.append('g');
-                        gRef.current = g;
-
-                        const zoom = d3.zoom().scaleExtent([0.1, 4])
-                            .on('zoom', (event) => g.attr('transform', event.transform));
-                        svg.call(zoom);
-                        svg.call(zoom.transform, d3.zoomIdentity.translate(width/2, height/2).scale(0.8));
-
-                        g.append('g').attr('class', 'links');
-                        g.append('g').attr('class', 'nodes');
-                    }
-
-                    const g = gRef.current;
-
-                    // Force simulation
-                    const edgeLengthForce = (alpha) => {
-                        linksArray.forEach(link => {
-                            const source = typeof link.source === 'object' ? link.source : nodesMap.get(link.source);
-                            const target = typeof link.target === 'object' ? link.target : nodesMap.get(link.target);
-                            if (!source || !target) return;
-                            const dx = target.x - source.x;
-                            const dy = target.y - source.y;
-                            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-                            const desired = 200;
-                            const strength = 0.1 * alpha;
-                            const diff = (dist - desired) / dist * strength;
-                            const mx = dx * diff * 0.5;
-                            const my = dy * diff * 0.5;
-                            source.x += mx; source.y += my;
-                            target.x -= mx; target.y -= my;
-                        });
-                    };
-                    edgeLengthForce.initialize = () => {};
-
-                    let simulation = simulationRef.current;
-                    if (!simulation || isNewConcept) {
-                        if (simulation) simulation.stop();
-                        simulation = d3.forceSimulation(nodesArray)
-                            .force('charge', d3.forceManyBody().strength(-300))
-                            .force('center', d3.forceCenter(0, 0).strength(0.05))
-                            .force('collision', d3.forceCollide().radius(80))
-                            .force('link', d3.forceLink(linksArray).id(d => d.id).distance(200).strength(0.3))
-                            .force('edgeLength', edgeLengthForce);
-                        simulationRef.current = simulation;
-                    } else {
-                        simulation.nodes(nodesArray);
-                        simulation.force('link').links(linksArray);
-                    }
-
-                    // Where the line into `target` should stop so the arrowhead
-                    // lands on the box's edge instead of being hidden under it.
-                    const targetEdgePoint = (source, target) => {
-                        const hw = (target.width || 0) / 2, hh = (target.height || 0) / 2;
-                        if (!hw || !hh) return { x: target.x, y: target.y };
-                        const dx = source.x - target.x, dy = source.y - target.y;
-                        const sx = dx !== 0 ? hw / Math.abs(dx) : Infinity;
-                        const sy = dy !== 0 ? hh / Math.abs(dy) : Infinity;
-                        const s = Math.min(sx, sy, 1);
-                        return { x: target.x + dx * s, y: target.y + dy * s };
-                    };
-
-                    simulation.on('tick', () => {
-                        rafId = requestAnimationFrame(() => {
-                            // Update links
-                            const link = g.select('.links')
-                                .selectAll('line').data(linksArray, d => `${d.source.id || d.source}-${d.target.id || d.target}`);
-                            link.enter().append('line')
-                                .attr('stroke-width', 1.5).attr('stroke-opacity', 0.6)
-                                .attr('marker-end', 'url(#rel-arrow)')
-                                .merge(link)
-                                .attr('stroke', d => d.color)
-                                .attr('x1', d => d.source.x).attr('y1', d => d.source.y)
-                                .attr('x2', d => targetEdgePoint(d.source, d.target).x)
-                                .attr('y2', d => targetEdgePoint(d.source, d.target).y);
-                            link.exit().remove();
-
-                            // Update nodes
-                            const node = g.select('.nodes')
-                                .selectAll('g.node').data(nodesArray, d => d.id);
-
-                            const nodeEnter = node.enter().append('g').attr('class', 'node')
-                                .style('cursor', 'pointer')
-                                .call(d3.drag()
-                                    .on('start', (event, d) => {
-                                        if (!event.active) simulation.alphaTarget(0.1).restart();
-                                        d.fx = d.x; d.fy = d.y;
-                                    })
-                                    .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y; })
-                                    .on('end', (event, d) => {
-                                        if (!event.active) simulation.alphaTarget(0);
-                                        d.fx = null; d.fy = null;
-                                    })
-                                )
-                                .on('click', (event, d) => { if (!d.isCenter) handleConceptClick(d.id); })
-                                .on('mouseenter', (event, d) => {
-                                    if (hoverTimeoutRef.current) {
-                                        clearTimeout(hoverTimeoutRef.current);
-                                        hoverTimeoutRef.current = null;
-                                    }
-                                    setHoveredNode(d.id);
-                                    const graphRect = container.getBoundingClientRect();
-                                    const svgPoint = svg.node().createSVGPoint();
-                                    const ctm = g.node().getCTM();
-                                    svgPoint.x = d.x + (d.width || 100);
-                                    svgPoint.y = d.y;
-                                    const screenPoint = svgPoint.matrixTransform(ctm);
-                                    setHoverMenuPositionRef.current({
-                                        x: Math.min(screenPoint.x, width - 180),
-                                        y: Math.max(0, Math.min(screenPoint.y, height - 200))
-                                    });
-                                })
-                                .on('mouseleave', () => {
-                                    hoverTimeoutRef.current = setTimeout(() => {
-                                        if (!menuInteractionRef.current) {
-                                            setHoveredNode(null);
-                                            setHoverMenuPositionRef.current(null);
-                                        }
-                                    }, 200);
-                                })
-                                .each(function(d) {
-                                    const nodeGroup = d3.select(this);
-                                    const maxWidth = d.isCenter ? 250 : 200;
-                                    const avgCharWidth = 7;
-                                    const maxCharsPerLine = Math.floor(maxWidth / avgCharWidth);
-                                    const labelWords = d.label.split(' ');
-                                    const lines = [];
-                                    let currentLine = '';
-                                    labelWords.forEach(word => {
-                                        if (currentLine.length + word.length + 1 <= maxCharsPerLine) {
-                                            currentLine += (currentLine ? ' ' : '') + word;
-                                        } else {
-                                            if (currentLine) lines.push(currentLine);
-                                            currentLine = word;
-                                        }
-                                    });
-                                    if (currentLine) lines.push(currentLine);
-                                    if (lines.length === 0) lines.push('');
-
-                                    const padding = 12;
-                                    const lineHeight = d.isCenter ? 18 : 17;
-                                    const posWidth = d.pos.length * avgCharWidth;
-                                    const posGap = 12;
-
-                                    const line0LabelWidth = lines[0].length * avgCharWidth;
-                                    let actualMaxWidth = line0LabelWidth + posGap + posWidth;
-                                    for (let i = 1; i < lines.length; i++) {
-                                        actualMaxWidth = Math.max(actualMaxWidth, lines[i].length * avgCharWidth);
-                                    }
-
-                                    const boxWidth = Math.min(actualMaxWidth + padding * 2, maxWidth + padding * 2);
-                                    const boxHeight = lines.length * lineHeight + padding * 2;
-
-                                    nodeGroup.append('rect')
-                                        .attr('width', boxWidth).attr('height', boxHeight)
-                                        .attr('x', 0).attr('y', 0)
-                                        .attr('fill', '#ffffff').attr('rx', 3);
-
-                                    const textGroup = nodeGroup.append('g').attr('transform', 'translate(12, 12)');
-                                    const firstLineY = lineHeight * 0.75;
-                                    textGroup.append('text')
-                                        .attr('x', 0).attr('y', firstLineY)
-                                        .attr('font-size', d.isCenter ? 15 : 14)
-                                        .text(lines[0]);
-                                    textGroup.append('text')
-                                        .attr('x', line0LabelWidth + posGap).attr('y', firstLineY)
-                                        .attr('font-size', d.isCenter ? 15 : 14)
-                                        .attr('font-style', 'italic')
-                                        .text(d.pos);
-                                    for (let i = 1; i < lines.length; i++) {
-                                        textGroup.append('text')
-                                            .attr('x', 0).attr('y', firstLineY + i * lineHeight)
-                                            .attr('font-size', d.isCenter ? 15 : 14)
-                                            .text(lines[i]);
-                                    }
-
-                                    d.width = boxWidth;
-                                    d.height = boxHeight;
-                                });
-
-                            nodeEnter.merge(node)
-                                .attr('transform', d => `translate(${d.x - (d.width || 0)/2}, ${d.y - (d.height || 0)/2})`);
-                            node.select('rect')
-                                .attr('stroke', d => d.isCenter ? '#000000' : '#d1d5db')
-                                .attr('stroke-width', d => d.isCenter ? 2 : 1);
-                            node.exit().remove();
-
-                            simulation.nodes(nodesArray);
-                            simulation.force('link').links(linksArray);
-                        });
-                    });
-
-                    simulation.alpha(isNewConcept ? 0.3 : 0.1).restart();
-                }, 50);
-
-                return () => {
-                    if (rafId) cancelAnimationFrame(rafId);
-                    if (timeoutId) clearTimeout(timeoutId);
-                };
-            }, [selectedConcept, relatedConcepts, view, visibleNodes, loadedConcepts, relationsView]);
-
-            useEffect(() => {
-                return () => {
-                    if (simulationRef.current) simulationRef.current.stop();
-                    nodeSizeCache.current.clear();
-                };
-            }, []);
 
             const allPosValues = CLASSES;
             const siteName = siteConfig.name || siteConfig.title || '';
@@ -3969,7 +4133,7 @@
                                                                                                                             )}
                                                                                                                             {sense.sr && sense.sr.length > 0 && (() => {
                                                                                                                                 const srByType = groupRelations(sense.sr, 'sense').flatMap(group => group.links);
-                                                                                                                                return srByType.map(([relType, rels]) => {
+                                                                                                                                return <div className="sr-sense-relations space-y-1" data-sense-relations={sense.id}>{srByType.map(([relType, rels]) => {
                                                                                                                                     const shown = rels.slice(0, 10);
                                                                                                                                     const hidden = rels.length - 10;
                                                                                                                                     return (
@@ -3991,7 +4155,7 @@
                                                                                                                                             {hidden > 0 && <span className="text-slate-500 text-xs italic">…{hidden} more</span>}
                                                                                                                                         </div>
                                                                                                                                     );
-                                                                                                                                });
+                                                                                                                                })}{renderSenseGraph(sense, (id, label) => handleWordformClickWithSense(label, id))}</div>;
                                                                                                                             })()}
                                                                                                                         </div>
                                                                                                                         {araId && (
@@ -4147,8 +4311,7 @@
                                                 });
                                                 const hasSenseRels = senseRels.length > 0;
 
-                                                if (!relationsMap && !hasSenseRels) return null;
-                                                if (!hasRelationsToDisplay && !hasSenseRels) return null;
+                                                if (!concept.cr?.length && !hasSenseRels) return null;
 
                                                 return (
                                                 <div className="mb-4">
@@ -4158,55 +4321,29 @@
                                                             {['graph','text','none'].map(mode => (
                                                                 <button key={mode}
                                                                     onClick={() => { setRelationsView(mode); localStorage.setItem('relationsView', mode); }}
-                                                                    className={`px-2 py-0.5 transition-colors ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                                                                    className={`px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
                                                                     {mode.charAt(0).toUpperCase() + mode.slice(1)}
                                                                 </button>
                                                             ))}
                                                         </div>
                                                     </div>
-                                                    {relationsView === 'graph' && <div style={{ position: 'relative', overflow: 'hidden' }}>
-                                                        <div id="concept-graph" style={{ width: '100%', height: '500px' }} />
-                                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs mt-2">
-                                                            <span className="text-slate-500 italic flex-shrink-0">Hover a node to expand its relations.</span>
-                                                            {concept.cr && [...new Set(concept.cr.map(r => r.t))].sort(byRelOrder('concept')).map(type => {
-                                                                const color = relColour(type);
-                                                                return (
-                                                                    <span key={type} className="flex items-center gap-1 whitespace-nowrap">
-                                                                        <svg width="10" height="10" className="flex-shrink-0"><circle cx="5" cy="5" r="4" fill={color} /></svg>
-                                                                        <span className="text-slate-600">{getRelLabel(type)}</span>
-                                                                    </span>
-                                                                );
-                                                            })}
+                                                    {relationsView === 'graph' && (concept.cr?.length > 0 ? (
+                                                        <div className="concept-graph">
+                                                            <RelationGraph key={`concept-${selectedConcept}`} kind="concept"
+                                                                centreId={String(selectedConcept)} centreLabel={conceptLabel || concept.ili || '…'}
+                                                                centreSub={className(concept.class)} links={concept.cr}
+                                                                lang={glossLanguage} relVersion={relConfigLoaded}
+                                                                labelOf={conceptItemLabel} ensureLabels={ensureConceptLabels}
+                                                                loadLinks={loadConceptLinks} hrefOf={conceptPath}
+                                                                onNavigate={id => handleConceptClick(id)} />
+                                                            <p className="text-xs text-slate-500 italic mt-1">
+                                                                Select a concept to go to it; + and − show and hide its own hypernyms or hyponyms.
+                                                                {hasSenseRels && ' The relations through senses are in the Text view.'}
+                                                            </p>
                                                         </div>
-                                                        {hoveredNode && hoverMenuPosition && (
-                                                            <div style={{
-                                                                position: 'absolute', left: hoverMenuPosition.x, top: hoverMenuPosition.y,
-                                                                zIndex: 1000, pointerEvents: 'auto',
-                                                                maxWidth: `calc(100% - ${hoverMenuPosition.x}px)`,
-                                                                maxHeight: `${500 - hoverMenuPosition.y}px`, overflow: 'hidden'
-                                                            }}>
-                                                                <div ref={menuRef}
-                                                                    onMouseEnter={() => { if (hoverTimeoutRef.current) { clearTimeout(hoverTimeoutRef.current); hoverTimeoutRef.current = null; } }}
-                                                                    onMouseLeave={() => { hoverTimeoutRef.current = setTimeout(() => { setHoveredNode(null); setHoverMenuPosition(null); }, 100); }}
-                                                                    className="bg-white border-2 border-slate-400 rounded shadow-lg p-2 text-sm min-w-[150px]">
-                                                                    <div className="font-semibold mb-2 text-slate-700 text-xs">Relations:</div>
-                                                                    {getAvailableCategories(hoveredNode).map(category => {
-                                                                        const isSelected = selectedCategories[hoveredNode]?.has(category);
-                                                                        return (
-                                                                            <button key={category} onClick={() => handleCategorySelect(hoveredNode, category)}
-                                                                                className={`block w-full text-left px-2 py-1 rounded flex items-center gap-2 ${isSelected ? 'bg-indigo-100 text-indigo-700' : 'hover:bg-slate-100'}`}>
-                                                                                <span className="w-4">{isSelected ? '☑' : '☐'}</span>
-                                                                                <span>{categoryLabel(category)}</span>
-                                                                            </button>
-                                                                        );
-                                                                    })}
-                                                                    {getAvailableCategories(hoveredNode).length === 0 && (
-                                                                        <div className="text-slate-500 italic px-2">No relations</div>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        )}
-                                                    </div>}
+                                                    ) : (
+                                                        <p className="text-sm text-slate-500 italic ml-1">No concept relations; the relations through senses are in the Text view.</p>
+                                                    ))}
                                                     {relationsView === 'text' && (() => {
                                                         // One row of links of one relation, read one way.
                                                         const renderRow = (keyPrefix, link, rels, kind, renderTarget) => {
@@ -4600,6 +4737,7 @@
                                                                 </div>
                                                             );
                                                         })}
+                                                        {renderSenseGraph(sense, id => handleSenseClick(id))}
                                                     </div>
                                                 </div>
                                             )}

@@ -3228,3 +3228,201 @@ class TestClasses:
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _wait_for_results(page)
         assert _result_count(page) == 1      # brightness, not bright
+
+
+# ---------------------------------------------------------------------------
+# The relation graph (RelationGraph): a concept's relations on the concept
+# view, a sense's in its drop-down.  Laid out once per change: hypernyms
+# above, hyponyms below, parts and wholes to the sides, other relations in
+# side columns, at most RG.cap items a group and "+N more".
+# ---------------------------------------------------------------------------
+
+_GRAPH = '.relation-graph'
+
+
+def _open_concept_graph(page: Page, term: str) -> None:
+    """Search for *term* and open its first concept, in the graph view."""
+    _search(page, term)
+    page.locator('.concept-inner').first.click()
+    page.wait_for_selector(f'{_GRAPH} [data-rg-centre]', timeout=10_000)
+
+
+def _wait_for_labels(page: Page) -> None:
+    """Until no node shows the placeholder."""
+    page.wait_for_function(
+        """() => [...document.querySelectorAll('.relation-graph [data-rg-node] text')]
+                 .every(t => t.textContent.trim() && t.textContent.trim() !== '…')""",
+        timeout=10_000)
+
+
+def _node(page: Page, label: str):
+    """The node labelled *label* (its <text>; the <a> also holds a <title>)."""
+    return page.locator(f'{_GRAPH} [data-rg-node]').filter(
+        has=page.locator('text').filter(has_text=re.compile(rf'^{re.escape(label)}$')))
+
+
+def _centre_box(page: Page) -> dict:
+    return page.locator(f'{_GRAPH} [data-rg-centre] rect').bounding_box()
+
+
+class TestRelationGraph:
+    def test_nodes_are_labelled_and_never_empty(self, parts_page: Page):
+        """dog: its hypernym animal and its part tail, by their labels."""
+        _search(parts_page, 'dog')
+        parts_page.locator('.concept-inner').first.click()
+        nodes = parts_page.locator(f'{_GRAPH} [data-rg-node]')
+        expect(nodes).to_have_count(2, timeout=10_000)
+        # From the first render: a placeholder or the label, never nothing.
+        assert all(t.strip() for t in nodes.locator('text').all_text_contents())
+        _wait_for_labels(parts_page)
+        assert sorted(nodes.locator('text').all_text_contents()) == ['animal', 'tail']
+        expect(parts_page.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('dog')
+        assert nodes.first.get_attribute('aria-label')
+        assert nodes.first.get_attribute('href').startswith('#/search?concept=')
+
+    def test_hypernym_above_and_hyponym_below(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'animal')
+        _wait_for_labels(parts_page)
+        centre = _centre_box(parts_page)
+        entity = _node(parts_page, 'entity').locator('rect').bounding_box()
+        dog = _node(parts_page, 'dog').locator('rect').bounding_box()
+        assert entity['y'] + entity['height'] < centre['y']
+        assert dog['y'] > centre['y'] + centre['height']
+        expect(parts_page.locator(f'{_GRAPH} [data-caption="hyponym_of"]')).to_have_text('class hyponym of')
+        expect(parts_page.locator(f'{_GRAPH} [data-caption="-hyponym_of"]')).to_have_text('class hypernym of')
+
+    def test_a_part_is_to_the_side(self, parts_page: Page):
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        centre = _centre_box(parts_page)
+        tail = _node(parts_page, 'tail').locator('rect').bounding_box()
+        assert tail['x'] + tail['width'] < centre['x']
+        assert tail['y'] < centre['y'] + centre['height'] and tail['y'] + tail['height'] > centre['y']
+        expect(parts_page.locator(f'{_GRAPH} path[data-rel="-part_meronym_of"]')).to_have_count(1)
+        expect(parts_page.locator(f'{_GRAPH} .rg-legend')).to_contain_text('has part')
+
+    def test_clicking_a_node_goes_to_its_concept(self, page_ready: Page):
+        _open_concept_graph(page_ready, 'dog')
+        _wait_for_labels(page_ready)
+        _node(page_ready, 'animal').click()
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('animal', timeout=10_000)
+        assert 'concept=2' in page_ready.url
+        _wait_for_labels(page_ready)
+        expect(_node(page_ready, 'dog')).to_have_count(1)
+
+    def test_a_node_is_a_link_the_keyboard_can_follow(self, page_ready: Page):
+        _open_concept_graph(page_ready, 'dog')
+        _wait_for_labels(page_ready)
+        node = _node(page_ready, 'animal')
+        assert node.get_attribute('aria-label') == 'animal (class hyponym of)'
+        node.focus()
+        page_ready.keyboard.press('Enter')
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('animal', timeout=10_000)
+
+    def test_a_symmetric_relation_is_drawn_once(self, page_ready: Page):
+        """bright similar gleaming, bright similar glowing: stored once each."""
+        _open_concept_graph(page_ready, 'bright')
+        _wait_for_labels(page_ready)
+        assert sorted(page_ready.locator(f'{_GRAPH} [data-rg-node] text').all_text_contents()) == ['gleaming', 'glowing']
+        expect(page_ready.locator(f'{_GRAPH} path[data-rel="similar"]')).to_have_count(2)
+        expect(page_ready.locator(f'{_GRAPH} path[data-rel="-similar"]')).to_have_count(0)
+        _node(page_ready, 'gleaming').click()
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('gleaming', timeout=10_000)
+        _wait_for_labels(page_ready)
+        expect(page_ready.locator(f'{_GRAPH} path[data-rel="similar"]')).to_have_count(1)
+
+    def test_expanding_a_hypernym_reads_it_first(self, parts_page: Page):
+        """animal's own hypernym, entity, goes above it."""
+        _open_concept_graph(parts_page, 'dog')
+        _wait_for_labels(parts_page)
+        animal = _node(parts_page, 'animal')
+        parts_page.locator(f'{_GRAPH} [data-rg-expand="{animal.get_attribute("data-rg-node")}"]').click()
+        entity = _node(parts_page, 'entity')
+        expect(entity).to_have_count(1, timeout=10_000)
+        _wait_for_labels(parts_page)
+        assert entity.locator('rect').bounding_box()['y'] < animal.locator('rect').bounding_box()['y']
+
+    def test_text_view_still_lists_the_relations(self, page_ready: Page):
+        _open_concept_graph(page_ready, 'dog')
+        page_ready.locator('button', has_text='Text').click()
+        expect(page_ready.locator('[data-relation="class_hyponym_of"]')).to_contain_text('animal')
+        expect(page_ready.locator(_GRAPH)).to_have_count(0)
+
+
+class TestRelationGraphOfManyNeighbours:
+    """hub (conftest.write_hub_cyg()) has 560 hyponyms, 30 similar concepts,
+    20 parts and a hypernym: 611 neighbours."""
+
+    @pytest.fixture()
+    def hub_page(self, page: Page, http_server_with_hub) -> Page:
+        page = _open(page, http_server_with_hub)
+        _open_concept_graph(page, 'hub')
+        _wait_for_labels(page)
+        return page
+
+    def test_it_draws_a_capped_number_of_nodes_quickly(self, hub_page: Page):
+        from conftest import HUB_HYPONYMS, HUB_PARTS, HUB_SIMILAR
+        cap = 12
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(1 + 3 * cap)
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more]')).to_have_count(3)
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="-hyponym_of"]')).to_have_text(f'+{HUB_HYPONYMS - cap} more')
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="similar"]')).to_have_text(f'+{HUB_SIMILAR - cap} more')
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-more="-meronym_of"]')).to_have_text(f'+{HUB_PARTS - cap} more')
+        renders = hub_page.evaluate('window._graphTestHook.renders')
+        assert renders and all(r['renderMs'] < 1000 and r['layoutMs'] < 1000 for r in renders), renders
+        # The layout alone, for a concept of 4,000 neighbours.
+        alone = hub_page.evaluate('window._graphTestHook.layout(4000)')
+        assert alone['ms'] < 1000 and alone['items'] == 4 * cap and alone['more'] == 4, alone
+
+    def test_more_shows_more(self, hub_page: Page):
+        from conftest import HUB_HYPONYMS
+        more = hub_page.locator(f'{_GRAPH} [data-rg-more="-hyponym_of"]')
+        more.click()
+        hyponyms = hub_page.locator(f'{_GRAPH} [data-rg-node][data-group="-hyponym_of"]')
+        expect(hyponyms).to_have_count(12 + 36)
+        expect(more).to_have_text(f'+{HUB_HYPONYMS - 48} more')
+        more.focus()
+        hub_page.keyboard.press('Enter')
+        expect(hyponyms).to_have_count(12 + 2 * 36)
+        assert hub_page.evaluate('window._graphTestHook.renders.at(-1).renderMs') < 1000
+        _wait_for_labels(hub_page)
+        # Hyponyms below the centre, in rows that do not overlap.
+        centre = _centre_box(hub_page)
+        boxes = [b for b in hyponyms.locator('rect').evaluate_all(
+            'rects => rects.map(r => { const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })')]
+        assert all(y > centre['y'] + centre['height'] for _, y, _, _ in boxes)
+        for (x1, y1, w1, h1), (x2, y2, w2, h2) in itertools.combinations(boxes, 2):
+            assert x1 + w1 <= x2 + 0.5 or x2 + w2 <= x1 + 0.5 or y1 + h1 <= y2 + 0.5 or y2 + h2 <= y1 + 0.5
+
+
+class TestSenseRelationGraph:
+    def test_the_drop_down_shows_an_antonym_and_its_graph(self, page_ready: Page):
+        _search(page_ready, 'gleaming')
+        _expand_first_result(page_ready)
+        relations = page_ready.locator('.sr-details [data-sense-relations]')
+        expect(relations).to_contain_text('antonym of:')
+        expect(relations).to_contain_text('glowing')
+        # Nothing drawn until asked for.
+        expect(relations.locator(_GRAPH)).to_have_count(0)
+        relations.locator('[data-sense-graph-toggle]').click()
+        graph = relations.locator(_GRAPH)
+        expect(graph.locator('[data-rg-centre]')).to_contain_text('gleaming')
+        expect(graph.locator('[data-rg-node] text')).to_have_text('glowing')
+        expect(graph.locator('path[data-rel="antonym"]')).to_have_count(1)
+        expect(graph.locator('[data-caption="antonym"]')).to_have_text('antonym of')
+        # Following the node searches for that sense.
+        graph.locator('[data-rg-node]').click()
+        _wait_for_results(page_ready)
+        expect(page_ready.locator('.sense-box').first).to_contain_text('glowing')
+
+    def test_the_sense_view_has_the_graph_too(self, page_ready: Page, http_server):
+        _search(page_ready, 'gleaming')
+        _expand_first_result(page_ready)
+        sense = page_ready.locator('.sr-details [data-sense-relations]').get_attribute('data-sense-relations')
+        page_ready.goto(f'{http_server}/#/search?sense={sense}')
+        page_ready.reload()
+        toggle = page_ready.locator(f'[data-sense-graph-toggle="{sense}"]')
+        toggle.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        toggle.click()
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-centre]')).to_contain_text('gleaming')
+        expect(page_ready.locator(f'{_GRAPH} [data-rg-node] text')).to_have_text('glowing')

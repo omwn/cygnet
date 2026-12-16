@@ -922,3 +922,49 @@ and a core concept (mouse).
   translate.  `mtg.cyg`/`mtg.tsv` are gone: the next release has no MT
   glosses until `upload_translations.sh` is run once.  `check-wordnets.yml`
   still compares URLs.
+
+## Phases 6–7 done (2026-12-16)
+
+- **cyg library**: `.github/workflows/lib-tests.yml` (on `lib/**`,
+  `cygnet_build/merge.py`, `relations.toml`; Python 3.9–3.14 with the 100%
+  coverage gate; ruff check/format and mypy) and `lib-release.yml` (tag
+  `cyg-vX.Y.Z`: tests, tag = `__version__` and a dated CHANGELOG heading,
+  sdist + wheel, PyPI by Trusted Publishing from the `pypi` environment, a
+  GitHub release never marked latest).  `pages.yml` skips `cyg-v` tags;
+  the main `pytest` has `testpaths = ["tests"]`; the pre-push hook runs the
+  library's tests when `lib/` changes.  `docs/PUBLISHING_CYG.md` has the
+  release steps, msuzanne's publisher setup, the `pypi` environment and the
+  pointer README for archiving `omwn/cyg`.  `tests/test_lib_publishing.py`
+  keeps the pieces in step.
+- **Docs**: README (flags, outputs, release workflow, translations, the cyg
+  library), CONTRIBUTING (`.cyg` sources, language normalisation,
+  relations kept), CUSTOMIZE (schema 2 / format 2 needs a rebuild,
+  canonical language codes, `.cyg` as the first product), REPORT, SCHEMA
+  (indexes, codes), `schema.mmd` (`translated_from_rowid`), `schema.svg`
+  redrawn for schema 2 by a stand-in script (no Node.js here), sites.toml
+  policy on schema changes.  `scripts/report.py` reports "Relations Cygnet
+  does not keep" and "Concepts with no class" from the cleaning log.
+- The full rebuild, the release, the PyPI setup and the downstream work
+  are listed in `TODO.md`.
+
+## Phase 5b done (2026-12-16)
+
+The D3 force graph is gone (and the d3 script with it).  `RelationGraph`
+in `web/index.html`, a memoised component outside `App`, draws a concept's
+relations on the concept view and a sense's under its relations ("Show as
+a graph": search-card drop-down and sense view; mounted only when opened).
+Groups are the top-level relations and directions of `relations.json`, as
+in the text view.  The layout is deterministic and worked out in one
+`useMemo` (`relationGraphLayout()`): hypernyms above, hyponyms below in
+wrapped rows, wholes right, parts left, other groups in the shorter side
+column; edges along trunks and buses, coloured and captioned from the
+registry, a symmetric relation drawn once.  12 items a group, then "+N
+more" (36 more a click).  Node labels come from the label files read whole
+(`conceptLabelNow()`/`ensureConceptLabels()`) or the database; "…" until
+then; widths by canvas `measureText`, cached.  Nodes are SVG links with
+aria-labels; `+`/`−` adds an item's own hypernyms (hyponyms), reading its
+record first and keeping nothing when the read fails.  Tests:
+`TestRelationGraph`, `TestRelationGraphOfManyNeighbours` (synthetic
+`wn-hub`, 611 neighbours: ~10 ms a render), `TestSenseRelationGraph`.
+The concept page has no per-sense drop-down; its sense relations stay in
+the text view.

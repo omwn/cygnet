@@ -327,6 +327,63 @@ def parts_db_dir(tmp_path_factory):
     ], core_ilis=['i9'])
 
 
+HUB_HYPONYMS, HUB_SIMILAR, HUB_PARTS = 560, 30, 20
+
+
+def write_hub_cyg(path: Path) -> Path:
+    """A synthetic wordnet with one concept of many neighbours: "hub" is a
+    class hyponym of animal (i2) and has HUB_HYPONYMS hyponyms ("breed
+    NNN"), HUB_SIMILAR similar concepts and HUB_PARTS parts, all with a
+    lemma and a gloss.  For the relation graph's performance test."""
+    concepts, lexemes, senses, glosses, relations = [], [], [], [], []
+
+    def concept(cid: str, form: str, gloss: str) -> None:
+        concepts.append(f'<Concept id="wn-hub.{cid}" class="noun"/>')
+        lexemes.append(f'<Lexeme id="wn-hub-{cid}-n" language="en"><Wordform form="{form}"/></Lexeme>')
+        senses.append(f'<Sense id="wn-hub-{cid}-s" signifier="wn-hub-{cid}-n" signified="wn-hub.{cid}"/>')
+        glosses.append(f'<Gloss definiendum="wn-hub.{cid}" language="en">{gloss}</Gloss>')
+
+    def relation(kind: str, source: str, target: str) -> None:
+        relations.append(f'<ConceptRelation relation_type="{kind}" source="{source}" target="{target}"/>')
+
+    concept('hub', 'hub', 'a concept with very many neighbours')
+    relation('class_hyponym_of', 'wn-hub.hub', 'cili.i2')
+    for i in range(HUB_HYPONYMS):
+        concept(f'breed{i}', f'breed {i:03d}', f'kind number {i} of hub')
+        relation('class_hyponym_of', f'wn-hub.breed{i}', 'wn-hub.hub')
+    for i in range(HUB_SIMILAR):
+        concept(f'alike{i}', f'alike {i:02d}', f'something like a hub, number {i}')
+        relation('similar', 'wn-hub.hub', f'wn-hub.alike{i}')
+    for i in range(HUB_PARTS):
+        concept(f'part{i}', f'hub part {i:02d}', f'part number {i} of a hub')
+        relation('part_meronym_of', f'wn-hub.part{i}', 'wn-hub.hub')
+    path.write_text(textwrap.dedent('''\
+        <?xml version="1.0" encoding="UTF-8"?>
+        <CygnetResource id="wn-hub" label="Test Hub WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="A synthetic test wordnet." email="test@example.org">
+        ''') + '<ConceptLayer><Concept id="cili.i2" class="noun" ili="i2"/>\n' + '\n'.join(concepts)
+        + '</ConceptLayer>\n<LexemeLayer>\n' + '\n'.join(lexemes)
+        + '</LexemeLayer>\n<SenseLayer>\n' + '\n'.join(senses)
+        + '</SenseLayer>\n<GlossLayer>\n' + '\n'.join(glosses)
+        + '</GlossLayer>\n<ConceptRelationLayer>\n' + '\n'.join(relations)
+        + '</ConceptRelationLayer>\n</CygnetResource>\n', encoding='utf-8')
+    return path
+
+
+@pytest.fixture(scope='session')
+def hub_db_dir(tmp_path_factory):
+    """wn-en + the synthetic wn-hub (write_hub_cyg())."""
+    hub = write_hub_cyg(tmp_path_factory.mktemp('hub_cyg') / 'wn-hub.cyg')
+    return _serve_dir_of(tmp_path_factory, 'serve_hub', [_WORDNETS_DIR / 'wn-en.cyg', hub])
+
+
+@pytest.fixture(scope='session')
+def http_server_with_hub(hub_db_dir):
+    """The wn-hub build, from its static data."""
+    server, url = _start_server(str(hub_db_dir))
+    yield url
+    server.shutdown()
+
+
 @pytest.fixture(scope='session')
 def http_server_with_parts(parts_db_dir):
     """The wn-parts build, from its static data."""
