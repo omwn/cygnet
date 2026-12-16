@@ -1384,6 +1384,16 @@ class TestHeaderLayout:
         expect(page.locator('[data-testid="header-logo"] img')).to_have_count(0)
         expect(page.locator('header')).not_to_contain_text('OMW')
 
+    def test_the_header_is_as_wide_as_the_page(self, page: Page, http_server_with_site_config):
+        """The header row is no wider than the page's content (max-w-4xl),
+        and the search box takes the room the rest leaves."""
+        page.set_viewport_size({'width': 1600, 'height': 900})
+        _open(page, http_server_with_site_config)
+        row, main = _box(page, '[data-testid="header-row"]'), _box(page, 'main')
+        assert abs(row['width'] - main['width']) < 1 and row['width'] <= 896
+        search, settings = _box(page, 'input[placeholder*="word"]'), _box(page, 'button[title="Settings"]')
+        assert settings['x'] + settings['width'] >= row['x'] + row['width'] - 17
+
     @pytest.mark.parametrize('width', [1024, 1280])
     def test_one_row_with_the_logo_on_the_right(self, page: Page, http_server_with_site_config, width):
         page.set_viewport_size({'width': width, 'height': 800})
@@ -1400,7 +1410,7 @@ class TestHeaderLayout:
         assert lefts == sorted(lefts), parts                              # in this order
         row = _box(page, '[data-testid="header-row"]')
         assert parts['logo']['x'] + parts['logo']['width'] >= row['x'] + row['width'] - 17
-        assert parts['search']['width'] >= 250
+        assert parts['search']['width'] >= 150                         # what room is left
 
     def test_a_phone_wraps_the_header(self, phone_page: Page, http_server_with_site_config):
         """Title and logo on the first line, the tabs on the next, the

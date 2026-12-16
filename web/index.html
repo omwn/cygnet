@@ -4112,7 +4112,7 @@
                         {/* One row on a wide screen: the title, the tabs, the search box (with
                             Help inside it) and Settings, then the logo on the right.  Narrower,
                             it wraps: the title and the logo, then the tabs, then the search box. */}
-                        <div className="max-w-6xl mx-auto px-4 py-2 sm:py-3 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2" data-testid="header-row">
+                        <div className="max-w-4xl mx-auto px-4 py-2 sm:py-3 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2" data-testid="header-row">
                             <div className="order-1 flex items-center gap-3 flex-shrink-0">
                                 {siteConfig.url
                                     ? <a href={siteConfig.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-1.5">
@@ -4126,8 +4126,8 @@
                                 }
                             </div>
                             {/* The logo: on the right of the row, or of the first line when it wraps. */}
-                            <div className="order-2 lg:order-4 ml-auto flex-shrink-0 flex items-center" data-testid="header-logo">
-                                {siteConfig.logo !== null && (
+                            {siteConfig.logo && <div className="order-2 lg:order-4 ml-auto flex-shrink-0 flex items-center" data-testid="header-logo">
+                                {(
                                     siteConfig.logo
                                         ? (
                                             siteConfig.logo.url
@@ -4142,7 +4142,7 @@
                                           )
                                         : null
                                 )}
-                            </div>
+                            </div>}
                             {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
                             <nav aria-label="Tabs" className="order-3 lg:order-2 basis-full lg:basis-auto min-w-0 flex">
                                 <div className="flex flex-1 sm:flex-none flex-nowrap overflow-x-auto sm:overflow-visible gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
