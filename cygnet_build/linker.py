@@ -22,6 +22,7 @@ import logging
 import re
 import sys
 import tempfile
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Iterator
 from pathlib import Path
@@ -123,6 +124,85 @@ def at_token_boundaries(text: str, start: int, end: int) -> bool:
             and (end >= len(text) or text[end] in TOKEN_BOUNDARIES))
 
 
+def lowered_with_index(text: str) -> tuple[str, list[int]]:
+    """*text* lowercased, and for each code point of the result the index in
+    *text* of the code point it comes from.
+
+    Lowercasing can change a string's length: 'İ' (U+0130) becomes 'i' plus
+    a combining dot, so 'İş'.lower() has three code points.  An offset found
+    in the lowercased text must go through the index to be one of *text*.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        (lowered, index), len(index) == len(lowered).
+    """
+    lowered = text.lower()
+    if len(lowered) == len(text):
+        return lowered, list(range(len(text)))
+    pieces: list[str] = []
+    index: list[int] = []
+    for i, char in enumerate(text):
+        low = char.lower()
+        pieces.append(low)
+        index.extend([i] * len(low))
+    return ''.join(pieces), index
+
+
+def find_ignoring_case(text: str, word: str) -> tuple[int, int] | None:
+    """Where *word* first occurs in *text*, case ignored, as offsets into
+    *text* itself.
+
+    Args:
+        text: The text to search.
+        word: The word (any case).
+
+    Returns:
+        (start, end) in code points of *text*, end exclusive, covering every
+        character of *text* the match touches; None if there is no match.
+    """
+    target = word.lower()
+    if not target:
+        return None
+    lowered, index = lowered_with_index(text)
+    at = lowered.find(target)
+    if at == -1:
+        return None
+    return index[at], index[at + len(target) - 1] + 1
+
+
+def _is_word_char(char: str) -> bool:
+    """A letter, digit or combining mark: part of a word, for widening a
+    match where no tokenization of the text is at hand."""
+    return unicodedata.category(char)[0] in 'LMN'
+
+
+def expand_to_word(text: str, start: int, end: int) -> tuple[int, int]:
+    """Widen text[start:end] over the letters, digits and marks around it.
+
+    Args:
+        text: The text.
+        start: Start of the span.
+        end: End of the span (exclusive).
+
+    Returns:
+        The widened span, within the text.
+    """
+    while start > 0 and _is_word_char(text[start - 1]):
+        start -= 1
+    while end < len(text) and _is_word_char(text[end]):
+        end += 1
+    return start, end
+
+
+def _doc_text(text: str) -> str:
+    """The text whose spaCy doc gives a text's token boundaries: the text
+    lowercased, unless lowercasing changes its length."""
+    lowered = text.lower()
+    return lowered if len(lowered) == len(text) else text
+
+
 # Languages where spaCy's primary small model uses the 'web' corpus rather
 # than 'news'.  All other languages follow {lang}_core_news_sm.
 _SPACY_WEB_LANGS = {'en', 'zh'}
@@ -203,16 +283,19 @@ class ExampleLinker:
 
         Returns:
             (sense id, start, end) with the span widened to whole tokens, or
-            None if no candidate is found in the text.
+            None if no candidate is found in the text.  The offsets index
+            *text* itself (code points, end exclusive), whatever lowercasing
+            or the tokenizer did to find the word.
         """
         sense_id, wordform = self.find_best_match(text, candidates)
         if not sense_id:
             return None
-        text_lower = text.lower()
-        start = text_lower.find(wordform.lower())
-        if start == -1:
+        found = find_ignoring_case(text, wordform)
+        if found is None:
             return None
-        start, end = self.expand_to_token_boundaries(text_lower, start, start + len(wordform))
+        start, end = self.expand_to_token_boundaries(text, *found)
+        if not 0 <= start < end <= len(text):
+            return None
         return sense_id, start, end
 
     def form_variants(self, form: str) -> list[str]:
@@ -539,11 +622,13 @@ class ExampleLinker:
                 start_token = tokens[start_idx]
                 end_token = tokens[end_idx]
 
-                # Get the span from the original text
+                # The span's words as the doc has them: a doc whose text is
+                # not the text (UDPipe's multi-word tokens) has offsets of
+                # its own text, and locate() searches for these words
                 start_pos = start_token.idx
                 end_pos = end_token.idx + len(end_token.text)
 
-                return text[start_pos:end_pos].lower()
+                return doc.text[start_pos:end_pos].lower()
 
         return None
 
@@ -621,13 +706,32 @@ class ExampleLinker:
         return None
 
     def expand_to_token_boundaries(self, text: str, match_start: int, match_end: int) -> tuple[int, int]:
-        """Expand match to complete token boundaries."""
+        """Expand a match in *text* to whole tokens.
+
+        The tokens are those of the doc of the lowercased text (of *text*
+        itself if lowercasing changes its length, see lowered_with_index()).
+        A doc whose text is not the text it was made from is not used: a
+        UDPipe pipeline expands a multi-word token ('dos' to 'de os'), and
+        its token offsets then index a longer string.  The match is then
+        widened over the word characters around it (expand_to_word()).
+
+        Args:
+            text: The text.
+            match_start: Start of the match in *text*.
+            match_end: End of the match (exclusive).
+
+        Returns:
+            The span, as offsets into *text*.
+        """
         # Stage 1: Check if already at boundaries (CHEAP)
         if at_token_boundaries(text, match_start, match_end):
             return match_start, match_end
 
         # Stage 2: Use spaCy to find actual token boundaries (EXPENSIVE)
-        doc = self.get_doc(text)
+        doc_text = _doc_text(text)
+        doc = self.get_doc(doc_text)
+        if doc.text != doc_text:
+            return expand_to_word(text, match_start, match_end)
 
         # Find tokens that overlap with our match
         overlapping_tokens = []
@@ -668,13 +772,11 @@ class ExampleLinker:
             if not candidates:
                 continue
             candidates_sorted = self.expand_candidates(candidates)
-            text_lower = text.lower()
-            match = self.cheap_match(text_lower, candidates_sorted)
+            match = self.cheap_match(text.lower(), candidates_sorted)
             if match is not None:
-                start = text_lower.find(match[1].lower())
-                end = start + len(match[1])
-                if start != -1 and not at_token_boundaries(text_lower, start, end):
-                    needed[text_lower] = None
+                found = find_ignoring_case(text, match[1])
+                if found is not None and not at_token_boundaries(text, *found):
+                    needed[_doc_text(text)] = None
                 continue
             needed[text] = None
             for _sense_id, form in candidates_sorted:

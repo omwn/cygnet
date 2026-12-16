@@ -190,3 +190,49 @@ def test_marks_are_stripped_only_in_arabic_script():
     assert writes_arabic_script("pa-Arab") and not writes_arabic_script("pa")
     assert ExampleLinker("en").form_variants("بِنْتٌ") == ["بِنْتٌ"]
     assert ExampleLinker("arb").form_variants("بِنْتٌ") == ["بِنْتٌ", "بنت"]
+
+
+# Spans that crashed Step 1 ('ValueError: bad span'): the offsets must index
+# the stored text, whatever lowercasing or the tokenizer did to it.
+
+def _expanding_nlp(words: list[str]):
+    """A stand-in for a UDPipe pipeline, which expands multi-word tokens:
+    the doc's text is not the text it was given."""
+    from spacy.tokens import Doc
+    from spacy.vocab import Vocab
+    return lambda text: Doc(Vocab(), words=words)
+
+
+def _locate(linker, monkeypatch, text, form):
+    monkeypatch.setattr(linker, "find_best_match", lambda t, c: ("s", form))
+    found = linker.locate(text, [("s", form)])
+    assert found is not None
+    _sense, start, end = found
+    assert 0 <= start < end <= len(text)
+    return text[start:end]
+
+
+def test_turkish_dotted_capital_i_does_not_shift_the_span(monkeypatch):
+    """'İ'.lower() is two code points: offsets on the lowercased text were
+    one too far (kenet, (10, 18) in a 17-character text)."""
+    linker = ExampleLinker("tr")
+    linker.nlp = spacy.blank("xx")
+    assert _locate(linker, monkeypatch, "İş bulma acentesi", "acentesi") == "acentesi"
+    assert _locate(linker, monkeypatch, "İş bulma acentesi", "İş") == "İş"
+
+
+def test_galician_contraction_expanded_by_the_tokenizer(monkeypatch):
+    """UDPipe splits 'dos' into 'de os': its token offsets index a longer
+    text (Galnet, (20, 37) in a 35-character text)."""
+    linker = ExampleLinker("gl")
+    text = "a brusquidade dos seus antagonistas"
+    linker.nlp = _expanding_nlp(["a", "brusquidade", "de", "os", "seus", "antagonistas"])
+    assert _locate(linker, monkeypatch, text, "antagonista") == "antagonistas"
+
+
+def test_arabic_clitics_expanded_by_the_tokenizer(monkeypatch):
+    """tufs-ar, (19, 28) in 'يا جدتي، احكي لي قصة جديدة.'"""
+    linker = ExampleLinker("arb")
+    text = "يا جدتي، احكي لي قصة جديدة."
+    linker.nlp = _expanding_nlp(["يا", "جدة", "ي", "،", "احكي", "ل", "ي", "قصة", "جديدة", "."])
+    assert _locate(linker, monkeypatch, text, "جديد") == "جديدة"
