@@ -255,6 +255,12 @@ IMPLICIT_RESOURCES = {
     },
 }
 
+# The resources that are not wordnets, which the manifest's stats.wordnets
+# leaves out: the build's own (CILI, and the machine-translated glosses,
+# one resource however many translation files there are) and PWN, which
+# CILI's concepts cite.  web/index.html has the same list (NOT_WORDNETS).
+NOT_WORDNETS = (*BOOKKEEPING_RESOURCES, *IMPLICIT_RESOURCES)
+
 # Resources with a documented, systematic hypernym-direction bug in their
 # source data, ordered WORST FIRST, that ISN'T corrected automatically by
 # cygnet_build.lmf.load_direction_swap_config() (e.g. a resource whose
@@ -3594,11 +3600,10 @@ class MergeBuilder:
             'senses': count('SELECT COUNT(*) FROM senses'),
             'glosses': count('SELECT COUNT(*) FROM glosses'),
             'languages': count('SELECT COUNT(DISTINCT language_rowid) FROM lexemes'),
-            # The build's own resources (BOOKKEEPING_RESOURCES) and PWN,
-            # which CILI's concepts cite, are not contributed wordnets.
-            'wordnets': count(
-                "SELECT COUNT(*) FROM resources WHERE code NOT IN ('cili', 'pwn', 'mtg')"
-            ),
+            'wordnets': self.cur.execute(
+                'SELECT COUNT(*) FROM resources WHERE code NOT IN '
+                f'({", ".join("?" * len(NOT_WORDNETS))})', NOT_WORDNETS,
+            ).fetchone()[0],
         }
 
         manifest = {
