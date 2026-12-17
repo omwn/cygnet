@@ -516,7 +516,7 @@ Commit `docs/index.html`, `docs/relations.json`, `docs/local.json` and any
 logo you name in `local.json`: these are small and needed for GitHub Pages to
 serve the UI.
 
-`docs/summaries/` (one small JSON file per wordnet, for the Wordnets tab) and
+`docs/summaries/` (one small JSON file per resource, for its page on the Wordnets tab) and
 `docs/data/` must also reach the site, and change completely with every
 build.  There are two ways:
 

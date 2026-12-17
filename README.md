@@ -187,7 +187,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 | `web/cygnet.db.gz` | ~89 MB | Compressed (released asset) |
 | `web/provenance.db` | ~201 MB | Per-row source attribution |
 | `web/provenance.db.gz` | ~70 MB | Compressed (released asset) |
-| `web/data/`, `web/summaries/` | | The static data the page reads (packs, labels, glosses, the relation graph, the manifest) and the wordnets' summaries (released as `data.tar` and `summaries.tar.gz`) |
+| `web/data/`, `web/summaries/` | | The static data the page reads (packs, labels, glosses, the relation graph, the manifest) and the resources' summaries (released as `data.tar` and `summaries.tar.gz`) |
 
 ### Local web UI
 

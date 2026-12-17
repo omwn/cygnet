@@ -230,11 +230,21 @@
         // the sense-tagged glosses (GlossTag) and the machine-translated
         // glosses, which the build makes (one resource, "mtg", however many
         // translation files), and PWN, which CILI's concepts cite.  The
-        // wordnet count leaves them out; the Wordnets table leaves out the
-        // build's own three (BOOKKEEPING).
+        // wordnet count and the Wordnets table leave them out; they are
+        // listed under the table as "Other resources".  Every resource has a
+        // page (its summary): a wordnet's at #/wordnet/<code>, the others'
+        // at #/resource/<code>.
         const NOT_WORDNETS = ['cili', 'glosstag', 'mtg', 'pwn'];
-        const BOOKKEEPING_RESOURCES = ['cili', 'glosstag', 'mtg'];
-        const resourcesThatAreWordnets = (resources) => resources.filter(r => !NOT_WORDNETS.includes(r.code));
+        const isWordnet = (code) => !NOT_WORDNETS.includes(code);
+        const resourcesThatAreWordnets = (resources) => resources.filter(r => isWordnet(r.code));
+        const resourceHash = (code) => `#/${isWordnet(code) ? 'wordnet' : 'resource'}/${code}`;
+        // What each of the other resources is, in a line.
+        const RESOURCE_ROLES = {
+            cili: 'The concepts the wordnets share (their ILIs), with English glosses from Princeton WordNet 3.0, which are credited to it.',
+            glosstag: 'The English glosses of Princeton WordNet 3.0, with their words tagged with their senses.',
+            mtg: 'Glosses no source gives in English, machine-translated into English.',
+            pwn: 'The source of the concepts and glosses of CILI, which are credited to it.',
+        };
 
         // A gloss the source cut short (glosses.truncated), or a machine
         // translation of one: what its note says, or null.
@@ -3761,7 +3771,7 @@
 
                 let newUrl;
                 if (activeTab === 'wordnets' && selectedWordnet) {
-                    newUrl = `#/wordnet/${selectedWordnet}`;
+                    newUrl = resourceHash(selectedWordnet);
                 } else if (activeTab !== 'browser') {
                     newUrl = `#/${activeTab}`;
                 } else if (view === 'search') {
@@ -3794,9 +3804,10 @@
                     if (['about', 'publications', 'wordnets'].includes(tabPath)) {
                         setActiveTab(tabPath);
                         setSelectedWordnet(null);
-                    } else if (tabPath?.startsWith('wordnet/')) {
+                    } else if (tabPath?.startsWith('wordnet/') || tabPath?.startsWith('resource/')) {
+                        // Either opens any resource's page.
                         setActiveTab('wordnets');
-                        setSelectedWordnet(tabPath.slice('wordnet/'.length));
+                        setSelectedWordnet(tabPath.slice(tabPath.indexOf('/') + 1));
                     } else {
                         setActiveTab('browser');
                         const params = new URLSearchParams(queryString || '');
@@ -5705,8 +5716,46 @@
                         {activeTab === 'wordnets' && (() => {
                             if (selectedWordnet) {
                                 const r = allResources.find(res => res.code === selectedWordnet);
-                                if (!r) return <p className="text-slate-600">Wordnet not found.</p>;
+                                if (!r) return <p className="text-slate-600">Resource not found.</p>;
+                                // Every resource's page has its metadata and what it
+                                // contributes; a wordnet's has its coverage, relations
+                                // and downloads as well.
+                                const wordnet = isWordnet(r.code);
                                 const summary = wordnetSummary;
+                                const prov = summary?.provenance || {};
+                                const translated = Object.entries(summary?.translations || {}).sort((a, b) => b[1] - a[1]);
+                                const nTranslated = translated.reduce((n, [, k]) => n + k, 0);
+                                const sumOf = (...ns) => ns.reduce((t, n) => t + (n || 0), 0) || null;
+                                // Tiles a wordnet's Coverage has besides its own, and a
+                                // resource's Contribution: shown when there are any.
+                                const contributionTiles = [
+                                    ...(wordnet ? [] : [
+                                        ['Concepts',      r.conceptCount || sumOf(prov.concepts, prov.concept_ids)],
+                                        ['Senses',        r.senseCount || null],
+                                        ['Glosses',       summary?.glossCount],
+                                        ['Glosses shown', summary?.glossesShown !== summary?.glossCount ? summary?.glossesShown : null],
+                                    ]),
+                                    ['Tagged words',      summary?.glossAnnotations],
+                                    ['Translated glosses', nTranslated || null],
+                                    ...(wordnet ? [] : [
+                                        ['Examples',      prov.examples],
+                                        ['Relations',     sumOf(prov.concept_relations, prov.sense_relations)],
+                                        ['Provenance records', sumOf(...Object.values(prov))],
+                                    ]),
+                                ].filter(([, n]) => n != null && n !== 0);
+                                const tile = ([label, n]) => (
+                                    <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm" data-tile={label}>
+                                        <div className="text-2xl font-semibold text-slate-900 tabular-nums">{typeof n === 'number' ? n.toLocaleString() : n}</div>
+                                        <div className="text-xs text-slate-500 mt-0.5">{label}</div>
+                                    </div>
+                                );
+                                const translatedFrom = translated.length > 0 && (
+                                    <p className="text-sm text-slate-600 mt-3" data-testid="translated-from">
+                                        Translated from {translated.map(([lang, n], i) => (
+                                            <React.Fragment key={lang}>{i > 0 && ', '}{getLangFullName(lang) || lang} ({n.toLocaleString()})</React.Fragment>
+                                        ))}.
+                                    </p>
+                                );
                                 const metaRows = [
                                     ['ID',         r.code],
                                     ['Version',    shownVersion(r.version)],
@@ -5721,13 +5770,18 @@
                                     byClass[e.class].push(e);
                                 });
                                 return (
-                                <div data-testid="wordnet-summary">
+                                <div data-testid={wordnet ? 'wordnet-summary' : 'resource-summary'} data-resource={r.code}>
                                     <button onClick={() => setSelectedWordnet(null)}
                                             className="tap text-sm text-indigo-600 hover:underline mb-4 sm:block">
                                         ← Back to Wordnets
                                     </button>
                                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1">{r.label || r.code}</h2>
                                     {r.language && <p className="text-sm text-slate-500 mb-4">{getLangFullName(r.language)} ({r.language})</p>}
+                                    {!wordnet && (
+                                        <p className="text-sm text-slate-600 mb-4" data-testid="resource-role">
+                                            {RESOURCE_ROLES[r.code] ? RESOURCE_ROLES[r.code] + ' ' : ''}It is not a wordnet, and is not counted as one.
+                                        </p>
+                                    )}
 
                                     <div className="space-y-6">
                                     <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
@@ -5746,7 +5800,25 @@
                                         </dl>
                                     </div>
 
-                                    {(summary?.sourceUrl || summary?.lmfFile) && (() => {
+                                    {!wordnet && (
+                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="resource-contribution">
+                                            <h3 className="text-base font-semibold text-slate-900 mb-3">Contribution</h3>
+                                            {contributionTiles.length > 0 ? (
+                                                <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+                                                    {contributionTiles.map(tile)}
+                                                </div>
+                                            ) : (
+                                                <p className="text-sm text-slate-600">
+                                                    {summary === null ? 'Loading…'
+                                                        : summary === false ? 'This build has no further details for this resource.'
+                                                        : 'Nothing in this build comes from it.'}
+                                                </p>
+                                            )}
+                                            {translatedFrom}
+                                        </div>
+                                    )}
+
+                                    {wordnet && (summary?.sourceUrl || summary?.lmfFile) && (() => {
                                         // Step 1 records the wordnets.toml URL.  Only a build.sh --with-lmf
                                         // build packages the cleaned file (Step 6) and names it as lmfFile, so
                                         // no link is shown to an archive that was not made.  local.json's
@@ -5772,7 +5844,8 @@
                                         </div>);
                                     })()}
 
-                                    <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                    {wordnet && (
+                                    <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="wordnet-coverage">
                                         <h3 className="text-base font-semibold text-slate-900 mb-3">Coverage</h3>
                                         <div className={`grid gap-3 mb-4 ${summary ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2'}`}>
                                             {[
@@ -5783,13 +5856,10 @@
                                                     ['Glosses',     summary.glossCount],
                                                     ['Examples',    summary.exampleCount],
                                                 ] : []),
-                                            ].filter(([, n]) => n != null).map(([label, n]) => (
-                                                <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm">
-                                                    <div className="text-2xl font-semibold text-slate-900 tabular-nums">{typeof n === 'number' ? n.toLocaleString() : n}</div>
-                                                    <div className="text-xs text-slate-500 mt-0.5">{label}</div>
-                                                </div>
-                                            ))}
+                                            ].filter(([, n]) => n != null).map(tile)}
+                                            {contributionTiles.map(tile)}
                                         </div>
+                                        {translatedFrom}
                                         {summary === false && (
                                             <p className="text-sm text-slate-600" data-testid="wordnet-no-summary">
                                                 This build has no further details for this wordnet (its classes, relations and example words).
@@ -5833,6 +5903,7 @@
                                             </div>
                                         )}
                                     </div>
+                                    )}
 
                                     {summary?.conceptRelations?.length > 0 && (
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
@@ -5962,11 +6033,12 @@
                             }
 
                             const sortResources = (col) => setWnSort(s => ({ col, asc: s.col === col ? !s.asc : true }));
-                            // CILI (the concepts' index) and the machine-translated
-                            // glosses are not wordnets: the build makes them.
-                            const tableResources = allResources.filter(r => !BOOKKEEPING_RESOURCES.includes(r.code));
-                            const translations = allResources.find(r => r.code === 'mtg');
-                            const glosstag = allResources.find(r => r.code === 'glosstag');
+                            // The table lists the wordnets; CILI, GlossTag, the
+                            // machine-translated glosses and PWN are listed under it
+                            // (NOT_WORDNETS), each linked to its page.
+                            const tableResources = resourcesThatAreWordnets(allResources);
+                            const otherResources = allResources.filter(r => !isWordnet(r.code))
+                                .sort((a, b) => NOT_WORDNETS.indexOf(a.code) - NOT_WORDNETS.indexOf(b.code));
                             const openWordnet = (code) => setSelectedWordnet(code);
                             const sortedResources = (() => {
                                 if (!wnSort.col) return tableResources;
@@ -6066,22 +6138,25 @@
                                         </tbody>
                                     </table>
                                     </div>
-                                    {translations && (
-                                        <p className="text-sm text-slate-600 mt-3" data-testid="translations-note">
-                                            Glosses no source gives in English are machine-translated; they are not a wordnet, and are
-                                            not counted as one (<a href="#/wordnet/mtg" onClick={e => { e.preventDefault(); openWordnet('mtg'); }}
-                                                className="text-indigo-600 hover:underline">{translations.label || 'Machine-translated glosses'}</a>).
-                                        </p>
-                                    )}
-                                    {glosstag && (
-                                        <p className="text-sm text-slate-600 mt-3" data-testid="glosstag-note">
-                                            The English glosses of the concepts of Princeton WordNet 3.0 have their words
-                                            linked to their senses; this sense tagging is not a wordnet, and is not counted
-                                            as one (<a href="#/wordnet/glosstag" onClick={e => { e.preventDefault(); openWordnet('glosstag'); }}
-                                                className="text-indigo-600 hover:underline">{glosstag.label || 'GlossTag'}</a>).
-                                        </p>
-                                    )}
                                     </>
+                                )}
+                                {otherResources.length > 0 && (
+                                    <section className="mt-6" data-testid="other-resources">
+                                        <h3 className="text-base font-semibold text-slate-900 mb-1">Other resources</h3>
+                                        <p className="text-sm text-slate-600 mb-2">
+                                            These are not wordnets, and are not counted as wordnets.
+                                        </p>
+                                        <ul className="text-sm text-slate-700 space-y-1.5">
+                                            {otherResources.map(r => (
+                                                <li key={r.code} data-resource={r.code} className="wrap-anywhere">
+                                                    <a href={resourceHash(r.code)}
+                                                        onClick={e => { e.preventDefault(); openWordnet(r.code); }}
+                                                        className="text-indigo-600 hover:underline font-medium">{r.label || r.code}</a>
+                                                    {RESOURCE_ROLES[r.code] && <span className="text-slate-600">: {RESOURCE_ROLES[r.code]}</span>}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </section>
                                 )}
                             </div>
                             );

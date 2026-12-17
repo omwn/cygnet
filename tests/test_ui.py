@@ -1603,8 +1603,8 @@ class TestWordnetsTable:
 class TestWhatCountsAsAWordnet:
     """The machine-translated glosses (resource mtg, however many
     translation files), the GlossTag layer, CILI and PWN are not counted as
-    wordnets (merge.NOT_WORDNETS); the Wordnets table leaves out mtg,
-    GlossTag and CILI."""
+    wordnets (merge.NOT_WORDNETS); the Wordnets table leaves them out, and
+    lists them under it as "Other resources"."""
 
     @staticmethod
     def _about_count(page: Page) -> int:
@@ -1625,33 +1625,131 @@ class TestWhatCountsAsAWordnet:
         page.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
         page.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
         expect(page.locator('tr[data-wordnet="mtg"]')).to_have_count(0)
-        note = page.locator('[data-testid="translations-note"]')
-        expect(note).to_contain_text('not counted')
-        note.locator('a').click()
-        assert page.url.endswith('#/wordnet/mtg')
+        item = page.locator('[data-testid="other-resources"] li[data-resource="mtg"]')
+        expect(item).to_contain_text('machine-translated')
+        item.locator('a').click()
+        expect(page.locator('[data-testid="resource-summary"] h2')).to_have_text(
+            'Machine-translated glosses')
+        assert page.url.endswith('#/resource/mtg')
 
     def test_the_glosstag_layer_is_not_a_wordnet(self, page_ready: Page):
         """The test build has a GlossTag layer (glosstag.cyg): it is not
-        counted, and not in the Wordnets table, but a note links to it."""
+        counted, and not in the Wordnets table, but listed under it."""
         assert self._about_count(page_ready) == 2                 # wn-en and wn-fr
         page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
         page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
         expect(page_ready.locator('tr[data-wordnet="glosstag"]')).to_have_count(0)
-        note = page_ready.locator('[data-testid="glosstag-note"]')
-        expect(note).to_contain_text('not counted')
-        note.locator('a').click()
-        assert page_ready.url.endswith('#/wordnet/glosstag')
+        expect(page_ready.locator('[data-testid="other-resources"]')).to_contain_text(
+            'not counted as wordnets')
+        page_ready.locator('[data-testid="other-resources"] li[data-resource="glosstag"] a').click()
+        assert page_ready.url.endswith('#/resource/glosstag')
 
-    def test_no_note_without_translations(self, page_ready: Page):
+    def test_no_translations_listed_without_them(self, page_ready: Page):
         page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
         page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
-        expect(page_ready.locator('[data-testid="translations-note"]')).to_have_count(0)
+        expect(page_ready.locator('[data-testid="other-resources"] li[data-resource="mtg"]')).to_have_count(0)
 
     def test_the_database_counts_as_the_manifest_does(
             self, page: Page, http_server_with_parts, http_server_with_parts_database, parts_db_dir):
         manifest = json.loads((parts_db_dir / 'data' / 'manifest.json').read_text())
         assert self._about_count(_open(page, http_server_with_parts)) == manifest['stats']['wordnets'] == 3
         assert self._about_count(_open(page, http_server_with_parts_database)) == 3
+
+
+class TestResourcePages:
+    """Every resource has a page (its summary): a wordnet's has its
+    coverage, relations and downloads; another resource's (CILI, GlossTag,
+    the machine translations, PWN) says what it is and what it
+    contributes.  The test build has GlossTag's layer, and CILI's row
+    (insert_resources() always adds it)."""
+
+    def _resource_page(self, page: Page, url: str, code: str):
+        page.goto(f'{url}#/resource/{code}')
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        summary = page.locator(f'[data-testid="resource-summary"][data-resource="{code}"]')
+        expect(summary).to_be_visible(timeout=10_000)
+        return summary
+
+    @staticmethod
+    def _tile(summary, label: str):
+        return summary.locator(f'[data-tile="{label}"] div').first
+
+    def test_glosstag_has_a_resource_page(self, page: Page, http_server):
+        summary = self._resource_page(page, http_server, 'glosstag')
+        expect(summary.locator('h2')).to_have_text('GlossTag: the sense-tagged glosses of WordNet 3.0')
+        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text(
+            'tagged with their senses')
+        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text('not a wordnet')
+        expect(summary).to_contain_text('2023-02-10')                 # its version
+        expect(summary.locator('a', has_text='WordNet Licence')).to_be_visible()
+        # What it contributes: gleaming's gloss, with one tagged word
+        contribution = summary.locator('[data-testid="resource-contribution"]')
+        expect(self._tile(contribution, 'Glosses')).to_have_text('1')
+        expect(self._tile(contribution, 'Tagged words')).to_have_text('1')
+        # None of a wordnet's parts
+        expect(summary.locator('[data-testid="wordnet-coverage"]')).to_have_count(0)
+        expect(summary.locator('[data-testid="wordnet-downloads"]')).to_have_count(0)
+
+    def test_cili_has_a_resource_page(self, page: Page, http_server):
+        summary = self._resource_page(page, http_server, 'cili')
+        expect(summary.locator('h2')).to_have_text('Collaborative Interlingual Index (CILI)')
+        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text('ILIs')
+        expect(summary.locator('a', has_text='CC BY 4.0')).to_be_visible()
+        concepts = self._tile(summary.locator('[data-testid="resource-contribution"]'), 'Concepts')
+        expect(concepts).to_have_text(re.compile(r'^[1-9]'))
+        expect(summary.locator('[data-testid="wordnet-coverage"]')).to_have_count(0)
+
+    def test_they_are_listed_under_the_wordnets_not_in_the_table(self, page_ready: Page):
+        page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        for code in ('cili', 'glosstag'):
+            expect(page_ready.locator(f'tr[data-wordnet="{code}"]')).to_have_count(0)
+        others = page_ready.locator('[data-testid="other-resources"] li')
+        assert others.evaluate_all('items => items.map(i => i.dataset.resource)') == ['cili', 'glosstag']
+        # Below the table
+        table = page_ready.locator('[data-testid="wordnets-table"]').bounding_box()
+        assert others.first.bounding_box()['y'] > table['y'] + table['height']
+        others.filter(has_text='Collaborative Interlingual Index').locator('a').click()
+        expect(page_ready.locator('[data-testid="resource-summary"] h2')).to_have_text(
+            'Collaborative Interlingual Index (CILI)')
+        assert page_ready.url.endswith('#/resource/cili')
+        page_ready.locator('button', has_text='Back to Wordnets').click()
+        expect(page_ready.locator('[data-testid="other-resources"]')).to_be_visible()
+
+    @pytest.mark.parametrize('server', ['http_server', 'http_server_database_provenance'])
+    def test_a_provenance_link_opens_its_page(self, page: Page, request, server):
+        """gleaming's English gloss is GlossTag's (and wn-en's): its source
+        link opens GlossTag's page, from the sources pack or (with no
+        sources pack) the provenance database."""
+        page.add_init_script("localStorage.setItem('showProvenance', 'true')")
+        _open(page, request.getfixturevalue(server))
+        _search(page, 'gleaming')
+        page.locator('.concept-inner').first.click()
+        page.wait_for_selector(_CONCEPT_LOADED, timeout=_SEARCH_TIMEOUT)
+        link = page.locator('button', has_text=re.compile(r'^glosstag(:|$)')).first
+        expect(link).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        link.click()
+        expect(page.locator('[data-testid="resource-summary"][data-resource="glosstag"]')
+               ).to_be_visible(timeout=10_000)
+        assert page.url.endswith('#/resource/glosstag')
+
+    def test_a_wordnet_page_still_has_its_parts(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/wn-en')
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        summary = page.locator('[data-testid="wordnet-summary"][data-resource="wn-en"]')
+        expect(summary).to_be_visible(timeout=10_000)
+        expect(summary.locator('[data-testid="wordnet-coverage"]')).to_be_visible()
+        expect(summary.locator('[data-testid="wordnet-coverage"] table')).to_be_visible(timeout=10_000)
+        expect(summary.locator('[data-testid="wordnet-downloads"]')).to_be_visible()
+        expect(summary.locator('h3', has_text='Concept relations')).to_be_visible()
+        expect(summary.locator('[data-testid="resource-role"]')).to_have_count(0)
+        expect(summary.locator('[data-testid="resource-contribution"]')).to_have_count(0)
+
+    def test_an_old_wordnet_link_still_opens_a_resource(self, page: Page, http_server):
+        page.goto(http_server + '#/wordnet/glosstag')
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="resource-summary"][data-resource="glosstag"]')
+               ).to_be_visible(timeout=10_000)
 
 
 class TestAboutHasNoWordnetsSection:
@@ -4372,6 +4470,15 @@ class TestPhone:
         summary = phone.locator('[data-testid="wordnet-summary"]')
         summary.wait_for(timeout=_DB_LOAD_TIMEOUT)
         expect(summary.locator('tr', has_text='part of').first).to_be_visible(timeout=10_000)
+        _fits_the_phone(phone)
+        _tall_enough_to_tap(phone.locator('button', has_text='Back to Wordnets'))
+
+    def test_a_resource_page(self, phone: Page):
+        phone.goto(f'{_site(phone)}/#/resource/cili')
+        phone.reload()
+        summary = phone.locator('[data-testid="resource-summary"]')
+        summary.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        expect(summary.locator('[data-tile="Concepts"]')).to_be_visible(timeout=10_000)
         _fits_the_phone(phone)
         _tall_enough_to_tap(phone.locator('button', has_text='Back to Wordnets'))
 

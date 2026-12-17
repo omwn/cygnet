@@ -1070,3 +1070,24 @@ goes full screen (Fullscreen API, else an overlay).  The text view follows
 the relation hierarchy with the same labels, and senses have the Graph/Text
 toggle too.  The paper's text has no relation table, so `relations.toml`
 (which is stated to be its Table 5) gave the order and hierarchy.
+
+## Glosses, GlossTag keys, resource pages done (2026-12-17)
+
+- **Losing English glosses are provenance.**  An English gloss that loses
+  to a better one (`ENGLISH_GLOSS_PRIORITY`) is the kept gloss's
+  provenance whatever its text (before, ~1,300 CILI and ~3,100 OEWN
+  glosses of another text were dropped), as in other languages; a machine
+  translation of another text is still dropped.  The source links show
+  them (sources pack and provenance.db).
+- **GlossTag keys.**  No guess by lemma and lexicographer file any more
+  (927 tokens, many wrong): a key not found by OEWN's id nor by ILI and
+  lemma is left out (449,622 of 451,282 tagged words resolve, 99.6%).
+  CILI's `superseded_by` would have been the principled route for the
+  1,048 "ILI not in OEWN" tokens, but `bin/cili.tsv` supersedes no ILI.
+- **Resource pages.**  `write_resource_summaries()` writes a summary for
+  every resource; every resource has a page (`#/resource/<code>`, a
+  wordnet's `#/wordnet/<code>`): metadata and what it contributes, a
+  wordnet's with its coverage, relations and downloads.  CILI, GlossTag,
+  `mtg` and PWN are not in the Wordnets table but under it as "Other
+  resources".  Screenshots: `notes/screenshots/resource-glosstag-*.png`,
+  `wordnets-*.png`.

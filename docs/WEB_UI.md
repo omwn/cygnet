@@ -32,7 +32,7 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 | `graph-<version>.bin.gz` | Every concept and its relations, as flat arrays (`cygnet_build/graph.py` describes them) | whole (about 4 MB), the first time a path is asked for |
 | `sources-<version>-NN.gz` + `.idx.json` | The **sources** pack: concept rowid → the wordnets the concept, its senses, its glosses and the other ends of its relations come from | one group per concept opened, only with *Show sources* on |
 | `ids-<version>-NN.gz` + `.idx.json` | The **ids** pack: a source wordnet's synset id → `{resource: concept rowid}` | one group for a `#/search?id=<original id>` link |
-| `../summaries/<wordnet>.json` | One wordnet's summary (below) | when its page is opened |
+| `../summaries/<resource>.json` | One resource's summary (below) | when its page is opened |
 
 The page has two modes:
 
@@ -58,7 +58,7 @@ The writers are in `cygnet_build/merge.py` (`write_*`); their docstrings give ev
 - **Relations** are stored once (docs/SCHEMA.md).  A record lists those its concept or sense is the source of as **outgoing** (`cr`, `sr`) and those it is the target of as **incoming** (`ci`, `si`), each `{type, to}`: `type` is the registry name (`class_hyponym_of`, `part_meronym_of`, …), `to` the item at the other end (plus `subtype`/`subtypeLabel`; a sense relation also `toForm` and `toConcept`).  A symmetric relation (`similar`, `antonym`, …) is outgoing at both ends.
 - **Sources**: `{s, n, g, r, t}`: the concept's own sources, its senses', its glosses', the concepts at the other end of its relations, and the senses at the other end of its senses' relations.
 - **Manifest**: `stats` has `concepts`, `lexemes`, `senses`, `glosses`, `languages`, `wordnets` (which leaves out `merge.NOT_WORDNETS`: `cili`, `pwn` and `mtg`, the machine-translated glosses, one resource however many translation files there are; the page's `NOT_WORDNETS` is the same list, for database mode); a resource is `{code, version, label, language, url, citation, licence, licenceUrl, email, conceptCount, senseCount}`.  `version` is the source's own; `licence` is the licence's clean name ("CC BY 4.0", "WordNet Licence") and `licenceUrl` the address of its text, both from `cygnet_build/licences.py`.
-- **Summary** (`summaries/<wordnet>.json`): `classStats` (`class`, `count`, `iliCount`), `iliPct`, `glossCount`, `exampleCount`, `examples` (`class`, `form`, `concept`), `conceptRelations` and `senseRelations` (`type`, `count`, an example `source` and `target`, for senses `sourceForm` and `targetForm`; each relation counted once, in its stored direction), `directionSwaps`, `leftOut` (`concepts` of `ofConcepts`, `senses` of `ofSenses`, `relations`; `lowConfidence`; `examples` of `ofExamples`), `sourceUrl`, `lmfFile`.
+- **Summary** (`summaries/<resource>.json`, one per row of `resources`): what the resource contributes, `glossCount` (the glosses its provenance is on), `provenance` (its provenance rows by table: `concepts`, `concept_ids`, `senses`, `glosses`, `examples`, `concept_relations`, `sense_relations`) and, where there are any, `glossesShown` (the glosses whose text is its own), `glossAnnotations` (their tagged words) and `translations` (those that are machine translations, by the language translated from); a wordnet's also has `classStats` (`class`, `count`, `iliCount`), `iliPct`, `glossCount`, `exampleCount`, `examples` (`class`, `form`, `concept`), `conceptRelations` and `senseRelations` (`type`, `count`, an example `source` and `target`, for senses `sourceForm` and `targetForm`; each relation counted once, in its stored direction), `directionSwaps`, `leftOut` (`concepts` of `ofConcepts`, `senses` of `ofSenses`, `relations`; `lowConfidence`; `examples` of `ofExamples`), `sourceUrl`, `lmfFile`.
 
 Inside the page a relation is a **link** `{t, to, …}`: `t` is the registry name for an outgoing or symmetric relation and `-` + the name for an incoming one, so `-part_meronym_of` reads "has part".  The database mode builds the same links from `source_rowid`/`target_rowid` (`queryRelations()`).
 
@@ -134,7 +134,7 @@ All code lives in the single `<script type="text/babel">` block.
 | `glossTruncation(concept, lang)` | The note for a truncated gloss, or a machine translation of one |
 | `querySense(rowid)` | Runs SQL; returns sense data object |
 | `queryConcept(rowid)` | Runs SQL; returns the concept record, with `cr` its relations as links (`queryRelations()`) |
-| `queryResources()` | Returns all wordnet resources for the Wordnets tab, with the manifest's keys |
+| `queryResources()` | Returns every resource (wordnets and the others) for the Wordnets tab and the resource pages, with the manifest's keys |
 | `queryStats()` | Returns aggregate counts for the About tab |
 | `queryProvenance(table, rowid)` | Returns provenance rows for a given item |
 | `detectSearchMode(term)` | Classifies a search string as `exact`, `glob`, `ili`, or `def` |
@@ -262,22 +262,28 @@ results) surfaces it yet.
 | `browser` | Browser | Search + concept/sense view |
 | `about` | About | Download links, citation guidance, language data, ARASAAC info |
 | `publications` | Publications | Key papers + wordnet citations from DB |
-| `wordnets` | Wordnets | Per-wordnet table; clicking a row opens the wordnet's summary page |
+| `wordnets` | Wordnets | Per-wordnet table, and the other resources under it; each opens its resource page |
 
 ### Wordnets table
 
-One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), CILI and the machine-translated glosses (`mtg`) left out: the build makes them, and neither is a wordnet (a line under the table links to the translations' summary).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
+One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's).  The resources that are not wordnets (`NOT_WORDNETS`, as `merge.NOT_WORDNETS`: CILI, GlossTag, the machine-translated glosses `mtg`, PWN) are left out, and not counted as wordnets anywhere; they are listed under the table as **Other resources** (`[data-testid="other-resources"]`), each by name, linked to its page, with a line saying what it is (`RESOURCE_ROLES`).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
 
-### Wordnet summary page
+### Resource pages
 
-Clicking a row of the Wordnets table (anywhere but its links) sets `selectedWordnet` to that resource's code and renders a summary page in place of the table.  The URL updates to `#/wordnet/<code>`.
+Every resource in `resources` has a page: a row of the Wordnets table, an item of Other resources, or a source link (*Show sources*: the `code:version` after a concept, sense or gloss) sets `selectedWordnet` to the resource's code and renders its page in place of the table.  The URL updates to `#/wordnet/<code>` for a wordnet and `#/resource/<code>` for another resource (`resourceHash()`); either form opens any resource's page.
 
-The summary page shows:
-- **Metadata** — version, URL, licence (its name, linked to `licenceUrl`), email, citation
-- **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count, and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense number)
+A **resource page** (`[data-testid="resource-summary"]`, for the resources that are not wordnets) shows:
+- the name, and what the resource is (`RESOURCE_ROLES`), not a wordnet and not counted as one
+- **Metadata** — ID, version, URL, licence (its name, linked to `licenceUrl`), email, citation
+- **Contribution** — tiles for what it gives, those that are not zero: concepts (the resources row's, else its provenance's), senses, glosses (those its provenance is on), glosses shown (whose text is its own, when that is another number), tagged words, translated glosses (and the languages they are translated from), examples, relations, provenance records
+
+A **wordnet page** (`[data-testid="wordnet-summary"]`) is a resource page with the wordnet's own parts instead of the Contribution card:
+- **Downloads** — the original release, and the cleaned WN-LMF archive of a `--with-lmf` build
+- **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count (and tagged words or translated glosses if it has any), and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense number)
 - **Concept relations** and **Sense relations** — each relation type once, in its stored direction, labelled from `relations.json`, with count and a clickable example pair (`source → target`); example selection prefers core concepts and pairs where the target has a lemma in the wordnet's language
+- **Not included** and **Direction corrections**, when there are any
 
-The data is the wordnet's summary file (`summaries/<code>.json`, written by `write_resource_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
+The data is the resource's summary file (`summaries/<code>.json`, written by `write_resource_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
 
 ### Core concepts (`concepts.core`)
 
@@ -307,7 +313,7 @@ Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the 
 - **Header**: not sticky; it wraps (below): the title and the logo, then the tabs on one line (scrolled sideways if they do not fit), then the search box, nearly the full width, beside Settings.
 - **Sizes**: fields have 16 px text (iOS zooms into anything smaller).  Primary controls carry the class `tap`, which makes them at least 44 × 44 px on a phone (tabs, Help, Settings, the panels' Close, Back, the class headings of the results, Graph/Text, Find path); filter checkboxes get taller rows.
 - **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller (48 px in a result, 64 px on the concept view).
-- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table and the summary's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
+- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table and a wordnet page's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
 - **No hover** (`@media (hover: none)`): the relation graph's + and − look the same as with a mouse (they never wait for hover), and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
 - **Notes** (`Tip`): "(truncated)", "(from …)", "Core concept", a relation's subtype and the "+N" of the sources explain themselves on hover (`title`) and with a click, a tap or Enter, which opens the explanation: a popover beside the note on a desktop, a sheet at the bottom of the screen on a phone or touch screen (`[data-testid="tip"]`).  Escape, a tap outside, scrolling or Close shuts it.  A note inside a link does not follow the link.
 - **Motion**: under `prefers-reduced-motion: reduce` animations and transitions are cut to nothing.
