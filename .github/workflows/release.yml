@@ -63,6 +63,17 @@ jobs:
           key: argos-models-${{ hashFiles('wordnets.toml') }}
           restore-keys: argos-models-
 
+      - name: Cache the OPUS-MT models
+        # The Hugging Face models of the languages Argos has no model for
+        # (cygnet_build/data/mt_models.toml, each pinned to a commit), kept
+        # by transformers in ~/.cache/huggingface.  The key changes with
+        # that file; an older cache is restored otherwise.
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: opus-mt-models-${{ hashFiles('cygnet_build/data/mt_models.toml') }}
+          restore-keys: opus-mt-models-
+
       - name: Fetch the translated glosses
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

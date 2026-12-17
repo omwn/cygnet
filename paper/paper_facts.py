@@ -10,6 +10,8 @@ Sources (all produced by build.sh):
     web/cygnet.db, provenance.db     the merged database
     bin/cyg/                         the .cyg files the merge read, and their manifest
     bin/relation_conflicts.json      relations dropped while merging (Step 5)
+    bin/cyg/translations-status.json why concepts are left without an English
+                                     gloss (Step 4)
     bin/raw_wns/                     the downloads: which wordnets.toml URLs failed,
                                      and how many language lexicons a multilingual
                                      release has (a fact about the release, which
@@ -366,6 +368,44 @@ def multilingual_facts(
     return facts
 
 
+def english_gloss_facts(con: sqlite3.Connection, cyg_dir: Path) -> dict:
+    """How many concepts have an English gloss (a source's, CILI's or a
+    machine translation), and why the others have none.
+
+    Args:
+        con: Connection to cygnet.db (schema 2; a schema-1 database gives {}).
+        cyg_dir: bin/cyg, for Step 4's translations-status.json (the reasons).
+
+    Returns:
+        {'concepts': n, 'with_english': k, 'without_english': m,
+        'without_any_gloss': g, 'machine_translated': t} and, when Step 4's
+        status is there, 'reasons': its counts of the wordnets' concepts left
+        without one, by reason (no_gloss, no_model, cili, not_translated).
+    """
+    if "lexemes" != _table_names(con)["lexemes"]:
+        return {}
+    concepts = con.execute("SELECT COUNT(*) FROM concepts").fetchone()[0]
+    english = """SELECT DISTINCT g.concept_rowid FROM glosses g
+                 JOIN languages l ON l.rowid = g.language_rowid WHERE l.code = 'en'"""
+    with_english = con.execute(f"SELECT COUNT(*) FROM ({english})").fetchone()[0]
+    glossed = con.execute(
+        "SELECT COUNT(DISTINCT concept_rowid) FROM glosses").fetchone()[0]
+    translated = con.execute(
+        "SELECT COUNT(DISTINCT concept_rowid) FROM glosses "
+        "WHERE translated_from_rowid IS NOT NULL").fetchone()[0]
+    facts: dict = {"concepts": concepts, "with_english": with_english,
+                   "without_english": concepts - with_english,
+                   "without_any_gloss": concepts - glossed,
+                   "machine_translated": translated}
+    status = cyg_dir / "translations-status.json"
+    if status.exists():
+        reasons = json.loads(status.read_text(encoding="utf-8")).get("without_english")
+        if reasons is not None:
+            facts["reasons"] = {k: reasons.get(k, 0)
+                                for k in ("no_gloss", "no_model", "cili", "not_translated")}
+    return facts
+
+
 def baseline_facts(db: Path, releases: tuple[str, ...],
                    prov: Path | None = None) -> dict:
     """Coverage of an earlier release, measured as coverage_facts() measures this one.
@@ -414,6 +454,7 @@ def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
         cygnet = coverage_facts(con, releases, prov,
                                 frozenset(lang for lang, _ in missing if lang))
         multilingual = multilingual_facts(con, raw_wns, releases)
+        english = english_gloss_facts(con, cyg_dir)
     finally:
         con.close()
     cygnet["wordnets"] += len(missing)
@@ -423,6 +464,7 @@ def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
         "examples": example_facts(cyg_dir),
         "relations": relation_facts(json.loads(conflicts.read_text(encoding="utf-8"))),
         "multilingual": multilingual,
+        "english_glosses": english,
     }
 
 

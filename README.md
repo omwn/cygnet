@@ -86,7 +86,7 @@ and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
 | `--build-only` | Build from existing sources without downloading |
 | `--skip-tests` | Skip the test suite |
 | `--without-glosstag` | Leave out the GlossTag layer, the sense-tagged English glosses (Steps 2–3), which a build adds by default, and do not download GlossTag |
-| `--with-translate` | Machine-translate the glosses that have no translation of their current text by the current model in `bin/cyg/translations.cyg.gz` (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 only reports how many lack one |
+| `--with-translate` | Machine-translate the glosses that have no translation of their current text by the current model in `bin/cyg/translations.cyg.gz` (requires the `translate` extra, `uv sync --extra translate`: Argos Translate, and OPUS-MT through transformers for the languages Argos has no model for; slow).  Without it Step 4 only reports how many lack one |
 | `--retranslate-all` | Translate every gloss again, ignoring the translation file and the journal (implies `--with-translate`).  To resume an interrupted run, run again without it |
 | `--translate-budget MINUTES` | Stop translating after `MINUTES`, keep what is done, and build with that; the rest is left for the next run |
 | `--with-cyg-xml` | Also export the merged database as one `.cyg` file, `cygnet.cyg`, and validate it against `docs/cygnet.xsd` (Step 9) |
@@ -450,7 +450,11 @@ All machine-translated glosses are in one file, `translations.cyg.gz`, on
 the rolling `translated-glosses` GitHub release.  Every release translates
 what is new or changed, within its time budget.  To translate without a
 budget, e.g. after adding a large wordnet or changing the MT model
-(`mtg.MT_MODEL`), run it locally and publish the file:
+(`mtg.MT_MODEL` for Argos, a pinned revision in
+`cygnet_build/data/mt_models.toml` for an OPUS-MT language), run it
+locally and publish the file.  Step 4 ends by saying how many concepts
+still have no English gloss, and why (no gloss at all, no MT model for
+their languages, or a translation that failed or was not run):
 
 ```bash
 uv sync --extra translate
@@ -516,6 +520,18 @@ Wordnets tab) and in `wordnets.toml`.  Besides the wordnets:
   modification and distribution, keeping Princeton's copyright notice:
   "WordNet Gloss Disambiguation Project Copyright 2008 by Princeton
   University").
+* **Machine-translated glosses** (resource `mtg`): the English glosses of
+  concepts that no source glosses in English are machine-translated with
+  [Argos Translate](https://github.com/argosopentech/argos-translate)
+  (MIT licence) and, for the languages it has no model for (Afrikaans,
+  Scottish Gaelic, Sepedi, Setswana, Tshivenda, isiXhosa, isiZulu), with
+  [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) models of the
+  University of Helsinki (Apache 2.0), listed with their pinned revisions
+  in `cygnet_build/data/mt_models.toml`: Jörg Tiedemann and Santhosh
+  Thottingal. 2020. OPUS-MT – Building open translation services for the
+  World. In *Proceedings of the 22nd Annual Conference of the European
+  Association for Machine Translation*, pages 479–480, Lisboa, Portugal.
+  Each translation names the model that made it.
 
 ---
 

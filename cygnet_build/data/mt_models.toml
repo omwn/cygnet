@@ -1,0 +1,61 @@
+# Step 4's second machine-translation engine (cygnet_build/mt_engines.py).
+#
+# Argos Translate is the first engine: it translates every language it has
+# a model for.  The languages below have none, and are translated into
+# English with OPUS-MT instead: the Helsinki-NLP MarianMT models on Hugging
+# Face, run on the CPU by transformers.  A language listed here never goes
+# to Argos; list a language only after checking that Argos has no model
+# for it (Step 4 logs "No <code> -> en model" for those).
+#
+# Each model is pinned to a Hugging Face commit (revision), so a build is
+# reproducible, and the revision is part of the model name each
+# translation records (the journal's "model", the Provenance version in
+# translations.cyg.gz): changing it has that language's glosses translated
+# again.  Only models whose licence allows redistributing their output in
+# a CC BY-style release may be listed (no non-commercial licences: that
+# rules out NLLB).
+#
+# Keys: the Cygnet (canonical) language code, then
+#   model     the Hugging Face repository
+#   revision  its commit
+#   licence   the model's licence (SPDX), from its model card
+#   note      optional
+#
+# Checked 17 December 2026.
+
+[af]
+model = "Helsinki-NLP/opus-mt-af-en"
+revision = "53646a6a13842af0ca3b055ad92e913c65e9d803"
+licence = "Apache-2.0"
+
+[gd]
+model = "Helsinki-NLP/opus-mt-cel-en"
+revision = "f536f454b1320ff4bfed9435845bd960390c81cf"
+licence = "Apache-2.0"
+note = "Celtic languages (bre cor cym gla gle glv) into English; one target, so no target token"
+
+[nso]
+model = "Helsinki-NLP/opus-mt-nso-en"
+revision = "a5db275130e4d5d3fc8290f0fb71579aff7c044f"
+licence = "Apache-2.0"
+
+[tn]
+model = "Helsinki-NLP/opus-mt-tn-en"
+revision = "903feefa144ddf8b2a2735974f7441eb47732102"
+licence = "Apache-2.0"
+
+[ve]
+model = "Helsinki-NLP/opus-mt-ve-en"
+revision = "93a163a3a11abc52f39c89c382fdf84ecfae8757"
+licence = "Apache-2.0"
+
+[xh]
+model = "Helsinki-NLP/opus-mt-xh-en"
+revision = "f5d16b7ee56749e9e9ee630d1203d64c9773558f"
+licence = "Apache-2.0"
+
+[zu]
+model = "Helsinki-NLP/opus-mt-bnt-en"
+revision = "ad7798c13d73065f0c26bd46010002e1ca887a99"
+licence = "Apache-2.0"
+note = "Bantu languages (incl. zul, xho) into English; one target, so no target token"

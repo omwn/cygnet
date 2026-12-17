@@ -186,9 +186,11 @@ translations are kept in one file, `<work dir>/bin/cyg/translations.cyg.gz`,
 each with the concept, language and exact text of the gloss it
 translates.  Every build compares it with the glosses, and the merge uses
 the translations whose gloss is unchanged.  To translate, pass
-`--with-translate` to `build.sh` (it needs `argostranslate`, installed with
-`uv sync --extra translate`, which downloads a model per language and
-takes hours for a large wordnet): only the glosses without a translation
+`--with-translate` to `build.sh` (it needs the `translate` extra, installed
+with `uv sync --extra translate`: Argos Translate, and transformers for
+the languages Argos has no model for, which are translated with the
+OPUS-MT models pinned in `cygnet_build/data/mt_models.toml`; a model is
+downloaded per language, and a large wordnet takes hours): only the glosses without a translation
 of their current text are translated, and the translations of glosses
 that have gone are dropped, so keep `translations.cyg.gz` between builds.
 `bin/translated_glosses.jsonl` is a journal of every gloss translated: if
