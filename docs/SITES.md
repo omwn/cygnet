@@ -35,8 +35,9 @@
   (`cmn-Hans` becomes `zh`, `zsm` becomes `ms`: `docs/CUSTOMIZE.md`).
 * Since December 2026 every `[[wordnet]]` in a site's own `wordnets.toml`
   needs a `gloss_language` (the language of its glosses that do not give
-  one, often `"en"`: `docs/CUSTOMIZE.md`, Step 2); the build stops, naming
-  the wordnet, until it has one.
+  one, often `"en"`, or `"labelled"` for a source that labels every gloss:
+  `docs/CUSTOMIZE.md`, Step 2); the build stops, naming the wordnet, until
+  it has one.
 
 Shared files: `index.html`, `relations.json`.
 

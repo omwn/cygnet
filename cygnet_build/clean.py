@@ -25,7 +25,8 @@ The passes, in order of importance (later ones see clean input):
    one that has a partOfSpeech keeps it, ``s`` included; a synset with no
    class is left out with its senses; entries without a lemma, senses
    whose synset is missing; explicit, canonical Definition language:
-   the source's own, else the wordnets.toml ``gloss_language``);
+   the source's own label, else the wordnets.toml ``gloss_language``, or,
+   when that is ``"labelled"``, an error);
 4. dedup and trimming (entries with the same forms merged, duplicate
    senses collapsed, low-confidence elements dropped, repeated or unknown
    ILIs cleared, a mul member's ILIs filled in from its concepts lexicon);
@@ -137,6 +138,7 @@ from cygnet_build.licences import UnknownLicence, normalise_licence
 from cygnet_build.multilex import encode_for_xml_id, is_junk_ili
 from cygnet_build.presynth import log_path
 from cygnet_build.relations import registry
+from cygnet_build.wordnets import LABELLED
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +201,9 @@ class CleanOptions:
         language: Language code to write instead of the source's (a member
             of a mul release takes the code the build uses for its language).
         gloss_language: The language of the source's Definitions that give
-            none (wordnets.toml); None for their lexicon's.
+            none (wordnets.toml); LABELLED if every Definition must give
+            its own (one that does not is an error); None for their
+            lexicon's.
         shared: The concepts of a mul release, for its concepts lexicon or a
             member.
         requires: (id, version) of the concepts lexicon a member depends on,
@@ -1247,7 +1251,8 @@ class LmfCleaner:
                 continue
             definition.text = text
             definition.set('language', lmf_language(definition.get('language'))
-                           or self.options.gloss_language or lmf_language(info.language))
+                           or self._unlabelled_gloss_language(sid, None)
+                           or lmf_language(info.language))
         for ili_def in list(elem.iterchildren('ILIDefinition')):
             # an ILIDefinition proposes a definition for a *new* ILI; one on a
             # synset that has an ILI is spurious (wn's W304)
@@ -1298,17 +1303,46 @@ class LmfCleaner:
             except LanguageCodeError as exc:
                 raise ValueError(f'{self.source.name}: lexicon {lexicon["id"]}: {exc}') from exc
 
-    def _gloss_language(self, code: str | None, lexicon: str) -> str:
-        """A Definition's language for the .cyg file: its own, canonical;
-        else, when it has none or one that cannot be made valid, the
-        source's gloss_language (wordnets.toml), or its lexicon's."""
+    def _gloss_language(self, code: str | None, lexicon: str,
+                        synset: str = '') -> tuple[str, str]:
+        """A Definition's language for the .cyg file, and where it came from.
+
+        Its own label, canonical (``'labelled'``); else, when it has none
+        or one that cannot be made valid, the source's gloss_language
+        (wordnets.toml; ``'gloss_language'``), or, for a wordnets.toml of
+        the old format, its lexicon's (``'lexicon'``).
+
+        Raises:
+            ValueError: If the source's gloss_language is "labelled" and the
+                Definition has no valid label.
+        """
         if code:
             try:
-                return normalise_language(fix_language(code))
+                return normalise_language(fix_language(code)), 'labelled'
             except LanguageCodeError:
                 self._cyg_log['invalid_gloss_languages'][code] = \
                     self._cyg_log['invalid_gloss_languages'].get(code, 0) + 1
-        return self.options.gloss_language or self._cyg_lang[lexicon]
+        fallback = self._unlabelled_gloss_language(synset, code)
+        if fallback:
+            return fallback, 'gloss_language'
+        return self._cyg_lang[lexicon], 'lexicon'
+
+    def _unlabelled_gloss_language(self, synset: str, code: str | None) -> str | None:
+        """The wordnets.toml gloss_language of a Definition with no valid
+        label of its own (None in the old format).
+
+        Raises:
+            ValueError: If it is "labelled": the source was to label every
+                Definition.
+        """
+        language = self.options.gloss_language
+        if language == LABELLED:
+            what = f'an invalid language label {code!r}' if code else 'no language label'
+            raise ValueError(
+                f'{self.source.name}: a Definition of synset {synset} has {what}, but '
+                'wordnets.toml says the source labels every gloss (gloss_language = '
+                f'"{LABELLED}"); give the language of its unlabelled glosses instead')
+        return language
 
     def _concept_id(self, info: _Synset) -> str:
         """The id of the concept a synset is (as cygnet_build.merge names it):
@@ -1438,6 +1472,10 @@ class LmfCleaner:
             'class_from': self.class_from,
             'without_class': {'concepts': 0, 'senses': 0, 'lexemes': 0},
             'invalid_gloss_languages': {},
+            # where each written gloss's language came from, by language:
+            # the source's label, the wordnets.toml gloss_language, or (old
+            # format) the lexicon's
+            'gloss_language_from': {'labelled': {}, 'gloss_language': {}, 'lexicon': {}},
             'relations_dropped': {'concept': {}, 'sense': {}},
             'relations_of_left_out': {'concept': 0, 'sense': 0},
             'cross_class_hyponymy': 0,
@@ -1571,12 +1609,15 @@ class LmfCleaner:
             text = normalise_text(definition.text)
             if below_confidence_threshold(definition) or not text:
                 continue
-            language = self._gloss_language(definition.get('language'), info.lexicon)
+            language, origin = self._gloss_language(definition.get('language'),
+                                                    info.lexicon, sid)
             key = (cid, language, text)
             if key in written_glosses:
                 continue
             written_glosses.add(key)
             languages.add(language)
+            counts = self._cyg_log['gloss_language_from'][origin]
+            counts[language] = counts.get(language, 0) + 1
             out.write(Gloss(cid, language, text,
                             truncated=bool(suffixes) and text.endswith(tuple(suffixes))))
         return languages
@@ -1785,14 +1826,17 @@ def main() -> int:
                         help='also write the .cyg file here')
     parser.add_argument('--language', help='language code to write instead of the source\'s')
     parser.add_argument('--gloss-language',
-                        help='language of the Definitions that give none (default: the lexicon\'s)')
+                        help='language of the Definitions that give none, or "labelled" if '
+                             'every one must give its own (default: the lexicon\'s)')
     parser.add_argument('--validate', action='store_true', help='check the output with wn')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(message)s', stream=sys.stdout)
     cleaner = LmfCleaner(args.source, CiliIndex.from_tsv(args.cili),
                          CleanOptions(language=args.language,
-                                      gloss_language=normalise_language(args.gloss_language)
-                                      if args.gloss_language else None))
+                                      gloss_language=(
+                                          args.gloss_language if args.gloss_language == LABELLED
+                                          else normalise_language(args.gloss_language)
+                                          if args.gloss_language else None)))
     result = cleaner.clean(args.out_dir, args.cyg_dir)
     print(f'{result.output} ({"changed" if result.changed else "unchanged"}), log {result.log}')
     if result.cyg:

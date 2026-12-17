@@ -3,11 +3,22 @@
 #   url                 where to download it: a WN-LMF file (.xml, .xml.gz,
 #                       .xml.xz), an archive of them, a .cyg file (.cyg,
 #                       .cyg.gz, .cyg.xz), or a file:// path to any of these
-#   gloss_language      (required) the language of its glosses (WN-LMF
-#                       Definitions) that do not give their own; one with a
-#                       valid language attribute keeps it.  Set by hand: many
-#                       wordnets give English glosses (copied from PWN, or
-#                       written in English) without saying so.
+#   gloss_language      (required) where the language of its glosses (WN-LMF
+#                       Definitions) comes from.  Set by hand, as one of:
+#                       "labelled"  the source labels every Definition with
+#                                   its language attribute, and the labels
+#                                   are used; a Definition with no label, or
+#                                   one that is not a valid language code,
+#                                   is an error (the source fails to clean);
+#                       a code      the language of the Definitions the
+#                                   source leaves unlabelled (or labels with
+#                                   an invalid code); a valid label the
+#                                   source gives always wins.  Many wordnets
+#                                   give English glosses (copied from PWN,
+#                                   or written in English) without saying so.
+#                       Step 1's log counts, per source and language, the
+#                       glosses labelled by the source and those given
+#                       gloss_language.
 #   language            (optional) a language code to use instead of the
 #                       source's own, when the source's is wrong
 #   truncated_suffixes  (optional) endings that mark a gloss the source cut
@@ -56,6 +67,7 @@ gloss_language = "ca"
 # Chinese (Mandarin) — Chinese Open Wordnet (COW)
 [[wordnet]]
 url = "https://github.com/bond-lab/cow/releases/download/v1.1/cow-1.1.tar.xz"
+# Partly labelled (v1.1): 1,324 Definitions say language="en", 6,534 say nothing.
 gloss_language = "zh"
 
 [[wordnet]]
@@ -160,13 +172,14 @@ gloss_language = "hu"
 # Estonian
 [[wordnet]]
 url = "https://gitlab.keeleressursid.ee/avalik/data/-/raw/master/estwn/estwn-et-2.7/estwn-et-2.7.0.xml?inline=false"
-gloss_language = "et"
+gloss_language = "labelled"   # every Definition says language="et"
 
 # Japanese — Japanese WordNet (wnja)
 [[wordnet]]
 url = "https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.tar.xz"
-# About 4% of wnja's glosses are English (language-ID survey, December
-# 2026), but they are not marked as such; the rest are Japanese.
+# Partly labelled (v2.1): 445 Definitions say language="en", 67,064 say
+# nothing.  About 4% of wnja's glosses are English (language-ID survey,
+# December 2026), most of them not marked as such; the rest are Japanese.
 gloss_language = "ja"
 
 [[wordnet]]
@@ -176,6 +189,7 @@ gloss_language = "en"
 # Malay — Wordnet Bahasa (Malaysian Malay)
 [[wordnet]]
 url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-zsm-1.5.tar.xz"
+# Partly labelled (v1.5): 130 Definitions say language="en", 1 says nothing.
 gloss_language = "ms"
 
 [[wordnet]]
@@ -185,6 +199,7 @@ gloss_language = "en"
 # Indonesian — Wordnet Bahasa (Indonesian)
 [[wordnet]]
 url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-id-1.5.tar.xz"
+# Partly labelled (v1.5): 272 Definitions say language="en", 12,340 say nothing.
 gloss_language = "id"
 
 [[wordnet]]
@@ -204,7 +219,7 @@ gloss_language = "lt"
 # White Hmong — Hmong Ontology Wordnet (hmnont)
 [[wordnet]]
 url = "https://github.com/fcbond/hmong-ontology/releases/download/v2026-10-20/hmnont.xml.gz"
-gloss_language = "mww"
+gloss_language = "labelled"   # every Definition says language="en"
 
 # Norwegian Bokmål — OMW Norwegian Bokmål
 [[wordnet]]
@@ -248,7 +263,7 @@ gloss_language = "sk"
 # Slovenian — OMW Slovenian
 [[wordnet]]
 url = "https://www.clarin.si/repository/xmlui/bitstream/handle/11356/1888/open_slovene_wordnet_1.0.zip"
-gloss_language = "sl"
+gloss_language = "labelled"   # every Definition says language="sl" or "en" (95,262 each)
 
 # Albanian — OMW Albanian
 [[wordnet]]
@@ -453,12 +468,12 @@ gloss_language = "en"
 # Recognised as multi-lexicon releases from their contents; a language
 # lexicon is kept only if its language has another wordnet in the build,
 # unless build.sh is run with --all-languages.  Their glosses are English
-# (and say so: language="en" on every Definition).
+# and say so: language="en" on every Definition of every lexicon.
 [[wordnet]]
 url = "https://github.com/omwn/omw-kinship/releases/download/v0.2/omw-kin-0.2.tar.xz"
-gloss_language = "en"
+gloss_language = "labelled"
 
 [[wordnet]]
 url = "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-0.2.1.tar.xz"
-gloss_language = "en"
+gloss_language = "labelled"
 

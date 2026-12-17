@@ -23,6 +23,7 @@ from cygnet_build.format.cyg import (
     validate,
 )
 from cygnet_build.multilex import SharedConcepts
+from cygnet_build.wordnets import LABELLED
 
 from test_clean import _entry, _lexicon, _sense, _synset
 
@@ -251,14 +252,50 @@ def test_gloss_language_follows_the_wordnets_toml_value(tmp_path):
         ('en', 'a member of the genus Canis')]
     assert log['cyg']['invalid_gloss_languages'] == {'!!': 1}
     assert log['cyg']['languages'] == ['en', 'fi']
+    # where each language came from, counted per language
+    assert log['cyg']['gloss_language_from'] == {
+        'labelled': {'fi': 1}, 'gloss_language': {'en': 2}, 'lexicon': {}}
+
+
+def test_gloss_language_labelled_uses_the_sources_labels(tmp_path):
+    """gloss_language = "labelled": every Definition's own label is used,
+    and the log says they all came from the source."""
+    body = (
+        _entry('e1', 'pes', _sense('s1', 'tt-1')) +
+        _synset('tt-1', 'i1',
+                '    <Definition language="sl">domača žival</Definition>\n'
+                '    <Definition language="en">a domestic animal</Definition>\n')
+    )
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body, language='sl'),
+                                CleanOptions(gloss_language=LABELLED))
+    assert [(g.language, g.text) for g in by_type[Gloss]] == [
+        ('sl', 'domača žival'), ('en', 'a domestic animal')]
+    assert log['cyg']['gloss_language_from'] == {
+        'labelled': {'en': 1, 'sl': 1}, 'gloss_language': {}, 'lexicon': {}}
+    assert log['gloss_language'] == LABELLED
+
+
+@pytest.mark.parametrize('definition, what', [
+    ('<Definition>domača žival</Definition>', 'no language label'),
+    ('<Definition language="!!">domača žival</Definition>', "an invalid language label '!!'"),
+])
+def test_gloss_language_labelled_refuses_an_unlabelled_gloss(tmp_path, definition, what):
+    """A source said to label every gloss that leaves one unlabelled (or
+    labels it with an invalid code) fails to clean, naming the synset."""
+    body = (_entry('e1', 'pes', _sense('s1', 'tt-1')) +
+            _synset('tt-1', 'i1', f'    {definition}\n'))
+    with pytest.raises(ValueError, match='labels every gloss') as info:
+        _cyg(tmp_path, _lexicon(body, language='sl'), CleanOptions(gloss_language=LABELLED))
+    assert 'tt-1' in str(info.value) and what in str(info.value)
 
 
 def test_without_a_gloss_language_glosses_take_their_lexicons(tmp_path):
     """No gloss_language (a wordnets.toml of the old format): the lexicon's."""
     body = _entry('e1', 'koira', _sense('s1', 'tt-1')) + _synset(
         'tt-1', 'i1', '    <Definition>kotieläin</Definition>\n')
-    _r, _h, by_type, _log = _cyg(tmp_path, _lexicon(body, language='fi'))
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body, language='fi'))
     assert [(g.language, g.text) for g in by_type[Gloss]] == [('fi', 'kotieläin')]
+    assert log['cyg']['gloss_language_from']['lexicon'] == {'fi': 1}
 
 
 def test_mul_release_concepts_file(tmp_path):

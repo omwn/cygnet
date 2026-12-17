@@ -19,12 +19,22 @@ Keys of a table:
     file (``.cyg``, ``.cyg.gz``, ``.cyg.xz``), or a ``file://`` path to any
     of them.  Required.
 ``gloss_language``
-    The language of the source's glosses (WN-LMF ``Definition``) that do
-    not give their own: a ``Definition`` with a valid ``language``
-    attribute keeps it.  Required, and set by hand: many wordnets give
-    English glosses (copied from PWN, or written in English) without
-    saying so, and the lexicon's language would be wrong for them.  The
-    code is made canonical (cygnet_build.languages); ``mul`` is refused.
+    Where the language of the source's glosses (WN-LMF ``Definition``)
+    comes from.  Required, and set by hand.  Either:
+
+    * ``"labelled"``: the source labels every ``Definition`` itself
+      (a valid ``language`` attribute on each), and the labels are used.
+      A ``Definition`` without one, or with one that cannot be made valid,
+      is an error: cleaning the source fails, naming it.
+    * a language code: the language of the Definitions the source
+      leaves unlabelled (and of those whose label cannot be made valid).
+      A valid label the source gives always wins.  Many wordnets give
+      English glosses (copied from PWN, or written in English) without
+      saying so, and the lexicon's language would be wrong for them.  The
+      code is made canonical (cygnet_build.languages); ``mul`` is refused.
+
+    The cleaning log counts, per language, the glosses whose language came
+    from the source's label and those that came from ``gloss_language``.
     A ``.cyg`` source's glosses already carry their language, so there it
     is checked but not used.
 ``language``
@@ -57,6 +67,8 @@ from cygnet_build.languages import LanguageCodeError, normalise_language
 
 # The key of the older format's multi-lexicon releases.
 OLD_MUL_KEY = 'mul'
+# gloss_language for a source that labels the language of every gloss itself.
+LABELLED = 'labelled'
 _KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes'}
 
 
@@ -66,9 +78,10 @@ class WordnetSource:
 
     Attributes:
         url: The download URL or file:// path.
-        gloss_language: The canonical language code of the source's
-            glosses that give none; None only in the old format, where
-            they take their lexicon's.
+        gloss_language: LABELLED (the source labels every gloss), or the
+            canonical language code of the source's glosses that give
+            none; None only in the old format, where they take their
+            lexicon's.
         language: A language code overriding the source's, or None.
         truncated_suffixes: Endings of glosses the source cut short.
         old_key: The language key an entry of the older format is listed
@@ -133,16 +146,22 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
 
 
 def _gloss_language(code: object, where: str) -> str:
-    """The canonical form of a wordnet's gloss_language.
+    """The canonical form of a wordnet's gloss_language: LABELLED, or a
+    canonical language code.
 
     Raises:
-        ValueError: If it is missing, not a valid language code, or 'mul'.
+        ValueError: If it is missing, not "labelled" or a valid language
+            code, or 'mul'.
     """
     if code is None:
         raise ValueError(f'{where} has no gloss_language (the language of its glosses '
-                         'that give none, e.g. gloss_language = "en")')
+                         'that give none, e.g. gloss_language = "en", or "labelled" '
+                         'if the source labels every gloss)')
     if not isinstance(code, str):
-        raise ValueError(f'{where}: gloss_language must be a language code, not {code!r}')
+        raise ValueError(f'{where}: gloss_language must be a language code or '
+                         f'"{LABELLED}", not {code!r}')
+    if code == LABELLED:
+        return LABELLED
     try:
         canonical = normalise_language(code)
     except LanguageCodeError as exc:

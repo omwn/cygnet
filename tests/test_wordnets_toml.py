@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from cygnet_build.wordnets import WordnetSource, load_wordnets, parse_wordnets, wordnet_urls
+from cygnet_build.wordnets import (LABELLED, WordnetSource, load_wordnets, parse_wordnets,
+                                   wordnet_urls)
 
 _REPO_TOML = Path(__file__).parent.parent / 'wordnets.toml'
 
@@ -70,6 +71,13 @@ def test_gloss_language_is_required_and_valid(entry, message):
     assert 'wordnet 2 (https://example.org/finn.xml)' in str(info.value)
 
 
+def test_gloss_language_labelled():
+    """gloss_language = "labelled": the source labels every gloss itself."""
+    [source] = parse_wordnets('[[wordnet]]\nurl = "https://example.org/a.xml"\n'
+                              'gloss_language = "labelled"\n')
+    assert source.gloss_language == LABELLED == 'labelled'
+
+
 def test_old_format_has_no_gloss_language():
     """The old format cannot say: its glosses take their lexicon's language."""
     with pytest.warns(DeprecationWarning):
@@ -103,3 +111,13 @@ def test_repository_file_is_in_the_new_format(recwarn):
     assert gloss['wnja-2.1.tar.xz'] == 'ja'
     assert gloss['dannet-wn-lmf.xml.gz'] == 'da'
 
+    # Sources that label every Definition themselves (a survey of the
+    # downloaded files, December 2026) say "labelled"; partly labelled ones
+    # give the language of the rest
+    for name in ('estwn-et-2.7.0.xml?inline=false', 'hmnont.xml.gz',
+                 'open_slovene_wordnet_1.0.zip', 'omw-kin-0.2.tar.xz',
+                 'omw-pronoun-0.2.1.tar.xz'):
+        assert gloss[name] == LABELLED, name
+    for name, lang in (('cow-1.1.tar.xz', 'zh'), ('wnb-id-1.5.tar.xz', 'id'),
+                       ('wnb-zsm-1.5.tar.xz', 'ms')):
+        assert gloss[name] == lang, name

@@ -469,6 +469,7 @@ def clean_all(
                 and (cyg_path / cyg_name).exists() and reused_languages is not None):
             print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Reusing {output_name} and {cyg_name}")
+            _print_gloss_language_origins(log_path(output_path / output_name))
             counts["reused"] += 1
             planned_at[i] = output_name
             cyg_planned_at[i] = cyg_name
@@ -518,6 +519,7 @@ def clean_all(
         else:
             print(f"  Unchanged: {written}")
             counts["unchanged"] += 1
+        _print_gloss_language_origins(result.log)
         for line in warnings:
             print(f"  wn warning {line}")
         for line in errors:
@@ -608,6 +610,36 @@ def clean_all(
     print("=" * 70)
     languages.assert_language_levels(build_languages)
     return counts["errors"]
+
+
+def gloss_language_origins(log: dict) -> str | None:
+    """One line saying where the language of a source's glosses came from,
+    per language: the source's own labels, or wordnets.toml's
+    gloss_language (or, for the old format, the lexicon's); None if the
+    cleaning log does not say."""
+    origins = (log.get("cyg") or {}).get("gloss_language_from")
+    if not origins:
+        return None
+    names = {"labelled": "from the source's labels",
+             "gloss_language": "from gloss_language",
+             "lexicon": "from the lexicon"}
+    parts = []
+    for origin, name in names.items():
+        counts = origins.get(origin) or {}
+        if counts:
+            listed = ", ".join(f"{lang} {n:,}" for lang, n in sorted(counts.items()))
+            parts.append(f"{name} {listed}")
+    return "; ".join(parts) if parts else "no glosses"
+
+
+def _print_gloss_language_origins(log_file: Path) -> None:
+    """Print gloss_language_origins() of a cleaning log, if it says."""
+    try:
+        line = gloss_language_origins(json.loads(log_file.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return
+    if line:
+        print(f"  Gloss languages: {line}")
 
 
 def _cyg_languages_of(lmf_output: Path, gloss_language: str | None) -> list[str] | None:

@@ -37,8 +37,8 @@ Albanian, Spanish, Swedish, Thai, Turkish, Urdu, Vietnamese, and
 [Abui](https://en.wikipedia.org/wiki/Abui_language).
 
 To add a wordnet, append a `[[wordnet]]` entry with its `url` and its
-`gloss_language` (the language its glosses are written in, often `"en"`)
-to `wordnets.toml` and re-run `build.sh`; its languages are read from the
+`gloss_language` (the language of the glosses it does not label itself,
+often `"en"`, or `"labelled"` if it labels every gloss) to `wordnets.toml` and re-run `build.sh`; its languages are read from the
 files themselves.
 
 ---

@@ -84,8 +84,8 @@ List every wordnet to include as a `[[wordnet]]` table.  Its `url` points
 to a file or archive in
 [Global WordNet LMF](https://globalwordnet.github.io/schemas/) format, or to
 a `.cyg` file (`docs/CYG_FORMAT.md`).  The language of each wordnet is read
-from the file itself; the language of its glosses is not, and is given by
-`gloss_language`.
+from the file itself; the language of its glosses often is not, and
+`gloss_language` says where it comes from.
 
 ```toml
 # etc/wordnets.toml
@@ -102,6 +102,11 @@ gloss_language = "id"
 [[wordnet]]
 url = "https://github.com/yourorg/yourproject/releases/latest/download/yourwn.tar.xz"
 gloss_language = "en"     # its glosses are written in English
+
+# A wordnet that gives every Definition a language attribute itself:
+[[wordnet]]
+url = "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-0.2.1.tar.xz"
+gloss_language = "labelled"
 ```
 
 Each table has two required keys and two optional ones:
@@ -109,7 +114,7 @@ Each table has two required keys and two optional ones:
 | Key | Meaning |
 |---|---|
 | `url` | Where to download the wordnet (required) |
-| `gloss_language` | The language of the wordnet's glosses (WN-LMF `Definition`s) that do not give their own `language` (required).  A `Definition` with a valid `language` attribute keeps it.  Many wordnets give English glosses without saying so, copied from the Princeton WordNet or written in English (FinnWordNet, Open Dutch WordNet, the Latin and Ancient Greek wordnets, the TUFS wordnets), so this is set by hand, not taken from the lexicon: say `"en"` for those, and the wordnet's own language for the rest.  It is written on every `Definition` of the cleaned WN-LMF file and every `Gloss` of the `.cyg` file; English glosses then merge with the concept's English gloss, and are not machine-translated.  The build stops, naming the wordnet, if it is missing or not a valid language code (`mul` is refused).  A `.cyg` source's glosses already carry their language: there it is checked but not used. |
+| `gloss_language` | Where the language of the wordnet's glosses (WN-LMF `Definition`s) comes from (required), set by hand.  **`"labelled"`**: the source gives every `Definition` a `language` attribute, and the labels are used; a `Definition` without one, or with one that cannot be made a valid language code, is an error, and the source fails to clean (Step 1 reports it, naming the synset).  **A language code**: the language of the `Definition`s the source leaves unlabelled (and of any whose label cannot be made valid, which the log counts); a valid label the source gives always wins, so a partly labelled source (the Chinese Open Wordnet, Wordnet Bahasa and the Japanese wordnet label their few English glosses `en`) gives the language of the rest.  Many wordnets give English glosses without saying so, copied from the Princeton WordNet or written in English (FinnWordNet, Open Dutch WordNet, the Latin and Ancient Greek wordnets, the TUFS wordnets), so the code is set by hand, not taken from the lexicon: say `"en"` for those, and the wordnet's own language for the rest.  The language is written on every `Definition` of the cleaned WN-LMF file and every `Gloss` of the `.cyg` file; English glosses then merge with the concept's English gloss, and are not machine-translated.  Step 1 prints, per source and language, how many glosses took their language from the source's labels and how many from `gloss_language` (`cyg.gloss_language_from` in the cleaning log).  The build stops, naming the wordnet, if it is missing or neither `"labelled"` nor a valid language code (`mul` is refused).  A `.cyg` source's glosses already carry their language: there it is checked but not used. |
 | `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
 | `truncated_suffixes` | Endings that mark a gloss the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
 
@@ -148,8 +153,9 @@ url = "https://github.com/omwn/omw-kinship/releases/download/v0.1/omw-kin-0.1.ta
 gloss_language = "en"
 ```
 
-Its `gloss_language` holds for all of its lexicons.  (The OMW releases give
-every `Definition` `language="en"` anyway.)
+Its `gloss_language` holds for all of its lexicons.  The OMW releases give
+every `Definition` `language="en"`, so Cygnet's `wordnets.toml` says
+`gloss_language = "labelled"` for them.
 
 Cygnet then:
 
