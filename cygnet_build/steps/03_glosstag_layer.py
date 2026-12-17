@@ -10,8 +10,7 @@ has it, its tagged words naming OEWN senses (cygnet_build.glosstag).
   from OEWN's .cyg file (Step 1): the id OEWN makes from the key
   (``necessary%3:00:00::`` -> ``oewn-necessary__3.00.00..``); else, where
   OEWN changed the key, the sense of the key's lemma in the OEWN concept
-  of the key's ILI; else the one OEWN sense of the lemma in the key's
-  lexicographer file (cygnet_build.glosstag.OewnSenses).  An unresolved
+  of the key's ILI (cygnet_build.glosstag.OewnSenses).  An unresolved
   key is left out.  The merge resolves the ids to its senses once OEWN is
   merged (MergeBuilder.resolve_pending_annotations()).
 * **Which gloss.**  The merge keeps a concept's GlossTag gloss before

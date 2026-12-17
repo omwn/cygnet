@@ -36,9 +36,9 @@ wordnet, like CILI and the machine-translated glosses): one English
 ``bin/cili.tsv``), an ``AnnotatedSentence`` whose tokens name OEWN senses.
 Each sense key is resolved to an OEWN sense id (:class:`OewnSenses`): the
 id OEWN makes from the key; else, where OEWN changed the key, the sense of
-the key's lemma in the OEWN concept of the key's ILI; else the one OEWN
-sense of the lemma in the key's lexicographer file.  An unresolved key is
-left out.  The merge resolves the ids to its senses once OEWN is in
+the key's lemma in the OEWN concept of the key's ILI.  An unresolved key
+is left out (no guess by lemma and lexicographer file: checked by hand,
+too many such guesses were wrong).  The merge resolves the ids to its senses once OEWN is in
 (``MergeBuilder.resolve_pending_annotations()``), and keeps GlossTag's
 gloss before CILI's and OEWN's (``merge.ENGLISH_GLOSS_PRIORITY``).
 """
@@ -323,19 +323,14 @@ class OewnSenses:
     OEWN changed the key, by its synset: the key's PWN 3.0 synset
     (*key_synset*, from GlossTag's member keys), its ILI (*ili_of*, from
     CILI), OEWN's concept of that ILI, and the one sense there whose
-    lemma is the key's; else, when OEWN merged or split the synset, by the
-    one OEWN sense of the key's lemma in its part of speech and
-    lexicographer file (:meth:`resolve_by_lexfile`).
+    lemma is the key's.  Nothing else is tried: a key whose ILI OEWN does
+    not have (it merged or split the synset), or whose OEWN concept has no
+    sense of its lemma, is not resolved.
     """
 
     def __init__(self, ids: set[str], by_concept: dict[str, dict[str, list[str]]]) -> None:
         self.ids = ids
         self.by_concept = by_concept
-        self.by_lexfile: dict[tuple[str, str], list[str]] = {}
-        for sid in sorted(ids):
-            group = _lexfile_group(sid)
-            if group:
-                self.by_lexfile.setdefault(group, []).append(sid)
 
     @classmethod
     def from_cyg(cls, path: Path) -> OewnSenses:
@@ -361,12 +356,7 @@ class OewnSenses:
         sid = sense_key_to_oewn_id(key)
         if sid in self.ids:
             return Resolution(sid, 'sense key')
-        res = self._resolve_by_ili(key, key_synset, ili_of)
-        if res.sense is None:
-            other = self.resolve_by_lexfile(key)
-            if other is not None:
-                return Resolution(other, f'lemma and lexicographer file ({res.how})')
-        return res
+        return self._resolve_by_ili(key, key_synset, ili_of)
 
     def _resolve_by_ili(self, key: str, key_synset: dict[str, str],
                         ili_of: dict[str, str]) -> Resolution:
@@ -390,24 +380,6 @@ class OewnSenses:
         if found:
             return Resolution(None, 'ILI and lemma: several senses')
         return Resolution(None, 'lemma not in the OEWN concept')
-
-    def resolve_by_lexfile(self, key: str) -> str | None:
-        """The one OEWN sense of the key's lemma, part of speech and
-        lexicographer file, if there is exactly one: OEWN renumbered or
-        merged the sense ('statesman%1:18:00::' -> 'oewn-statesman__1.18.01..')."""
-        found = self.by_lexfile.get(_lexfile_group(sense_key_to_oewn_id(key)) or ('', ''), [])
-        return found[0] if len(found) == 1 else None
-
-
-def _lexfile_group(sense_id: str) -> tuple[str, str] | None:
-    """(escaped lemma, 'POS.lexfile') of an OEWN sense id, adjectives and
-    satellites together: 'oewn-spicy__5.00.01.tasty.00' -> ('spicy', 'a.00')."""
-    lemma, sep, rest = sense_id.removeprefix('oewn-').partition('__')
-    fields = rest.split('.')
-    if not sep or len(fields) < 2:
-        return None
-    pos = 'a' if fields[0] in ('3', '5') else fields[0]
-    return lemma, f'{pos}.{fields[1]}'
 
 
 def glosstag_header():

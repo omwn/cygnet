@@ -1,16 +1,18 @@
-"""Tests for MergeBuilder.write_wordnet_summaries().
+"""Tests for MergeBuilder.write_resource_summaries().
 
 Covers the precomputed per-resource JSON summaries that power the
-Wordnets-tab detail view (pos/ILI coverage, example lemmas, relation-type
-distributions) -- these used to be computed live in the browser.
+resource pages of the Wordnets tab: what every resource contributes, and
+for a wordnet its pos/ILI coverage, example lemmas and relation-type
+distributions -- these used to be computed live in the browser.
 """
 
 import json
 from pathlib import Path
 
 import pytest
-from conftest import wn_xml
+from conftest import build_test_db, wn_xml
 
+from cygnet_build.format import cyg
 from cygnet_build.merge import cleaning_losses
 
 # Two concepts: "dog" (hyponym) under "animal" (hypernym), one resource.
@@ -73,8 +75,7 @@ def builder_summaries(builder, tmp_path):
 
 
 def _write_and_load(builder, out_dir: Path) -> dict:
-    n = builder.write_wordnet_summaries(out_dir)
-    assert n == 1
+    builder.write_resource_summaries(out_dir)
     return json.loads((out_dir / 'wn-a.json').read_text())
 
 
@@ -146,7 +147,7 @@ class TestLeftOut:
         builder.cascade_delete()
         builder.insert_resources()
 
-        builder.write_wordnet_summaries(tmp_path / 'summaries')
+        builder.write_resource_summaries(tmp_path / 'summaries')
 
         lost = json.loads((tmp_path / 'summaries' / 'wn-b.json').read_text())['leftOut']
         assert lost == {'concepts': 1, 'ofConcepts': 2, 'senses': 0, 'ofSenses': 1, 'relations': 0}
@@ -174,7 +175,7 @@ class TestCleaningLosses:
     def test_low_confidence_and_examples_go_in_the_summary(self, builder_summaries, tmp_path):
         sources = self._sources(tmp_path, {'left_out': {'wn-a': _CLEANED_OUT, 'other': _CLEANED_OUT}})
 
-        builder_summaries.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+        builder_summaries.write_resource_summaries(tmp_path / 'summaries', sources_path=sources)
 
         summary = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
         assert summary['leftOut'] == {
@@ -189,14 +190,14 @@ class TestCleaningLosses:
                    'examples_without_sense': 0}
         sources = self._sources(tmp_path, {'left_out': {'wn-a': nothing}})
 
-        builder_summaries.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+        builder_summaries.write_resource_summaries(tmp_path / 'summaries', sources_path=sources)
 
         assert 'leftOut' not in json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
 
     def test_a_missing_or_older_log_adds_nothing(self, builder_summaries, tmp_path):
-        builder_summaries.write_wordnet_summaries(
+        builder_summaries.write_resource_summaries(
             tmp_path / 'none', sources_path=self._sources(tmp_path, None))
-        builder_summaries.write_wordnet_summaries(
+        builder_summaries.write_resource_summaries(
             tmp_path / 'older', sources_path=self._sources(tmp_path, {'format': 'wn-lmf-1.4'}))
 
         assert 'leftOut' not in json.loads((tmp_path / 'none' / 'wn-a.json').read_text())
@@ -212,7 +213,7 @@ class TestCleaningLosses:
                          'examples_without_sense': 1}
         sources = self._sources(tmp_path, {'left_out': {'wn-a': only_examples}})
 
-        builder.write_wordnet_summaries(tmp_path / 'summaries', sources_path=sources)
+        builder.write_resource_summaries(tmp_path / 'summaries', sources_path=sources)
 
         lost = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())['leftOut']
         assert lost['concepts'] == 1 and lost['examples'] == 1 and lost['ofExamples'] == 5
@@ -228,7 +229,7 @@ class TestWriteWordnetSummaries:
         sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz',
                                                 'extras': 'wn-a', 'requires': None}}))
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources, with_lmf=True)
+        builder_summaries.write_resource_summaries(out_dir, sources_path=sources, with_lmf=True)
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['sourceUrl'] == 'https://x/wn-a-1.0.tar.xz'
         assert summary['lmfFile'] == 'wn-a-1.0.tar.gz'
@@ -245,16 +246,17 @@ class TestWriteWordnetSummaries:
         sources.write_text(json.dumps({'wn-a': {'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz',
                                                 'extras': 'wn-a', 'requires': None}}))
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, sources_path=sources)
+        builder_summaries.write_resource_summaries(out_dir, sources_path=sources)
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['sourceUrl'] == 'https://x/wn-a-1.0.tar.xz'
         assert 'lmfFile' not in summary
 
     def test_writes_one_file_per_resource(self, builder_summaries, tmp_path):
+        """wn-a, and CILI, which insert_resources() always lists."""
         out_dir = tmp_path / 'summaries'
-        n = builder_summaries.write_wordnet_summaries(out_dir)
-        assert n == 1
-        assert (out_dir / 'wn-a.json').exists()
+        n = builder_summaries.write_resource_summaries(out_dir)
+        assert n == 2
+        assert sorted(f.name for f in out_dir.iterdir()) == ['cili.json', 'wn-a.json']
 
     def test_class_stats_and_ili_coverage(self, builder_summaries, tmp_path):
         summary = _write_and_load(builder_summaries, tmp_path / 'summaries')
@@ -305,12 +307,12 @@ class TestWriteWordnetSummaries:
         out_dir.mkdir()
         stale = out_dir / 'stale-resource.json'
         stale.write_text('{}')
-        builder_summaries.write_wordnet_summaries(out_dir)
+        builder_summaries.write_resource_summaries(out_dir)
         assert not stale.exists()
 
-    def test_no_senses_resource_writes_nothing(self, builder, tmp_path):
-        """A resource with zero senses (e.g. CILI-only) gets no file."""
-        n = builder.write_wordnet_summaries(tmp_path / 'summaries')
+    def test_no_resources_no_files(self, builder, tmp_path):
+        """Nothing merged, no resources: no file."""
+        n = builder.write_resource_summaries(tmp_path / 'summaries')
         assert n == 0
 
     def test_direction_swaps_empty_without_config_path(self, builder_summaries, tmp_path):
@@ -319,7 +321,7 @@ class TestWriteWordnetSummaries:
 
     def test_direction_swaps_empty_when_config_missing(self, builder_summaries, tmp_path):
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, tmp_path / 'nope.json')
+        builder_summaries.write_resource_summaries(out_dir, tmp_path / 'nope.json')
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['directionSwaps'] == []
 
@@ -338,9 +340,65 @@ class TestWriteWordnetSummaries:
             },
         }))
         out_dir = tmp_path / 'summaries'
-        builder_summaries.write_wordnet_summaries(out_dir, swaps_path)
+        builder_summaries.write_resource_summaries(out_dir, swaps_path)
         summary = json.loads((out_dir / 'wn-a.json').read_text())
         assert summary['directionSwaps'] == [
             {'relationType': 'hypernym', 'reversed': 30496, 'comparable': 30498,
              'reversedShare': 0.9999},
         ]
+
+
+class TestWhatAResourceContributes:
+    """Every resource in the resources table gets a summary of what it
+    contributes, a wordnet or not: a wordnet (here OEWN), the GlossTag
+    layer, the machine-translated glosses (mtg), CILI and PWN."""
+
+    @pytest.fixture(scope='class')
+    def summaries(self, tmp_path_factory):
+        d = tmp_path_factory.mktemp('contributions')
+        concepts = [cyg.Concept(f'cili.i{n}', 'noun', f'i{n}') for n in (1, 2, 3)]
+        oewn = cyg.write_cyg(d / 'oewn.cyg', cyg.Header('oewn', 'OEWN', '2025', 'en'), [
+            *concepts,
+            cyg.Lexeme('oewn-dog-n', 'en', [cyg.Wordform('dog')]),
+            cyg.Lexeme('oewn-pet-n', 'en', [cyg.Wordform('pet')]),
+            cyg.Sense('oewn-dog__1.05.00..', 'oewn-dog-n', 'cili.i1'),
+            cyg.Sense('oewn-pet__1.05.00..', 'oewn-pet-n', 'cili.i2'),
+            cyg.Gloss('cili.i1', 'en', 'a domesticated canine'),
+            cyg.Gloss('cili.i2', 'en', 'an animal kept at home')])
+        layer = cyg.write_cyg(d / 'glosstag.cyg', cyg.Header('glosstag', 'GlossTag', '1', 'en'), [
+            cyg.Gloss('cili.i1', 'en', 'a member of the genus Canis, a pet',
+                      [(28, 31, 'oewn-pet__1.05.00..')],
+                      provenance=[cyg.Provenance('glosstag', '1', '02084071-n')])])
+        mtg = cyg.write_cyg(d / 'mtg.cyg', cyg.Header('mtg', 'MT', 'm', 'en'), [
+            cyg.Concept('cili.i3', 'noun', 'i3'),
+            cyg.Gloss('cili.i3', 'en', 'a cat', translated_from='fi',
+                      provenance=[cyg.Provenance('mtg', 'm')], source_text='kissa')])
+        build_test_db(d / 'c.db', d / 'p.db', [oewn, layer, mtg])
+        return {f.stem: json.loads(f.read_text()) for f in (d / 'summaries').iterdir()}
+
+    def test_every_resource_has_a_summary(self, summaries):
+        assert set(summaries) == {'oewn', 'glosstag', 'mtg', 'cili'}
+
+    def test_the_glosstag_layer(self, summaries):
+        gt = summaries['glosstag']
+        assert gt['glossCount'] == gt['glossesShown'] == 1
+        assert gt['glossAnnotations'] == 1
+        assert gt['provenance'] == {'glosses': 1}
+        assert 'classStats' not in gt               # not a wordnet
+
+    def test_the_machine_translations(self, summaries):
+        assert summaries['mtg']['translations'] == {'fi': 1}
+        assert summaries['mtg']['glossesShown'] == 1
+
+    def test_a_wordnet_has_both_parts(self, summaries):
+        """OEWN's gloss of dog lost to GlossTag's but is its provenance:
+        it glosses two concepts, and one gloss is its text."""
+        oewn = summaries['oewn']
+        assert oewn['glossCount'] == 2 and oewn['glossesShown'] == 1
+        assert oewn['provenance']['senses'] == 2
+        assert 'glossAnnotations' not in oewn and 'translations' not in oewn
+        assert oewn['classStats'] == [{'class': 'noun', 'count': 2, 'iliCount': 2}]
+
+    def test_cili_without_a_file(self, summaries):
+        """No cili.cyg was merged: CILI's row is there, with nothing of its own."""
+        assert summaries['cili'] == {}

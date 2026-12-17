@@ -229,7 +229,7 @@ def build_test_db(db_path: Path, prov_path: Path,
     sources.write_text(json.dumps({'wn-en': {
         'file': 'wn-en-1.0.xml', 'url': 'https://example.org/releases/wn-en-1.0.tar.xz',
         'extras': 'wn-en', 'requires': None}}))
-    b.write_wordnet_summaries(db_path.parent / 'summaries', sources_path=sources,
+    b.write_resource_summaries(db_path.parent / 'summaries', sources_path=sources,
                               with_lmf=True)
 
     build_version = '20260101000000'

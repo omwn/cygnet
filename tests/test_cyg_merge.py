@@ -454,10 +454,11 @@ class TestCiliAndMtg:
         for rowid in local:
             assert len(_prov(db, 'concepts', rowid)) == 1 and _prov(db, 'concept_ids', rowid) == []
 
-    def test_a_wordnet_gloss_of_another_text_does_not_join_cilis(self, db):
+    def test_a_wordnet_gloss_of_another_text_joins_cilis(self, db):
         """CILI's English gloss is kept before lmf-xx's and mtg's
-        (ENGLISH_GLOSS_PRIORITY); theirs have other texts, so they are
-        dropped, not recorded as its provenance."""
+        (ENGLISH_GLOSS_PRIORITY).  Theirs have other texts: lmf-xx's is
+        recorded as its provenance all the same, mtg's machine translation
+        is dropped."""
         rows = db.execute('''SELECT pr.code FROM glosses d
             JOIN languages l ON l.rowid = d.language_rowid
             JOIN p.provenance pv ON pv.item_rowid = d.rowid
@@ -465,7 +466,7 @@ class TestCiliAndMtg:
             JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
             WHERE d.concept_rowid = ? AND l.code = 'en' ORDER BY pv.rowid''',
             (_concept(db, 'i3'),)).fetchall()
-        assert [c for (c,) in rows] == ['pwn']
+        assert [c for (c,) in rows] == ['pwn', 'lmf-xx']
 
     def test_glosstag_annotation_resolves_once_its_wordnet_is_merged(self, db):
         (_s, koira), = _senses_of(db, 'koira')

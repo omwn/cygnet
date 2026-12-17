@@ -184,9 +184,11 @@ def main() -> None:
     if superseded:
         print('  English glosses that lost to a better one (GlossTag, CILI, OEWN, others):')
         for resource, counts in sorted(superseded.items()):
-            print(f"    {resource}: {counts.get('same text', 0):,} with the same text "
-                  f"(kept as provenance), {counts.get('other text', 0):,} with another "
-                  f"(dropped)")
+            print(f"    {resource}: {counts.get('same text', 0):,} with the same text, "
+                  f"{counts.get('other text', 0):,} with another (kept as provenance)"
+                  + (f", {counts['translation of other text']:,} machine translations "
+                     f"of another text (dropped)"
+                     if counts.get('translation of other text') else ''))
     print(f'  Examples: {builder.n_examples:,}')
     print(f'  Sense relations: {builder.n_sense_rels:,}')
     print(f'  Concept relations: {builder.n_concept_rels:,}')
@@ -270,10 +272,10 @@ def main() -> None:
     n_pictograms = builder.load_arasaac(ARASAAC_MAPPING_PATH)
     print(f'  {n_pictograms:,} concepts with a pictogram')
 
-    print('\nPhase 8: Writing per-wordnet summaries...')
+    print('\nPhase 8: Writing the resource summaries...')
     summaries_dir = db_path.parent / 'summaries'
     direction_swaps_path = input_dir / DIRECTION_SWAP_CONFIG_FILENAME
-    n_summaries = builder.write_wordnet_summaries(summaries_dir, direction_swaps_path,
+    n_summaries = builder.write_resource_summaries(summaries_dir, direction_swaps_path,
                                                   input_dir / SOURCES_NAME,
                                                   with_lmf=args.with_lmf)
     print(f'  {n_summaries:,} summary file(s) written to {summaries_dir}')

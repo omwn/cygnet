@@ -173,10 +173,13 @@ The glosses of a concept, at most one per language.  In English the
 kept gloss is GlossTag's, then CILI's, then OEWN's, then any other's
 (`merge.ENGLISH_GLOSS_PRIORITY`; of two of the same rank the first merged
 wins), whatever the order the files are merged in.  An English gloss that
-loses becomes the kept gloss's provenance if its text is the same (case
-and spacing aside, `fold_gloss()`), and is dropped if not: a concept
-never has two English glosses, and a gloss's provenance names only the
-sources that give its text.  The merge log counts both, per resource (Step 5).  In another language the
+loses becomes the kept gloss's provenance, whatever its text: a concept
+never has two English glosses, and a gloss's provenance names every
+source that glosses the concept in English, not only those that give its
+text (case and spacing aside, `fold_gloss()`).  The one exception is a
+machine translation (`translated_from`) of another text, which is
+dropped, as no source's own gloss.  The merge log counts them, per
+resource (Step 5), by whether the text was the same.  In another language the
 first file to give one wins, and a later gloss only adds its
 provenance.
 
@@ -205,7 +208,7 @@ the stored gloss text (`start_offset` and `end_offset` count code
 points, the end exclusive) and the OEWN sense its words are tagged with.
 A GlossTag gloss is its concept's one English gloss (above).  GlossTag
 tags with PWN 3.0 sense keys; Step 3 resolves each to an OEWN sense id
-(99.8% of them), and the merge resolves the ids to senses once OEWN is
+(99.6% of the tagged words; the rest are left out), and the merge resolves the ids to senses once OEWN is
 merged (`resolve_pending_annotations()`); an annotation whose sense no
 merged file has is dropped.
 

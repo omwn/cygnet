@@ -123,10 +123,10 @@ and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
    continuation of the Princeton WordNet Gloss Corpus (downloaded to
    `bin/glosstag/` at a pinned commit, each file checked against
    `cygnet_build/data/glosstag-ann.sha256`).  Each PWN 3.0 sense key is
-   resolved to an OEWN sense (by OEWN's sense id for the key; else by
-   the ILI of the key's synset and the lemma; else by the one OEWN sense
-   of the lemma in the key's lexicographer file);
-   `bin/glosstag_log.json` lists the keys left unresolved.  The layer is
+   resolved to an OEWN sense (by OEWN's sense id for the key, else by
+   the ILI of the key's synset and the lemma; no other guess);
+   `bin/glosstag_log.json` lists the keys left unresolved, which are left
+   out.  The layer is
    not a wordnet.  The merge keeps its gloss as the concept's English
    gloss, before CILI's and OEWN's, and the web page links each tagged
    word to its sense;

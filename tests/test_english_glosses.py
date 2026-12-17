@@ -132,15 +132,16 @@ class TestEnglishLabelledGlosses:
         """)]
         assert 'wn-fi' in resources
 
-    def test_another_english_gloss_of_the_same_rank_is_dropped(self, builder, tmp_path):
-        """With another text, it is dropped (ENGLISH_GLOSS_PRIORITY): the
-        first of the same rank stays, and the loser is not its provenance."""
+    def test_another_english_gloss_of_the_same_rank_is_provenance(self, builder, tmp_path):
+        """With another text, the first of the same rank stays
+        (ENGLISH_GLOSS_PRIORITY), and the loser is still its provenance:
+        wn-fi glosses the concept in English too."""
         found = _merge(builder, tmp_path, _gloss(
             'cili.i1', 'en', 'a domesticated member of the genus Canis'))
         assert found == {'en': ['dog']}
         assert builder.english_glosses_superseded['wn-fi'] == {'other text': 1}
         builder._flush_all()
-        assert not builder.prov_cur.execute("""
+        assert builder.prov_cur.execute("""
             SELECT COUNT(*) FROM provenance p
             JOIN prov_tables t ON t.rowid = p.table_rowid
             JOIN prov_resources r ON r.rowid = p.resource_rowid

@@ -628,10 +628,13 @@ as described.
     it keeps GlossTag's, then CILI's, then OEWN's, then any other's
     (`merge.ENGLISH_GLOSS_PRIORITY`; of two of the same rank the first merged
     wins), whatever the order the files are merged in.  An English gloss that
-    loses becomes the kept gloss's provenance if its text is the same (case
-    and spacing aside, `fold_gloss()`), and is dropped if not: a concept
-    never has two English glosses, and a gloss's provenance names only the
-    sources that give its text.  The merge log counts both, per resource.  In
+    loses becomes the kept gloss's provenance, whatever its text: a concept
+    never has two English glosses, and a gloss's provenance names every
+    source that glosses the concept in English, not only those that give its
+    text (case and spacing aside, `fold_gloss()`).  The one exception is a
+    machine translation (`translated_from`) of another text, which is
+    dropped, as no source's own gloss.  The merge log counts them, per
+    resource, by whether the text was the same.  In
     another language it keeps the first, and adds the provenance of later
     ones to it.  It drops a non-English gloss that only copies the
     concept's English one.
@@ -763,9 +766,12 @@ of adjacent words) names an OEWN sense.  GlossTag tags with PWN 3.0 sense
 keys; Step 3 resolves each to the id OEWN makes from the key
 (`necessary%3:00:00::` -> `oewn-necessary__3.00.00..`; in the lemma `-`
 is `--` and `'` is `-apos-`), or, where OEWN changed the key, to the
-sense of the key's lemma in the OEWN concept of the key's ILI, or else
-to the one OEWN sense of the lemma in the key's lexicographer file.
-`bin/glosstag_log.json` lists the keys left unresolved.  Of expressions
+sense of the key's lemma in the OEWN concept of the key's ILI.  A key
+resolved neither way is left out: there is no guess by lemma and
+lexicographer file (checked by hand, such guesses were often wrong:
+`cultivate%2:36:00::`, "foster the growth of", is not OEWN's "prepare
+for crops"), and CILI's `superseded_by` names no successor for an ILI
+OEWN dropped.  `bin/glosstag_log.json` lists the keys left unresolved.  Of expressions
 that share words only one is kept (hand tagging first, then the longer),
 since spans may not overlap; a word tagged with several senses takes the
 first.

@@ -253,10 +253,14 @@ BOOKKEEPING_RESOURCES = ('cili', GLOSSTAG_RESOURCE, 'mtg')
 # id) that brings it, best first: GlossTag's, CILI's, OEWN's; any other
 # resource comes after these, and of two of the same rank the first
 # merged is kept.  A gloss that loses is recorded as provenance of the
-# kept one if its text is the same (fold_gloss()); otherwise it is dropped
-# (MergeBuilder.english_glosses_superseded counts both).  Glosses in other
-# languages are not ranked: the first is kept, and later ones add their
-# provenance.
+# kept one, whether its text is the same (fold_gloss()) or not: the
+# provenance of a gloss names every resource that glosses the concept in
+# that language, not only those with its wording.  The exception is a
+# machine translation (translated_from) of another text, which is dropped:
+# it is no resource's own gloss of the concept.
+# (MergeBuilder.english_glosses_superseded counts them all.)  Glosses in
+# other languages are not ranked: the first is kept, and later ones add
+# their provenance, whatever their text.
 ENGLISH_GLOSS_PRIORITY = (GLOSSTAG_RESOURCE, 'cili', 'oewn')
 
 
@@ -755,11 +759,19 @@ class MergeBuilder:
         # its folded text), for ENGLISH_GLOSS_PRIORITY
         self._english_gloss_kept: dict[tuple[int, int], tuple[int, str]] = {}
         self._english_gloss_resource: dict[int, str] = {}     # gloss rowid -> resource
+        self._english_gloss_translated: set[int] = set()     # machine translations
         # Glosses replaced by a better English gloss: old rowid -> (new
-        # rowid, whether its provenance is kept), applied after each file
+        # rowid, whether its provenance moves to it: not for a machine
+        # translation of another text), applied after each file
         # (_apply_gloss_replacements())
         self._gloss_replaced: dict[int, tuple[int, bool]] = {}
         self._glosses_removed: set[int] = set()
+        # The resource whose text each gloss is, by gloss rowid, as an
+        # index into _gloss_resource_codes (0: none), for the resource
+        # summaries (write_resource_summaries())
+        self._gloss_resource_codes: list[str] = ['']
+        self._gloss_resource_index: dict[str, int] = {'': 0}
+        self._gloss_resource = array('H', [0])
         self._sense_keys: set[tuple[int, int]] = set()
         # Maps (source, target, type_rowid) → resource_code
         self._concept_rel_keys: dict[tuple[int, int, int], str] = {}
@@ -840,8 +852,8 @@ class MergeBuilder:
         self._english_glosses: dict[int, set[str]] = {}
         self.english_glosses_dropped: dict[str, int] = {}
         # English glosses that lost to a better one (ENGLISH_GLOSS_PRIORITY),
-        # by resource: {'same text': n (now provenance), 'other text': n
-        # (dropped)}
+        # by resource: {'same text': n, 'other text': n} (now provenance of
+        # the kept gloss), {'translation of other text': n} (dropped)
         self.english_glosses_superseded: dict[str, dict[str, int]] = {}
 
         # Counters for progress reporting
@@ -1143,10 +1155,10 @@ class MergeBuilder:
         """Add a gloss: one per (concept, language) is kept.  Of English
         glosses the best by ENGLISH_GLOSS_PRIORITY (of *resource*) is kept,
         replacing one already merged; a gloss that loses becomes the
-        kept one's provenance if its text is the same, and is dropped if
-        not.  Of other languages the first is kept, and a later one only
-        adds its provenance.  A non-English copy of an English gloss is
-        dropped.
+        kept one's provenance, whatever its text, but for a machine
+        translation of another text, which is dropped.  Of other languages
+        the first is kept, and a later one only adds its provenance.  A
+        non-English copy of an English gloss is dropped.
 
         Args:
             concept: The defined concept's id.
@@ -1179,23 +1191,27 @@ class MergeBuilder:
                 return
             kept_rank, kept_folded = self._english_gloss_kept[key]
             if rank >= kept_rank:
-                self._supersede(resource, folded == kept_folded)
-                if folded == kept_folded:
+                if self._supersede(resource, folded == kept_folded, bool(translated_from)):
                     self.n_prov += self._insert_prov('glosses', self._gloss_keys[key], prov)
                 return
             replaced = self._gloss_keys[key]
             loser = self._english_gloss_resource.get(replaced, '')
-            self._supersede(loser, folded == kept_folded)
+            keep = self._supersede(loser, folded == kept_folded,
+                                   replaced in self._english_gloss_translated)
         gloss_rowid = self._next_gloss_id
         self._next_gloss_id += 1
         self._gloss_keys[key] = gloss_rowid
+        self._note_gloss_resource(gloss_rowid, resource)
         if english:
             self._english_gloss_kept[key] = (rank, folded)
             self._english_gloss_resource[gloss_rowid] = resource
             if replaced is not None:
-                self._gloss_replaced[replaced] = (gloss_rowid, folded == kept_folded)
+                self._gloss_replaced[replaced] = (gloss_rowid, keep)
                 del self._english_gloss_resource[replaced]
+                self._english_gloss_translated.discard(replaced)
                 self.n_glosses -= 1
+            if translated_from:
+                self._english_gloss_translated.add(gloss_rowid)
         translated_from_rowid = self._lang_rowid(translated_from) if translated_from else None
         self._glosses_buf.append(
             (gloss_rowid, concept_rowid, text, lang_rowid, translated_from_rowid, int(truncated))
@@ -1209,16 +1225,34 @@ class MergeBuilder:
             else:
                 self._pending_gloss_annotations.append((gloss_rowid, start, end, sense))
 
-    def _supersede(self, resource: str, same_text: bool) -> None:
-        """Count an English gloss of *resource* that lost to a better one."""
+    def _note_gloss_resource(self, gloss_rowid: int, resource: str) -> None:
+        """Record that the gloss *gloss_rowid* is *resource*'s text."""
+        index = self._gloss_resource_index.get(resource)
+        if index is None:
+            index = self._gloss_resource_index[resource] = len(self._gloss_resource_codes)
+            self._gloss_resource_codes.append(resource)
+        while len(self._gloss_resource) <= gloss_rowid:
+            self._gloss_resource.append(0)
+        self._gloss_resource[gloss_rowid] = index
+
+    def _supersede(self, resource: str, same_text: bool, translation: bool) -> bool:
+        """Count an English gloss of *resource* that lost to a better one.
+
+        Returns:
+            Whether it becomes the kept gloss's provenance: unless it is a
+            machine translation of another text.
+        """
         counts = self.english_glosses_superseded.setdefault(resource, {})
-        what = 'same text' if same_text else 'other text'
+        what = ('same text' if same_text else
+                'translation of other text' if translation else 'other text')
         counts[what] = counts.get(what, 0) + 1
+        return what != 'translation of other text'
 
     def _apply_gloss_replacements(self) -> None:
         """Remove the English glosses a better one replaced (_add_gloss()),
         with their annotations; move their provenance to the gloss that
-        replaced them where the text is the same, and drop it otherwise."""
+        replaced them, but for a machine translation of another text's,
+        which is dropped."""
         if not self._gloss_replaced:
             return
         self._flush_glosses()
@@ -2126,7 +2160,7 @@ class MergeBuilder:
         Returns:
             The number of rows removed, by table.  The rowids of the
             concepts, senses and concept relations removed stay in
-            ``left_out``, for write_wordnet_summaries().
+            ``left_out``, for write_resource_summaries().
         """
         counts: dict[str, int] = {}
 
@@ -2977,11 +3011,12 @@ class MergeBuilder:
             entry['subtypeLabel'] = label
         return entry
 
-    def write_wordnet_summaries(
+    def write_resource_summaries(
         self, out_dir: Path, direction_swaps_path: Path | None = None,
         sources_path: Path | None = None, with_lmf: bool = False,
     ) -> int:
-        """Precompute per-resource stats for the Wordnets-tab detail view.
+        """Precompute the summary of each resource (each row of the
+        resources table), for its page on the Wordnets tab.
 
         This used to be a live query the browser ran every time a visitor
         opened a wordnet's detail page: build a temp table of that
@@ -3015,7 +3050,18 @@ class MergeBuilder:
                 its cleaned file is packaged as, so the page never links
                 to an archive that was not made.
 
-        A summary has ``classStats`` (``class``, ``count`` of concepts and
+        Every resource's summary says what it contributes
+        (resource_contributions()): ``glossCount``, the glosses its
+        provenance is on; ``provenance``, its provenance rows by table
+        (``concepts``, ``concept_ids``, ``senses``, ``glosses``,
+        ``examples``, ...); and, where there are any, ``glossesShown``,
+        the glosses whose text is its own, ``glossAnnotations``, the
+        tagged words of those glosses, and ``translations``, those of them
+        that are machine translations, by the language translated from.
+        Those three are known only to the builder that merged the files.
+
+        A wordnet (a resource with senses, or a concepts lexicon) also has
+        ``classStats`` (``class``, ``count`` of concepts and
         ``iliCount`` of those with an ILI, per class), ``iliPct``,
         ``glossCount``, ``exampleCount``, ``examples`` (up to five lemmas
         per class: ``class``, ``form``, ``concept``), and the relations of
@@ -3039,6 +3085,7 @@ class MergeBuilder:
         Returns:
             Number of summary files written.
         """
+        contributions = self.resource_contributions()
         sources: dict[str, dict] = {}
         if sources_path is not None and sources_path.exists():
             sources = json.loads(sources_path.read_text(encoding='utf-8'))
@@ -3062,7 +3109,6 @@ class MergeBuilder:
         core_rel_order = '(cs.core = 0),'
 
         senses_table = self._prov_table_rowid('senses')
-        glosses_table = self._prov_table_rowid('glosses')
 
         # One pass over each provenance subset, grouped by resource in
         # Python -- avoids re-scanning provenance.db once per resource
@@ -3075,13 +3121,6 @@ class MergeBuilder:
             (senses_table,),
         ):
             resource_senses.setdefault(code, set()).add(item_rowid)
-
-        gloss_counts: dict[str, int] = dict(self.prov_cur.execute(
-            'SELECT pr.code, COUNT(*) FROM provenance p '
-            'JOIN prov_resources pr ON p.resource_rowid = pr.rowid '
-            'WHERE p.table_rowid = ? GROUP BY pr.code',
-            (glosses_table,),
-        ).fetchall())
 
         lang_by_code: dict[str, str] = dict(self.cur.execute(
             'SELECT r.code, l.code FROM resources r '
@@ -3243,9 +3282,9 @@ class MergeBuilder:
             ]
 
             summary = {
+                **contributions.get(code, {}),
                 'classStats': class_stats,
                 'iliPct': ili_pct,
-                'glossCount': gloss_counts.get(code),
                 'exampleCount': ex_count,
                 'examples': examples,
                 'conceptRelations': concept_relations,
@@ -3272,7 +3311,68 @@ class MergeBuilder:
 
         self.cur.execute('DROP TABLE _sum_senses')
         self.cur.execute('DROP TABLE _sum_concepts')
+        # The other resources (CILI, GlossTag, the machine translations,
+        # PWN, ...): what they contribute, and nothing else.
+        for (code,) in self.cur.execute('SELECT code FROM resources').fetchall():
+            if code in resource_senses:
+                continue
+            (out_dir / f'{code}.json').write_text(
+                json.dumps(contributions.get(code, {}), ensure_ascii=False,
+                           separators=(',', ':')),
+                encoding='utf-8',
+            )
+            n_written += 1
         return n_written
+
+    def resource_contributions(self) -> dict[str, dict]:
+        """What each resource contributes, for its summary
+        (write_resource_summaries()): {code: {'glossCount', 'provenance',
+        and where there are any 'glossesShown', 'glossAnnotations',
+        'translations'}}.
+        """
+        out: dict[str, dict] = {}
+        for code, table, n in self.prov_cur.execute(
+            'SELECT pr.code, pt.name, COUNT(*) FROM provenance p '
+            'JOIN prov_resources pr ON pr.rowid = p.resource_rowid '
+            'JOIN prov_tables pt ON pt.rowid = p.table_rowid '
+            'GROUP BY p.resource_rowid, p.table_rowid'
+        ):
+            out.setdefault(code, {'glossCount': None, 'provenance': {}})['provenance'][table] = n
+        for entry in out.values():
+            entry['glossCount'] = entry['provenance'].get('glosses')
+            entry['provenance'] = dict(sorted(entry['provenance'].items()))
+
+        # Whose text each gloss is (_note_gloss_resource()), as merged by
+        # this builder; nothing if it merged no files.
+        codes, of_gloss = self._gloss_resource_codes, self._gloss_resource
+
+        def resource_of(rowid: int) -> str:
+            return codes[of_gloss[rowid]] if rowid < len(of_gloss) else ''
+
+        def add(code: str, field: str, n: int = 1, key: str | None = None) -> None:
+            if not code:
+                return
+            entry = out.setdefault(code, {'glossCount': None, 'provenance': {}})
+            if key is None:
+                entry[field] = entry.get(field, 0) + n
+            else:
+                counts = entry.setdefault(field, {})
+                counts[key] = counts.get(key, 0) + n
+
+        if len(of_gloss) > 1:
+            for rowid, translated_from in self.cur.execute(
+                'SELECT g.rowid, l.code FROM glosses g '
+                'LEFT JOIN languages l ON l.rowid = g.translated_from_rowid'
+            ):
+                code = resource_of(rowid)
+                add(code, 'glossesShown')
+                if translated_from:
+                    add(code, 'translations', key=translated_from)
+            for rowid, n in self.cur.execute(
+                'SELECT gloss_rowid, COUNT(*) FROM gloss_annotations GROUP BY gloss_rowid'
+            ):
+                add(resource_of(rowid), 'glossAnnotations', n)
+        return out
 
     def write_search_index(self, data_dir: Path, version: str,
                            layout: PackLayout | None = None) -> dict:

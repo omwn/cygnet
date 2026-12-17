@@ -277,7 +277,7 @@ The summary page shows:
 - **Coverage** — concept/sense counts (from the manifest's resources), ILI %, gloss count, example count, and a class table with up to 5 example lemmas per class (ordered: core concepts first, then lower-cased/non-ASCII forms, then by sense number)
 - **Concept relations** and **Sense relations** — each relation type once, in its stored direction, labelled from `relations.json`, with count and a clickable example pair (`source → target`); example selection prefers core concepts and pairs where the target has a lemma in the wordnet's language
 
-The data is the wordnet's summary file (`summaries/<code>.json`, written by `write_wordnet_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
+The data is the wordnet's summary file (`summaries/<code>.json`, written by `write_resource_summaries()`), fetched when the page is opened and cached for the session in `_summaryCache`.
 
 ### Core concepts (`concepts.core`)
 

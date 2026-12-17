@@ -204,9 +204,9 @@ def test_sense_key_to_oewn_id(key, sense_id):
 
 def _oewn_cyg(path: Path) -> Path:
     """An OEWN .cyg file: member (its key unchanged), genus (renumbered:
-    found by ILI and lemma), home plate (its synset merged into another:
-    found by lemma and lexicographer file), baseball pitch; canis is not
-    there.  Its glosses: dog's and member's differ from CILI's, genus's
+    found by ILI and lemma), home plate (renumbered, its synset merged
+    into another: not found, though it is the one home plate sense of its
+    lexicographer file), baseball pitch; canis is not there.  Its glosses: dog's and member's differ from CILI's, genus's
     is the same but for case and spacing."""
     concepts = [cyg.Concept(f'cili.{i}', 'noun', i) for i in ('i3', 'i60', 'i61', 'i70', 'i71')]
     lexemes = [cyg.Lexeme(f'oewn-{w.replace(" ", "_")}-n', 'en', [cyg.Wordform(w)])
@@ -236,7 +236,7 @@ def _ili_of(tsv):
     return {row.original_id: row.ili for row in read_cili_tsv(tsv)}
 
 
-def test_resolve_by_key_by_ili_and_lemma_and_by_lexfile(glosstag_files):
+def test_resolve_by_key_and_by_ili_and_lemma(glosstag_files):
     data, tsv, oewn_path = glosstag_files
     oewn = gt.OewnSenses.from_cyg(oewn_path)
     ili_of = _ili_of(tsv)
@@ -244,9 +244,10 @@ def test_resolve_by_key_by_ili_and_lemma_and_by_lexfile(glosstag_files):
     assert (r.sense, r.how) == ('oewn-member__1.05.00..', 'sense key')
     r = oewn.resolve('genus%1:14:00::', data['keys'], ili_of)
     assert (r.sense, r.how) == ('oewn-genus__1.14.01..', 'ILI and lemma')
+    # No guess by lemma and lexicographer file, though OEWN has one
+    # home plate sense in noun.artifact
     r = oewn.resolve('home_plate%1:06:00::', data['keys'], ili_of)
-    assert r.sense == 'oewn-home_plate__1.06.01..'
-    assert r.how == 'lemma and lexicographer file (not a PWN 3.0 sense key)'
+    assert (r.sense, r.how) == (None, 'not a PWN 3.0 sense key')
     r = oewn.resolve('canis%1:05:00::', data['keys'], ili_of)
     assert (r.sense, r.how) == (None, 'not a PWN 3.0 sense key')
     # The key's synset is known, its ILI too, but OEWN has no such concept
@@ -273,10 +274,11 @@ def test_write_glosstag_cyg(glosstag_files, tmp_path):
         ('member', 'oewn-member__1.05.00..'), ('genus', 'oewn-genus__1.14.01..')]
     assert dog.provenance == [cyg.Provenance('glosstag', gt.GLOSSTAG_VERSION, '02084071-n')]
     assert [sid for _s, _e, sid in glosses['cili.i10'].annotations] == [
-        'oewn-baseball_pitch__1.04.00..', 'oewn-home_plate__1.06.01..']
+        'oewn-baseball_pitch__1.04.00..']
     assert unresolved == {'canis%1:05:00::\tnot a PWN 3.0 sense key': 1,
-                          'far%3:00:00::\tnot a PWN 3.0 sense key': 1}
-    assert stats['tokens'] == 4 and stats['glosses with a tagged word'] == 2
+                          'far%3:00:00::\tnot a PWN 3.0 sense key': 1,
+                          'home_plate%1:06:00::\tnot a PWN 3.0 sense key': 1}
+    assert stats['tokens'] == 3 and stats['glosses with a tagged word'] == 2
 
 
 def test_find_oewn_takes_the_planned_file(tmp_path):
@@ -327,21 +329,48 @@ def _english_glosses(conn):
 def test_glosstag_gloss_is_kept_first_then_cilis_then_oewns(glosstag_files, tmp_path, order):
     """A concept's English gloss is GlossTag's, then CILI's, then OEWN's,
     whatever the order the files are merged in.  One that loses is the
-    kept one's provenance if its text is the same, and is dropped if not."""
+    kept one's provenance, whatever its text."""
     glosses = _english_glosses(_merged(glosstag_files, tmp_path, order))
-    # CILI's `Canis' and OEWN's own gloss differ from GlossTag's: dropped
-    assert glosses['i3'] == ('a member of the genus Canis', ['glosstag'])
+    # CILI's `Canis' and OEWN's own gloss differ from GlossTag's: their
+    # provenance joins all the same (CILI's is PWN 3.0's)
+    assert glosses['i3'] == ('a member of the genus Canis', ['glosstag', 'oewn', 'pwn'])
     # CILI's text is the same: its provenance (PWN 3.0) joins
     assert glosses['i10'] == ('(of a baseball pitch) on the far side of home plate',
                               ['glosstag', 'pwn'])
     # OEWN's text is the same as both
     assert glosses['i61'] == ('a taxonomic group', ['glosstag', 'oewn', 'pwn'])
     # No GlossTag gloss: CILI's is kept before OEWN's, which differs
-    assert glosses['i60'] == ('one of the persons who compose a social group', ['pwn'])
+    assert glosses['i60'] == ('one of the persons who compose a social group',
+                              ['oewn', 'pwn'])
+
+
+@pytest.mark.parametrize('translation_first', [True, False])
+def test_a_losing_machine_translation_of_another_text_is_dropped(tmp_path, translation_first):
+    """A machine translation that loses to a better English gloss is not
+    the kept gloss's provenance unless its text is the same: it is no
+    source's own gloss of the concept.  Whichever is merged first."""
+    concept = cyg.Concept('cili.i3', 'noun', 'i3')
+    oewn = cyg.write_cyg(tmp_path / 'oewn.cyg', cyg.Header('oewn', 'OEWN', '2025', 'en'), [
+        concept, cyg.Gloss('cili.i3', 'en', 'a domesticated canine'),
+        cyg.Concept('cili.i4', 'noun', 'i4'), cyg.Gloss('cili.i4', 'en', 'a pet that barks')])
+    mtg = cyg.write_cyg(tmp_path / 'mtg.cyg', cyg.Header('mtg', 'MT', 'm', 'en'), [
+        concept, cyg.Gloss('cili.i3', 'en', 'a barking pet', translated_from='fi',
+                           provenance=[cyg.Provenance('mtg', 'm')], source_text='haukkuva'),
+        cyg.Concept('cili.i4', 'noun', 'i4'),
+        cyg.Gloss('cili.i4', 'en', 'A pet that  barks', translated_from='fi',
+                  provenance=[cyg.Provenance('mtg', 'm')], source_text='haukku')])
+    db_dir = tmp_path / 'db'
+    db_dir.mkdir()
+    build_test_db(db_dir / 'c.db', db_dir / 'p.db', [mtg, oewn] if translation_first else [oewn, mtg])
+    glosses = _english_glosses(_open_db(db_dir))
+    assert glosses['i3'] == ('a domesticated canine', ['oewn'])
+    # The same text but for case and spacing: the translation's provenance joins
+    assert glosses['i4'] == ('a pet that barks', ['mtg', 'oewn'])
 
 
 def test_cilis_gloss_is_kept_before_oewns_merged_first(tmp_path):
-    """The rank is the resource's, not the merge order's."""
+    """The rank is the resource's, not the merge order's.  The OEWN gloss
+    it replaces, though of another text, leaves its provenance to it."""
     tsv = tmp_path / 'cili.tsv'
     tsv.write_text(_CILI_TSV, encoding='utf-8')
     write_cili_cyg(tsv, tmp_path / 'cili.cyg')
@@ -350,7 +379,7 @@ def test_cilis_gloss_is_kept_before_oewns_merged_first(tmp_path):
     db_dir.mkdir()
     build_test_db(db_dir / 'c.db', db_dir / 'p.db', [oewn, tmp_path / 'cili.cyg'])
     glosses = _english_glosses(_open_db(db_dir))
-    assert glosses['i3'] == ("a member of the genus `Canis'", ['pwn'])
+    assert glosses['i3'] == ("a member of the genus `Canis'", ['oewn', 'pwn'])
     assert glosses['i61'] == ('a taxonomic group', ['oewn', 'pwn'])
 
 
@@ -372,8 +401,7 @@ def test_merged_glosstag_gloss_points_at_oewn_senses(glosstag_files, tmp_path, o
     assert [(text[s:e], sid, ili) for text, s, e, sid, ili in rows] == [
         ('member', 'oewn-member__1.05.00..', 'i60'),
         ('genus', 'oewn-genus__1.14.01..', 'i61'),
-        ('baseball pitch', 'oewn-baseball_pitch__1.04.00..', 'i71'),
-        ('home plate', 'oewn-home_plate__1.06.01..', 'i70')]
+        ('baseball pitch', 'oewn-baseball_pitch__1.04.00..', 'i71')]
 
 
 def test_annotations_go_into_cili_cyg(tmp_path):

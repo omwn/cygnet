@@ -2276,7 +2276,7 @@ class TestWordnetSummaryDetailedStats:
     lemmas, relation-type distributions).
 
     These come from a precomputed per-resource JSON file (see
-    MergeBuilder.write_wordnet_summaries()), not a live provenance.db
+    MergeBuilder.write_resource_summaries()), not a live provenance.db
     query, so no provenance auto-load is needed here.
     """
 
