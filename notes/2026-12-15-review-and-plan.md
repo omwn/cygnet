@@ -1091,3 +1091,40 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
   `mtg` and PWN are not in the Wordnets table but under it as "Other
   resources".  Screenshots: `notes/screenshots/resource-glosstag-*.png`,
   `wordnets-*.png`.
+
+## gloss_language "labelled"; OPUS-MT for English glosses everywhere (2026-12-17)
+
+- **`gloss_language`** is either `"labelled"` (the source gives every
+  Definition a valid `language`; one without, or with an invalid code, is
+  an error and the source fails to clean, naming the synset) or a code (the
+  language of the Definitions the source leaves unlabelled; a valid label
+  always wins).  Step 1 prints per source and language how many glosses
+  took their language from the label and how many from `gloss_language`
+  (`cyg.gloss_language_from` in the cleaning log).  A survey of
+  `bin/raw_wns`: Estonian WordNet, the Hmong Ontology, Open Slovene
+  WordNet, OMW Kinship and OMW Pronouns label every Definition and are now
+  `"labelled"`; COW (1,324 en / 6,534 unlabelled), Wordnet Bahasa id (272 /
+  12,340) and zsm (130 / 1) and wnja (445 / 67,064) keep their code, with
+  the counts in a comment.  (The stale `ckbwn.xml` in raw_wns is labelled;
+  the KurdNet file the build uses is not.)
+- **OPUS-MT** (`cygnet_build/mt_engines.py`,
+  `cygnet_build/data/mt_models.toml`): the languages Argos has no model
+  for (af, gd, nso, tn, ve, xh, zu) are translated by Helsinki-NLP Marian
+  models through transformers on the CPU, each pinned to a commit, all
+  Apache-2.0.  A listed language never goes to Argos.  Each translation's
+  model is `argos-1` or e.g. `opus-mt-af-en@53646a6a13` (journal `model`,
+  Provenance `version`); reuse compares with the language's own model.
+  The `mtg` header now has a `url` and a `citation` crediting Argos and
+  OPUS-MT (README "Sources and acknowledgements" too).  `translate` extra:
+  + transformers, sentencepiece; `release.yml` caches `~/.cache/huggingface`.
+- **Argos sentence splitting**: where its stanza splitter cannot load (ms),
+  it is replaced by a punctuation splitter instead of the language failing.
+- Step 4 ends with "Concepts without an English gloss: N of M" by reason
+  (no gloss, no model, CILI, not translated), also in
+  `translations-status.json`; `paper_facts.py` has `english_glosses.*`.
+- Run on real glosses (CPU, M-series Mac, models cached after the first
+  download): 0.4–1.0 s a gloss, ~2 s to load a model; all ~2,860 glosses
+  of the seven languages take well under an hour.  Quality is uneven:
+  Afrikaans is good; the Bantu models and the Celtic one for Gaelic
+  sometimes hallucinate on short glosses (a gd gloss came out as EU
+  legislative boilerplate).  Malay now translates with Argos.

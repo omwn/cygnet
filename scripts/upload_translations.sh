@@ -28,7 +28,7 @@
 #                      local file and journal (after an interrupted
 #                      --retranslate-all run, use this, not the option again)
 # Requires: gh (GitHub CLI), authenticated with push access to this repo;
-# argostranslate (uv sync --extra translate, which build.sh does).
+# argostranslate and transformers (uv sync --extra translate, which build.sh does).
 
 set -euo pipefail
 

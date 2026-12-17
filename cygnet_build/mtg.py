@@ -6,8 +6,11 @@ resource ``mtg``: English glosses, each with what identifies the gloss it
 translates: its concept (``definiendum``), its language
 (``translated_from``), its exact text (``source_text``) and ``truncated``.
 Each gloss's ``Provenance`` names the MT model that made it
-(``version``); the root's ``version`` is the model of the run that last
-wrote the file.
+(``version``): ``argos-1`` (:data:`MT_MODEL`, Argos Translate) or, for a
+language Argos has no model for, the pinned OPUS-MT model of
+``cygnet_build/data/mt_models.toml`` (:mod:`cygnet_build.mt_engines`, e.g.
+``opus-mt-af-en@53646a6a13``).  The root's ``version`` is
+:data:`MT_MODEL`, its ``citation`` credits both engines.
 
 Which glosses need translating (the build's **source glosses**): the
 wordnets' non-English glosses, not themselves translations, of concepts
@@ -17,7 +20,8 @@ source's own id, or the shared concept of a multi-lexicon release.
 
 The comparison is per gloss.  A translation is **reused** when its
 (language, concept, exact source text) is still a source gloss and its
-model is the current one (:data:`MT_MODEL`); any other source gloss is
+model is the current one for its language (:data:`MT_MODEL`, or the
+language's OPUS-MT model); any other source gloss is
 translated afresh, and a translation whose source gloss has gone is
 dropped.  ``retranslate_all`` reuses nothing.  Translation can be given a
 time budget: what does not fit is left for the next run, and the file is
@@ -47,6 +51,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cygnet_build import mt_engines
 from cygnet_build.format import cyg
 from cygnet_build.lmf import collapse_whitespace
 from cygnet_build.merge import concept_of, is_english, shared_concept_ids
@@ -55,6 +60,7 @@ from cygnet_build.presynth import read_manifest
 # The resource the translations are attributed to.
 MT_RESOURCE = 'mtg'
 MT_LABEL = 'Machine-translated glosses'
+MT_URL = 'https://github.com/omwn/cygnet/releases/tag/translated-glosses'
 # The MT model.  Change it to have every gloss translated again.
 MT_MODEL = 'argos-1'
 # Journal records written before they named their model.
@@ -103,6 +109,17 @@ def _sources(cyg_dir: Path) -> list[Path]:
             and f.name not in ('cili.cyg', 'glosstag.cyg')]
 
 
+@dataclass
+class _Scan:
+    """What source_glosses() reads: the glosses to translate, and which of
+    the wordnets' concepts have any gloss, and an English one."""
+
+    glosses: list[SourceGloss]
+    concepts: set[str]
+    glossed: set[str]
+    english: set[str]
+
+
 def source_glosses(cyg_dir: Path) -> list[SourceGloss]:
     """The glosses of a .cyg directory's wordnets that need translating.
 
@@ -112,9 +129,15 @@ def source_glosses(cyg_dir: Path) -> list[SourceGloss]:
     Returns:
         The glosses, in file order, each (language, concept, text) once.
     """
+    return _scan(cyg_dir).glosses
+
+
+def _scan(cyg_dir: Path) -> _Scan:
     files = _sources(Path(cyg_dir))
     shared = shared_concept_ids(files)
     english: set[str] = set()
+    concepts: set[str] = set()
+    glossed: set[str] = set()
     found: list[SourceGloss] = []
     for path in files:
         wordnet = cyg.read_header(path).id
@@ -122,12 +145,14 @@ def source_glosses(cyg_dir: Path) -> list[SourceGloss]:
         for rec in cyg.iter_records(path):
             if isinstance(rec, cyg.Concept):
                 cid = concept_of(rec, shared)
+                concepts.add(cid)
                 if cid != rec.id:
                     remap[rec.id] = cid
             elif isinstance(rec, cyg.Gloss):
                 cid = remap.get(rec.definiendum, rec.definiendum)
                 if rec.translated_from:
                     continue
+                glossed.add(cid)
                 if is_english(rec.language):
                     english.add(cid)
                     continue
@@ -136,13 +161,26 @@ def source_glosses(cyg_dir: Path) -> list[SourceGloss]:
                     found.append(SourceGloss(cid, rec.language, text, rec.truncated, wordnet))
             elif not isinstance(rec, (cyg.Lexeme, cyg.Sense)):
                 break
+    # CILI's (and GlossTag's) English glosses of the CILI concepts
+    for name in ('cili.cyg', 'glosstag.cyg'):
+        path = Path(cyg_dir) / name
+        if not path.exists():
+            continue
+        for rec in cyg.iter_records(path):
+            if isinstance(rec, cyg.Gloss):
+                if rec.definiendum in concepts:
+                    glossed.add(rec.definiendum)
+                    if is_english(rec.language):
+                        english.add(rec.definiendum)
+            elif not isinstance(rec, (cyg.Concept, cyg.Lexeme, cyg.Sense)):
+                break
     seen: set[Key] = set()
     glosses = []
     for g in found:
         if g.concept not in english and g.key not in seen:
             seen.add(g.key)
             glosses.append(g)
-    return glosses
+    return _Scan(glosses, concepts, glossed, english)
 
 
 def wordnet_ids(cyg_dir: Path) -> list[str]:
@@ -177,7 +215,7 @@ def read_translations(path: Path) -> dict[Key, Translation]:
 
 def write_translations(path: Path, glosses: Iterable[SourceGloss],
                        translations: Mapping[Key, Translation], model: str = MT_MODEL,
-                       built_by: str | None = None) -> int:
+                       built_by: str | None = None, citation: str | None = None) -> int:
     """Write the translation file.
 
     Args:
@@ -188,12 +226,16 @@ def write_translations(path: Path, glosses: Iterable[SourceGloss],
         model: The current MT model, the root's version.  Each gloss's
             Provenance names the model that made it.
         built_by: What made the translations.
+        citation: What the resource cites (default: the MT engines,
+            mt_engines.citation()).
 
     Returns:
         The number of glosses written.
     """
+    if citation is None:
+        citation = mt_engines.citation(mt_engines.load_models())
     header = cyg.Header(id=MT_RESOURCE, label=MT_LABEL, version=model, language='en',
-                        built_by=built_by)
+                        url=MT_URL, citation=citation, built_by=built_by)
     n = 0
     seen: set[Key] = set()
     with cyg.CygWriter(path, header) as out:
@@ -281,11 +323,18 @@ class Report:
     translated: int = 0     # newly translated
     pending: int = 0        # left for a later run (no translator, out of time, a failure)
     no_model: int = 0       # in a language the model cannot translate
+    failed: int = 0         # of the pending: a model that could not be had, or that failed
     outdated: int = 0       # kept, with an older model, until translated again
     dropped: int = 0        # translations in the old file whose source gloss has gone
     out_of_time: bool = False
     changed: bool = False   # the file was written
     wordnets: dict[str, dict[str, int]] = field(default_factory=dict)
+    # the languages without a model, and their glosses
+    no_model_languages: dict[str, int] = field(default_factory=dict)
+    # the wordnets' concepts without an English gloss once the translations
+    # are merged, by reason (english_gaps())
+    without_english: dict[str, int] = field(default_factory=dict)
+    concepts: int = 0       # the wordnets' concepts
 
     @property
     def complete(self) -> bool:
@@ -298,7 +347,8 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
                         journal: Path | None = None, only: Iterable[str] | None = None,
                         retranslate_all: bool = False, budget: float | None = None,
                         log: Callable[[str], None] = print,
-                        clock: Callable[[], float] = time.monotonic) -> Report:
+                        clock: Callable[[], float] = time.monotonic,
+                        models: Mapping[str, str] | None = None) -> Report:
     """Bring the translation file up to date with a .cyg directory's glosses.
 
     Without a *translator* nothing is written: the file is only compared
@@ -312,7 +362,7 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
         cyg_dir: bin/cyg.
         path: The file (default cyg_dir/translations.cyg.gz).
         translator: The translator, or None.
-        model: The MT model.
+        model: The MT model (Argos'), and the file's version.
         journal: The journal (read, and appended to as glosses are
             translated), or None.
         only: Wordnet ids whose glosses to translate (default all); the
@@ -325,6 +375,9 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
             are up, the rest is left for the next run.
         log: Where progress goes.
         clock: The time in seconds (replaced in tests).
+        models: The model of each language another engine translates
+            (default: the OPUS-MT models of mt_models.toml); a gloss is
+            current when its translation is by its language's model.
 
     Returns:
         The report.
@@ -339,7 +392,14 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     path = Path(path or cyg_dir / TRANSLATIONS_NAME)
     start = clock()
     deadline = start + budget if budget else None
-    glosses = source_glosses(cyg_dir)
+    if models is None:
+        models = mt_engines.model_names(mt_engines.load_models())
+
+    def model_of(language: str) -> str:
+        return models.get(language, model)
+
+    scan = _scan(cyg_dir)
+    glosses = scan.glosses
     report = Report(glosses=len(glosses))
     if retranslate_all and translator is not None:
         log('  Retranslating every gloss: the old file and journal are not used')
@@ -356,7 +416,7 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     todo: dict[str, list[SourceGloss]] = {}
     for g in glosses:
         t = known.get(g.key)
-        if t is not None and t.model == model:
+        if t is not None and t.model == model_of(g.language):
             done[g.key] = Translation(collapse_whitespace(t.text), t.model, g.truncated)
             report.reused += 1
         elif translator is not None and (wanted is None or g.wordnet in wanted):
@@ -367,7 +427,7 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     report.dropped = sum(1 for k in old if k not in keys)
 
     if translator is not None:
-        _translate(todo, translator, model, journal, deadline, clock, done, report, log)
+        _translate(todo, translator, model_of, journal, deadline, clock, done, report, log)
         # A gloss not translated again keeps its translation by an older
         # model until it is.
         for g in glosses:
@@ -381,11 +441,47 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
             report.changed = True
     else:
         report.written = sum(1 for g in glosses if old.get(g.key) and old[g.key].text)
-    _per_wordnet(cyg_dir, glosses, done if translator is not None else old, report)
+    current = done if translator is not None else old
+    _per_wordnet(cyg_dir, glosses, current, report)
+    report.concepts = len(scan.concepts)
+    report.without_english = english_gaps(scan, current, report.no_model_languages)
     return report
 
 
-def _translate(todo: dict[str, list[SourceGloss]], translator: Translator, model: str,
+def english_gaps(scan: _Scan, translations: Mapping[Key, Translation],
+                 no_model: Iterable[str] = ()) -> dict[str, int]:
+    """The wordnets' concepts that have no English gloss, from a source or
+    a translation, by reason.
+
+    Returns:
+        Counts under 'no_gloss' (no gloss in any language), 'no_model'
+        (its glosses are in languages no engine translates), 'cili' (a CILI
+        concept with neither an English gloss nor CILI's: not translated
+        by design) and 'not_translated' (a translation failed, ran out of
+        time or was not tried, or is empty); only the reasons that occur.
+    """
+    translated = {g.concept for g in scan.glosses
+                  if (t := translations.get(g.key)) is not None and t.text}
+    languages: dict[str, set[str]] = {}
+    for g in scan.glosses:
+        languages.setdefault(g.concept, set()).add(g.language)
+    no_model = set(no_model)
+    gaps: dict[str, int] = {}
+    for cid in scan.concepts - scan.english - translated:
+        if cid not in scan.glossed:
+            reason = 'no_gloss'
+        elif cid.startswith('cili.'):
+            reason = 'cili'
+        elif languages.get(cid) and languages[cid] <= no_model:
+            reason = 'no_model'
+        else:
+            reason = 'not_translated'
+        gaps[reason] = gaps.get(reason, 0) + 1
+    return dict(sorted(gaps.items()))
+
+
+def _translate(todo: dict[str, list[SourceGloss]], translator: Translator,
+               model_of: Callable[[str], str],
                journal: Path | None, deadline: float | None, clock: Callable[[], float],
                done: dict[Key, Translation], report: Report,
                log: Callable[[str], None]) -> None:
@@ -411,12 +507,15 @@ def _translate(todo: dict[str, list[SourceGloss]], translator: Translator, model
                 log(f'  Warning: no translator for {language} ({exc}); '
                     f'{len(glosses):,} gloss(es) left for a later run')
                 report.pending += len(glosses)
+                report.failed += len(glosses)
                 continue
             if translate is None:
                 log(f'  No {language} -> en model: {len(glosses):,} gloss(es) left untranslated')
                 report.no_model += len(glosses)
+                report.no_model_languages[language] = len(glosses)
                 continue
-            log(f'  Translating {len(glosses):,} {language} gloss(es)')
+            model = model_of(language)
+            log(f'  Translating {len(glosses):,} {language} gloss(es) with {model}')
             for i, g in enumerate(glosses):
                 if deadline is not None and clock() >= deadline:
                     report.out_of_time = True
@@ -428,6 +527,7 @@ def _translate(todo: dict[str, list[SourceGloss]], translator: Translator, model
                     log(f'  Warning: translating {language} failed ({exc}); '
                         f'{len(glosses) - i:,} gloss(es) left for a later run')
                     report.pending += len(glosses) - i
+                    report.failed += len(glosses) - i
                     break
                 done[g.key] = Translation(text, model, g.truncated)
                 report.translated += 1
@@ -472,7 +572,9 @@ def write_status(path: Path, report: Report, model: str = MT_MODEL) -> None:
               'out_of_time': report.out_of_time,
               **{k: getattr(report, k) for k in (
                   'glosses', 'written', 'reused', 'translated', 'pending', 'no_model',
-                  'outdated', 'dropped')},
+                  'failed', 'outdated', 'dropped', 'concepts')},
+              'no_model_languages': report.no_model_languages,
+              'without_english': report.without_english,
               'wordnets': report.wordnets}
     Path(path).write_text(json.dumps(status, indent=1, ensure_ascii=False) + '\n',
                           encoding='utf-8')
@@ -506,7 +608,8 @@ def select_translations(cyg_dir: Path, dest: Path,
     if not used:
         return []
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
-    write_translations(Path(dest), glosses, used, header.version, header.built_by)
+    write_translations(Path(dest), glosses, used, header.version, header.built_by,
+                       header.citation)
     return [Path(dest)]
 
 

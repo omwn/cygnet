@@ -7,12 +7,15 @@ Every build runs this step.  Without --translate it only compares the file
 with the wordnets' glosses and reports how many lack a current
 translation; the file is left as it is (the merge uses the translations
 whose source gloss is unchanged).  With --translate (build.sh
---with-translate, which needs argostranslate, the "translate" extra) each
-gloss without a translation of its exact text by the current model is
-translated, the translations of glosses that have gone are dropped, and
+--with-translate, which needs the "translate" extra) each gloss without a
+translation of its exact text by its language's current model is
+translated: by Argos Translate, or, for the languages Argos has no model
+for, by the pinned OPUS-MT model of cygnet_build/data/mt_models.toml
+(cygnet_build.mt_engines).  Then the translations of glosses that have gone are dropped, and
 the file is written if anything changed.  The journal
 (bin/translated_glosses.jsonl) records each translation as it is made, so
-an interrupted run resumes where it stopped.
+an interrupted run resumes where it stopped.  At the end the step reports
+how many of the wordnets' concepts still have no English gloss, and why.
 
 --retranslate-all reuses nothing: the file and the journal are set aside
 (<name>.bak) and every gloss is translated again.  --time-budget stops
@@ -22,10 +25,12 @@ current translation at the end an error.
 """
 
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
 
+from cygnet_build import mt_engines
 from cygnet_build.mtg import (
     JOURNAL_FILE,
     MT_MODEL,
@@ -91,10 +96,67 @@ class ArgosTranslator(Translator):
         english = next((t for t in installed if t.code == 'en'), None)
         if source is None or english is None:
             raise RuntimeError(f'the {pkg.from_code} -> en model did not install')
-        return source.get_translation(english).translate
+        translation = source.get_translation(english)
+        _check_sentencizer(translation, language)
+        return translation.translate
 
 
-def load_translator() -> Translator | None:
+class SimpleSentencizer:
+    """Splits a text after ., !, ? (and their full-width forms) followed by
+    a space: used where Argos's sentence splitter cannot be loaded."""
+
+    _END = re.compile(r'(?<=[.!?。！？])\s+')
+
+    def split_sentences(self, text: str) -> list[str]:
+        return [part for part in self._END.split(text.strip()) if part] or [text]
+
+    def __str__(self) -> str:
+        return 'SimpleSentencizer'
+
+
+def _check_sentencizer(translation, language: str) -> None:
+    """Make sure Argos can split *language*'s text into sentences.  Its
+    splitter (stanza, for many models) does not support every language
+    whose model it has (Malay, say); for those it is replaced by
+    SimpleSentencizer, rather than every gloss of the language failing."""
+    # Argos wraps its PackageTranslation (in a CachedTranslation, say)
+    while getattr(translation, 'sentencizer', None) is None and \
+            getattr(translation, 'underlying', None) is not None:
+        translation = translation.underlying
+    sentencizer = getattr(translation, 'sentencizer', None)
+    if sentencizer is None:
+        return
+    try:
+        sentencizer.split_sentences('A test. Another one.')
+    except Exception as exc:   # stanza: "Language ms is currently unsupported"
+        print(f'  Note: the Argos sentence splitter for {language} cannot be used ({exc}); '
+              'splitting at sentence-final punctuation instead')
+        translation.sentencizer = SimpleSentencizer()
+
+
+class CombinedTranslator(Translator):
+    """Argos Translate, and OPUS-MT for the languages mt_models.toml lists
+    (which Argos has no model for): a listed language never goes to Argos."""
+
+    def __init__(self, argos: Translator | None, opus: mt_engines.OpusMtTranslator | None) -> None:
+        self.argos = argos
+        self.opus = opus
+        names = [t.name.removeprefix('cygnet-mt ') for t in (argos,) if t is not None]
+        if opus is not None:
+            names.append(f'transformers {mt_engines.transformers_version()}'.strip())
+        self.name = 'cygnet-mt ' + ', '.join(names)
+
+    def for_language(self, language: str):
+        if self.opus is not None and language in self.opus.models:
+            return self.opus.for_language(language)
+        if language in mt_engines.load_models():
+            raise RuntimeError('transformers is not installed')   # left for a later run
+        if self.argos is None:
+            raise RuntimeError('argostranslate is not installed')
+        return self.argos.for_language(language)
+
+
+def load_argos() -> Translator | None:
     """The Argos translator, or None if argostranslate is not installed."""
     try:
         import argostranslate.package
@@ -107,6 +169,51 @@ def load_translator() -> Translator | None:
     except PackageNotFoundError:
         v = ''
     return ArgosTranslator(argostranslate.package, argostranslate.translate, v)
+
+
+def load_opus_mt() -> mt_engines.OpusMtTranslator | None:
+    """The OPUS-MT translator, or None if transformers is not installed."""
+    try:
+        import sentencepiece  # noqa: F401  (MarianTokenizer needs it)
+        import transformers  # noqa: F401
+    except ImportError:
+        return None
+    return mt_engines.OpusMtTranslator(mt_engines.load_models())
+
+
+def load_translator() -> Translator | None:
+    """Argos with OPUS-MT, or None if neither is installed."""
+    argos, opus = load_argos(), load_opus_mt()
+    if argos is None and opus is None:
+        return None
+    if argos is None:
+        print('  Warning: argostranslate is not installed: only the OPUS-MT languages '
+              'are translated')
+    if opus is None:
+        print('  Warning: transformers is not installed: the OPUS-MT languages '
+              f'({", ".join(sorted(mt_engines.load_models()))}) are not translated')
+    return CombinedTranslator(argos, opus)
+
+
+_REASONS = {
+    'no_gloss': 'have no gloss in any language',
+    'no_model': 'have glosses only in languages no MT engine translates',
+    'cili': 'are CILI concepts with neither an English gloss nor a CILI definition',
+    'not_translated': 'have glosses whose translation failed, ran out of time or was '
+                      'not run',
+}
+
+
+def english_gaps_lines(report) -> list[str]:
+    """What Step 4 says about the concepts left without an English gloss."""
+    total = sum(report.without_english.values())
+    lines = [f'  Concepts without an English gloss: {total:,} of {report.concepts:,}']
+    for reason, n in report.without_english.items():
+        lines.append(f'    {n:>7,} {_REASONS.get(reason, reason)}')
+    if report.no_model_languages:
+        listed = ', '.join(f'{lang} {n:,}' for lang, n in sorted(report.no_model_languages.items()))
+        lines.append(f'    (glosses in languages without a model: {listed})')
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,9 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.translate or args.retranslate_all:
         translator = load_translator()
         if translator is None:
-            print('  Warning: argostranslate is not installed (uv sync --extra translate); '
-                  'the glosses without a translation are reported, not translated')
-    print(f'MT model: {MT_MODEL}')
+            print('  Warning: neither argostranslate nor transformers is installed (uv sync '
+                  '--extra translate); the glosses without a translation are reported, '
+                  'not translated')
+    opus = ', '.join(f'{lang} {m.name}' for lang, m in sorted(mt_engines.load_models().items()))
+    print(f'MT model: {MT_MODEL}; OPUS-MT: {opus}')
     if translator is not None and args.time_budget:
         print(f'  Time budget: {args.time_budget:g} minutes')
     report = update_translations(
@@ -166,7 +275,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f'  {report.translated:,} translated now, {report.reused:,} reused, '
               f'{report.dropped:,} dropped (their gloss has gone or changed)')
     if report.no_model:
-        print(f'  {report.no_model:,} in languages the model cannot translate')
+        print(f'  {report.no_model:,} in languages no MT engine can translate')
+    if report.failed:
+        print(f'  {report.failed:,} failed (a model that could not be had, or that failed)')
     if report.out_of_time:
         print(f'  The time budget ({args.time_budget:g} min) ran out: '
               f'{report.pending:,} gloss(es) are left for the next run, and the build '
@@ -178,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
     if report.outdated:
         print(f'  ({report.outdated:,} of them keep a translation by an older model until '
               f'translated again)')
+    for line in english_gaps_lines(report):
+        print(line)
     if report.pending and args.require_current:
         return 1
     return 0

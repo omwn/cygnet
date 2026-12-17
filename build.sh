@@ -22,7 +22,7 @@
 #                      (downloaded, pinned, to bin/glosstag/)
 #   --with-translate   Machine-translate the glosses that have no translation
 #                      of their current text in bin/cyg/translations.cyg.gz
-#                      (requires argostranslate, the "translate" extra; slow).
+#                      (requires the "translate" extra: Argos, OPUS-MT; slow).
 #                      Without it Step 4 only compares the file with the
 #                      glosses and reports how many lack a translation.
 #   --retranslate-all  Ignore the translation file and the journal

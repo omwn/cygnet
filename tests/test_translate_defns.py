@@ -77,6 +77,23 @@ def no_argos(monkeypatch):
         monkeypatch.setitem(sys.modules, name, None)   # import fails
 
 
+@pytest.fixture()
+def no_mt(no_argos, monkeypatch):
+    """Neither argostranslate nor transformers is installed."""
+    monkeypatch.setitem(sys.modules, 'transformers', None)
+
+
+class _FakeOpusMt:
+    """Stands in for an OPUS-MT model: '<model name>: text'."""
+
+    def __init__(self):
+        self.loaded = []
+
+    def __call__(self, model):
+        self.loaded.append(model.name)
+        return lambda text: f'<{model.name}> {text}'
+
+
 class TestArgosTranslator:
     def test_translates_with_the_installed_model(self, argos):
         translator = _mod.load_translator()
@@ -96,8 +113,98 @@ class TestArgosTranslator:
         with pytest.raises(ConnectionError):
             _mod.load_translator().for_language('sv')
 
-    def test_none_without_argostranslate(self, no_argos):
+    def test_none_without_any_engine(self, no_mt):
         assert _mod.load_translator() is None
+
+
+class TestSentenceSplitting:
+    """Argos's sentence splitter (stanza) does not support every language
+    Argos has a model for (Malay): such a language falls back to a simple
+    splitter instead of failing."""
+
+    class _Stanza:
+        def split_sentences(self, text):
+            raise ValueError('No processors to load for language ms.  Language ms is '
+                             'currently unsupported')
+
+    def test_an_unsupported_splitter_is_replaced(self, capsys):
+        translation = types.SimpleNamespace(sentencizer=self._Stanza())
+        _mod._check_sentencizer(translation, 'ms')
+        assert isinstance(translation.sentencizer, _mod.SimpleSentencizer)
+        assert 'cannot be used' in capsys.readouterr().out
+
+    def test_a_wrapped_translation_is_unwrapped(self):
+        """Argos's get_translation() wraps the translation that splits."""
+        inner = types.SimpleNamespace(sentencizer=self._Stanza())
+        _mod._check_sentencizer(types.SimpleNamespace(underlying=inner), 'ms')
+        assert isinstance(inner.sentencizer, _mod.SimpleSentencizer)
+
+    def test_a_working_splitter_is_kept(self):
+        kept = types.SimpleNamespace(split_sentences=lambda text: [text])
+        translation = types.SimpleNamespace(sentencizer=kept)
+        _mod._check_sentencizer(translation, 'da')
+        assert translation.sentencizer is kept
+
+    def test_simple_sentencizer(self):
+        split = _mod.SimpleSentencizer().split_sentences
+        assert split('Satu. Dua? Tiga') == ['Satu.', 'Dua?', 'Tiga']
+        assert split('e.g.x') == ['e.g.x']
+
+
+class TestOpusMt:
+    """OPUS-MT translates the languages of mt_models.toml, which never go
+    to Argos; each translation records its pinned model."""
+
+    def test_listed_languages_go_to_opus_mt(self, argos, monkeypatch):
+        fake = _FakeOpusMt()
+        monkeypatch.setattr(_mod, 'load_opus_mt', lambda: _mod.mt_engines.OpusMtTranslator(
+            _mod.mt_engines.load_models(), load=fake))
+        translator = _mod.load_translator()
+        assert translator.for_language('af')('n hond') == '<opus-mt-af-en@53646a6a13> n hond'
+        assert translator.for_language('zu')('inja').startswith('<opus-mt-bnt-en@')
+        assert translator.for_language('da')('en hund') == '[da] en hund'   # Argos
+        assert 'af' not in str(argos.calls)
+        assert translator.name.startswith('cygnet-mt argostranslate')
+        assert 'transformers' in translator.name
+
+    def test_translations_record_their_engine(self, argos, monkeypatch, tmp_path):
+        fake = _FakeOpusMt()
+        monkeypatch.setattr(_mod, 'load_opus_mt', lambda: _mod.mt_engines.OpusMtTranslator(
+            _mod.mt_engines.load_models(), load=fake))
+        d = _cyg_dir(tmp_path)
+        write_source(d, [('inaf.s1', 'af', 'n hond')], 'inaf', 'af')
+        journal = tmp_path / 'j.jsonl'
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--journal', str(journal)]) == 0
+        records = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert {r['source_language']: r['model'] for r in records} == {
+            'da': 'argos-1', 'af': 'opus-mt-af-en@53646a6a13'}
+        glosses = {g.translated_from: g for g in cyg.iter_records(d / 'translations.cyg.gz')
+                   if isinstance(g, cyg.Gloss)}
+        assert glosses['af'].provenance[0].version == 'opus-mt-af-en@53646a6a13'
+        assert glosses['da'].provenance[0].version == 'argos-1'
+        header = cyg.read_header(d / 'translations.cyg.gz')
+        assert header.version == 'argos-1'
+        assert 'Argos Translate' in header.citation and 'OPUS-MT' in header.citation
+        assert 'Helsinki-NLP/opus-mt-af-en (Apache-2.0)' in header.citation
+        # a second run reuses both (each is current for its language)
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--journal', str(journal)]) == 0
+        status = json.loads((d / 'translations-status.json').read_text())
+        assert (status['translated'], status['reused']) == (0, 3)
+        assert fake.loaded == ['opus-mt-af-en@53646a6a13']
+
+    def test_an_opus_mt_language_without_transformers_waits(self, argos, monkeypatch,
+                                                            tmp_path, capsys):
+        monkeypatch.setattr(_mod, 'load_opus_mt', lambda: None)
+        d = _cyg_dir(tmp_path)
+        write_source(d, [('inaf.s1', 'af', 'n hond')], 'inaf', 'af')
+        assert _mod.main(['--cyg-dir', str(d), '--translate', '--journal',
+                          str(tmp_path / 'j.jsonl')]) == 0
+        out = capsys.readouterr().out
+        assert 'transformers is not installed' in out
+        status = json.loads((d / 'translations-status.json').read_text())
+        assert (status['pending'], status['failed'], status['no_model']) == (1, 1, 0)
+        assert status['without_english'] == {'not_translated': 1}
+        assert 'Concepts without an English gloss: 1 of 3' in out
 
 
 def _cyg_dir(tmp_path):
@@ -162,12 +269,12 @@ class TestMain:
         status = json.loads((d / 'translations-status.json').read_text())
         assert status['out_of_time'] is True and status['complete'] is False
 
-    def test_without_argostranslate_missing_translations_are_reported(self, no_argos, tmp_path,
-                                                                       capsys):
+    def test_without_an_engine_missing_translations_are_reported(self, no_mt, tmp_path,
+                                                                  capsys):
         d = _cyg_dir(tmp_path)
         assert _mod.main(['--cyg-dir', str(d), '--translate']) == 0
         out = capsys.readouterr().out
-        assert 'argostranslate is not installed' in out
+        assert 'neither argostranslate nor transformers is installed' in out
         assert '2 gloss(es) without a current translation' in out
         assert not (d / 'translations.cyg.gz').exists()
 

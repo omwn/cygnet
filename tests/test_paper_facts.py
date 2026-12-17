@@ -277,3 +277,26 @@ def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):
     new = build_facts(**paths)
     assert new["cygnet"] == old["cygnet"]
     assert new["multilingual"] == old["multilingual"] == {"omw-kin": {"languages": 3, "kept": 2}}
+
+
+def test_english_gloss_facts(tmp_path):
+    """Concepts with and without an English gloss, and Step 4's reasons."""
+    paths = _seed_build(tmp_path)
+    con = sqlite3.connect(paths["db"])
+    for rowid in (1, 2, 3, 4):
+        con.execute("INSERT INTO concepts (rowid, id, class) VALUES (?, ?, 'noun')",
+                    (rowid, f"c{rowid}"))
+    # c1: English; c2: a machine translation; c3: Japanese only; c4: none
+    for concept, lang, translated in ((1, 1, None), (2, 1, 2), (2, 2, None), (3, 2, None)):
+        con.execute("INSERT INTO glosses (concept_rowid, language_rowid, gloss, "
+                    "translated_from_rowid) VALUES (?, ?, 'g', ?)", (concept, lang, translated))
+    con.commit()
+    con.close()
+    (paths["cyg_dir"] / "translations-status.json").write_text(
+        json.dumps({"without_english": {"no_gloss": 1, "not_translated": 1}}))
+    facts = build_facts(**paths)["english_glosses"]
+    assert facts == {"concepts": 4, "with_english": 2, "without_english": 2,
+                     "without_any_gloss": 1, "machine_translated": 1,
+                     "reasons": {"no_gloss": 1, "no_model": 0, "cili": 0,
+                                 "not_translated": 1}}
+    assert "english_glosses.without_english" in _mod.flatten({"english_glosses": facts})

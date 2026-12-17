@@ -540,3 +540,100 @@ class TestFetchRelease:
         mtg.main(['fetch'])
         assert calls == [(tmp_path / 't.cyg.gz', 'translated-glosses'),
                          (Path('bin/cyg/translations.cyg.gz'), 'translated-glosses')]
+
+
+# ------------------------------------------------- engines and English gaps
+
+class TestPerLanguageModels:
+    """A language another engine translates (OPUS-MT) has its own model:
+    its translations are current when made by that model."""
+
+    def test_each_language_is_checked_against_its_model(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'da', 'en hund'), ('w.s2', 'af', "'n hond")], 'w')
+        models = {'af': 'opus-mt-af-en@0000000000'}
+        update_translations(d, translator=StubTranslator(), models=models, log=_quiet)
+        versions = {g.translated_from: g.provenance[0].version for g in _glosses(_path(d))}
+        assert versions == {'da': mtg.MT_MODEL, 'af': 'opus-mt-af-en@0000000000'}
+        stub = StubTranslator()
+        report = update_translations(d, translator=stub, models=models, log=_quiet)
+        assert stub.translated == [] and report.reused == 2
+        # a new pinned revision translates that language's glosses again
+        stub = StubTranslator()
+        update_translations(d, translator=stub, models={'af': 'opus-mt-af-en@1111111111'},
+                            log=_quiet)
+        assert stub.translated == ["'n hond"]
+
+    def test_the_default_models_are_mt_models_toml(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'af', "'n hond")], 'w')
+        update_translations(d, translator=StubTranslator(), log=_quiet)
+        [gloss] = _glosses(_path(d))
+        assert gloss.provenance[0].version == 'opus-mt-af-en@53646a6a13'
+
+
+class TestEnglishGaps:
+    """After Step 4, how many of the wordnets' concepts have no English
+    gloss, and why."""
+
+    def test_reasons(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'da', 'en hund'),      # translated
+                         ('w.s2', 'xx', 'blah'),         # no model
+                         ('w.s3', 'yy', 'blah'),         # failed
+                         ('w.s4', 'en', 'an animal'),    # English
+                         ('cili.i9', 'da', 'en køter')], 'w')   # CILI has none here
+        cyg.write_cyg(d / 'x-1.cyg', cyg.Header('x', 'x', '1', 'da'),
+                      [cyg.Concept('x.s5', 'noun')])    # no gloss at all
+        report = update_translations(d, translator=StubTranslator(), log=_quiet)
+        assert report.concepts == 6
+        assert report.without_english == {'cili': 1, 'no_gloss': 1, 'no_model': 1,
+                                          'not_translated': 1}
+        assert report.no_model_languages == {'xx': 1}
+        assert report.failed == 1
+
+    def test_none_when_every_concept_has_one(self, cyg_dir):
+        cyg.write_cyg(cyg_dir / 'cili.cyg', cyg.Header('cili', 'CILI', '1', 'en'),
+                      [cyg.Concept('cili.i3', 'noun', ili='i3'),
+                       cyg.Gloss('cili.i3', 'en', 'a mongrel')])
+        report = update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert report.without_english == {}
+        mtg.write_status(cyg_dir / 'status.json', report)
+        status = json.loads((cyg_dir / 'status.json').read_text())
+        assert status['without_english'] == {} and status['concepts'] == 4
+
+
+class TestMtModelsFile:
+    def test_every_model_is_pinned_and_redistributable(self):
+        from cygnet_build import mt_engines
+        models = mt_engines.load_models()
+        assert set(models) >= {'af', 'gd', 'nso', 'tn', 've', 'xh', 'zu'}
+        for m in models.values():
+            assert m.model.startswith('Helsinki-NLP/opus-mt-') and m.model.endswith('-en')
+            assert len(m.revision) == 40
+            # no non-commercial licences: the output is released CC BY-style
+            assert m.licence in {'Apache-2.0', 'MIT', 'CC-BY-4.0'}
+
+    @pytest.mark.parametrize('entry, message', [
+        ('[af]\nmodel = "m"\nrevision = "main"\nlicence = "Apache-2.0"\n', 'full commit'),
+        ('[af]\nrevision = "' + 'a' * 40 + '"\nlicence = "Apache-2.0"\n', 'model and a licence'),
+    ])
+    def test_bad_entries_are_refused(self, tmp_path, entry, message):
+        from cygnet_build import mt_engines
+        path = tmp_path / 'm.toml'
+        path.write_text(entry)
+        with pytest.raises(ValueError, match=message):
+            mt_engines.load_models(path)
+
+    def test_the_translator_loads_a_model_once(self):
+        from cygnet_build import mt_engines
+        loaded = []
+        opus = mt_engines.OpusMtTranslator(
+            mt_engines.load_models(), load=lambda m: loaded.append(m.name) or str.upper)
+        assert opus.for_language('xh')('inja') == 'INJA'
+        opus.for_language('xh')
+        assert opus.for_language('da') is None
+        assert loaded == ['opus-mt-xh-en@f5d16b7ee5']

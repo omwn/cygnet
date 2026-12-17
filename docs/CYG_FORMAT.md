@@ -197,7 +197,7 @@ its `resources` table, which the site shows on the wordnet's pages.
 | `url` | string | no | The resource's home page |
 | `citation` | string | no | How to cite it (free text; sources often use reStructuredText markup) |
 | `email` | string | no | A contact address |
-| `built_by` | string | no | What wrote the file: `cygnet-clean <16 hex digits>` (the hash of the cleaner's code), `cygnet-mt argostranslate <version>` or `cygnet_build.export`.  CILI's file has none. |
+| `built_by` | string | no | What wrote the file: `cygnet-clean <16 hex digits>` (the hash of the cleaner's code), `cygnet-mt argostranslate <version>, transformers <version>` or `cygnet_build.export`.  CILI's file has none. |
 
 ### `ConceptLayer` / `Concept`
 
@@ -274,7 +274,7 @@ gloss with no tagged word as plain text.  After the text comes
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
 | `definiendum` | NonEmpty | yes | The concept it defines.  This is **not** a keyref: it may name a concept of another file (a translation file glosses a wordnet's concepts, and any file may gloss `cili.*` concepts). |
-| `language` | LanguageCode | yes | The gloss's language: the source Definition's own `language`, canonical, else the wordnet's `gloss_language` in `wordnets.toml` (its Lexicon's for a `wordnets.toml` of the old format, which has none).  The cleaner logs a Definition language that cannot be made valid (`cyg.invalid_gloss_languages`) and uses the `gloss_language` instead. |
+| `language` | LanguageCode | yes | The gloss's language: the source Definition's own `language`, canonical, else the wordnet's `gloss_language` in `wordnets.toml` (its Lexicon's for a `wordnets.toml` of the old format, which has none).  A valid label in the source always wins.  The cleaner logs a Definition language that cannot be made valid (`cyg.invalid_gloss_languages`) and uses the `gloss_language` instead; with `gloss_language = "labelled"` (the source labels every gloss) a missing or invalid label is an error.  The log's `cyg.gloss_language_from` counts the glosses of each language by where the language came from (`labelled`, `gloss_language`, `lexicon`). |
 | `translated_from` | LanguageCode | no | Set on a machine translation: the language of the gloss it translates |
 | `source_text` | string | no | On a machine translation: the text it translates |
 | `truncated` | boolean | no (default `false`) | `true` marks a gloss the source cut short (`truncated_suffixes` in `wordnets.toml`: the text ends in one of them), or a translation of one.  The writer leaves the attribute out when it is false. |
@@ -692,10 +692,13 @@ an ordinary `.cyg` file with a `GlossLayer` only:
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <CygnetResource id="mtg" label="Machine-translated glosses" version="argos-1"
-                language="en" built_by="cygnet-mt argostranslate 1.11.0">
+                language="en" url="https://github.com/omwn/cygnet/releases/tag/translated-glosses"
+                citation="Machine-translated with Argos Translate …; and … with OPUS-MT …"
+                built_by="cygnet-mt argostranslate 1.11.0, transformers 5.27.1">
   <GlossLayer>
     <Gloss definiendum="dn.synset-16705" language="en" translated_from="da" source_text="(større) virksomhed hvor der på industriel vis fremstilles" truncated="true">(larger) company where industrially produced<Provenance resource="mtg" version="argos-1"/></Gloss>
     <Gloss definiendum="omw-fi.fi-00012345-n" language="en" translated_from="fi" source_text="paikallinen käsite">a local concept<Provenance resource="mtg" version="argos-1"/></Gloss>
+    <Gloss definiendum="inaf.inaf-1-n" language="en" translated_from="af" source_text="'n huisdier">a pet<Provenance resource="mtg" version="opus-mt-af-en@53646a6a13"/></Gloss>
   </GlossLayer>
 </CygnetResource>
 ```
@@ -705,9 +708,11 @@ How it differs from a source file:
 | | Translation file |
 |---|---|
 | root `id` | `mtg` |
-| root `version` | the MT model of the run that last wrote it (`mtg.MT_MODEL`, now `argos-1`) |
+| root `version` | the Argos MT model of the run that last wrote it (`mtg.MT_MODEL`, now `argos-1`) |
+| root `citation` | the MT engines: Argos Translate, and OPUS-MT with each model and its licence (`mt_engines.citation()`) |
+| `Provenance@version` of a gloss | the model that made it: `argos-1`, or for a language of `cygnet_build/data/mt_models.toml` its OPUS-MT model and pinned revision (`opus-mt-af-en@53646a6a13`) |
 | root `language` | `en` |
-| root `built_by` | the translator, `cygnet-mt argostranslate <version>` |
+| root `built_by` | the translators, `cygnet-mt argostranslate <version>, transformers <version>` |
 | layers | `GlossLayer` only |
 | `Gloss@definiendum` | a concept of a wordnet of the build, named as the merge names it (after rule 7), so a concept of another file |
 | `Gloss@language` | `en` |

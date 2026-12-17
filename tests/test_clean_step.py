@@ -119,6 +119,34 @@ def test_gloss_language_from_wordnets_toml(tmp_path):
     assert [r.language for r in records if type(r).__name__ == "Gloss"] == ["ar"]
 
 
+def test_step_reports_where_gloss_languages_came_from(tmp_path, capsys):
+    """Step 1 prints, per source, how many glosses took their language
+    from the source's label and how many from gloss_language, also when it
+    reuses the source's earlier output."""
+    labelled = _ARB.replace("<Definition>a dog...</Definition>",
+                            '<Definition language="en">a dog...</Definition>'
+                            "<Definition>كلب أليف</Definition>")
+    _run(tmp_path, extra={"omw-arb.xml": labelled})
+    out = capsys.readouterr().out
+    assert "Gloss languages: from the source's labels en 1; from gloss_language ar 1" in out
+    raw, toml, cili = tmp_path / "raw_wns", tmp_path / "wordnets.toml", tmp_path / "cili.tsv"
+    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
+                    output_dir=tmp_path / "presynth", cyg_dir=tmp_path / "cyg")
+    out = capsys.readouterr().out
+    assert "Reusing omw-arb-0.1.xml" in out
+    assert "Gloss languages: from the source's labels en 1; from gloss_language ar 1" in out
+
+
+def test_labelled_source_with_an_unlabelled_gloss_fails(tmp_path, capsys):
+    """gloss_language = "labelled" for a source that leaves a gloss
+    unlabelled: that source fails to clean, and the step reports an error."""
+    errors, _out, cyg = _run(tmp_path, _TOML.replace('gloss_language = "ar"',
+                                                     'gloss_language = "labelled"'))
+    assert errors == 1
+    assert "labels every gloss" in capsys.readouterr().out
+    assert not (cyg / "omw-arb-0.1.cyg").exists()
+
+
 def test_language_override(tmp_path):
     toml = _TOML.replace('truncated_suffixes = ["..."]', 'language = "apc"')
     errors, _out, cyg = _run(tmp_path, toml)
