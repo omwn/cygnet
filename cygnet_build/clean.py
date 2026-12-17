@@ -237,7 +237,7 @@ class _Synset:
     pos: str                # partOfSpeech code as it will be written
     kept: bool
     identifier: str | None
-    language: str           # the lexicon's language, for definitions without one
+    language: str           # the lexicon's (definitions without one: gloss_language, else this)
     lexicon: str            # the id of the lexicon it is in
     source_pos: str = ''    # partOfSpeech as the source wrote it
     senses: list[str] = field(default_factory=list)   # surviving sense ids
