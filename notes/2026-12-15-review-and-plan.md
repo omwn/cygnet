@@ -1053,3 +1053,20 @@ part, else source → target; symmetric without an arrow).  The start node is
 removable; − is refused (greyed, explained) when it would cut a node off.
 Limits 24 / 10 for the larger nodes.  The sense graph is shown in a sense's
 drop-down (and on the sense view) whenever it has sense relations.
+
+### Phase 5d, third round (2026-12-17)
+
+Edges are labelled "X of" and drawn so the label reads along the arrow:
+hypernym → hyponym "hypernym of (class)", instance → class "instance of",
+part → whole "meronym of (part)", and the sense extensions the other way
+("metaphor to"); the list is in `docs/WEB_UI.md`.  + (green) and − (red)
+sit together over a node's top right corner: + goes once all neighbours are
+shown, − on the last node; a full graph fades +, a node holding another fades
+−, and pressing either says why.  No text around the graph, no "Added"
+note, no "None" view.  The graph has a fixed shape (16:10, taller than wide
+on a phone), zooms (buttons, Ctrl/⌘ + wheel or trackpad pinch, two-finger
+pinch, the plain wheel in full screen), pans by dragging the background, and
+goes full screen (Fullscreen API, else an overlay).  The text view follows
+the relation hierarchy with the same labels, and senses have the Graph/Text
+toggle too.  The paper's text has no relation table, so `relations.toml`
+(which is stated to be its Table 5) gave the order and hierarchy.

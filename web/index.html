@@ -15,16 +15,16 @@
     <style>
         body { font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
         .sense-box:has(.concept-inner:hover) { background-color: transparent !important; }
-        /* The relation graph (RelationGraph): a node's + and − are faint
-           until it is hovered or focused (always shown on a touch screen);
-           a node is dragged, not scrolled, by a finger; keyboard focus rings. */
-        .rg-ctl { opacity: 0.5; transition: opacity 0.1s; }
-        .rg-item:hover .rg-ctl, .rg-item:focus-within .rg-ctl { opacity: 1; }
+        /* The relation graph (RelationGraph): keyboard focus rings; full
+           screen (the Fullscreen API's, or an overlay where there is none). */
         .rg-item { cursor: grab; }
         .rg-node:focus, .rg-ctl:focus { outline: none; }
         .rg-node:focus-visible rect:first-of-type { stroke: #4f46e5; stroke-width: 2.5; }
-        .rg-ctl:focus-visible circle + circle { stroke: #4f46e5; stroke-width: 2; }
+        .rg-ctl:focus-visible .rg-dot { stroke: #1e1b4b; stroke-width: 2.5; }
         .rg-node:hover rect:first-of-type { fill: #f8fafc; }
+        .rg-ctl:not(.rg-faded):hover .rg-dot { filter: brightness(0.9); }
+        .relation-graph.rg-full { background: #fff; padding: 8px; box-sizing: border-box; }
+        .relation-graph.rg-overlay { position: fixed; inset: 0; z-index: 70; }
         /* Compact results (Settings): more words on a screen.  The rules are
            !important because they override Tailwind utilities on the same
            elements, whatever order the stylesheets load in. */
@@ -68,7 +68,6 @@
         /* Touch screens (no hover): what shows on hover elsewhere is always
            shown, or opens with a tap. */
         @media (hover: none) {
-            .rg-ctl { opacity: 1; }
             .hover-preview { display: none !important; }
             .tip { text-decoration: underline dotted; text-underline-offset: 2px; }
         }
@@ -1043,24 +1042,30 @@
         // one the graph started from only has a darker border, and can be
         // removed like any other.
         //
-        // An edge is coloured and labelled by its relation, and each
-        // relation is drawn one way only (edgeEnds()):
-        //   - hypernymy: an arrow from the hyponym up to its hypernym,
-        //     labelled "hypernym" ("hypernym (class)", "hypernym
-        //     (instance)"): the label names what the arrow points at;
-        //   - meronymy: an arrow from the whole to its part, labelled
-        //     "meronym (part)", "meronym (member)", or "meronym" untyped;
-        //   - every other relation: from its source to its target as stored
-        //     (relations.toml's names read source → target: "causes",
-        //     "metaphor of", "value of");
-        //   - a symmetric relation ("similar to", "opposite (gradable)",
-        //     "antonym"): a line without an arrow.
+        // An edge is coloured by its relation and labelled with it, and
+        // each relation is drawn one way only (edgeEnds()), so that its
+        // label, an "X of" phrase, reads along the arrow from tail to head
+        // ("animal → hypernym of → dog": edgeLabel()):
+        //   - hypernymy: from the hypernym to the hyponym, "hypernym of",
+        //     "hypernym of (class)"; but an instance, as stored, from the
+        //     instance to its class, "instance of";
+        //   - meronymy, as stored: from the part to the whole, "meronym of
+        //     (part)", "meronym of (member)", "meronym of" untyped;
+        //   - sense extensions: from the sense extended to its extension,
+        //     "metaphor to", "metonym to", "extension to" (the stored
+        //     "X metaphor_of Y" is drawn Y → X);
+        //   - every other relation, as stored, with the registry's label
+        //     ("value of", "causes", "subevent of");
+        //   - a symmetric relation ("similar to", "opposite of (gradable)",
+        //     "antonym of"): a line without an arrow.
         // At most RG.maxNodes nodes are on screen (RG.maxNodesNarrow on a
-        // phone).  + on a node adds as many of its neighbours as there is
-        // room for; − removes a node, unless that would cut another node
-        // off from the rest of the graph.  The simulation cools and stops
-        // (alpha decay), and is restarted gently by +, − and dragging; it
-        // does not run while the graph is out of view or the tab is hidden.
+        // phone).  Each node has + (green: adds as many of its neighbours
+        // as there is room for) and − (red: removes it) in its top right
+        // corner.  The graph has a fixed shape (16:10; RG.phoneHeight on a
+        // phone), can be zoomed, panned and shown full screen; nodes may
+        // lie beyond its edges.  The simulation cools and stops (alpha
+        // decay), and is restarted gently by +, − and dragging; it does not
+        // run while the graph is out of view or the tab is hidden.
         const RG = {
             fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
             fontSize: 12, lineH: 15, padX: 8, padY: 6,
@@ -1073,16 +1078,19 @@
             // can follow; a 343 x 600 phone graph takes 10.  The cost is
             // not the limit: a tick for 24 nodes is well under 0.1 ms.
             maxNodes: 24, maxNodesNarrow: 10,
-            // The graph's height: enough for its nodes, from minHeight up to
-            // height (heightNarrow on a phone).
-            height: 640, heightNarrow: 600, minHeight: 240, margin: 12,
+            // The graph's shape: 16:10 (aspect), from minHeight to maxHeight
+            // high; phoneHeight below 600 px.  Zoom from minZoom to maxZoom,
+            // zoomStep a button press; the first view zooms out (never in)
+            // to fit the nodes once they settle, margin px clear.
+            aspect: 0.625, minHeight: 300, maxHeight: 620, phoneHeight: 440, margin: 12,
+            minZoom: 0.25, maxZoom: 3, zoomStep: 1.25,
             // The simulation (as d3-force's): alpha decays from 1 to alphaMin
             // in about 200 ticks; the first warmTicks run before the first
             // paint, so the graph opens nearly settled and then eases in.
             alphaMin: 0.002, alphaDecay: 1 - Math.pow(0.002, 1 / 200), warmTicks: 60,
             velocityDecay: 0.4, restartAlpha: 0.3, removeAlpha: 0.15, dragAlpha: 0.3,
             charge: -900, chargeRange: 600, linkDistance: 80, linkStrength: 0.3, gap: 14,
-            levelGap: 56, sideGap: 100, upStrength: 0.3, upPos: 0.1, sideStrength: 0.2, centring: 0.012, passes: 4,
+            levelGap: 56, sideGap: 100, upStrength: 0.3, upPos: 0.1, sideStrength: 0.2, centring: 0.03, passes: 4,
             noteMs: 3500,
         };
         RG.wordFont = `600 ${RG.fontSize}px ${RG.fontFamily}`;
@@ -1215,42 +1223,49 @@
             return order.filter(item => !seen.has(item.id) && seen.add(item.id));
         }
 
-        // Which way an edge is drawn: tail → head.  Every relation from its
-        // source to its target as stored, but meronymy from the whole to
-        // the part; a symmetric relation has no direction (its ends in id
-        // order, no arrow).  fromId has link to toId.
-        const REVERSED_TOPS = new Set(['meronym_of']);
+        // Which way an edge is drawn: tail → head, so that its label reads
+        // along it.  Hypernymy (but for instances) and sense extensions are
+        // drawn against their stored direction; a symmetric relation has
+        // no direction (its ends in id order, no arrow).  fromId has link
+        // to toId.  source and target are the stored ends.
+        function isReversedRel(name, kind) {
+            const info = relInfo(name, kind);
+            if (info?.symmetric) return false;
+            const top = info?.top || name;
+            return (top === 'hyponym_of' && name !== 'instance_hyponym_of') || top === 'extension_of';
+        }
         function edgeEnds(fromId, link, toId, kind) {
             const name = relName(link), info = relInfo(name, kind);
             const symmetric = !!info?.symmetric;
             let source = fromId, target = toId;
             if (symmetric) [source, target] = [fromId, toId].sort();
             else if (isInverseRel(link)) [source, target] = [toId, fromId];
-            const reversed = !symmetric && REVERSED_TOPS.has(info?.top || name);
-            return { name, symmetric, tail: reversed ? target : source, head: reversed ? source : target };
+            const reversed = isReversedRel(name, kind);
+            return { name, symmetric, source, target, tail: reversed ? target : source, head: reversed ? source : target };
         }
 
-        // An edge's label.  For the families with a noun, what the head is
-        // to the tail: "hypernym", "hypernym (instance)", "meronym (part)",
-        // "meronym" (untyped), "opposite (gradable)", "antonym"; for the
-        // rest the registry's label read tail → head ("causes", "similar
-        // to", "metaphor of").  A display language the registry has labels
-        // in takes its own ("上位語").
-        const FAMILY_NOUNS = { hyponym_of: 'hypernym', meronym_of: 'meronym', opposite: 'opposite', antonym: 'antonym' };
+        // An edge's label: an "X of" phrase that reads tail → head.  The
+        // families with subtypes name the family and give the subtype in
+        // brackets ("hypernym of (class)", "meronym of (part)", "opposite
+        // of (gradable)", "antonym of (converse)"); sense extensions read
+        // "<kind> to" ("metaphor to"); the rest take the registry's label
+        // ("instance of", "similar to", "causes").  A display language the
+        // registry has labels in takes its own ("上位語").
+        const capitalise = (text) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+        const FAMILY_PHRASES = { hyponym_of: 'hypernym of', meronym_of: 'meronym of', opposite: 'opposite of', antonym: 'antonym of' };
         function edgeLabel(name, kind = 'concept', lang = _relLang) {
             const info = relInfo(name, kind), top = info?.top || name;
-            const reversed = !info?.symmetric && REVERSED_TOPS.has(top);
-            const noun = FAMILY_NOUNS[top];
-            // A family's noun names the head: the inverse label of a relation drawn as stored.
-            const own = ((noun ? !reversed : reversed) ? info?.inverse_labels : info?.labels)?.[lang];
+            const own = (isReversedRel(name, kind) ? info?.inverse_labels : info?.labels)?.[lang];
             if (own) return own;
-            if (noun) {
-                if (name === top) return noun;
+            if (top === 'extension_of') return `${name.replace(/_of$/, '').replace(/_/g, ' ')} to`;
+            const phrase = FAMILY_PHRASES[top];
+            if (phrase && name !== 'instance_hyponym_of') {
+                if (name === top) return phrase;
                 const subtype = name.endsWith('_' + top) ? name.slice(0, -top.length - 1) : name.replace(/_of$/, '');
-                return `${noun} (${subtype.replace(/_/g, ' ')})`;
+                return `${phrase} (${subtype.replace(/_/g, ' ')})`;
             }
             if (!info) return name.replace(/_/g, ' ');
-            return reversed ? info.inverse_label : info.label;
+            return info.label;
         }
         window._relTestHook.edgeLabel = (name, kind, lang) => edgeLabel(name, kind, lang);
         window._relTestHook.edgeEnds = (from, link, to, kind) => edgeEnds(from, link, to, kind);
@@ -1307,7 +1322,7 @@
                 this.ticks = 0;
                 this.serial = 0;
                 this.dragging = false;
-                this.width = 600; this.height = RG.height;
+                this.width = 600; this.height = 400;
                 this.startId = String(startId);
                 const start = this.place({ ...startItem, id: this.startId }, null, 0, 1);
                 start.start = true;
@@ -1399,14 +1414,21 @@
                 return true;
             }
 
-            // The items related to the nodes on screen that are not on it.
-            more() {
-                const out = new Set();
-                for (const [id, links] of this.known) {
-                    if (!this.nodes.has(id)) continue;
-                    for (const link of links) if (!this.nodes.has(String(link.to))) out.add(String(link.to));
+            // Whether a node has neighbours not on screen (true until its
+            // links are read).
+            hasMore(id) {
+                const links = this.known.get(id);
+                return !links || links.some(link => String(link.to) !== id && !this.nodes.has(String(link.to)));
+            }
+
+            // The extent of the nodes: [minX, minY, maxX, maxY].
+            extent() {
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                for (const n of this.nodes.values()) {
+                    x0 = Math.min(x0, n.x - n.w / 2); y0 = Math.min(y0, n.y - n.h / 2);
+                    x1 = Math.max(x1, n.x + n.w / 2); y1 = Math.max(y1, n.y + n.h / 2);
                 }
-                return out.size;
+                return [x0, y0, x1, y1];
             }
 
             // The edges, drawn one way each (edgeEnds()), and each node's degree.
@@ -1424,8 +1446,9 @@
                         const edge = { key, name: ends.name, symmetric: ends.symmetric,
                                        source: this.nodes.get(ends.tail), target: this.nodes.get(ends.head) };
                         const top = relTop(ends.name, kind);
-                        if (top === 'hyponym_of') edge.up = [edge.target, edge.source];       // [hypernym, hyponym]
-                        if (top === 'meronym_of') edge.right = [edge.target, edge.source];    // [part, whole]
+                        const stored = [this.nodes.get(ends.source), this.nodes.get(ends.target)];
+                        if (top === 'hyponym_of') edge.up = [stored[1], stored[0]];   // [hypernym, hyponym]
+                        if (top === 'meronym_of') edge.right = stored;                // [part, whole]
                         edges.set(key, edge);
                     }
                 }
@@ -1441,16 +1464,6 @@
                     e.strength = RG.linkStrength / Math.sqrt(Math.max(e.source.degree, e.target.degree));
                     e.bias = e.source.degree / (e.source.degree + e.target.degree);
                 }
-            }
-
-            // How far a node's centre may go from the middle.
-            bounds(n) {
-                return [Math.max(0, this.width / 2 - n.w / 2 - RG.margin),
-                        Math.max(0, this.height / 2 - n.h / 2 - RG.margin)];
-            }
-            clamp(n) {
-                const [bx, by] = this.bounds(n);
-                if (n.fx != null) { n.fx = Math.max(-bx, Math.min(bx, n.fx)); n.fy = Math.max(-by, Math.min(by, n.fy)); }
             }
 
             tick() {
@@ -1516,8 +1529,7 @@
             }
 
             // Boxes may not overlap: each pair that does is pushed apart
-            // along the shorter way out (a pinned node does not move), and
-            // every box stays inside the graph.
+            // along the shorter way out (a pinned node does not move).
             separate(passes) {
                 const nodes = this.list;
                 for (let pass = 0; pass < passes; pass++) {
@@ -1540,11 +1552,6 @@
                             }
                         }
                     }
-                    for (const n of nodes) {
-                        const [bx, by] = this.bounds(n);
-                        if (n.x < -bx || n.x > bx) { n.x = Math.max(-bx, Math.min(bx, n.x)); n.vx = 0; }
-                        if (n.y < -by || n.y > by) { n.y = Math.max(-by, Math.min(by, n.y)); n.vy = 0; }
-                    }
                 }
             }
 
@@ -1554,30 +1561,11 @@
             }
         }
 
-        // A height that leaves the nodes room (about 2.4 times the area of
-        // their boxes with a margin round each, but no more than all of
-        // them one above another; and the levels of the longest chain of
-        // hypernyms), from minHeight to max.
-        function graphHeight(sim, width, max) {
-            let area = 0, tallest = 0, stacked = 2 * RG.margin;
-            for (const n of sim.nodes.values()) {
-                area += (n.w + RG.gap + 30) * (n.h + RG.gap + 30);
-                tallest = Math.max(tallest, n.h);
-                stacked += n.h + RG.levelGap;
-            }
-            const level = new Map();
-            for (let pass = 0; pass < sim.nodes.size; pass++) {
-                let changed = false;
-                for (const e of sim.edges) {
-                    if (!e.up) continue;
-                    const [hi, lo] = e.up, l = (level.get(lo) ?? 0) + 1;
-                    if (l > (level.get(hi) ?? 0) && l < sim.nodes.size) { level.set(hi, l); changed = true; }
-                }
-                if (!changed) break;
-            }
-            const depth = Math.max(0, ...level.values());
-            const chain = (depth + 1) * tallest + depth * RG.levelGap + 2 * RG.margin + 24;
-            return Math.round(Math.min(max, Math.max(RG.minHeight, chain, Math.min(stacked, area * 2.4 / Math.max(width, 1)))));
+        // The graph's height for a width: 16:10 on a desktop, taller than wide on a phone.
+        function graphShape(width, narrow) {
+            // Narrow (a phone): taller than wide, up to RG.phoneHeight.
+            if (narrow) return Math.round(Math.min(RG.phoneHeight, Math.max(RG.minHeight, width * 1.28)));
+            return Math.round(Math.min(RG.maxHeight, Math.max(RG.minHeight, width * RG.aspect)));
         }
 
         // Each node's text (vis: its lines, as a search result's concept
@@ -1615,7 +1603,7 @@
         window._graphTestHook = {
             renders: [],
             current: null,
-            simulate(n, width = 860, height = RG.height) {
+            simulate(n, width = 860) {
                 const types = ['-class_hyponym_of', 'class_hyponym_of', 'similar', '-part_meronym_of'];
                 const links = Array.from({ length: n }, (_, i) => ({ t: types[i % 4], to: 1000000 + i }));
                 const start = performance.now();
@@ -1629,11 +1617,10 @@
                 }
                 sim.rebuild();
                 measureGraph(sim, { narrow, lang: 'en', width, wordOf: node => ({ text: `concept ${node.id % 1000}` }) });
-                sim.width = width;
-                sim.height = graphHeight(sim, width, height);
                 sim.run();
+                const [x0, y0, x1, y1] = sim.extent();
                 return { ms: performance.now() - start, nodes: sim.nodes.size, ticks: sim.ticks, settled: sim.settled,
-                         height: sim.height, ...graphMetrics(sim) };
+                         extent: [Math.round(x1 - x0), Math.round(y1 - y0)], ...graphMetrics(sim) };
             },
             metrics: () => graphMetrics(window._graphTestHook.current),
         };
@@ -1690,7 +1677,7 @@
         // { concept }), links (the start's), title (for its aria-label),
         // lang, relVersion (relations.json reloads and language changes),
         // ensureLabels (optional: resolves when conceptLabelNow() can name
-        // the ids), hrefOf, onNavigate(id, word), height (optional).
+        // the ids), hrefOf, onNavigate(id, word).
         // Functions are not compared: give the component a key per start.
         const RelationGraph = React.memo(function RelationGraph(props) {
             const { kind, startId, links, lang, relVersion } = props;
@@ -1699,21 +1686,26 @@
             latest.current = props;
             const outerRef = useRef(null);
             const svgRef = useRef(null);
+            const viewEl = useRef(null);
             const nodeEls = useRef(new Map());
             const edgeEls = useRef(new Map());
             const simRef = useRef(null);
             const loopRef = useRef({ frame: 0, inView: true });
             const dragRef = useRef(null);
+            const panRef = useRef(null);                     // a pan or a pinch: { pointers, ... }
+            const view = useRef({ k: 1, x: 0, y: 0, touched: false, fitted: false });
             const loadingRef = useRef(new Set());
-            const addsWaiting = useRef(new Set());     // + pressed before the node's record was read
+            const addsWaiting = useRef(new Set());         // + pressed before the node's record was read
             const addRef = useRef(null);
             const clickBlockedUntil = useRef(0);
             const uid = useRef(null);
             if (uid.current === null) uid.current = `rg${++_graphSerial}`;
             const [width, setWidth] = useState(0);
+            const [screenH, setScreenH] = useState(0);     // the height in full screen
+            const [full, setFull] = useState(null);        // null, 'native' or 'overlay'
             const [, setVersion] = useState(0);
-            const [notes, setNotes] = useState(() => new Map());   // node id -> a note, for a few seconds
-            const [said, setSaid] = useState('');                  // the latest note, for screen readers
+            const [notes, setNotes] = useState(() => new Map());   // node id -> a message, for a few seconds
+            const [said, setSaid] = useState('');                  // the latest message, for screen readers
             const [labelsRead, setLabelsRead] = useState(0);
             const redraw = () => setVersion(v => v + 1);
             const wordOf = kind === 'sense' ? senseWord : conceptWord;
@@ -1721,7 +1713,14 @@
 
             useLayoutEffect(() => {
                 const el = outerRef.current;
-                const measure = () => setWidth(Math.max(160, Math.floor(el.clientWidth) - 2));
+                // The content box: in full screen the graph has padding.
+                const measure = () => {
+                    const style = getComputedStyle(el);
+                    const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+                    const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+                    setWidth(Math.max(160, Math.floor(el.clientWidth - padX) - 2));
+                    setScreenH(Math.floor(el.clientHeight - padY));
+                };
                 measure();
                 if (typeof ResizeObserver === 'undefined') return undefined;
                 const observer = new ResizeObserver(measure);
@@ -1729,34 +1728,63 @@
                 return () => observer.disconnect();
             }, []);
 
-            const narrow = width > 0 && width < 600;
+            const narrow = width > 0 && width < 600 && !full;
             if (width && !simRef.current) {
                 simRef.current = new GraphSim({ kind, startId, startItem: props.startItem, links,
                                                 limit: narrow ? RG.maxNodesNarrow : RG.maxNodes });
                 window._graphTestHook.current = simRef.current;
             }
             const sim = simRef.current;
+            // A fixed shape (the whole screen in full screen).
+            const height = full ? Math.max(RG.minHeight, screenH - 4) : graphShape(width, narrow);
 
-            // Each node's text and size; the graph's height from them.
-            let resized = false, height = RG.minHeight;
+            // Each node's text and size.
             if (sim) {
-                resized = measureGraph(sim, { narrow, lang, wordOf, width });
-                height = graphHeight(sim, width, props.height ?? (narrow ? RG.heightNarrow : RG.height));
+                const resized = measureGraph(sim, { narrow, lang, wordOf, width });
                 if (sim.relVersion !== relVersion) {
                     // relations.json read (again): the edges' directions and labels.
                     const first = sim.relVersion === undefined;
                     sim.relVersion = relVersion;
                     if (!first) { sim.rebuild(); sim.restart(RG.restartAlpha); }
                 }
-                if (sim.width !== width || sim.height !== height) {
-                    const first = sim.ticks === 0;
-                    sim.width = width; sim.height = height;
-                    if (!first) sim.restart(RG.removeAlpha);
-                }
+                sim.width = width; sim.height = height;
                 if (sim.ticks === 0) {
                     if (reducedMotion()) sim.run(); else for (let k = 0; k < RG.warmTicks; k++) sim.tick();
                 } else if (resized) sim.restart(0.15);
             }
+
+            // The zoom and pan: a transform of the layer that holds the
+            // nodes and edges, set straight in the DOM.
+            const viewTransform = () => {
+                const v = view.current;
+                return `translate(${v.x.toFixed(1)},${v.y.toFixed(1)}) scale(${v.k.toFixed(4)})`;
+            };
+            const applyView = () => {
+                viewEl.current?.setAttribute('transform', viewTransform());
+                const svg = svgRef.current;
+                if (svg) { svg.dataset.zoom = view.current.k.toFixed(3); svg.dataset.pan = `${Math.round(view.current.x)},${Math.round(view.current.y)}`; }
+            };
+            // Zoom by a factor about a point of the svg (its own units).
+            const zoomBy = (factor, px = 0, py = 0) => {
+                const v = view.current;
+                const k = Math.max(RG.minZoom, Math.min(RG.maxZoom, v.k * factor));
+                v.x = px - (px - v.x) * (k / v.k);
+                v.y = py - (py - v.y) * (k / v.k);
+                v.k = k;
+                v.touched = true;
+                applyView();
+            };
+            // All the nodes in view, zoomed out to fit (never in past 1).
+            const fit = () => {
+                const s = simRef.current, svg = svgRef.current;
+                if (!s || !svg || !s.nodes.size) return;
+                const w = Number(svg.getAttribute('width')), h = Number(svg.getAttribute('height'));
+                // The cards, and the + and − over their top right corners.
+                const [x0, y0e, x1e, y1] = s.extent(), y0 = y0e - 10, x1 = x1e + 10;
+                const k = Math.max(RG.minZoom, Math.min(1, (w - 2 * RG.margin) / (x1 - x0 + 16), (h - 2 * RG.margin) / (y1 - y0 + 16)));
+                view.current = { ...view.current, k, x: -k * (x0 + x1) / 2, y: -k * (y0 + y1) / 2 };
+                applyView();
+            };
 
             // Positions straight into the DOM, once a frame while it moves:
             // React draws only when nodes come or go, or their text changes.
@@ -1772,6 +1800,11 @@
                     const { d, lx, ly } = edgeGeometry(e);
                     el.firstChild.setAttribute('d', d);
                     el.lastChild.setAttribute('transform', `translate(${lx.toFixed(1)},${ly.toFixed(1)})`);
+                }
+                // Settled for the first time, untouched: fit the view to the nodes.
+                if (s.settled && !view.current.fitted) {
+                    view.current.fitted = true;
+                    if (!view.current.touched) fit();
                 }
                 const svg = svgRef.current;
                 if (svg) { svg.dataset.settled = String(s.settled); svg.dataset.ticks = String(s.ticks); }
@@ -1800,7 +1833,7 @@
                 if (!loop.frame) loop.frame = requestAnimationFrame(step);
             }, []);
 
-            useLayoutEffect(() => { paint(); kick(); });
+            useLayoutEffect(() => { applyView(); paint(); kick(); });
             useEffect(() => {
                 const loop = loopRef.current;
                 const stop = () => { if (loop.frame) cancelAnimationFrame(loop.frame); loop.frame = 0; };
@@ -1817,55 +1850,149 @@
                 return () => { stop(); document.removeEventListener('visibilitychange', onVisibility); observer?.disconnect(); };
             }, []);
 
-            // Dragging, with a mouse or a finger: a node follows the pointer
-            // once it has moved 4 px (less is a click), pinned while held.
-            const svgPoint = (e) => {
-                const m = svgRef.current?.getScreenCTM();
+            // Full screen: the Fullscreen API where there is one, else an
+            // overlay over the page (iOS Safari).  Esc or the button leaves.
+            const fullRef = useRef(full);
+            fullRef.current = full;
+            const toggleFull = () => {
+                const el = outerRef.current;
+                if (fullRef.current === 'native') { document.exitFullscreen?.(); return; }
+                if (fullRef.current === 'overlay') { setFull(null); return; }
+                if (document.fullscreenEnabled && el.requestFullscreen && !window._graphForceOverlay) {
+                    el.requestFullscreen().catch(() => setFull('overlay'));
+                } else setFull('overlay');
+            };
+            useEffect(() => {
+                const onChange = () => setFull(document.fullscreenElement === outerRef.current ? 'native' : null);
+                const onKey = (e) => { if (e.key === 'Escape' && fullRef.current === 'overlay') setFull(null); };
+                document.addEventListener('fullscreenchange', onChange);
+                window.addEventListener('keydown', onKey);
+                return () => { document.removeEventListener('fullscreenchange', onChange); window.removeEventListener('keydown', onKey); };
+            }, []);
+            useEffect(() => {
+                // A new shape: the nodes fitted to it again, now and once they
+                // settle, unless zoomed by hand.
+                if (!view.current.touched) { view.current.fitted = false; fit(); }
+                kick(0.05);
+            }, [full, width]);
+
+            // Pointer positions: in the svg's units (sx, sy), and in the
+            // nodes' (through the zoom).
+            const svgPoint = (e, el) => {
+                const m = el?.getScreenCTM();
                 if (!m) return { x: 0, y: 0 };
                 return new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
             };
+            // Dragging a node, with a mouse or a finger: it follows the
+            // pointer once it has moved 4 px (less is a click), pinned while
+            // held.
             const startDrag = (e, node) => {
                 if (e.target.closest('.rg-ctl') || (e.pointerType === 'mouse' && e.button !== 0)) return;
-                const p = svgPoint(e);
+                e.stopPropagation();
+                const p = svgPoint(e, viewEl.current);
                 dragRef.current = { node, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, dx: node.x - p.x, dy: node.y - p.y, moved: false };
+            };
+            // The background: a mouse (or, in full screen, a finger) pans;
+            // two fingers, anywhere on the graph, pinch to zoom.  (Every
+            // finger is noted here, before a node takes it for a drag.)
+            const startPan = (e) => {
+                if (e.pointerType === 'mouse' && (e.button !== 0 || e.target.closest('.rg-item'))) return;
+                const pan = panRef.current || { pointers: new Map() };
+                pan.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+                pan.start = { ...view.current };
+                pan.points = new Map([...pan.pointers].map(([id, p]) => [id, { ...p }]));
+                panRef.current = pan;
             };
             useEffect(() => {
                 const move = (e) => {
                     const drag = dragRef.current, s = simRef.current;
-                    if (!drag || !s || e.pointerId !== drag.pointerId) return;
-                    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
-                    drag.moved = true;
-                    if (e.cancelable) e.preventDefault();
-                    const p = svgPoint(e);
-                    drag.node.fx = p.x + drag.dx;
-                    drag.node.fy = p.y + drag.dy;
-                    s.clamp(drag.node);
-                    s.dragging = true;
-                    s.alphaTarget = RG.dragAlpha;
-                    kick(RG.dragAlpha);
+                    // A second finger: the node held by the first is let go, and they pinch.
+                    if (drag && s && panRef.current?.pointers.size >= 2) {
+                        dragRef.current = null;
+                        s.dragging = false; s.alphaTarget = 0;
+                        drag.node.fx = null; drag.node.fy = null;
+                        clickBlockedUntil.current = performance.now() + 500;
+                    } else if (drag && s && e.pointerId === drag.pointerId) {
+                        if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
+                        drag.moved = true;
+                        if (e.cancelable) e.preventDefault();
+                        const p = svgPoint(e, viewEl.current);
+                        drag.node.fx = p.x + drag.dx;
+                        drag.node.fy = p.y + drag.dy;
+                        s.dragging = true;
+                        s.alphaTarget = RG.dragAlpha;
+                        kick(RG.dragAlpha);
+                        return;
+                    }
+                    const pan = panRef.current;
+                    if (!pan || !pan.pointers.has(e.pointerId)) return;
+                    pan.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+                    const svg = svgRef.current, scale = svg ? svg.getScreenCTM()?.a || 1 : 1;
+                    const ids = [...pan.points.keys()].filter(id => pan.pointers.has(id));
+                    if (ids.length >= 2) {
+                        // Pinch: zoom by the change in the fingers' distance, about their middle.
+                        const [a0, b0] = [pan.points.get(ids[0]), pan.points.get(ids[1])];
+                        const [a1, b1] = [pan.pointers.get(ids[0]), pan.pointers.get(ids[1])];
+                        const d0 = Math.hypot(b0.x - a0.x, b0.y - a0.y) || 1, d1 = Math.hypot(b1.x - a1.x, b1.y - a1.y);
+                        const mid = svgPoint({ clientX: (a1.x + b1.x) / 2, clientY: (a1.y + b1.y) / 2 }, svg);
+                        const mid0 = svgPoint({ clientX: (a0.x + b0.x) / 2, clientY: (a0.y + b0.y) / 2 }, svg);
+                        const k = Math.max(RG.minZoom, Math.min(RG.maxZoom, pan.start.k * d1 / d0));
+                        view.current = { ...view.current, touched: true, k,
+                                         x: mid.x - (mid0.x - pan.start.x) * (k / pan.start.k),
+                                         y: mid.y - (mid0.y - pan.start.y) * (k / pan.start.k) };
+                        if (e.cancelable) e.preventDefault();
+                        applyView();
+                        return;
+                    }
+                    const p0 = pan.points.get(e.pointerId);
+                    if (e.pointerType !== 'mouse' && !fullRef.current) return;    // one finger scrolls the page
+                    if (!pan.moved && Math.hypot(e.clientX - p0.x, e.clientY - p0.y) < 4) return;
+                    pan.moved = true;
+                    view.current = { ...view.current, touched: true,
+                                     x: pan.start.x + (e.clientX - p0.x) / scale, y: pan.start.y + (e.clientY - p0.y) / scale };
+                    applyView();
                 };
                 const end = (e) => {
                     const drag = dragRef.current, s = simRef.current;
-                    if (!drag || e.pointerId !== drag.pointerId) return;
-                    dragRef.current = null;
-                    if (!drag.moved || !s) return;
-                    clickBlockedUntil.current = performance.now() + 500;
-                    s.dragging = false;
-                    s.alphaTarget = 0;
-                    drag.node.fx = null; drag.node.fy = null;
-                    kick(RG.removeAlpha);
+                    if (drag && e.pointerId === drag.pointerId) {
+                        dragRef.current = null;
+                        if (!drag.moved || !s) return;
+                        clickBlockedUntil.current = performance.now() + 500;
+                        s.dragging = false;
+                        s.alphaTarget = 0;
+                        drag.node.fx = null; drag.node.fy = null;
+                        kick(RG.removeAlpha);
+                        return;
+                    }
+                    const pan = panRef.current;
+                    if (!pan || !pan.pointers.has(e.pointerId)) return;
+                    pan.pointers.delete(e.pointerId);
+                    if (!pan.pointers.size) panRef.current = null;
+                    else { pan.start = { ...view.current }; pan.points = new Map([...pan.pointers].map(([id, p]) => [id, { ...p }])); }
                 };
-                // A finger on a node drags it, never the page: touch-action
-                // is not honoured on SVG elements, so the page's panning is
-                // cancelled here while a node is held (a tap still clicks).
-                const hold = (e) => { if (dragRef.current && e.cancelable) e.preventDefault(); };
-                const outer = outerRef.current;
+                // Wheel: zoom with Ctrl or ⌘ (a trackpad's pinch comes so), or
+                // in full screen; else the page scrolls as usual.
+                const wheel = (e) => {
+                    if (!(e.ctrlKey || e.metaKey || fullRef.current)) return;
+                    e.preventDefault();
+                    const p = svgPoint(e, svgRef.current);
+                    view.current.touched = true;
+                    zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), p.x, p.y);
+                };
+                // A finger on a node drags it and two pinch, never the page:
+                // touch-action is not honoured on SVG elements inside.
+                const hold = (e) => {
+                    if ((dragRef.current || e.touches.length > 1 || (panRef.current && fullRef.current)) && e.cancelable) e.preventDefault();
+                };
+                const outer = outerRef.current, svg = svgRef.current;
                 outer.addEventListener('touchmove', hold, { passive: false });
+                outer.addEventListener('wheel', wheel, { passive: false });
                 window.addEventListener('pointermove', move, { passive: false });
                 window.addEventListener('pointerup', end);
                 window.addEventListener('pointercancel', end);
                 return () => {
                     outer.removeEventListener('touchmove', hold);
+                    outer.removeEventListener('wheel', wheel);
                     window.removeEventListener('pointermove', move);
                     window.removeEventListener('pointerup', end);
                     window.removeEventListener('pointercancel', end);
@@ -1909,7 +2036,7 @@
                 if (renders.length > 50) renders.shift();
             });
 
-            const noun = kind === 'sense' ? 'senses' : 'concepts';
+            // A short message by a node: why its + or − did nothing.
             const say = (id, text) => {
                 setSaid(text);
                 setNotes(m => new Map(m).set(id, text));
@@ -1920,29 +2047,24 @@
                     return next;
                 }), RG.noteMs);
             };
+            const fullText = () => `The graph is full (${simRef.current.limit}): remove some first`;
             const add = (id) => {
                 const s = simRef.current;
                 if (!s || !s.nodes.has(id)) return;
+                if (s.nodes.size >= s.limit) { say(id, fullText()); return; }
                 if (!s.known.has(id)) { addsWaiting.current.add(id); return; }
-                const { added, left } = s.addNeighbours(id);
+                const { added } = s.addNeighbours(id);
+                setSaid(added ? `Added ${added}` : '');
                 redraw();
                 if (added) kick(RG.restartAlpha);
-                const full = s.nodes.size >= s.limit;
-                if (!added && !left) say(id, `All its related ${noun} are shown`);
-                else if (!added) say(id, `The graph is full (${s.limit}): remove some (−) first`);
-                else if (left && full) say(id, `Added ${added}; ${left} more: remove some (−) first`);
-                else say(id, `Added ${added}`);
             };
             addRef.current = add;
-            const cutOffText = (blocker) => blocker
-                ? (simRef.current.nodes.size <= 1 ? 'The only node: it stays'
-                    : `Removing it would cut ${blocker.vis?.word ?? 'a node'} off from the rest of the graph`)
-                : null;
+            const cutOffText = (blocker) => `Removing it would cut ${blocker.vis?.word ?? 'a node'} off from the rest of the graph`;
             const remove = (id) => {
                 const s = simRef.current;
                 if (!s) return;
                 const blocker = s.blocker(id);
-                if (blocker) { say(id, cutOffText(blocker)); return; }
+                if (blocker) { if (s.nodes.size > 1) say(id, cutOffText(blocker)); return; }
                 if (!s.remove(id)) return;
                 setSaid('Removed');
                 redraw();
@@ -1956,44 +2078,54 @@
             };
 
             const nodes = sim ? [...sim.nodes.values()].sort((a, b) => notes.has(a.id) - notes.has(b.id)) : [];
-            const more = sim ? sim.more() : 0;
             const colours = sim ? [...new Set(sim.edges.filter(e => !e.symmetric).map(e => relColour(e.name, kind)))] : [];
             const marker = (colour) => `${uid.current}-${colour.replace(/[^0-9a-z]/gi, '')}`;
+            const noun = kind === 'sense' ? 'senses' : 'concepts';
 
-            // + and −: a small round button on a node's top corners; a −
-            // that would cut a node off is greyed, and says why.
-            const control = (n, which) => {
-                const x = which === 'add' ? n.w / 2 : -n.w / 2, y = -n.h / 2;
-                const blocked = which === 'remove' ? cutOffText(sim.blocker(n.id)) : null;
-                const label = which === 'add'
-                    ? `Add the related ${noun} of ${n.vis.word}`
-                    : blocked ? `${n.vis.word} cannot be removed: ${blocked}` : `Remove ${n.vis.word} from the graph`;
-                return (
-                    <g className={`rg-ctl rg-${which}${blocked ? ' rg-blocked' : ''}`} {...{ [`data-rg-${which}`]: n.id }}
-                        role="button" tabIndex={0} aria-label={label} aria-disabled={blocked ? 'true' : undefined}
-                        onClick={e => activate(e, () => which === 'add' ? add(n.id) : remove(n.id))}
-                        onKeyDown={e => activate(e, () => which === 'add' ? add(n.id) : remove(n.id))}
-                        style={{ cursor: blocked ? 'not-allowed' : 'pointer' }}>
-                        <title>{which === 'add' ? `Add its related ${noun}` : blocked || 'Remove from the graph'}</title>
-                        {/* A larger, invisible target for a finger (pointer: coarse). */}
-                        <circle className="rg-hit" cx={x} cy={y} r="8" fill="transparent" />
-                        <circle cx={x} cy={y} r="7.5" fill={blocked ? '#f1f5f9' : '#fff'} stroke={blocked ? '#cbd5e1' : '#64748b'} />
-                        <text x={x} y={y} textAnchor="middle" dominantBaseline="central" fontSize="13" fontWeight="600"
-                            fill={blocked ? '#cbd5e1' : '#334155'}>
-                            {which === 'add' ? '+' : '−'}
-                        </text>
-                    </g>
-                );
+            // + (green) and − (red), side by side in a node's top right
+            // corner.  + is gone once all its neighbours are on screen, and
+            // faded while the graph is full; − is gone from the last node,
+            // and faded where removing the node would cut another off.
+            const controls = (n) => {
+                const out = [];
+                const full = sim.nodes.size >= sim.limit;
+                if (sim.nodes.size > 1) {
+                    const blocker = sim.blocker(n.id);
+                    out.push({ which: 'remove', faded: !!blocker,
+                               why: blocker ? cutOffText(blocker) : null,
+                               label: blocker ? `${n.vis.word} cannot be removed: ${cutOffText(blocker)}` : `Remove ${n.vis.word} from the graph` });
+                }
+                if (sim.hasMore(n.id)) {
+                    out.push({ which: 'add', faded: full, why: full ? fullText() : null,
+                               label: full ? `Add the related ${noun} of ${n.vis.word}: ${fullText()}` : `Add the related ${noun} of ${n.vis.word}` });
+                }
+                // Right-aligned in the corner: − then +.
+                out.forEach((c, i) => { c.x = n.w / 2 - 19 * (out.length - 1 - i); });
+                return out.map(c => {
+                    const y = -n.h / 2, colour = c.which === 'add' ? '#16a34a' : '#dc2626';
+                    return (
+                        <g key={c.which} className={`rg-ctl rg-${c.which}${c.faded ? ' rg-faded' : ''}`} {...{ [`data-rg-${c.which}`]: n.id }}
+                            role="button" tabIndex={0} aria-label={c.label} aria-disabled={c.faded ? 'true' : undefined}
+                            onClick={e => activate(e, () => c.which === 'add' ? add(n.id) : remove(n.id))}
+                            onKeyDown={e => activate(e, () => c.which === 'add' ? add(n.id) : remove(n.id))}
+                            opacity={c.faded ? 0.35 : 1} style={{ cursor: c.faded ? 'not-allowed' : 'pointer' }}>
+                            <title>{c.why || (c.which === 'add' ? `Add its related ${noun}` : 'Remove from the graph')}</title>
+                            {/* A larger, invisible target for a finger (pointer: coarse). */}
+                            <circle className="rg-hit" cx={c.x} cy={y} r="8" fill="transparent" />
+                            <circle className="rg-dot" cx={c.x} cy={y} r="8" fill={colour} stroke="#fff" strokeWidth="1.5" />
+                            <text x={c.x} y={y} textAnchor="middle" dominantBaseline="central" fontSize="14" fontWeight="700" fill="#fff">
+                                {c.which === 'add' ? '+' : '−'}
+                            </text>
+                        </g>
+                    );
+                });
             };
             const note = (n) => {
                 const text = notes.get(n.id);
                 if (!text) return null;
                 const w = Math.ceil(textWidth(text, RG.smallFont)) + 14;
-                const half = width / 2 - 4;
-                const dx = Math.max(-half - n.x + w / 2, Math.min(half - n.x - w / 2, 0));
-                const above = n.y - n.h / 2 - 30 > -height / 2;
                 return (
-                    <g className="rg-note" pointerEvents="none" transform={`translate(${dx},${above ? -n.h / 2 - 18 : n.h / 2 + 18})`}>
+                    <g className="rg-note" pointerEvents="none" transform={`translate(${n.w / 2 - w / 2},${-n.h / 2 - 22})`}>
                         <rect x={-w / 2} y={-11} width={w} height={22} rx="4" fill="#1e293b" />
                         <text x="0" y="0" textAnchor="middle" dominantBaseline="central" fontSize="11" fill="#fff">{text}</text>
                     </g>
@@ -2004,21 +2136,26 @@
                 word: { fontWeight: 600, fill: '#1e293b' }, badge: { fontSize: 11, fill: '#64748b' },
                 cls: { fontStyle: 'italic', fill: '#475569' }, sep: { fill: '#475569' }, gloss: { fill: '#334155' },
             };
+            // The view's buttons: square and grey, unlike a node's round + and −.
+            const viewButton = (name, label, glyph, action) => (
+                <button type="button" data-rg-view={name} aria-label={label} title={label}
+                    onClick={e => { e.stopPropagation(); action(); }}
+                    className="rg-view-btn w-8 h-8 sm:w-7 sm:h-7 flex items-center justify-center rounded border border-slate-300 bg-white/90 text-slate-600 hover:bg-slate-100 shadow-sm text-sm leading-none">
+                    {glyph}
+                </button>
+            );
 
             return (
-                <div ref={outerRef} className="relation-graph" data-kind={kind} onClick={e => e.stopPropagation()}>
-                    {more > 0 && (
-                        <p className="rg-status text-xs text-slate-600 mb-1">
-                            {sim.nodes.size} {noun} shown; <span data-rg-more={more}>+{more} more</span> related to them
-                            {' '}(at most {sim.limit} on screen: − removes one, + on a node adds its own)
-                        </p>
-                    )}
+                <div ref={outerRef} className={`relation-graph${full ? ' rg-full' : ''}${full === 'overlay' ? ' rg-overlay' : ''}`}
+                    data-kind={kind} data-full={full || undefined} onClick={e => e.stopPropagation()}>
                     <div className="sr-only" aria-live="polite">{said}</div>
-                    <div className="rg-box rounded-lg border border-slate-200 bg-white overflow-hidden">
+                    <div className="rg-box relative rounded-lg border border-slate-200 bg-white overflow-hidden">
                         {sim && (
                             <svg ref={svgRef} width={width} height={height} viewBox={`${-width / 2} ${-height / 2} ${width} ${height}`}
                                 role="group" aria-label={`Relations of ${props.title || ''}`}
-                                style={{ display: 'block', fontFamily: RG.fontFamily, userSelect: 'none', WebkitUserSelect: 'none' }}>
+                                onPointerDownCapture={startPan}
+                                style={{ display: 'block', fontFamily: RG.fontFamily, userSelect: 'none', WebkitUserSelect: 'none',
+                                         touchAction: full ? 'none' : 'pan-x pan-y', cursor: 'move' }}>
                                 <defs>
                                     {colours.map(colour => (
                                         <marker key={colour} id={marker(colour)} viewBox="0 0 10 10" refX="9" refY="5"
@@ -2027,68 +2164,77 @@
                                         </marker>
                                     ))}
                                 </defs>
-                                <g className="rg-edges">
-                                    {sim.edges.map(e => {
-                                        const colour = relColour(e.name, kind), label = edgeLabel(e.name, kind, lang);
-                                        e.labelW = textWidth(label, RG.edgeFont);
-                                        const { d, lx, ly } = edgeGeometry(e);
-                                        const sentence = `${e.source.vis?.word ?? ''} → ${label} → ${e.target.vis?.word ?? ''}`;
-                                        return (
-                                            <g key={e.key} className="rg-edge" data-rel={e.name} data-from={e.source.id} data-to={e.target.id}
-                                                data-label={label} data-arrow={e.symmetric ? 'none' : 'head'}
-                                                ref={el => { if (el) edgeEls.current.set(e.key, el); else edgeEls.current.delete(e.key); }}>
-                                                <path d={d} fill="none" stroke={colour} strokeWidth="1.5"
-                                                    markerEnd={e.symmetric ? undefined : `url(#${marker(colour)})`}>
-                                                    <title>{sentence}</title>
-                                                </path>
-                                                <text className="rg-edge-label" transform={`translate(${lx.toFixed(1)},${ly.toFixed(1)})`}
-                                                    textAnchor="middle" dominantBaseline="central" fontSize="10" fill={colour}
-                                                    stroke="#fff" strokeWidth="3" paintOrder="stroke" strokeLinejoin="round" pointerEvents="none">
-                                                    {label}
-                                                </text>
-                                            </g>
-                                        );
-                                    })}
-                                </g>
-                                <g className="rg-nodes">
-                                    {nodes.map(n => {
-                                        const v = n.vis, x = -n.w / 2, y = -n.h / 2;
-                                        const ref = el => { if (el) nodeEls.current.set(n.id, el); else nodeEls.current.delete(n.id); };
-                                        return (
-                                            <g key={n.id} ref={ref} className="rg-item" transform={`translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`}
-                                                onPointerDown={e => startDrag(e, n)}>
-                                                <a href={latest.current.hrefOf(n.id)} className="rg-node" data-rg-node={n.id}
-                                                    data-rg-start={n.start ? 'true' : undefined}
-                                                    aria-label={v.title} draggable="false"
-                                                    onClick={e => {
-                                                        if (performance.now() < clickBlockedUntil.current) { e.preventDefault(); e.stopPropagation(); return; }
-                                                        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-                                                        e.preventDefault();
-                                                        e.stopPropagation();
-                                                        latest.current.onNavigate(n.id, v.word);
-                                                    }}>
-                                                    <title>{v.title}</title>
-                                                    <rect className="rg-card" x={x} y={y} width={n.w} height={n.h} rx="6" fill="#fff"
-                                                        stroke={n.start ? '#64748b' : '#cbd5e1'} strokeWidth={n.start ? 1.75 : 1} />
-                                                    <text className="rg-text" fontSize={RG.fontSize} fill={v.placeholder ? '#94a3b8' : undefined}>
-                                                        {v.lines.map((line, li) => (
-                                                            <tspan key={li} x={x + RG.padX} y={y + RG.padY + RG.lineH * (li + 0.5)} dominantBaseline="central">
-                                                                {line.map((run, ri) => (
-                                                                    <tspan key={ri} className={RUN_CLASS[run.style]} style={RUN_STYLE[run.style]}>{run.text}</tspan>
-                                                                ))}
-                                                            </tspan>
-                                                        ))}
+                                <g ref={viewEl} className="rg-view" transform={viewTransform()}>
+                                    <g className="rg-edges">
+                                        {sim.edges.map(e => {
+                                            const colour = relColour(e.name, kind), label = edgeLabel(e.name, kind, lang);
+                                            e.labelW = textWidth(label, RG.edgeFont);
+                                            const { d, lx, ly } = edgeGeometry(e);
+                                            const sentence = `${e.source.vis?.word ?? ''} ${label} ${e.target.vis?.word ?? ''}`;
+                                            return (
+                                                <g key={e.key} className="rg-edge" data-rel={e.name} data-from={e.source.id} data-to={e.target.id}
+                                                    data-label={label} data-arrow={e.symmetric ? 'none' : 'head'}
+                                                    ref={el => { if (el) edgeEls.current.set(e.key, el); else edgeEls.current.delete(e.key); }}>
+                                                    <path d={d} fill="none" stroke={colour} strokeWidth="1.5"
+                                                        markerEnd={e.symmetric ? undefined : `url(#${marker(colour)})`}>
+                                                        <title>{sentence}</title>
+                                                    </path>
+                                                    <text className="rg-edge-label" transform={`translate(${lx.toFixed(1)},${ly.toFixed(1)})`}
+                                                        textAnchor="middle" dominantBaseline="central" fontSize="10" fill={colour}
+                                                        stroke="#fff" strokeWidth="3" paintOrder="stroke" strokeLinejoin="round" pointerEvents="none">
+                                                        {label}
                                                     </text>
-                                                </a>
-                                                {control(n, 'remove')}
-                                                {control(n, 'add')}
-                                                {note(n)}
-                                            </g>
-                                        );
-                                    })}
+                                                </g>
+                                            );
+                                        })}
+                                    </g>
+                                    <g className="rg-nodes">
+                                        {nodes.map(n => {
+                                            const v = n.vis, x = -n.w / 2, y = -n.h / 2;
+                                            const ref = el => { if (el) nodeEls.current.set(n.id, el); else nodeEls.current.delete(n.id); };
+                                            return (
+                                                <g key={n.id} ref={ref} className="rg-item" transform={`translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`}
+                                                    onPointerDown={e => startDrag(e, n)}>
+                                                    <a href={latest.current.hrefOf(n.id)} className="rg-node" data-rg-node={n.id}
+                                                        data-rg-start={n.start ? 'true' : undefined}
+                                                        aria-label={v.title} draggable="false"
+                                                        onClick={e => {
+                                                            if (performance.now() < clickBlockedUntil.current) { e.preventDefault(); e.stopPropagation(); return; }
+                                                            if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            if (fullRef.current === 'native') document.exitFullscreen?.();
+                                                            if (fullRef.current === 'overlay') setFull(null);
+                                                            latest.current.onNavigate(n.id, v.word);
+                                                        }}>
+                                                        <title>{v.title}</title>
+                                                        <rect className="rg-card" x={x} y={y} width={n.w} height={n.h} rx="6" fill="#fff"
+                                                            stroke={n.start ? '#64748b' : '#cbd5e1'} strokeWidth={n.start ? 1.75 : 1} />
+                                                        <text className="rg-text" fontSize={RG.fontSize} fill={v.placeholder ? '#94a3b8' : undefined}>
+                                                            {v.lines.map((line, li) => (
+                                                                <tspan key={li} x={x + RG.padX} y={y + RG.padY + RG.lineH * (li + 0.5)} dominantBaseline="central">
+                                                                    {line.map((run, ri) => (
+                                                                        <tspan key={ri} className={RUN_CLASS[run.style]} style={RUN_STYLE[run.style]}>{run.text}</tspan>
+                                                                    ))}
+                                                                </tspan>
+                                                            ))}
+                                                        </text>
+                                                    </a>
+                                                    {controls(n)}
+                                                    {note(n)}
+                                                </g>
+                                            );
+                                        })}
+                                    </g>
                                 </g>
                             </svg>
                         )}
+                        <div className="rg-view-ctl absolute right-1.5 bottom-1.5 flex gap-1" role="group" aria-label="View">
+                            {viewButton('zoom-in', 'Zoom in', '+', () => zoomBy(RG.zoomStep))}
+                            {viewButton('zoom-out', 'Zoom out', '−', () => zoomBy(1 / RG.zoomStep))}
+                            {viewButton('fit', 'Fit to view', '⤢', () => { view.current.touched = false; fit(); })}
+                            {viewButton('full', full ? 'Leave full screen' : 'Full screen', full ? '✕' : '⛶', toggleFull)}
+                        </div>
                     </div>
                 </div>
             );
@@ -3007,7 +3153,7 @@
             const [settingsOpen, setSettingsOpen] = useState(false);
             const [helpOpen, setHelpOpen] = useState(false);
             const [relationsView, setRelationsView] = useState(() =>
-                localStorage.getItem('relationsView') || 'graph'
+                localStorage.getItem('relationsView') === 'text' ? 'text' : 'graph'
             );
             const [glossLanguage, setGlossLanguage] = useState(() =>
                 localStorage.getItem('definitionLanguage') || 'en'
@@ -4047,16 +4193,116 @@
                 setSynonymsCollapsed({});
             };
 
-            // A sense's relations as a graph, under its list of them: shown
-            // whenever the sense has any (its drop-down, the sense view).
-            const renderSenseGraph = (sense, onNavigate, conceptId) => {
+            // Relations shown as a graph or as text (Settings, and a toggle
+            // by every list of relations: one choice for all of them).
+            const chooseRelationsView = (mode) => { setRelationsView(mode); localStorage.setItem('relationsView', mode); };
+            const relationsToggle = (label) => (
+                <div className="rel-view-toggle flex flex-shrink-0 whitespace-nowrap rounded border border-slate-300 overflow-hidden text-sm sm:text-xs" role="group" aria-label={label}
+                    onClick={e => e.stopPropagation()}>
+                    {['graph', 'text'].map(mode => (
+                        <button key={mode} type="button" onClick={() => chooseRelationsView(mode)}
+                            aria-pressed={relationsView === mode}
+                            className={`tap justify-center px-3 sm:px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                            {mode === 'graph' ? 'Graph' : 'Text'}
+                        </button>
+                    ))}
+                </div>
+            );
+
+            // Relations as text: by the relation hierarchy, in registry
+            // order (relations.toml, the paper's table).  A family with
+            // subtypes has a heading and its relations nested under it; a
+            // row per relation and direction, labelled as the graph's edges
+            // are ("hypernym of (class)"): "→" when this item is the
+            // tail (this is hypernym of the items), "←" when it is the head
+            // (the items are hypernyms of this); none when symmetric.
+            const FAMILY_HEADINGS = { hyponym_of: 'Hypernymy', meronym_of: 'Meronymy', opposite: 'Opposites',
+                                      antonym: 'Antonyms', extension_of: 'Extensions' };
+            const relDepth = (name, kind) => {
+                let depth = 0, info = relInfo(name, kind);
+                while (info?.parent) { depth++; info = relInfo(info.parent, kind); }
+                return depth;
+            };
+            const renderRelationTree = (keyPrefix, rels, kind, renderTarget) => {
+                const families = new Map();
+                for (const rel of rels) {
+                    const name = relName(rel.t), info = relInfo(name, kind);
+                    const dir = info?.symmetric ? 'sym' : (isInverseRel(rel.t) !== isReversedRel(name, kind)) ? 'in' : 'out';
+                    const top = relTop(name, kind);
+                    if (!families.has(top)) families.set(top, new Map());
+                    const rows = families.get(top), key = `${name}|${dir}`;
+                    if (!rows.has(key)) rows.set(key, { name, dir, rels: [] });
+                    rows.get(key).rels.push(rel);
+                }
+                const order = (row) => relOrder(row.name, kind) * 3 + { in: 0, out: 1, sym: 2 }[row.dir];
+                const tops = [...families.keys()].sort((a, b) => relOrder(a, kind) - relOrder(b, kind));
+                const hasSubtypes = (top) => Object.values(_relConfig[kind] || {}).some(info => info.parent && info.top === top);
+                const renderRow = (row, nested) => {
+                    const groupKey = `${keyPrefix}-${row.name}-${row.dir}`;
+                    const isExpanded = expandedRelGroups.has(groupKey);
+                    const shown = isExpanded ? row.rels : row.rels.slice(0, 10);
+                    const hidden = row.rels.length - 10;
+                    const label = edgeLabel(row.name, kind, glossLanguage);
+                    const arrow = row.dir === 'out' ? '→ ' : row.dir === 'in' ? '← ' : '';
+                    const title = row.dir === 'out' ? `this is ${label} each of these`
+                        : row.dir === 'in' ? `each of these is ${label} this` : label;
+                    const indent = nested ? Math.max(0, relDepth(row.name, kind) - 1) : 0;
+                    return (
+                        <div key={groupKey} className="flex gap-x-2 flex-wrap items-baseline" data-relation={row.name} data-dir={row.dir}
+                            style={indent ? { marginLeft: `${indent}rem` } : undefined}>
+                            <span className="rel-label text-slate-500 italic flex-shrink-0" title={title}>{arrow}{label}:</span>
+                            {shown.map(renderTarget)}
+                            {!isExpanded && hidden > 0 && (
+                                <button onClick={e => { e.stopPropagation(); setExpandedRelGroups(prev => new Set([...prev, groupKey])); }}
+                                    className="text-slate-500 hover:text-slate-600 text-xs italic">
+                                    …{hidden} more
+                                </button>
+                            )}
+                        </div>
+                    );
+                };
+                return (
+                    <div className="rel-tree space-y-1" data-relation-tree={keyPrefix}>
+                        {tops.map(top => {
+                            const rows = [...families.get(top).values()].sort((a, b) => order(a) - order(b));
+                            const heading = hasSubtypes(top);
+                            return (
+                                <div key={`${keyPrefix}-${top}`} data-relation-group={top}>
+                                    {heading && (
+                                        <div className="rel-family text-xs font-semibold text-slate-600">
+                                            {FAMILY_HEADINGS[top] || capitalise(edgeLabel(top, kind, glossLanguage))}
+                                        </div>
+                                    )}
+                                    <div className={heading ? 'ml-3 space-y-0.5' : 'space-y-0.5'}>
+                                        {rows.map(row => renderRow(row, heading))}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                );
+            };
+
+            // A sense's relations, as a graph or as text: shown whenever the
+            // sense has any (its drop-down, the sense view).
+            const renderSenseRelations = (sense, onNavigate, conceptId, renderTarget) => {
                 const sid = String(sense.id);
                 return (
-                    <div className="sense-graph mt-1.5" data-sense-graph={sid}>
-                        <RelationGraph key={`sense-${sid}`} kind="sense" startId={sid}
-                            startItem={{ concept: sense.c ?? conceptId, form: sense.l }} title={sense.l}
-                            links={sense.sr} lang={glossLanguage} relVersion={relConfigLoaded}
-                            hrefOf={sensePath} onNavigate={onNavigate} height={420} />
+                    <div className="sense-relations space-y-1.5" data-sense-relations={sid}>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-medium text-slate-600 whitespace-nowrap">Sense relations</span>
+                            {relationsToggle('Show sense relations as')}
+                        </div>
+                        {relationsView === 'graph' ? (
+                            <div className="sense-graph" data-sense-graph={sid}>
+                                <RelationGraph key={`sense-${sid}`} kind="sense" startId={sid}
+                                    startItem={{ concept: sense.c ?? conceptId, form: sense.l }} title={sense.l}
+                                    links={sense.sr} lang={glossLanguage} relVersion={relConfigLoaded}
+                                    hrefOf={sensePath} onNavigate={onNavigate} />
+                            </div>
+                        ) : (
+                            <div className="text-sm">{renderRelationTree(`sense-${sid}`, sense.sr, 'sense', renderTarget)}</div>
+                        )}
                     </div>
                 );
             };
@@ -4383,7 +4629,6 @@
                                                                 className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
                                                                 <option value="graph">Graph</option>
                                                                 <option value="text">Text</option>
-                                                                <option value="none">Hidden</option>
                                                             </select>
                                                         </div>
                                                         <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
@@ -4723,32 +4968,23 @@
                                                                                                                                     ))}
                                                                                                                                 </div>
                                                                                                                             )}
-                                                                                                                            {sense.sr && sense.sr.length > 0 && (() => {
-                                                                                                                                const srByType = groupRelations(sense.sr, 'sense').flatMap(group => group.links);
-                                                                                                                                return <div className="sr-sense-relations space-y-1" data-sense-relations={sense.id}>{srByType.map(([relType, rels]) => {
-                                                                                                                                    const shown = rels.slice(0, 10);
-                                                                                                                                    const hidden = rels.length - 10;
-                                                                                                                                    return (
-                                                                                                                                        <div key={relType} className="text-sm text-slate-600 flex gap-2 flex-wrap items-baseline">
-                                                                                                                                            <span className="font-medium">{getRelLabel(relType, 'sense')}:</span>
-                                                                                                                                            {shown.map((rel, i) => {
-                                                                                                                                                const toId = rel.to.toString();
-                                                                                                                                                if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
-                                                                                                                                                const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
-                                                                                                                                                const targetLabel = toSense?.l || rel.toForm || '…';
-                                                                                                                                                return (
-                                                                                                                                                    <button key={i}
-                                                                                                                                                        onClick={(e) => { e.stopPropagation(); if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); }}
-                                                                                                                                                        className="text-indigo-600 hover:underline">
-                                                                                                                                                        {targetLabel}
-                                                                                                                                                    </button>
-                                                                                                                                                );
-                                                                                                                                            })}
-                                                                                                                                            {hidden > 0 && <span className="text-slate-500 text-xs italic">…{hidden} more</span>}
-                                                                                                                                        </div>
-                                                                                                                                    );
-                                                                                                                                })}{renderSenseGraph(sense, (id, label) => handleWordformClickWithSense(label, id), group.conceptId)}</div>;
-                                                                                                                            })()}
+                                                                                                                            {sense.sr && sense.sr.length > 0 && (
+                                                                                                                                <div className="sr-sense-relations text-sm text-slate-600">
+                                                                                                                                    {renderSenseRelations(sense, (id, label) => handleWordformClickWithSense(label, id), group.conceptId, (rel, i) => {
+                                                                                                                                        const toId = rel.to.toString();
+                                                                                                                                        if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
+                                                                                                                                        const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
+                                                                                                                                        const targetLabel = toSense?.l || rel.toForm || '…';
+                                                                                                                                        return (
+                                                                                                                                            <button key={i}
+                                                                                                                                                onClick={(e) => { e.stopPropagation(); if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); }}
+                                                                                                                                                className="text-indigo-600 hover:underline">
+                                                                                                                                                {targetLabel}
+                                                                                                                                            </button>
+                                                                                                                                        );
+                                                                                                                                    })}
+                                                                                                                                </div>
+                                                                                                                            )}
                                                                                                                         </div>
                                                                                                                         {araId && (
                                                                                                                             <a href={`https://arasaac.org/pictograms/en/${araId}`}
@@ -4910,16 +5146,7 @@
                                                 <div className="mb-4">
                                                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2">
                                                         <h3 className="font-semibold text-base">Related Concepts</h3>
-                                                        <div className="flex rounded border border-slate-300 overflow-hidden text-sm sm:text-xs" role="group" aria-label="Show related concepts as">
-                                                            {['graph','text','none'].map(mode => (
-                                                                <button key={mode}
-                                                                    onClick={() => { setRelationsView(mode); localStorage.setItem('relationsView', mode); }}
-                                                                    aria-pressed={relationsView === mode}
-                                                                    className={`tap justify-center px-3 sm:px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
-                                                                    {mode.charAt(0).toUpperCase() + mode.slice(1)}
-                                                                </button>
-                                                            ))}
-                                                        </div>
+                                                        {relationsToggle('Show related concepts as')}
                                                     </div>
                                                     {relationsView === 'graph' && (concept.cr?.length > 0 ? (
                                                         <div className="concept-graph">
@@ -4929,50 +5156,11 @@
                                                                 lang={glossLanguage} relVersion={relConfigLoaded}
                                                                 ensureLabels={ensureConceptLabels} hrefOf={conceptPath}
                                                                 onNavigate={id => handleConceptClick(id)} />
-                                                            <p className="text-xs text-slate-500 italic mt-1">
-                                                                Select a concept to go to it, or drag it; + adds a concept's own related concepts, − takes it off the graph (unless that would leave another cut off). An arrow points to the hypernym, the part or member, or the relation's target.
-                                                                {hasSenseRels && ' The relations through senses are in the Text view.'}
-                                                            </p>
                                                         </div>
                                                     ) : (
                                                         <p className="text-sm text-slate-500 italic ml-1">No concept relations; the relations through senses are in the Text view.</p>
                                                     ))}
                                                     {relationsView === 'text' && (() => {
-                                                        // One row of links of one relation, read one way.
-                                                        const renderRow = (keyPrefix, link, rels, kind, renderTarget) => {
-                                                            const groupKey = `${keyPrefix}-${link}`;
-                                                            const isExpanded = expandedRelGroups.has(groupKey);
-                                                            const shown = isExpanded ? rels : rels.slice(0, 10);
-                                                            const hidden = rels.length - 10;
-                                                            return (
-                                                                <div key={groupKey} className="flex gap-2 flex-wrap items-baseline" data-relation={link}>
-                                                                    <span className="text-slate-500 italic flex-shrink-0">{getRelLabel(link, kind)}:</span>
-                                                                    {shown.map(renderTarget)}
-                                                                    {!isExpanded && hidden > 0 && (
-                                                                        <button onClick={() => setExpandedRelGroups(prev => new Set([...prev, groupKey]))}
-                                                                            className="text-slate-500 hover:text-slate-600 text-xs italic">
-                                                                            …{hidden} more
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        };
-                                                        // The rows of the relations that come under one
-                                                        // top-level relation, under a heading if there are several.
-                                                        const renderGroups = (keyPrefix, rels, kind, renderTarget) =>
-                                                            groupRelations(rels, kind).map(group => (
-                                                                <div key={`${keyPrefix}-group-${group.top}`} data-relation-group={group.top}
-                                                                    className={group.links.length > 1 ? 'space-y-0.5' : ''}>
-                                                                    {group.links.length > 1 && (
-                                                                        <div className="text-xs font-semibold text-slate-600">
-                                                                            {(group.category || getRelLabel(group.top, kind)).replace(/^./, c => c.toUpperCase())}
-                                                                        </div>
-                                                                    )}
-                                                                    <div className={group.links.length > 1 ? 'ml-3 space-y-0.5' : ''}>
-                                                                        {group.links.map(([link, linkRels]) => renderRow(keyPrefix, link, linkRels, kind, renderTarget))}
-                                                                    </div>
-                                                                </div>
-                                                            ));
                                                         const renderConceptTarget = (rel) => {
                                                             const li = getConceptLabelDual(parseInt(rel.to), glossLanguage);
                                                             return (
@@ -5025,10 +5213,10 @@
                                                         };
                                                         return (
                                                             <div className="space-y-1.5 text-sm ml-1">
-                                                                {concept.cr && renderGroups('cr', concept.cr, 'concept', renderConceptTarget)}
+                                                                {concept.cr && renderRelationTree('cr', concept.cr, 'concept', renderConceptTarget)}
                                                                 {hasSenseRels && <>
                                                                     <div className="text-xs text-slate-500 italic mt-1 mb-0.5">Related through senses:</div>
-                                                                    {renderGroups('sr', senseRels, 'sense', renderSenseTarget)}
+                                                                    {renderRelationTree('sr', senseRels, 'sense', renderSenseTarget)}
                                                                 </>}
                                                             </div>
                                                         );
@@ -5309,25 +5497,17 @@
                                             )}
                                             {sense.sr && sense.sr.length > 0 && (
                                                 <div className="mb-4">
-                                                    <h3 className="font-semibold mb-2">Sense Relations:</h3>
-                                                    <div className="ml-2 space-y-1 text-sm">
-                                                        {[...sense.sr].sort((a, b) => relOrder(a.t, 'sense') - relOrder(b.t, 'sense')).map((rel, i) => {
-                                                            const toId = rel.to.toString();
-                                                            if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
-                                                            const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
-                                                            return (
-                                                                <div key={i}>
-                                                                    <span className="text-slate-600">{getRelLabel(rel.t, 'sense')}:</span>{' '}
-                                                                    <a href={senseHref(rel.to)}
-                                                                        onClick={e => onSenseLinkClick(e, rel.to)}
-                                                                        className="text-indigo-600 hover:underline">
-                                                                        {toSense?.l || rel.toForm || rel.to}
-                                                                    </a>
-                                                                </div>
-                                                            );
-                                                        })}
-                                                        {renderSenseGraph(sense, id => handleSenseClick(id), sense.c)}
-                                                    </div>
+                                                    {renderSenseRelations(sense, id => handleSenseClick(id), sense.c, (rel, i) => {
+                                                        const toId = rel.to.toString();
+                                                        if (loadedSenses[toId] === undefined) loadSenseData(toId, rel.toConcept);
+                                                        const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
+                                                        return (
+                                                            <a key={i} href={senseHref(rel.to)} onClick={e => onSenseLinkClick(e, rel.to)}
+                                                                className="text-indigo-600 hover:underline">
+                                                                {toSense?.l || rel.toForm || rel.to}
+                                                            </a>
+                                                        );
+                                                    })}
                                                 </div>
                                             )}
                                         </div>
