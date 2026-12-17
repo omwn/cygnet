@@ -24,7 +24,8 @@ from pathlib import Path
 from cygnet_build.cili import CILI_CYG_NAME
 from cygnet_build.format import cyg
 from cygnet_build.lmf import DIRECTION_SWAP_CONFIG_FILENAME
-from cygnet_build.merge import LOW_TRUST_RESOURCES, MergeBuilder
+from cygnet_build.glosstag import GLOSSTAG_CYG_NAME
+from cygnet_build.merge import GLOSSTAG_RESOURCE, LOW_TRUST_RESOURCES, MergeBuilder
 from cygnet_build.mtg import (
     MT_RESOURCE,
     SELECTED_NAME,
@@ -71,7 +72,7 @@ def select_files(cyg_dir: Path, selection_dir: Path | None = None) -> list[Path]
     if manifest is None:
         print(f'  Warning: no {MANIFEST_NAME}; merging every file in {cyg_dir}')
         return all_files + select_translations(cyg_dir, selection)
-    planned = set(manifest) | {CILI_CYG_NAME}
+    planned = set(manifest) | {CILI_CYG_NAME, GLOSSTAG_CYG_NAME}
     keep = [f for f in all_files if f.name in planned]
     ignored = [f.name for f in all_files if f.name not in planned]
     if ignored:
@@ -89,7 +90,8 @@ def merge_order(files: list[Path]) -> list[Path]:
     When two wordnets disagree, the one merged first wins: a concept takes
     the class of the first file to bring it in, a reversed relation is
     skipped, and a cycle is broken by removing the edge from the file that
-    closed it. So the order is: CILI, the English base (most trusted), the
+    closed it. So the order is: CILI, the sense-tagged glosses (GlossTag,
+    which gloss CILI's concepts), the English base (most trusted), the
     'mul' concepts files (their members need their concepts), every other
     wordnet, then LOW_TRUST_RESOURCES with the worst last, and finally the
     machine-translated glosses, which name the concepts of all the others.
@@ -98,6 +100,8 @@ def merge_order(files: list[Path]) -> list[Path]:
         header = cyg.read_header(f)
         if header.id == 'cili':
             return (0, 0)
+        if header.id == GLOSSTAG_RESOURCE:
+            return (0, 1)
         if header.id.startswith('oewn'):
             return (1, 0)
         if header.id == MT_RESOURCE:
@@ -176,6 +180,13 @@ def main() -> None:
         print(f'  Untranslated English glosses dropped: {sum(dropped.values()):,}')
         for resource, n in sorted(dropped.items(), key=lambda kv: -kv[1]):
             print(f'    {resource}: {n:,}')
+    superseded = builder.english_glosses_superseded
+    if superseded:
+        print('  English glosses that lost to a better one (GlossTag, CILI, OEWN, others):')
+        for resource, counts in sorted(superseded.items()):
+            print(f"    {resource}: {counts.get('same text', 0):,} with the same text "
+                  f"(kept as provenance), {counts.get('other text', 0):,} with another "
+                  f"(dropped)")
     print(f'  Examples: {builder.n_examples:,}')
     print(f'  Sense relations: {builder.n_sense_rels:,}')
     print(f'  Concept relations: {builder.n_concept_rels:,}')

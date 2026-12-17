@@ -85,7 +85,7 @@ and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
 | `--download-only` | Download sources without building |
 | `--build-only` | Build from existing sources without downloading |
 | `--skip-tests` | Skip the test suite |
-| `--with-glosstag` | Add Princeton GlossTag sense annotations (requires WordNet 3.0 GlossTag corpus in `bin/WordNet-3.0/`) |
+| `--without-glosstag` | Leave out the GlossTag layer, the sense-tagged English glosses (Steps 2–3), which a build adds by default, and do not download GlossTag |
 | `--with-translate` | Machine-translate the glosses that have no translation of their current text by the current model in `bin/cyg/translations.cyg.gz` (requires argostranslate, `uv sync --extra translate`; slow).  Without it Step 4 only reports how many lack one |
 | `--retranslate-all` | Translate every gloss again, ignoring the translation file and the journal (implies `--with-translate`).  To resume an interrupted run, run again without it |
 | `--translate-budget MINUTES` | Stop translating after `MINUTES`, keep what is done, and build with that; the rest is left for the next run |
@@ -117,7 +117,19 @@ and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
    the source has none; the source's own partOfSpeech letters and
    relation types are kept).  A source that is already a `.cyg` file is
    validated and copied to `bin/cyg/` unchanged;
-3. optionally adds GlossTag sense annotations to `cili.cyg` (Steps 2–3);
+3. writes the GlossTag layer, `bin/cyg/glosstag.cyg` (Steps 2–3,
+   `cygnet_build/glosstag.py`): the English gloss of each PWN 3.0
+   concept with its words tagged with their senses, from the own-pt
+   continuation of the Princeton WordNet Gloss Corpus (downloaded to
+   `bin/glosstag/` at a pinned commit, each file checked against
+   `cygnet_build/data/glosstag-ann.sha256`).  Each PWN 3.0 sense key is
+   resolved to an OEWN sense (by OEWN's sense id for the key; else by
+   the ILI of the key's synset and the lemma; else by the one OEWN sense
+   of the lemma in the key's lexicographer file);
+   `bin/glosstag_log.json` lists the keys left unresolved.  The layer is
+   not a wordnet.  The merge keeps its gloss as the concept's English
+   gloss, before CILI's and OEWN's, and the web page links each tagged
+   word to its sense;
 4. checks the machine-translated glosses (Step 4,
    `cygnet_build/mtg.py`): one file, `bin/cyg/translations.cyg.gz`, holds
    an English translation of each gloss of a concept that lacks an
@@ -167,7 +179,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 
 | File | Size | Description |
 |---|---|---|
-| `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, and the translation file `translations.cyg.gz`: what the merge reads |
+| `bin/cyg/` | | One `.cyg` file per source lexicon, `cili.cyg`, the GlossTag layer `glosstag.cyg`, and the translation file `translations.cyg.gz`: what the merge reads |
 | `bin/cygnets_presynth/` | | The cleaning logs (`<id>_log.json`), and with `--with-lmf` the cleaned WN-LMF files as Step 1 writes them |
 | `bin/lmf/` | | Only with `--with-lmf`: the cleaned WN-LMF files with the merge's hyponymy removals (Step 6), each with its log |
 | `web/lmf/` | ~200 MB | Only with `--with-lmf`: each cleaned file packaged for download (`<id>-<version>.tar.gz` with log, citation and licence); not attached to releases |
@@ -472,6 +484,38 @@ manually after each upstream release:
 ```bash
 gh workflow run pages.yml
 ```
+
+---
+
+## Sources and acknowledgements
+
+Each wordnet's citation and licence are on its summary page (the
+Wordnets tab) and in `wordnets.toml`.  Besides the wordnets:
+
+* **CILI**, the concepts and their English glosses: Francis Bond, Piek
+  Vossen, John McCrae and Christiane Fellbaum. 2016. CILI: the
+  Collaborative Interlingual Index. In *Proceedings of the 8th Global
+  WordNet Conference*, pages 50–57.  CC BY 4.0.
+* **GlossTag**, the sense tags of the English glosses: the Princeton
+  WordNet Gloss Corpus (WordNet Gloss Disambiguation Project, Princeton
+  University, 2008), as completed and corrected by the own-pt project,
+  [own-pt/glosstag](https://github.com/own-pt/glosstag) (commit
+  `1a900ac`, 2023):
+  * Alexandre Rademaker, Bruno Cuconato, Alessandra Cid, Alexandre
+    Tessarollo and Henrique Andrade. 2019. Completing the Princeton
+    Annotated Gloss Corpus Project. In *Proceedings of the 10th Global
+    Wordnet Conference*, pages 378–386, Wroclaw, Poland. Global Wordnet
+    Association. DOI: 10.18653/v1/2019.gwc-1.48
+  * Alexandre Rademaker, Abhishek Basu and Rajkiran Veluri. 2023.
+    Semantic Parsing and Sense Tagging the Princeton WordNet Gloss
+    Corpus. In *Proceedings of the 12th Global Wordnet Conference*,
+    pages 243–253, Donostia - San Sebastian. Global Wordnet
+    Association. DOI: 10.18653/v1/2023.gwc-1.30
+
+  It is distributed under the WordNet 3.0 licence (free use, copying,
+  modification and distribution, keeping Princeton's copyright notice:
+  "WordNet Gloss Disambiguation Project Copyright 2008 by Princeton
+  University").
 
 ---
 

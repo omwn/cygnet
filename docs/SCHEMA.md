@@ -169,9 +169,16 @@ sets it in `finish_lexemes()`, once no lexeme changes any more.
 
 ### glosses
 
-The glosses of a concept, at most one per language: the first file to give
-one wins (CILI and OEWN, merged first, give the English), and a later gloss
-in the same language only adds its provenance.
+The glosses of a concept, at most one per language.  In English the
+kept gloss is GlossTag's, then CILI's, then OEWN's, then any other's
+(`merge.ENGLISH_GLOSS_PRIORITY`; of two of the same rank the first merged
+wins), whatever the order the files are merged in.  An English gloss that
+loses becomes the kept gloss's provenance if its text is the same (case
+and spacing aside, `fold_gloss()`), and is dropped if not: a concept
+never has two English glosses, and a gloss's provenance names only the
+sources that give its text.  The merge log counts both, per resource (Step 5).  In another language the
+first file to give one wins, and a later gloss only adds its
+provenance.
 
 ```sql
 CREATE TABLE glosses (
@@ -191,9 +198,16 @@ CREATE TABLE gloss_annotations (
 );
 ```
 
-`gloss_annotations` holds the GlossTag sense annotations of the CILI
-glosses (`--with-glosstag`); an annotation whose sense no merged file
-has is dropped.
+`gloss_annotations` holds the sense annotations of the GlossTag layer's
+English glosses (Steps 2–3, `cygnet_build/glosstag.py`,
+`bin/cyg/glosstag.cyg`; left out with `--without-glosstag`): a span of
+the stored gloss text (`start_offset` and `end_offset` count code
+points, the end exclusive) and the OEWN sense its words are tagged with.
+A GlossTag gloss is its concept's one English gloss (above).  GlossTag
+tags with PWN 3.0 sense keys; Step 3 resolves each to an OEWN sense id
+(99.8% of them), and the merge resolves the ids to senses once OEWN is
+merged (`resolve_pending_annotations()`); an annotation whose sense no
+merged file has is dropped.
 
 ### examples
 
@@ -517,11 +531,12 @@ files only (`docs/CYG_FORMAT.md`), all from `bin/cyg/`:
 |---|---|---|
 | `<lexicon id>-<version>.cyg` | Step 1 | One source lexicon, cleaned (`cygnet_build/clean.py`); a source given as `.cyg` is validated and copied as it is |
 | `manifest.txt` | Step 1 | The files this build planned, after a line naming the cleaner version; Step 5 ignores any other `.cyg` file there |
-| `cili.cyg` | Step 1; Step 3 (`--with-glosstag`) adds the annotations | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to PWN 3.0, with the GlossTag sense annotations of the glosses |
+| `cili.cyg` | Step 1 | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to PWN 3.0 |
+| `glosstag.cyg` | Step 3 (unless `--without-glosstag`) | The GlossTag layer (resource `glosstag`, not a wordnet): the sense-tagged English gloss of each PWN 3.0 concept, its tagged words naming OEWN senses (`cygnet_build/glosstag.py`) |
 | `translations.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 compares it with the glosses, and brings it up to date with `--with-translate` | The machine-translated glosses of every wordnet (resource `mtg`): English translations of the glosses of concepts without an English gloss, each with `translated_from`, `source_text` and `truncated`, and the MT model in its `Provenance` (`cygnet_build/mtg.py`).  The merge reads only the translations whose source gloss (concept, language, text) is in this build, which Step 5 writes to `bin/cygnets_presynth/translations-selected.cyg.gz` |
 | `translations-status.json` | Step 4 | How many glosses have a translation, were translated or reused, are left for a later run (`pending`), or are in a language the model cannot translate, in all and per wordnet |
 
-The merge order: `cili.cyg`, OEWN, the `mul` concepts files, the other
+The merge order: `cili.cyg`, `glosstag.cyg`, OEWN, the `mul` concepts files, the other
 wordnets, the low-trust ones, then the translations.
 
 A machine translation of a truncated gloss is itself marked truncated
@@ -557,8 +572,9 @@ join the concepts file's.  A wordnet outside the release that names the
 same identifiers joins them too.
 
 The merge then does only the cross-wordnet work: lexemes are unified by
-(language, class, wordforms) and case variants merged; the first gloss per
-(concept, language) wins; cross-file duplicates are dropped, a relation
+(language, class, wordforms) and case variants merged; one gloss per
+(concept, language) is kept (in English GlossTag's, then CILI's, then
+OEWN's); cross-file duplicates are dropped, a relation
 that contradicts one already merged is recorded in
 `relation_conflicts.json` and skipped, an edge that would close a
 hyponymy cycle is removed, cross-class hyponymy is removed as above, and

@@ -454,7 +454,10 @@ class TestCiliAndMtg:
         for rowid in local:
             assert len(_prov(db, 'concepts', rowid)) == 1 and _prov(db, 'concept_ids', rowid) == []
 
-    def test_wordnet_gloss_joins_cilis_as_provenance(self, db):
+    def test_a_wordnet_gloss_of_another_text_does_not_join_cilis(self, db):
+        """CILI's English gloss is kept before lmf-xx's and mtg's
+        (ENGLISH_GLOSS_PRIORITY); theirs have other texts, so they are
+        dropped, not recorded as its provenance."""
         rows = db.execute('''SELECT pr.code FROM glosses d
             JOIN languages l ON l.rowid = d.language_rowid
             JOIN p.provenance pv ON pv.item_rowid = d.rowid
@@ -462,7 +465,7 @@ class TestCiliAndMtg:
             JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
             WHERE d.concept_rowid = ? AND l.code = 'en' ORDER BY pv.rowid''',
             (_concept(db, 'i3'),)).fetchall()
-        assert [c for (c,) in rows] == ['pwn', 'lmf-xx', 'mtg']
+        assert [c for (c,) in rows] == ['pwn']
 
     def test_glosstag_annotation_resolves_once_its_wordnet_is_merged(self, db):
         (_s, koira), = _senses_of(db, 'koira')
@@ -500,11 +503,11 @@ class TestCiliAndMtg:
             JOIN p.prov_tables pt ON pt.rowid = pv.table_rowid AND pt.name = 'glosses'
             JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid AND pr.code = 'mtg'
             ORDER BY c.ili''').fetchall()
-        # cili.i3 already has an English gloss (first wins; mtg only adds
-        # provenance); the local concept gets the translation
+        # cili.i3 already has an English gloss, CILI's, ranked before mtg's,
+        # whose other text is dropped; the local concept gets the translation
         assert [(ili, text, src) for ili, text, src in rows if ili is None] == [
             (None, 'a local concept', 'fi')]
-        assert any(ili == 'i3' for ili, _t, _s in rows)
+        assert not any(ili == 'i3' for ili, _t, _s in rows)
 
 
 def test_the_merge_reads_the_one_translation_file(tmp_path):

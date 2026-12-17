@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A GlossTag layer for the UI tests (cygnet_build/glosstag.py writes the
+  real one, bin/cyg/glosstag.cyg): gleaming's (i7) gloss, its "bright"
+  tagged with bright's sense of wn-en (by the sense's original id, as the
+  real layer names OEWN's senses).  The text is wn-en's, so wn-en's gloss
+  becomes its provenance.
+-->
+<CygnetResource id="glosstag" label="GlossTag: the sense-tagged glosses of WordNet 3.0" version="2023-02-10" language="en" licence="WordNet Licence" licence_url="https://wordnet.princeton.edu/license-and-commercial-use" url="https://github.com/own-pt/glosstag">
+  <GlossLayer>
+    <Gloss definiendum="cili.i7" language="en"><AnnotatedSentence><AnnotatedToken sense="sense.bright">bright</AnnotatedToken> with a steady but subdued sheen</AnnotatedSentence><Provenance resource="glosstag" version="2023-02-10" original_id="00284578-s"/></Gloss>
+  </GlossLayer>
+</CygnetResource>

@@ -16,8 +16,10 @@
 #                      wordnets.toml is read from DIR if present, otherwise
 #                      copied from the project directory. Tests are skipped
 #                      automatically when --work-dir is given.
-#   --with-glosstag    Add Princeton GlossTag sense annotations to the CILI glosses
-#                      (requires WordNet 3.0 GlossTag corpus in bin/WordNet-3.0/)
+#   --without-glosstag Leave out the GlossTag layer, the sense-tagged English
+#                      glosses (Steps 2-3, bin/cyg/glosstag.cyg), which every
+#                      build adds by default from the own-pt GlossTag files
+#                      (downloaded, pinned, to bin/glosstag/)
 #   --with-translate   Machine-translate the glosses that have no translation
 #                      of their current text in bin/cyg/translations.cyg.gz
 #                      (requires argostranslate, the "translate" extra; slow).
@@ -61,7 +63,7 @@ CILI_DEFS_URL="https://github.com/globalwordnet/cili/releases/download/v1.0/cili
 CILI_PWN_MAP_URL="https://raw.githubusercontent.com/globalwordnet/cili/master/ili-map-pwn30.tab"
 
 # --- Parse arguments ---
-WITH_GLOSSTAG=false
+WITH_GLOSSTAG=true
 WITH_TRANSLATE=false
 RETRANSLATE_ALL=false
 TRANSLATE_BUDGET=""
@@ -86,7 +88,7 @@ while [[ $# -gt 0 ]]; do
             WORK_DIR="$2"
             shift 2
             ;;
-        --with-glosstag)  WITH_GLOSSTAG=true;  shift ;;
+        --without-glosstag) WITH_GLOSSTAG=false; shift ;;
         --with-translate) WITH_TRANSLATE=true; shift ;;
         --retranslate-all) RETRANSLATE_ALL=true; WITH_TRANSLATE=true; shift ;;
         --translate-budget)
@@ -475,6 +477,14 @@ with open(f'{d}/cili_defs.tsv') as fin, open(f'{d}/cili.tsv', 'w', newline='') a
         echo "  CILI already present, skipping."
     fi
 
+    # GlossTag (own-pt/glosstag, the sense-tagged PWN 3.0 glosses), at the
+    # commit pinned in cygnet_build/glosstag.py, each file checked against
+    # cygnet_build/data/glosstag-ann.sha256 (Steps 2-3).
+    if $WITH_GLOSSTAG; then
+        echo "  Downloading GlossTag..."
+        uv run --project "$PROJECT_DIR" python -m cygnet_build.glosstag fetch "$DATA_DIR/bin/glosstag"
+    fi
+
     # Wordnets (from wordnets.toml)
     echo "  Downloading wordnets from wordnets.toml..."
     download_wordnets
@@ -494,7 +504,6 @@ if $DO_BUILD; then
     echo "=== Setting up Python environment ==="
 
     EXTRAS=()
-    if $WITH_GLOSSTAG; then EXTRAS+=(--extra glosstag); fi
     if $WITH_TRANSLATE; then EXTRAS+=(--extra translate); fi
 
     # --inexact keeps hand-installed packages (e.g. spaCy language models)
@@ -541,14 +550,18 @@ if $DO_BUILD; then
     run_pipeline 01_clean.py ${CLEAN_ARGS[@]+"${CLEAN_ARGS[@]}"}
     echo
 
-    if $WITH_GLOSSTAG; then
+    # The translations (Step 4) do not depend on the GlossTag layer.
+    if $WITH_GLOSSTAG && ! $TRANSLATE_ONLY; then
         echo "=== Step 2: Extract GlossTag ==="
         run_pipeline 02_extract_glosstag.py
         echo
 
-        echo "=== Step 3: GlossTag annotations for the CILI glosses (bin/cyg/cili.cyg) ==="
-        run_pipeline 03_glosstag_cili.py
+        echo "=== Step 3: The GlossTag layer (bin/cyg/glosstag.cyg) ==="
+        run_pipeline 03_glosstag_layer.py
         echo
+    elif ! $WITH_GLOSSTAG; then
+        # A layer left by an earlier build must not be merged.
+        rm -f "$DATA_DIR/bin/cyg/glosstag.cyg"
     fi
 
     # Every build checks the translation file (bin/cyg/translations.cyg.gz,

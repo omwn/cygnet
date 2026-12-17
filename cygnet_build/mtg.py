@@ -99,7 +99,8 @@ def _sources(cyg_dir: Path) -> list[Path]:
     if manifest is not None:
         files = [f for f in files if f.name in set(manifest)]
     return [f for f in files
-            if cyg.read_header(f).id not in ('cili', MT_RESOURCE) and f.name != 'cili.cyg']
+            if cyg.read_header(f).id not in ('cili', 'glosstag', MT_RESOURCE)
+            and f.name not in ('cili.cyg', 'glosstag.cyg')]
 
 
 def source_glosses(cyg_dir: Path) -> list[SourceGloss]:

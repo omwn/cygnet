@@ -1602,8 +1602,9 @@ class TestWordnetsTable:
 
 class TestWhatCountsAsAWordnet:
     """The machine-translated glosses (resource mtg, however many
-    translation files), CILI and PWN are not counted as wordnets
-    (merge.NOT_WORDNETS); the Wordnets table leaves out mtg and CILI."""
+    translation files), the GlossTag layer, CILI and PWN are not counted as
+    wordnets (merge.NOT_WORDNETS); the Wordnets table leaves out mtg,
+    GlossTag and CILI."""
 
     @staticmethod
     def _about_count(page: Page) -> int:
@@ -1628,6 +1629,18 @@ class TestWhatCountsAsAWordnet:
         expect(note).to_contain_text('not counted')
         note.locator('a').click()
         assert page.url.endswith('#/wordnet/mtg')
+
+    def test_the_glosstag_layer_is_not_a_wordnet(self, page_ready: Page):
+        """The test build has a GlossTag layer (glosstag.cyg): it is not
+        counted, and not in the Wordnets table, but a note links to it."""
+        assert self._about_count(page_ready) == 2                 # wn-en and wn-fr
+        page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('tr[data-wordnet="glosstag"]')).to_have_count(0)
+        note = page_ready.locator('[data-testid="glosstag-note"]')
+        expect(note).to_contain_text('not counted')
+        note.locator('a').click()
+        assert page_ready.url.endswith('#/wordnet/glosstag')
 
     def test_no_note_without_translations(self, page_ready: Page):
         page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
@@ -1769,6 +1782,51 @@ class TestSenseRelations:
         _wait_for_results(page_ready)
         content = page_ready.content()
         assert 'glowing' in content
+
+
+class TestSenseTaggedGloss:
+    """A sense-tagged English gloss (the GlossTag layer's, in
+    gloss_annotations) links each tagged word to its sense: the test
+    layer, tests/wordnets/glosstag.cyg, tags gleaming's "bright" with
+    bright's sense."""
+
+    _GLEAMING = 'with a steady but subdued sheen'
+
+    def _tagged_word(self, page: Page):
+        return page.locator('p', has_text=self._GLEAMING).get_by_role(
+            'button', name='bright', exact=True)
+
+    def _open_gleaming(self, page: Page) -> None:
+        _search(page, 'gleaming')
+        page.locator('.concept-inner').first.click()
+        page.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+
+    def test_tagged_word_is_a_link_in_the_gloss(self, page_ready: Page):
+        self._open_gleaming(page_ready)
+        expect(self._tagged_word(page_ready)).to_be_visible(timeout=10_000)
+        # The rest of the gloss is plain text, all of it shown.
+        expect(page_ready.locator('p', has_text=self._GLEAMING)).to_contain_text(
+            'bright with a steady but subdued sheen')
+        expect(page_ready.locator('p', has_text=self._GLEAMING).get_by_role(
+            'button', name='sheen')).to_have_count(0)
+
+    def test_following_the_link_shows_the_sense(self, page_ready: Page):
+        self._open_gleaming(page_ready)
+        self._tagged_word(page_ready).click()
+        expect(page_ready.locator('input[placeholder*="word"]').first).to_have_value(
+            'bright', timeout=10_000)
+        expect(page_ready.locator(
+            '.concept-inner', has_text='emitting or reflecting light readily').first
+        ).to_be_visible(timeout=10_000)
+
+    def test_tagged_word_is_a_link_without_the_database(self, page: Page,
+                                                         http_server_without_db):
+        """From the precomputed concept records ("ga") alone."""
+        page.goto(http_server_without_db)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        self._open_gleaming(page)
+        expect(self._tagged_word(page)).to_be_visible(timeout=10_000)
+        assert page.evaluate('window._dbTestHook.isLoaded()') is False
 
 
 class TestViewTypeLabels:

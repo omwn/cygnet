@@ -5,8 +5,9 @@ data from the database.
 
 The inputs are the ``.cyg`` files of ``bin/cyg``: one per cleaned source
 (Step 1), any ``.cyg`` source copied there unchanged, ``cili.cyg`` (the
-CILI concepts and their English glosses, sense-tagged when GlossTag is
-used) and the machine-translated glosses of the build's wordnets
+CILI concepts and their English glosses), ``glosstag.cyg`` (the GlossTag
+layer: sense-tagged English glosses, Step 3, cygnet_build.glosstag) and
+the machine-translated glosses of the build's wordnets
 (resource ``mtg``, selected from ``translations.cyg.gz`` by
 cygnet_build.mtg).  Each file is streamed twice and freed before the next: once for its concepts and the
 concepts of each lexeme's senses, once for everything else.
@@ -241,10 +242,31 @@ CREATE INDEX idx_gloss_annotations_gloss  ON gloss_annotations(gloss_rowid);
 CREATE INDEX idx_gloss_annotations_sense  ON gloss_annotations(sense_rowid);
 """
 
-# The resources of the build's own making: CILI and the machine-translated
-# glosses.  They are not wordnets, and have no language of their own in
-# the resources table.
-BOOKKEEPING_RESOURCES = ('cili', 'mtg')
+# The resources of the build's own making: CILI, the sense-tagged glosses
+# (GlossTag, cygnet_build.glosstag) and the machine-translated glosses.
+# They are not wordnets, and have no language of their own in the
+# resources table.
+GLOSSTAG_RESOURCE = 'glosstag'
+BOOKKEEPING_RESOURCES = ('cili', GLOSSTAG_RESOURCE, 'mtg')
+
+# Which English gloss of a concept is kept, by the resource (.cyg header
+# id) that brings it, best first: GlossTag's, CILI's, OEWN's; any other
+# resource comes after these, and of two of the same rank the first
+# merged is kept.  A gloss that loses is recorded as provenance of the
+# kept one if its text is the same (fold_gloss()); otherwise it is dropped
+# (MergeBuilder.english_glosses_superseded counts both).  Glosses in other
+# languages are not ranked: the first is kept, and later ones add their
+# provenance.
+ENGLISH_GLOSS_PRIORITY = (GLOSSTAG_RESOURCE, 'cili', 'oewn')
+
+
+def english_gloss_rank(resource: str) -> int:
+    """The rank of a resource's English glosses (ENGLISH_GLOSS_PRIORITY),
+    lower first."""
+    try:
+        return ENGLISH_GLOSS_PRIORITY.index(resource)
+    except ValueError:
+        return len(ENGLISH_GLOSS_PRIORITY)
 
 # Resources named in provenance that no .cyg header describes.
 IMPLICIT_RESOURCES = {
@@ -262,8 +284,9 @@ IMPLICIT_RESOURCES = {
 }
 
 # The resources that are not wordnets, which the manifest's stats.wordnets
-# leaves out: the build's own (CILI, and the machine-translated glosses,
-# one resource however many translation files there are) and PWN, which
+# leaves out: the build's own (CILI, the sense-tagged glosses, and the
+# machine-translated glosses, one resource however many translation files
+# there are) and PWN, which
 # CILI's concepts cite.  web/index.html has the same list (NOT_WORDNETS).
 NOT_WORDNETS = (*BOOKKEEPING_RESOURCES, *IMPLICIT_RESOURCES)
 
@@ -728,6 +751,15 @@ class MergeBuilder:
 
         # Deduplication sets (avoid re-inserting identical rows)
         self._gloss_keys: dict[tuple[int, int], int] = {}
+        # (concept rowid, language rowid) of an English gloss -> (its rank,
+        # its folded text), for ENGLISH_GLOSS_PRIORITY
+        self._english_gloss_kept: dict[tuple[int, int], tuple[int, str]] = {}
+        self._english_gloss_resource: dict[int, str] = {}     # gloss rowid -> resource
+        # Glosses replaced by a better English gloss: old rowid -> (new
+        # rowid, whether its provenance is kept), applied after each file
+        # (_apply_gloss_replacements())
+        self._gloss_replaced: dict[int, tuple[int, bool]] = {}
+        self._glosses_removed: set[int] = set()
         self._sense_keys: set[tuple[int, int]] = set()
         # Maps (source, target, type_rowid) → resource_code
         self._concept_rel_keys: dict[tuple[int, int, int], str] = {}
@@ -807,6 +839,10 @@ class MergeBuilder:
         # non-English glosses dropped as copies of them, by resource.
         self._english_glosses: dict[int, set[str]] = {}
         self.english_glosses_dropped: dict[str, int] = {}
+        # English glosses that lost to a better one (ENGLISH_GLOSS_PRIORITY),
+        # by resource: {'same text': n (now provenance), 'other text': n
+        # (dropped)}
+        self.english_glosses_superseded: dict[str, dict[str, int]] = {}
 
         # Counters for progress reporting
         self.n_concepts = self.n_lexemes = self.n_wordforms = self.n_pronunciations = 0
@@ -1102,10 +1138,15 @@ class MergeBuilder:
         self, concept: str, language: str, text: str,
         annotations: list[tuple[int, int, int | str]],
         translated_from: str | None, truncated: bool, prov: list[tuple],
+        resource: str = '',
     ) -> None:
-        """Add a gloss: the first per (concept, language) is kept, a later
-        one only adds its provenance, and a non-English copy of an English
-        one is dropped.
+        """Add a gloss: one per (concept, language) is kept.  Of English
+        glosses the best by ENGLISH_GLOSS_PRIORITY (of *resource*) is kept,
+        replacing one already merged; a gloss that loses becomes the
+        kept one's provenance if its text is the same, and is dropped if
+        not.  Of other languages the first is kept, and a later one only
+        adds its provenance.  A non-English copy of an English gloss is
+        dropped.
 
         Args:
             concept: The defined concept's id.
@@ -1117,6 +1158,7 @@ class MergeBuilder:
             translated_from: Source language of a machine translation, if any.
             truncated: The source cut the gloss short.
             prov: Provenance rows (see _insert_prov).
+            resource: The .cyg file's resource (its header id).
         """
         concept_rowid = self.concept_id_to_rowid.get(concept)
         if not concept_rowid:
@@ -1128,12 +1170,32 @@ class MergeBuilder:
             return
         lang_rowid = self._lang_rowid(language)
         key = (concept_rowid, lang_rowid)
+        english = is_english(language)
+        rank, folded = (english_gloss_rank(resource), fold_gloss(text)) if english else (0, '')
+        replaced = None
         if key in self._gloss_keys:
-            self.n_prov += self._insert_prov('glosses', self._gloss_keys[key], prov)
-            return
+            if not english:
+                self.n_prov += self._insert_prov('glosses', self._gloss_keys[key], prov)
+                return
+            kept_rank, kept_folded = self._english_gloss_kept[key]
+            if rank >= kept_rank:
+                self._supersede(resource, folded == kept_folded)
+                if folded == kept_folded:
+                    self.n_prov += self._insert_prov('glosses', self._gloss_keys[key], prov)
+                return
+            replaced = self._gloss_keys[key]
+            loser = self._english_gloss_resource.get(replaced, '')
+            self._supersede(loser, folded == kept_folded)
         gloss_rowid = self._next_gloss_id
         self._next_gloss_id += 1
         self._gloss_keys[key] = gloss_rowid
+        if english:
+            self._english_gloss_kept[key] = (rank, folded)
+            self._english_gloss_resource[gloss_rowid] = resource
+            if replaced is not None:
+                self._gloss_replaced[replaced] = (gloss_rowid, folded == kept_folded)
+                del self._english_gloss_resource[replaced]
+                self.n_glosses -= 1
         translated_from_rowid = self._lang_rowid(translated_from) if translated_from else None
         self._glosses_buf.append(
             (gloss_rowid, concept_rowid, text, lang_rowid, translated_from_rowid, int(truncated))
@@ -1146,6 +1208,41 @@ class MergeBuilder:
                 self._gloss_ann_buf.append((gloss_rowid, start, end, sense))
             else:
                 self._pending_gloss_annotations.append((gloss_rowid, start, end, sense))
+
+    def _supersede(self, resource: str, same_text: bool) -> None:
+        """Count an English gloss of *resource* that lost to a better one."""
+        counts = self.english_glosses_superseded.setdefault(resource, {})
+        what = 'same text' if same_text else 'other text'
+        counts[what] = counts.get(what, 0) + 1
+
+    def _apply_gloss_replacements(self) -> None:
+        """Remove the English glosses a better one replaced (_add_gloss()),
+        with their annotations; move their provenance to the gloss that
+        replaced them where the text is the same, and drop it otherwise."""
+        if not self._gloss_replaced:
+            return
+        self._flush_glosses()
+        self._flush_gloss_ann()
+        self._flush_prov()
+        moves = list(self._gloss_replaced.items())
+        self._gloss_replaced.clear()
+        old = [(o,) for o, _ in moves]
+        self.cur.executemany('DELETE FROM glosses WHERE rowid = ?', old)
+        self.cur.executemany('DELETE FROM gloss_annotations WHERE gloss_rowid = ?', old)
+        self._glosses_removed.update(o for o, _ in moves)
+        table = self._prov_table_rowid('glosses')
+        self.prov_cur.execute('CREATE TEMP TABLE gloss_moves '
+                              '(old INTEGER PRIMARY KEY, new INTEGER, keep INTEGER)')
+        self.prov_cur.executemany('INSERT INTO gloss_moves VALUES (?, ?, ?)',
+                                  [(o, n, int(keep)) for o, (n, keep) in moves])
+        self.prov_cur.execute(
+            'DELETE FROM provenance WHERE table_rowid = ? AND item_rowid IN '
+            '(SELECT old FROM gloss_moves WHERE keep = 0)', (table,))
+        self.prov_cur.execute(
+            'UPDATE provenance SET item_rowid = '
+            '(SELECT new FROM gloss_moves WHERE old = provenance.item_rowid) '
+            'WHERE table_rowid = ? AND item_rowid IN (SELECT old FROM gloss_moves)', (table,))
+        self.prov_cur.execute('DROP TABLE gloss_moves')
 
     def _is_english_copy(
         self, concept_rowid: int, language: str | None, text: str,
@@ -1505,6 +1602,7 @@ class MergeBuilder:
             elif isinstance(rec, cyg.Relation):
                 self._cyg_relation(rec, state)
         self._flush_all()
+        self._apply_gloss_replacements()
         for what, n in sorted(state.skipped.items()):
             if n:
                 logger.info('  %s: %d %s', path.name, n, what)
@@ -1563,7 +1661,7 @@ class MergeBuilder:
             annotations.append((start, end, rowid or sense))
         self._add_gloss(state.concept(rec.definiendum), rec.language, rec.text, annotations,
                         rec.translated_from, rec.truncated,
-                        _prov(rec.provenance, state.default()))
+                        _prov(rec.provenance, state.default()), state.resource)
 
     def _cyg_example(self, rec: 'cyg.Example', state: _CygFileState) -> None:
         annotations = []
@@ -1597,8 +1695,8 @@ class MergeBuilder:
 
     def resolve_pending_annotations(self) -> int:
         """Write the gloss annotations whose senses were not merged yet
-        when their glosses were (CILI's GlossTag annotations name OEWN's
-        senses): the senses are looked up by their original ids in the
+        when their glosses were (the GlossTag layer's annotations name
+        OEWN's senses): the senses are looked up by their original ids in the
         provenance written since.
 
         Returns:
@@ -1619,7 +1717,7 @@ class MergeBuilder:
         n = 0
         for gloss_rowid, start, end, sense_id in self._pending_gloss_annotations:
             rowid = rowids.get(sense_id)
-            if gloss_rowid and rowid:
+            if gloss_rowid and rowid and gloss_rowid not in self._glosses_removed:
                 self._gloss_ann_buf.append((gloss_rowid, start, end, rowid))
                 n += 1
         self._pending_gloss_annotations.clear()
@@ -3244,7 +3342,7 @@ class MergeBuilder:
              "g": {lang: gloss}, "gr": {lang: gloss rowid},
              "gtf": {lang: the language a machine-translated gloss is from},
              "truncated": {lang: true},       only if a gloss is truncated
-             "ga": [GlossTag annotations of the English gloss],
+             "ga": [annotations of the English gloss (GlossTag)],
              "s": {lang: [sense rowid, ...]}, "senses": {sense rowid: sense},
              "cr": [outgoing relations], "ci": [incoming relations],
              "ara": [pictograms], "arv": [borrowed pictograms], "core": bool}

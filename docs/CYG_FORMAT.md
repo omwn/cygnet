@@ -37,7 +37,8 @@ Contents: [Where .cyg files come from](#where-cyg-files-come-from) ·
 |---|---|---|
 | `bin/cyg/<lexicon id>-<version>.cyg` | Step 1, the cleaner (`cygnet_build/clean.py`): one file per source WN-LMF file | the source's (first) Lexicon id |
 | `bin/cyg/<name>.cyg[.gz\|.xz]` | a wordnet given to the build as a `.cyg` file (a `url` in `wordnets.toml` ending `.cyg`, `.cyg.gz` or `.cyg.xz`): validated against the schema and copied unchanged | its own |
-| `bin/cyg/cili.cyg` | Step 1, from `bin/cili.tsv` (`cygnet_build/cili.py`); Step 3 writes it again with its glosses sense-tagged (GlossTag) | `cili` |
+| `bin/cyg/cili.cyg` | Step 1, from `bin/cili.tsv` (`cygnet_build/cili.py`) | `cili` |
+| `bin/cyg/glosstag.cyg` | Step 3, the GlossTag layer (`cygnet_build/glosstag.py`), see [The GlossTag layer](#the-glosstag-layer) | `glosstag` |
 | `bin/cyg/translations.cyg.gz` | Step 4, the machine-translated glosses of every wordnet (`cygnet_build/mtg.py`), see [The translation file](#the-translation-file) | `mtg` |
 | `cygnet.cyg` | Step 9, the whole merged database (`cygnet_build/export.py`, `build.sh --with-cyg-xml`), see [The merged export](#the-merged-export-cygnetcyg) | `cygnet` |
 
@@ -278,8 +279,8 @@ gloss with no tagged word as plain text.  After the text comes
 | `source_text` | string | no | On a machine translation: the text it translates |
 | `truncated` | boolean | no (default `false`) | `true` marks a gloss the source cut short (`truncated_suffixes` in `wordnets.toml`: the text ends in one of them), or a translation of one.  The writer leaves the attribute out when it is false. |
 
-The cleaner writes glosses without tokens.  CILI's glosses carry sense
-annotations (from GlossTag, Step 3).
+The cleaner writes glosses without tokens.  The GlossTag layer's
+glosses carry sense annotations ([The GlossTag layer](#the-glosstag-layer)).
 
 ### `ExampleLayer` / `Example`
 
@@ -493,8 +494,8 @@ files.  A sense, an example's tokens and a relation name only items of
 their own file.
 
 `Gloss@definiendum` and a gloss's `AnnotatedToken@sense` are **not**
-keyrefs.  A file of glosses alone (the translation file, CILI's sense-tagged
-glosses) defines concepts of other files and names senses of other files.
+keyrefs.  A file of glosses alone (the translation file, the GlossTag
+layer) glosses concepts of other files and names senses of other files.
 
 ### Id formats and scope
 
@@ -522,7 +523,8 @@ too is the same in every build that has the same data.
   example left with no token;
 * **in a Gloss**, it names a sense of the same file, or a sense of
   another file by its **original id**: the `original_id` of that sense's
-  provenance.  CILI's glosses name OEWN's senses by their OEWN sense ids.
+  provenance.  The GlossTag layer's glosses name OEWN's senses by their
+  OEWN sense ids.
   The merge resolves such tokens once every file is in
   (`resolve_pending_annotations()`), and drops one that names no merged
   sense.
@@ -622,9 +624,17 @@ as described.
     build.  The merge drops a gloss of a concept it does not have.
 15. **Glosses per concept and language.**  In a source file a concept
     may have several glosses in one language, but not two with the same
-    text.  The merge keeps the first gloss per (concept, language) and
-    adds the provenance of later ones to it.  It drops a non-English
-    gloss that only copies the concept's English one.
+    text.  The merge keeps one gloss per (concept, language).  In English
+    it keeps GlossTag's, then CILI's, then OEWN's, then any other's
+    (`merge.ENGLISH_GLOSS_PRIORITY`; of two of the same rank the first merged
+    wins), whatever the order the files are merged in.  An English gloss that
+    loses becomes the kept gloss's provenance if its text is the same (case
+    and spacing aside, `fold_gloss()`), and is dropped if not: a concept
+    never has two English glosses, and a gloss's provenance names only the
+    sources that give its text.  The merge log counts both, per resource.  In
+    another language it keeps the first, and adds the provenance of later
+    ones to it.  It drops a non-English gloss that only copies the
+    concept's English one.
 16. `source_text` is set only on a machine translation, that is, beside
     `translated_from`.  The translation file sets both on every gloss.
     Step 4 reuses a translation only if its `source_text` is still the
@@ -717,6 +727,52 @@ a change of model, a gloss not yet translated again keeps its older
 translation (its `Provenance` names the older model) until it is.  The
 merge reads the translation file last, after every wordnet, and uses only
 the translations of the build's source glosses as they are now.
+
+## The GlossTag layer
+
+`bin/cyg/glosstag.cyg`, written by Step 3 (`cygnet_build/glosstag.py`,
+`cygnet_build/steps/03_glosstag_layer.py`), holds the sense-tagged English
+glosses of the PWN 3.0 concepts: the Princeton WordNet Gloss Corpus as
+completed by the own-pt project (GlossTag 2022, `own-pt/glosstag` at a
+pinned commit).  Like CILI and the translation file it is not a wordnet:
+it is not counted as one, and the Wordnets table leaves it out
+(`merge.BOOKKEEPING_RESOURCES`), but it is a resource with its licence
+(the WordNet 3.0 licence) and citation.
+
+```xml
+<CygnetResource id="glosstag" label="GlossTag: the sense-tagged glosses of WordNet 3.0"
+                version="2023-02-10" language="en" licence="WordNet Licence" ...>
+  <GlossLayer>
+    <Gloss definiendum="cili.i46360" language="en"><AnnotatedSentence>a <AnnotatedToken sense="oewn-member__1.05.00..">member</AnnotatedToken> of the <AnnotatedToken sense="oewn-genus__1.14.00..">genus</AnnotatedToken> Canis ...</AnnotatedSentence><Provenance resource="glosstag" version="2023-02-10" original_id="02084071-n"/></Gloss>
+  </GlossLayer>
+</CygnetResource>
+```
+
+| | GlossTag layer |
+|---|---|
+| root `id` | `glosstag` |
+| root `version` | the date of the pinned own-pt commit |
+| layers | `GlossLayer` only |
+| `Gloss@definiendum` | `cili.<ili>`: the ILI of the PWN 3.0 synset (`bin/cili.tsv`) |
+| text | GlossTag's gloss without its examples: its tokens' forms, each followed by its separator |
+| `AnnotatedToken@sense` | an OEWN sense id, resolved by the merge as an original id |
+| `Provenance` | `resource="glosstag"`, the PWN 3.0 synset id as `original_id` |
+
+Each tagged word (or the words of a tagged expression, one span per run
+of adjacent words) names an OEWN sense.  GlossTag tags with PWN 3.0 sense
+keys; Step 3 resolves each to the id OEWN makes from the key
+(`necessary%3:00:00::` -> `oewn-necessary__3.00.00..`; in the lemma `-`
+is `--` and `'` is `-apos-`), or, where OEWN changed the key, to the
+sense of the key's lemma in the OEWN concept of the key's ILI, or else
+to the one OEWN sense of the lemma in the key's lexicographer file.
+`bin/glosstag_log.json` lists the keys left unresolved.  Of expressions
+that share words only one is kept (hand tagging first, then the longer),
+since spans may not overlap; a word tagged with several senses takes the
+first.
+
+The merge reads the layer after CILI and keeps its gloss as the
+concept's English gloss before CILI's and OEWN's (rule 15 of
+[Glosses and examples](#glosses-and-examples)).
 
 ## The merged export (`cygnet.cyg`)
 

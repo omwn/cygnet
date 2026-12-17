@@ -50,8 +50,9 @@ from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-# Lexicons that are not wordnets: the concept index and the implicit PWN.
-NOT_WORDNETS = {"cili", "pwn"}
+# Resources that are not wordnets: the concept index, the sense-tagged
+# glosses (GlossTag) and the implicit PWN.
+NOT_WORDNETS = {"cili", "glosstag", "pwn"}
 # Wordnets not in the release the paper describes, though a later build may
 # hold them.  dn is DanNet: wordnets.toml has it in place of omw-da since
 # schema 2, but the paper's build did not.

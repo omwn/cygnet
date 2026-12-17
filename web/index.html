@@ -226,13 +226,14 @@
         const classOrder = (cls) => { const at = CLASSES.indexOf(cls); return at < 0 ? CLASSES.length : at; };
 
         // ========== RESOURCES ==========
-        // The resources that are not wordnets (merge.py's NOT_WORDNETS): CILI
-        // and the machine-translated glosses, which the build makes (one
-        // resource, "mtg", however many translation files), and PWN, which
-        // CILI's concepts cite.  The wordnet count leaves them out; the
-        // Wordnets table leaves out the build's own two (BOOKKEEPING).
-        const NOT_WORDNETS = ['cili', 'mtg', 'pwn'];
-        const BOOKKEEPING_RESOURCES = ['cili', 'mtg'];
+        // The resources that are not wordnets (merge.py's NOT_WORDNETS): CILI,
+        // the sense-tagged glosses (GlossTag) and the machine-translated
+        // glosses, which the build makes (one resource, "mtg", however many
+        // translation files), and PWN, which CILI's concepts cite.  The
+        // wordnet count leaves them out; the Wordnets table leaves out the
+        // build's own three (BOOKKEEPING).
+        const NOT_WORDNETS = ['cili', 'glosstag', 'mtg', 'pwn'];
+        const BOOKKEEPING_RESOURCES = ['cili', 'glosstag', 'mtg'];
         const resourcesThatAreWordnets = (resources) => resources.filter(r => !NOT_WORDNETS.includes(r.code));
 
         // A gloss the source cut short (glosses.truncated), or a machine
@@ -5965,6 +5966,7 @@
                             // glosses are not wordnets: the build makes them.
                             const tableResources = allResources.filter(r => !BOOKKEEPING_RESOURCES.includes(r.code));
                             const translations = allResources.find(r => r.code === 'mtg');
+                            const glosstag = allResources.find(r => r.code === 'glosstag');
                             const openWordnet = (code) => setSelectedWordnet(code);
                             const sortedResources = (() => {
                                 if (!wnSort.col) return tableResources;
@@ -6069,6 +6071,14 @@
                                             Glosses no source gives in English are machine-translated; they are not a wordnet, and are
                                             not counted as one (<a href="#/wordnet/mtg" onClick={e => { e.preventDefault(); openWordnet('mtg'); }}
                                                 className="text-indigo-600 hover:underline">{translations.label || 'Machine-translated glosses'}</a>).
+                                        </p>
+                                    )}
+                                    {glosstag && (
+                                        <p className="text-sm text-slate-600 mt-3" data-testid="glosstag-note">
+                                            The English glosses of the concepts of Princeton WordNet 3.0 have their words
+                                            linked to their senses; this sense tagging is not a wordnet, and is not counted
+                                            as one (<a href="#/wordnet/glosstag" onClick={e => { e.preventDefault(); openWordnet('glosstag'); }}
+                                                className="text-indigo-600 hover:underline">{glosstag.label || 'GlossTag'}</a>).
                                         </p>
                                     )}
                                     </>

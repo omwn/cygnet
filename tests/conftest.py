@@ -310,10 +310,13 @@ def _serve_dir_of(tmp_path_factory, name: str, wordnets: list[Path],
 
 @pytest.fixture(scope='session')
 def test_db_dir(tmp_path_factory):
-    """Merge wn-en + wn-fr into a test DB; return a directory for HTTP serving."""
+    """Merge wn-en + wn-fr, and a GlossTag layer (glosstag.cyg: gleaming's
+    gloss sense-tagged), into a test DB; return a directory for HTTP
+    serving."""
     return _serve_dir_of(tmp_path_factory, 'serve', [
         _WORDNETS_DIR / 'wn-en.cyg',
         _WORDNETS_DIR / 'wn-fr.cyg',
+        _WORDNETS_DIR / 'glosstag.cyg',
     ])
 
 

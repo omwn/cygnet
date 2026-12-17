@@ -1542,7 +1542,7 @@ def main() -> None:
 
     paths: list[Path] = list(args.files)
     if args.all or (args.summary and not paths):
-        paths = sorted(p for p in CYG_DIR.glob("*.cyg") if p.stem not in ("cili", "mtg"))
+        paths = sorted(p for p in CYG_DIR.glob("*.cyg") if p.stem not in ("cili", "glosstag", "mtg"))
 
     if not paths:
         parser.print_help()

@@ -117,11 +117,12 @@ class TestEnglishCopies:
 class TestEnglishLabelledGlosses:
     def test_english_gloss_of_a_non_english_wordnet_merges(self, builder, tmp_path):
         """A Finnish wordnet's gloss labelled English (gloss_language = "en")
-        is not a copy: it joins the concept's English gloss as provenance."""
-        found = _merge(builder, tmp_path, _gloss(
-            'cili.i1', 'en', 'a domesticated member of the genus Canis'))
+        is not a copy: with the text of the concept's English gloss, it
+        joins it as provenance."""
+        found = _merge(builder, tmp_path, _gloss('cili.i1', 'en', 'Dog'))
         assert found == {'en': ['dog']}       # the first English gloss stays
         assert builder.english_glosses_dropped == {}
+        assert builder.english_glosses_superseded['wn-fi'] == {'same text': 1}
         builder._flush_all()
         resources = [code for (code,) in builder.prov_cur.execute("""
             SELECT r.code FROM provenance p
@@ -130,3 +131,18 @@ class TestEnglishLabelledGlosses:
             WHERE t.name = 'glosses' ORDER BY p.rowid
         """)]
         assert 'wn-fi' in resources
+
+    def test_another_english_gloss_of_the_same_rank_is_dropped(self, builder, tmp_path):
+        """With another text, it is dropped (ENGLISH_GLOSS_PRIORITY): the
+        first of the same rank stays, and the loser is not its provenance."""
+        found = _merge(builder, tmp_path, _gloss(
+            'cili.i1', 'en', 'a domesticated member of the genus Canis'))
+        assert found == {'en': ['dog']}
+        assert builder.english_glosses_superseded['wn-fi'] == {'other text': 1}
+        builder._flush_all()
+        assert not builder.prov_cur.execute("""
+            SELECT COUNT(*) FROM provenance p
+            JOIN prov_tables t ON t.rowid = p.table_rowid
+            JOIN prov_resources r ON r.rowid = p.resource_rowid
+            WHERE t.name = 'glosses' AND r.code = 'wn-fi'
+        """).fetchone()[0]

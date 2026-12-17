@@ -13,7 +13,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-glosstag = ["simple-colors"]
 # torch comes in through argostranslate (stanza); it is named here only so
 # that Linux (the release runners, which have no GPU) takes the CPU-only
 # build from the index below instead of the CUDA one (several GB).

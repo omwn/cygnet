@@ -129,10 +129,11 @@ def write_cili_cyg(
     Args:
         tsv_path: bin/cili.tsv.
         out: Where to write it (bin/cyg/cili.cyg).
-        annotations: {ili: [[start, end, sense id], ...]}: the senses
-            words of the glosses are tagged with (Step 3, GlossTag), by
-            their ids in the annotating wordnet (OEWN).  A span outside
-            the gloss is left out.
+        annotations: {ili: [[start, end, sense id], ...]}: senses that
+            words of the glosses are tagged with, by their original ids
+            in another file (resolved by the merge).  A span outside the
+            gloss is left out.  The build writes none: the sense-tagged
+            glosses are the GlossTag layer's (cygnet_build.glosstag).
 
     Returns:
         Counts: 'concepts', 'glosses', 'annotations' written and
