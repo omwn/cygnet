@@ -24,7 +24,8 @@ The passes, in order of importance (later ones see clean input):
    inferred from its concept's class, decided as for the .cyg file below;
    one that has a partOfSpeech keeps it, ``s`` included; a synset with no
    class is left out with its senses; entries without a lemma, senses
-   whose synset is missing; explicit, canonical Definition language);
+   whose synset is missing; explicit, canonical Definition language:
+   the source's own, else the wordnets.toml ``gloss_language``);
 4. dedup and trimming (entries with the same forms merged, duplicate
    senses collapsed, low-confidence elements dropped, repeated or unknown
    ILIs cleared, a mul member's ILIs filled in from its concepts lexicon);
@@ -197,6 +198,8 @@ class CleanOptions:
     Attributes:
         language: Language code to write instead of the source's (a member
             of a mul release takes the code the build uses for its language).
+        gloss_language: The language of the source's Definitions that give
+            none (wordnets.toml); None for their lexicon's.
         shared: The concepts of a mul release, for its concepts lexicon or a
             member.
         requires: (id, version) of the concepts lexicon a member depends on,
@@ -210,6 +213,7 @@ class CleanOptions:
     """
 
     language: str | None = None
+    gloss_language: str | None = None
     shared: SharedConcepts | None = None
     requires: tuple[str, str] | None = None
     direction_swaps: frozenset[str] = frozenset()
@@ -461,6 +465,7 @@ class LmfCleaner:
         self.log['changes'] = dict(sorted(self.changes.items()))
         self.log['left_out'] = self.left_out
         self.log['output'] = output.name
+        self.log['gloss_language'] = self.options.gloss_language
         log_file = log_path(output)
         log_file.write_text(json.dumps(self.log, indent=2, ensure_ascii=False),
                             encoding='utf-8')
@@ -1242,7 +1247,7 @@ class LmfCleaner:
                 continue
             definition.text = text
             definition.set('language', lmf_language(definition.get('language'))
-                           or lmf_language(info.language))
+                           or self.options.gloss_language or lmf_language(info.language))
         for ili_def in list(elem.iterchildren('ILIDefinition')):
             # an ILIDefinition proposes a definition for a *new* ILI; one on a
             # synset that has an ILI is spurious (wn's W304)
@@ -1294,15 +1299,16 @@ class LmfCleaner:
                 raise ValueError(f'{self.source.name}: lexicon {lexicon["id"]}: {exc}') from exc
 
     def _gloss_language(self, code: str | None, lexicon: str) -> str:
-        """A Definition's language for the .cyg file: its own, canonical, or
-        its lexicon's when it has none or one that cannot be made valid."""
+        """A Definition's language for the .cyg file: its own, canonical;
+        else, when it has none or one that cannot be made valid, the
+        source's gloss_language (wordnets.toml), or its lexicon's."""
         if code:
             try:
                 return normalise_language(fix_language(code))
             except LanguageCodeError:
                 self._cyg_log['invalid_gloss_languages'][code] = \
                     self._cyg_log['invalid_gloss_languages'].get(code, 0) + 1
-        return self._cyg_lang[lexicon]
+        return self.options.gloss_language or self._cyg_lang[lexicon]
 
     def _concept_id(self, info: _Synset) -> str:
         """The id of the concept a synset is (as cygnet_build.merge names it):
@@ -1778,11 +1784,15 @@ def main() -> int:
     parser.add_argument('--cyg-dir', type=Path, default=None,
                         help='also write the .cyg file here')
     parser.add_argument('--language', help='language code to write instead of the source\'s')
+    parser.add_argument('--gloss-language',
+                        help='language of the Definitions that give none (default: the lexicon\'s)')
     parser.add_argument('--validate', action='store_true', help='check the output with wn')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(message)s', stream=sys.stdout)
     cleaner = LmfCleaner(args.source, CiliIndex.from_tsv(args.cili),
-                         CleanOptions(language=args.language))
+                         CleanOptions(language=args.language,
+                                      gloss_language=normalise_language(args.gloss_language)
+                                      if args.gloss_language else None))
     result = cleaner.clean(args.out_dir, args.cyg_dir)
     print(f'{result.output} ({"changed" if result.changed else "unchanged"}), log {result.log}')
     if result.cyg:

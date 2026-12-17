@@ -84,26 +84,32 @@ List every wordnet to include as a `[[wordnet]]` table.  Its `url` points
 to a file or archive in
 [Global WordNet LMF](https://globalwordnet.github.io/schemas/) format, or to
 a `.cyg` file (`docs/CYG_FORMAT.md`).  The language of each wordnet is read
-from the file itself.
+from the file itself; the language of its glosses is not, and is given by
+`gloss_language`.
 
 ```toml
 # etc/wordnets.toml
 
 [[wordnet]]
 url = "https://en-word.net/static/english-wordnet-2025.xml.gz"
+gloss_language = "en"
 
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-id-2.0.tar.xz"
+gloss_language = "id"
 
 # Your own wordnet (pre-built XML will be placed here by build.sh):
 [[wordnet]]
 url = "https://github.com/yourorg/yourproject/releases/latest/download/yourwn.tar.xz"
+gloss_language = "en"     # its glosses are written in English
 ```
 
-Two optional keys:
+Each table has two required keys and two optional ones:
 
 | Key | Meaning |
 |---|---|
+| `url` | Where to download the wordnet (required) |
+| `gloss_language` | The language of the wordnet's glosses (WN-LMF `Definition`s) that do not give their own `language` (required).  A `Definition` with a valid `language` attribute keeps it.  Many wordnets give English glosses without saying so, copied from the Princeton WordNet or written in English (FinnWordNet, Open Dutch WordNet, the Latin and Ancient Greek wordnets, the TUFS wordnets), so this is set by hand, not taken from the lexicon: say `"en"` for those, and the wordnet's own language for the rest.  It is written on every `Definition` of the cleaned WN-LMF file and every `Gloss` of the `.cyg` file; English glosses then merge with the concept's English gloss, and are not machine-translated.  The build stops, naming the wordnet, if it is missing or not a valid language code (`mul` is refused).  A `.cyg` source's glosses already carry their language: there it is checked but not used. |
 | `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
 | `truncated_suffixes` | Endings that mark a gloss the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
 
@@ -115,7 +121,8 @@ as it is.
 The older format, one key per language with a list of URLs
 (`en = ["https://..."]`, with `mul = [...]` for the multi-lexicon
 releases), is still read, with a deprecation warning; convert it to the
-list above.
+list above.  It cannot give `gloss_language`, so its glosses without a
+language of their own take their lexicon's.
 
 Language codes are written canonically in the `.cyg` files
 (`cygnet_build/languages.py`): an individual language is written as its
@@ -138,7 +145,11 @@ wordnet; the build recognises it from its concepts lexicon:
 ```toml
 [[wordnet]]
 url = "https://github.com/omwn/omw-kinship/releases/download/v0.1/omw-kin-0.1.tar.xz"
+gloss_language = "en"
 ```
+
+Its `gloss_language` holds for all of its lexicons.  (The OMW releases give
+every `Definition` `language="en"` anyway.)
 
 Cygnet then:
 
@@ -653,7 +664,9 @@ When a new version of cygnet is released:
    new databases attached.
 
 A `wordnets.toml` in the older by-language format still builds, with a
-warning; convert it to the `[[wordnet]]` list (Step 2).  A site whose
+warning; convert it to the `[[wordnet]]` list (Step 2).  Since December
+2026 every `[[wordnet]]` needs a `gloss_language` (Step 2): add one to
+each before rebuilding.  A site whose
 Pages workflow compiles the page with Cygnet's `scripts/compile_page.py`
 at a pinned Cygnet commit should check that path when it moves the pin
 (the script was briefly in `tools/` during the December 2026 refactor).

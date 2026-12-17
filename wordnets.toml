@@ -3,6 +3,11 @@
 #   url                 where to download it: a WN-LMF file (.xml, .xml.gz,
 #                       .xml.xz), an archive of them, a .cyg file (.cyg,
 #                       .cyg.gz, .cyg.xz), or a file:// path to any of these
+#   gloss_language      (required) the language of its glosses (WN-LMF
+#                       Definitions) that do not give their own; one with a
+#                       valid language attribute keeps it.  Set by hand: many
+#                       wordnets give English glosses (copied from PWN, or
+#                       written in English) without saying so.
 #   language            (optional) a language code to use instead of the
 #                       source's own, when the source's is wrong
 #   truncated_suffixes  (optional) endings that mark a gloss the source cut
@@ -23,31 +28,39 @@
 # See https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition
 [[wordnet]]
 url = "https://en-word.net/static/english-wordnet-2025-plus.xml.gz"
+gloss_language = "en"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-en-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Arabic — OMW Arabic
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-arb-2.0.tar.xz"
+gloss_language = "ar"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ar-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Bulgarian — OMW Bulgarian
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-bg-2.0.tar.xz"
+gloss_language = "bg"
 
 # Catalan — OMW Catalan
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-ca-2.0.tar.xz"
+gloss_language = "ca"
 
 # Chinese (Mandarin) — Chinese Open Wordnet (COW)
 [[wordnet]]
 url = "https://github.com/bond-lab/cow/releases/download/v1.1/cow-1.1.tar.xz"
+gloss_language = "zh"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-zh-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Danish — DanNet (WN-LMF release, lexicon "dn"; replaces OMW Danish).
 # Most of its glosses are the start of a dictionary definition, cut short
@@ -56,63 +69,79 @@ url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-zh-2026.0
 # of their own, with Danish glosses (machine-translated, Step 4).
 [[wordnet]]
 url = "https://github.com/kuhumcst/DanNet/releases/download/v2026-10-02/dannet-wn-lmf.xml.gz"
+gloss_language = "da"
 truncated_suffixes = ["...", "…"]
 
 # German — OdeNet
 [[wordnet]]
 url = "https://github.com/hdaSprachtechnologie/odenet/releases/download/v1.4/odenet-1.4.tar.xz"
+gloss_language = "de"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-de-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Greek — OMW Greek
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/GreekWordNet.xml.xz"
+gloss_language = "el"
 
 # Spanish — OMW Spanish
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-es-2.0.tar.xz"
+gloss_language = "es"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-es-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Basque — OMW Basque
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-eu-2.0.tar.xz"
+gloss_language = "eu"
 
-# Finnish — OMW Finnish
+# Finnish — FinnWordNet (finnish-fi).  Its glosses are PWN's, in English.
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/FinnishWordNet.xml.xz"
+gloss_language = "en"
 
 # French — OMW French
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-fr-2.0.tar.xz"
+gloss_language = "fr"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-fr-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Galician — OMW Galician
 [[wordnet]]
 url = "https://github.com/xavier-gz/SLI_Galnet/raw/refs/heads/main/SLI_Galnet_LMF_3.0.29.tar.gz"
+gloss_language = "gl"
 
 # Hebrew — OMW Hebrew
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-he-2.0.tar.xz"
+gloss_language = "he"
 
 # Croatian — OMW Croatian
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-hr-2.0.tar.xz"
+gloss_language = "hr"
 
 # Icelandic — OMW Icelandic
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-is-2.0.tar.xz"
+gloss_language = "is"
 
 # Italian — OMW Italian + Italian WordNet (IWN)
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-it-2.0.tar.xz"
+gloss_language = "it"
 
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-iwn-2.0.tar.xz"
+gloss_language = "it"
 
 # Italian WordNet (IWN-OMW) directly: ill-formed, so not used yet
 #[[wordnet]]
@@ -121,247 +150,315 @@ url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-iwn-2.0.tar.x
 # Irish
 [[wordnet]]
 url = "http://irishwn.teanga.io/downloads/gfong-0.1.xml.gz"
+gloss_language = "ga"
 
 # Hungarian - Hungarian WordNet
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/HungarianWordNet.xml.xz"
+gloss_language = "hu"
 
 # Estonian
 [[wordnet]]
 url = "https://gitlab.keeleressursid.ee/avalik/data/-/raw/master/estwn/estwn-et-2.7/estwn-et-2.7.0.xml?inline=false"
+gloss_language = "et"
 
 # Japanese — Japanese WordNet (wnja)
 [[wordnet]]
 url = "https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.tar.xz"
+# About 4% of wnja's glosses are English (language-ID survey, December
+# 2026), but they are not marked as such; the rest are Japanese.
+gloss_language = "ja"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ja-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Malay — Wordnet Bahasa (Malaysian Malay)
 [[wordnet]]
 url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-zsm-1.5.tar.xz"
+gloss_language = "ms"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ms-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Indonesian — Wordnet Bahasa (Indonesian)
 [[wordnet]]
 url = "https://github.com/bond-lab/Bahasa-Wordnet/releases/download/v1.5/wnb-id-1.5.tar.xz"
+gloss_language = "id"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-id-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Kurdish (Kurmanji) — KurdNet
 [[wordnet]]
 url = "https://github.com/sinaahmadi/kurdnet/releases/download/kurdnet-1.0.tar.xz/kurdnet-1.0.tar.xz"
+gloss_language = "ckb"
 
 # Lithuanian — OMW Lithuanian
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-lt-2.0.tar.xz"
+gloss_language = "lt"
 
 # White Hmong — Hmong Ontology Wordnet (hmnont)
 [[wordnet]]
 url = "https://github.com/fcbond/hmong-ontology/releases/download/v2026-10-20/hmnont.xml.gz"
+gloss_language = "mww"
 
 # Norwegian Bokmål — OMW Norwegian Bokmål
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/NorwegianWordNet.xml.xz"
+gloss_language = "nb"
 
-# Dutch — Open Dutch WordNet
+# Dutch — Open Dutch WordNet.  Its glosses are English.
 [[wordnet]]
 url = "https://raw.githubusercontent.com/cltl/OpenDutchWordnet/refs/heads/master/resources/cili/odwn_cili.xml"
+gloss_language = "en"
 
 # Norwegian Nynorsk — OMW Norwegian Nynorsk
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-nn-2.0.tar.xz"
+gloss_language = "nn"
 
 # Polish — plWordNet 5.0
 [[wordnet]]
 url = "https://clarin-pl.eu/server/api/core/bitstreams/handle/11321/1019/plwordnet-5.0-wn-lmf-1.4.1-2026-10-28.xml.gz"
+gloss_language = "pl"
 
 # Portuguese — OpenWordNet-PT
 [[wordnet]]
 url = "https://github.com/own-pt/openWordnet-PT/releases/download/v1.1.0/own-pt-2026.04.07.tar.xz"
+gloss_language = "pt"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-pt-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Romanian — OMW Romanian
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/RomanianWordNet.xml.xz"
+gloss_language = "ro"
 
 # Slovak — OMW Slovak
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sk-2.0.tar.xz"
+gloss_language = "sk"
 
 # Slovenian — OMW Slovenian
 [[wordnet]]
 url = "https://www.clarin.si/repository/xmlui/bitstream/handle/11356/1888/open_slovene_wordnet_1.0.zip"
+gloss_language = "sl"
 
 # Albanian — OMW Albanian
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sq-2.0.tar.xz"
+gloss_language = "sq"
 
 # Swedish — OMW Swedish
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-sv-2.0.tar.xz"
+gloss_language = "sv"
 
 # Thai — OMW Thai
 [[wordnet]]
 url = "https://github.com/omwn/omw-data/releases/download/v2.0/omw-th-2.0.tar.xz"
+gloss_language = "th"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-th-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Latvian - Tezaurs wordnet
 # Note bug in data, the licence is wrong, I have confirmed it is CC BY-SA 4.0
 # (corrected by the cleaner, METADATA_FIXES in cygnet_build/clean.py)
 [[wordnet]]
 url = "https://repository.clarin.lv/repository/xmlui/bitstream/handle/20.500.12574/119/tezaurs_2025_1_lmf.xml"
+gloss_language = "lv"
 
 # Afrikaans - Open Afrikaans Wordnet
 [[wordnet]]
 url = "https://github.com/pssvlng/open-afrikaans-wordnet/raw/refs/heads/main/OAfrikaansNet.xml"
+gloss_language = "af"
 
 # isiXhosa (Xhosa) - African Wordnet
 [[wordnet]]
 url = "https://repo.sadilar.org/bitstreams/519cda34-0ff4-40a4-a02d-2341d9d7499c/download"
+gloss_language = "xh"
 
 # isiZulu (Zulu) - African Wordnet
 [[wordnet]]
 url = "https://repo.sadilar.org/bitstreams/68f7ac3d-0cad-4249-a548-98001f76165e/download"
+gloss_language = "zu"
 
 # Sesotho sa Leboa - African Wordnet
 [[wordnet]]
 url = "https://repo.sadilar.org/bitstreams/359a5b50-479b-4ca5-be1a-b2bd645e3add/download"
+gloss_language = "nso"
 
 # Setswana (Tswana) - African Wordnet
 [[wordnet]]
 url = "https://repo.sadilar.org/bitstreams/8d8a8cac-53ba-4ca6-a79e-55f6de7e15e0/download"
+gloss_language = "tn"
 
 # Tshivenda (Venda) - African Wordnet
 [[wordnet]]
 url = "https://repo.sadilar.org/bitstreams/5983a7b5-1a5e-4992-8e6b-a3f2bbc860b2/download"
+gloss_language = "ve"
 
 ## from TUFS
+# Every TUFS wordnet's glosses (here and above) are short English phrases ("next week",
+# "Would you like ～ ?"), so they all have gloss_language = "en".
 
 # Assamese
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-as-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Khmer
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-km-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Korean
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ko-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Lao
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-lo-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Mongolian
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/MongolianWordNet.xml.xz"
+gloss_language = "mn"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-mn-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Burmese
 [[wordnet]]
 url = "https://github.com/omwn/mow/releases/download/v0.1.3/wnmow-0.1.3.tar.xz"
+gloss_language = "my"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-my-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Russian
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/RussianWordNet.xml.xz"
+gloss_language = "ru"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ru-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Filipino
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tl-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Turkish
 # ToDo get newer version
 [[wordnet]]
 url = "https://raw.githubusercontent.com/StarlangSoftware/TurkishWordNet/master/kenet.xml"
+gloss_language = "tr"
 
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-tr-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Urdu
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-ur-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Uzbek
 [[wordnet]]
 url = "https://github.com/LDKR-Group/UzWordnet/raw/refs/heads/master/files/uzwordnet_ili.xml"
+gloss_language = "uz"
 
 # Vietnamese
 [[wordnet]]
 url = "https://github.com/omwn/tufs/releases/download/v2026.04.06/tufs-vi-2026.04.06.tar.xz"
+gloss_language = "en"
 
 # Cantonese
 [[wordnet]]
 url = "https://raw.githubusercontent.com/lmorgadodacosta/CantoneseWN/refs/heads/master/cantown.xml"
+gloss_language = "yue"
 
 # Abui
 [[wordnet]]
 url = "https://raw.githubusercontent.com/fanacek/abuiwn/refs/heads/main/abwn.xml"
+gloss_language = "abz"
 
 # Ukrainian - Ukrajinet
 [[wordnet]]
 url = "https://github.com/hdaSprachtechnologie/ukrajinet/raw/refs/heads/main/ukrajinet.xml"
+gloss_language = "uk"
 
 # Welsh - WordNet Cymraeg
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/WelshWordNet.xml.xz"
+gloss_language = "cy"
 
 # Scottish Gaelic - The Unified Scottish Gaelic Wordnet
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/ScottishGaelicWordNet.xml.xz"
+gloss_language = "gd"
 
 # Tatar - TatWordNet
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/TatarWordNet.xml.xz"
+gloss_language = "tt"
 
 ## Old wordnets
 
 # Old Javanese
 [[wordnet]]
 url = "https://github.com/omwn/OJW/releases/download/v2026.03.14/wnkaw-2026.03.14.tar.xz"
+gloss_language = "kaw"
 
 # Coptic WordNet
 [[wordnet]]
 url = "https://raw.githubusercontent.com/coptic-wordnet/data/master/copwn.xml"
+gloss_language = "cop"
 
-# Latin - Latin Wordnet Archive + Latin Wordnet Revision
+# Latin - Latin Wordnet Archive + Latin Wordnet Revision.  Glosses in English.
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet.xml.xz"
+gloss_language = "en"
 
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/LatinWordNet_revised.xml.xz"
+gloss_language = "en"
 
-# Ancient Greek - Ancient Greek WordNet
+# Ancient Greek - Ancient Greek WordNet.  Glosses in English.
 [[wordnet]]
 url = "https://github.com/igamasniak/omw-converters/releases/download/v0.1/AncientGreekWordNet.xml.xz"
+gloss_language = "en"
 
-# Old Irish - GréasánFocal Oscailte na Gaeilge (Old Irish Wordnet)
+# Old Irish - GréasánFocal Oscailte na Gaeilge (Old Irish Wordnet).
+# Glosses in English.
 [[wordnet]]
 url = "https://goidelc.teanga.io/downloads/sga-wordnet-0.1.xml.gz"
+gloss_language = "en"
 
 # Multilingual — OMW Kinship and OMW Pronouns (concept lexicon + per-language lexicons).
 # Recognised as multi-lexicon releases from their contents; a language
 # lexicon is kept only if its language has another wordnet in the build,
-# unless build.sh is run with --all-languages.
+# unless build.sh is run with --all-languages.  Their glosses are English
+# (and say so: language="en" on every Definition).
 [[wordnet]]
 url = "https://github.com/omwn/omw-kinship/releases/download/v0.2/omw-kin-0.2.tar.xz"
+gloss_language = "en"
 
 [[wordnet]]
 url = "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-0.2.1.tar.xz"
+gloss_language = "en"
 

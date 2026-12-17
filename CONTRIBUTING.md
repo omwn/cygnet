@@ -187,7 +187,8 @@ Open an issue or pull request on
 [GitHub](https://github.com/omwn/cygnet) with:
 
 1. The stable URL to your XML file or package archive.
-2. The BCP 47 language code for the wordnet.
+2. The BCP 47 language code for the wordnet, and the language its
+   definitions are written in, if they do not say (often English).
 3. A brief note on what it covers and where it came from.
 
 We will add a `[[wordnet]]` entry with the URL to `wordnets.toml` and

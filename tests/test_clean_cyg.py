@@ -231,6 +231,36 @@ def test_glosses_examples_and_truncation(tmp_path):
     assert _log['cyg']['examples']['discarded_by_reason']['wordform_not_found'] == 1
 
 
+def test_gloss_language_follows_the_wordnets_toml_value(tmp_path):
+    """A Definition without a language of its own (or with one that cannot
+    be made valid) takes the source's gloss_language, not its lexicon's;
+    one with a valid language keeps it."""
+    body = (
+        _entry('e1', 'koira', _sense('s1', 'tt-1')) +
+        _synset('tt-1', 'i1',
+                '    <Definition>a domesticated carnivorous mammal</Definition>\n'
+                '    <Definition language="fi">kotieläin, joka haukkuu</Definition>\n'
+                '    <Definition language="!!">a member of the genus Canis</Definition>\n')
+    )
+    _r, header, by_type, log = _cyg(tmp_path, _lexicon(body, language='fi'),
+                                    CleanOptions(gloss_language='en'))
+    assert header.language == 'fi'
+    assert [(g.language, g.text) for g in by_type[Gloss]] == [
+        ('en', 'a domesticated carnivorous mammal'),
+        ('fi', 'kotieläin, joka haukkuu'),
+        ('en', 'a member of the genus Canis')]
+    assert log['cyg']['invalid_gloss_languages'] == {'!!': 1}
+    assert log['cyg']['languages'] == ['en', 'fi']
+
+
+def test_without_a_gloss_language_glosses_take_their_lexicons(tmp_path):
+    """No gloss_language (a wordnets.toml of the old format): the lexicon's."""
+    body = _entry('e1', 'koira', _sense('s1', 'tt-1')) + _synset(
+        'tt-1', 'i1', '    <Definition>kotieläin</Definition>\n')
+    _r, _h, by_type, _log = _cyg(tmp_path, _lexicon(body, language='fi'))
+    assert [(g.language, g.text) for g in by_type[Gloss]] == [('fi', 'kotieläin')]
+
+
 def test_mul_release_concepts_file(tmp_path):
     """The concepts lexicon of a multi-lexicon release has concepts named
     by its dc:identifier, and no lexemes (its entries are placeholders)."""

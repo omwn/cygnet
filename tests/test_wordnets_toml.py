@@ -13,19 +13,22 @@ def test_new_format():
     text = '''
 [[wordnet]]
 url = "https://example.org/a-1.0.xml.gz"
+gloss_language = "en"
 
 [[wordnet]]
 url = "https://example.org/b.tar.xz"
+gloss_language = "apc"
 language = "apc"
 truncated_suffixes = ["...", "…"]
 
 [[wordnet]]
 url = "file:///data/c.cyg.xz"
+gloss_language = "cmn-Hans"
 '''
     assert parse_wordnets(text) == [
-        WordnetSource('https://example.org/a-1.0.xml.gz'),
-        WordnetSource('https://example.org/b.tar.xz', 'apc', ('...', '…')),
-        WordnetSource('file:///data/c.cyg.xz'),
+        WordnetSource('https://example.org/a-1.0.xml.gz', 'en'),
+        WordnetSource('https://example.org/b.tar.xz', 'apc', 'apc', ('...', '…')),
+        WordnetSource('file:///data/c.cyg.xz', 'zh'),      # made canonical
     ]
 
 
@@ -41,12 +44,37 @@ def test_old_format_is_read_with_a_warning(capsys):
 @pytest.mark.parametrize('text, message', [
     ('[[wordnet]]\nlanguage = "en"\n', 'no url'),
     ('[[wordnet]]\nurl = "u"\nlang = "en"\n', 'unknown keys'),
-    ('[[wordnet]]\nurl = "u"\ntruncated_suffixes = "..."\n', 'list of strings'),
-    ('x = 1\n[[wordnet]]\nurl = "u"\n', 'unexpected keys'),
+    ('[[wordnet]]\nurl = "u"\ngloss_language = "en"\ntruncated_suffixes = "..."\n',
+     'list of strings'),
+    ('x = 1\n[[wordnet]]\nurl = "u"\ngloss_language = "en"\n', 'unexpected keys'),
 ])
 def test_bad_entries_are_refused(text, message):
     with pytest.raises(ValueError, match=message):
         parse_wordnets(text)
+
+
+@pytest.mark.parametrize('entry, message', [
+    ('', 'has no gloss_language'),
+    ('gloss_language = "xx-not-a-code!"\n', 'gloss_language: invalid language code'),
+    ('gloss_language = "qaa"\n', 'gloss_language: private use'),
+    ('gloss_language = "mul"\n', 'cannot be "mul"'),
+    ('gloss_language = 1\n', 'must be a language code'),
+])
+def test_gloss_language_is_required_and_valid(entry, message):
+    """Every [[wordnet]] must say what language its unmarked glosses are
+    in; the error names the wordnet."""
+    text = ('[[wordnet]]\nurl = "https://example.org/a.xml"\ngloss_language = "en"\n\n'
+            '[[wordnet]]\nurl = "https://example.org/finn.xml"\n' + entry)
+    with pytest.raises(ValueError, match=message) as info:
+        parse_wordnets(text)
+    assert 'wordnet 2 (https://example.org/finn.xml)' in str(info.value)
+
+
+def test_old_format_has_no_gloss_language():
+    """The old format cannot say: its glosses take their lexicon's language."""
+    with pytest.warns(DeprecationWarning):
+        sources = parse_wordnets('fi = ["https://example.org/finn.xml"]\n')
+    assert sources[0].gloss_language is None
 
 
 def test_empty_file():
@@ -63,3 +91,15 @@ def test_repository_file_is_in_the_new_format(recwarn):
     dannet = [s for s in sources if 'dannet-wn-lmf' in s.url]
     assert len(dannet) == 1 and set(dannet[0].truncated_suffixes) == {'...', '…'}
     assert not any('omw-da-' in s.url for s in sources)
+    # Every entry says what its unmarked glosses are in; the wordnets whose
+    # glosses are English (from a language-ID survey) say "en"
+    assert all(s.gloss_language for s in sources)
+    gloss = {s.url.split('/')[-1]: s.gloss_language for s in sources}
+    for name in ('english-wordnet-2025-plus.xml.gz', 'FinnishWordNet.xml.xz', 'odwn_cili.xml',
+                 'LatinWordNet.xml.xz', 'LatinWordNet_revised.xml.xz',
+                 'AncientGreekWordNet.xml.xz', 'sga-wordnet-0.1.xml.gz'):
+        assert gloss[name] == 'en', name
+    assert all(lang == 'en' for name, lang in gloss.items() if name.startswith('tufs-'))
+    assert gloss['wnja-2.1.tar.xz'] == 'ja'
+    assert gloss['dannet-wn-lmf.xml.gz'] == 'da'
+

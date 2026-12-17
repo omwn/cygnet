@@ -305,7 +305,9 @@ BATCH_SIZE = 50_000
 HYPONYM_TYPES = frozenset(registry().subtree('concept', 'hyponym_of'))
 
 # A non-English definition identical to an English one for the same concept is
-# an untranslated copy (e.g. FinnWordNet keeps the PWN glosses) and is dropped.
+# an untranslated copy and is dropped.  (A wordnet whose glosses are all
+# English, such as FinnWordNet, which keeps PWN's, says so with gloss_language
+# in wordnets.toml: they are English glosses, and merge as such.)
 # One-word definitions are kept: words such as Romanian 'secret' or Spanish
 # 'guppies' are spelled the same in both languages.
 MIN_ENGLISH_COPY_WORDS = 2

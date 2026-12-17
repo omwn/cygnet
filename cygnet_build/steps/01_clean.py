@@ -459,7 +459,9 @@ def clean_all(
         sources[header.id] = {"file": output_name, "url": url,
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
-        reused_languages = _cyg_languages_of(output_path / output_name)
+        entry = by_file.get(xml_file)
+        reused_languages = _cyg_languages_of(
+            output_path / output_name, entry.gloss_language if entry else None)
         if not with_lmf:
             (output_path / output_name).unlink(missing_ok=True)
         if (output_name in reusable
@@ -482,6 +484,7 @@ def clean_all(
             base,
             direction_swaps=swaps.get(lexicon_id, frozenset()),
             swap_stats=swap_stats.get(lexicon_id, {}),
+            gloss_language=entry.gloss_language if entry else None,
             truncated_suffixes=entry.truncated_suffixes if entry else (),
             built_by=built_by,
         )
@@ -607,15 +610,19 @@ def clean_all(
     return counts["errors"]
 
 
-def _cyg_languages_of(lmf_output: Path) -> list[str] | None:
+def _cyg_languages_of(lmf_output: Path, gloss_language: str | None) -> list[str] | None:
     """The language codes the .cyg file made with a cleaned WN-LMF file
-    carries, from its cleaning log; None if the log does not say."""
+    carries, from its cleaning log; None if the log does not say, or if it
+    was cleaned with another gloss_language (so it must be cleaned again)."""
     log = log_path(lmf_output)
     if not log.exists():
         return None
     try:
-        return json.loads(log.read_text(encoding="utf-8"))["cyg"]["languages"]
-    except (KeyError, TypeError, ValueError):
+        data = json.loads(log.read_text(encoding="utf-8"))
+        if data.get("gloss_language") != gloss_language:
+            return None
+        return data["cyg"]["languages"]
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 

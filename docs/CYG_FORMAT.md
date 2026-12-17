@@ -273,7 +273,7 @@ gloss with no tagged word as plain text.  After the text comes
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
 | `definiendum` | NonEmpty | yes | The concept it defines.  This is **not** a keyref: it may name a concept of another file (a translation file glosses a wordnet's concepts, and any file may gloss `cili.*` concepts). |
-| `language` | LanguageCode | yes | The gloss's language: the source Definition's own `language`, canonical, else its Lexicon's.  The cleaner logs a Definition language that cannot be made valid (`cyg.invalid_gloss_languages`) and uses the Lexicon's instead. |
+| `language` | LanguageCode | yes | The gloss's language: the source Definition's own `language`, canonical, else the wordnet's `gloss_language` in `wordnets.toml` (its Lexicon's for a `wordnets.toml` of the old format, which has none).  The cleaner logs a Definition language that cannot be made valid (`cyg.invalid_gloss_languages`) and uses the `gloss_language` instead. |
 | `translated_from` | LanguageCode | no | Set on a machine translation: the language of the gloss it translates |
 | `source_text` | string | no | On a machine translation: the text it translates |
 | `truncated` | boolean | no (default `false`) | `true` marks a gloss the source cut short (`truncated_suffixes` in `wordnets.toml`: the text ends in one of them), or a translation of one.  The writer leaves the attribute out when it is false. |

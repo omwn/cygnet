@@ -33,6 +33,10 @@
   rebuilt with the same Cygnet, its `data/`, `summaries/` and databases
   replaced together, and its `local.json` language codes made canonical
   (`cmn-Hans` becomes `zh`, `zsm` becomes `ms`: `docs/CUSTOMIZE.md`).
+* Since December 2026 every `[[wordnet]]` in a site's own `wordnets.toml`
+  needs a `gloss_language` (the language of its glosses that do not give
+  one, often `"en"`: `docs/CUSTOMIZE.md`, Step 2); the build stops, naming
+  the wordnet, until it has one.
 
 Shared files: `index.html`, `relations.json`.
 

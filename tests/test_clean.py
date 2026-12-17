@@ -247,6 +247,19 @@ class TestLmfFixes:
         assert lexicon.get('version') == '1.0' + CHANGED_SUFFIX
         assert validate_lmf(result.output)[0] == []
 
+    def test_definitions_say_their_gloss_language(self, tmp_path):
+        """Each Definition says its language: its own, else the source's
+        gloss_language (wordnets.toml), not its lexicon's."""
+        text = _lexicon(_entry('e1', 'w', _sense('s1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition>a word</Definition>\n'
+                                              '    <Definition language="tt">sana</Definition>\n'),
+                        language='fi')
+        result, tree, log = _clean(tmp_path, text, options=CleanOptions(gloss_language='en'))
+        assert [(d.get('language'), d.text) for d in tree.iter('Definition')] == [
+            ('en', 'a word'), ('tt', 'sana')]
+        assert log['gloss_language'] == 'en'
+        assert validate_lmf(result.output)[0] == []
+
     def test_a_missing_part_of_speech_is_inferred_and_a_given_one_kept(self, tmp_path):
         """y1 ('u') takes CILI's class, y2 (none) its lemma's; y3 keeps 's'
         and y4 keeps 'v' although CILI says noun; y5 keeps 't' (phrase),

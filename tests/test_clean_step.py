@@ -40,10 +40,12 @@ def _work(tmp_path: Path, toml: str, extra: dict[str, str] | None = None):
 _TOML = """\
 [[wordnet]]
 url = "https://example.org/omw-arb-2.0.tar.xz"
+gloss_language = "ar"
 truncated_suffixes = ["..."]
 
 [[wordnet]]
 url = "file:///somewhere/kin-0.1.tar.xz"
+gloss_language = "en"
 """
 
 
@@ -103,6 +105,20 @@ def test_reuses_only_with_the_cyg_file(tmp_path):
     assert (tmp_path / "cyg" / "omw-arb-0.1.cyg").exists()
 
 
+def test_gloss_language_from_wordnets_toml(tmp_path):
+    """A gloss without a language of its own takes the wordnets.toml
+    gloss_language, and changing it cleans the source again."""
+    _run(tmp_path, _TOML.replace('gloss_language = "ar"', 'gloss_language = "en"'))
+    _header, records = read_cyg(tmp_path / "cyg" / "omw-arb-0.1.cyg")
+    assert [r.language for r in records if type(r).__name__ == "Gloss"] == ["en"]
+    raw, toml, cili = tmp_path / "raw_wns", tmp_path / "wordnets.toml", tmp_path / "cili.tsv"
+    toml.write_text(_TOML, encoding="utf-8")
+    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
+                    output_dir=tmp_path / "presynth", cyg_dir=tmp_path / "cyg")
+    _header, records = read_cyg(tmp_path / "cyg" / "omw-arb-0.1.cyg")
+    assert [r.language for r in records if type(r).__name__ == "Gloss"] == ["ar"]
+
+
 def test_language_override(tmp_path):
     toml = _TOML.replace('truncated_suffixes = ["..."]', 'language = "apc"')
     errors, _out, cyg = _run(tmp_path, toml)
@@ -112,7 +128,7 @@ def test_language_override(tmp_path):
 
 def test_invalid_language_fails_that_source(tmp_path, capsys):
     bad = _LMF_HEAD.format(id="bad", lang="qgu") + _LMF_TAIL
-    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/bad.xml"\n'
+    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/bad.xml"\ngloss_language = "en"\n'
     errors, _out, cyg = _run(tmp_path, toml, {"bad.xml": bad})
     assert errors == 1
     assert "private use language code 'qgu'" in capsys.readouterr().out
@@ -121,7 +137,7 @@ def test_invalid_language_fails_that_source(tmp_path, capsys):
 
 
 def test_cyg_source_is_validated_and_copied_unchanged(tmp_path):
-    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\n'
+    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\ngloss_language = "en"\n'
     errors, _out, cyg = _run(tmp_path, toml, {"cyg-zz.cyg": _FIXTURE.read_text()})
     assert errors == 0
     assert (cyg / "cyg-zz.cyg").read_bytes() == _FIXTURE.read_bytes()
@@ -132,7 +148,7 @@ def test_cyg_source_is_validated_and_copied_unchanged(tmp_path):
 
 def test_invalid_cyg_source_is_an_error(tmp_path, capsys):
     bad = _FIXTURE.read_text().replace('class="noun"', 'class="unk"', 1)
-    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\n'
+    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\ngloss_language = "en"\n'
     errors, _out, cyg = _run(tmp_path, toml, {"cyg-zz.cyg": bad})
     assert errors == 1
     assert "not a valid .cyg file" in capsys.readouterr().out
@@ -143,7 +159,7 @@ def test_languages_at_two_levels_stop_the_build(tmp_path):
     """A .cyg source is not cleaned, so its codes can be off-level; the
     assertion over every code of the build stops it."""
     off_level = _FIXTURE.read_text().replace('language="de"', 'language="ar-Arab"')
-    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\n'
+    toml = _TOML + '\n[[wordnet]]\nurl = "https://example.org/cyg-zz.cyg"\ngloss_language = "en"\n'
     with pytest.raises(LanguageLevelError, match="ar-Arab"):
         _run(tmp_path, toml, {"cyg-zz.cyg": off_level})
 

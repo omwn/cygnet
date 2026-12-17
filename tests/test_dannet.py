@@ -53,6 +53,7 @@ _DANNET = """\
 _TOML = """\
 [[wordnet]]
 url = "https://github.com/kuhumcst/DanNet/releases/download/v2026-10-02/dannet-wn-lmf.xml.gz"
+gloss_language = "da"
 truncated_suffixes = ["...", "…"]
 """
 _CILI = ("ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n"

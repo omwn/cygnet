@@ -65,7 +65,7 @@ def _run(work: Path, urls: list[str], old_format: bool = False) -> subprocess.Co
         listed = ", ".join(f'"{u}"' for u in urls)
         text = f"xx = [{listed}]\n"
     else:
-        text = "".join(f'# a comment\n[[wordnet]]\nurl = "{u}"\ntruncated_suffixes = ["..."]\n\n'
+        text = "".join(f'# a comment\n[[wordnet]]\nurl = "{u}"\ngloss_language = "en"\ntruncated_suffixes = ["..."]\n\n'
                        for u in urls)
         text += '#[[wordnet]]\n#url = "file://src/commented-out.xml"\n'
     (work / "wordnets.toml").write_text(text)

@@ -4,9 +4,11 @@ The file is a flat list of ``[[wordnet]]`` tables::
 
     [[wordnet]]
     url = "https://en-word.net/static/english-wordnet-2025-plus.xml.gz"
+    gloss_language = "en"
 
     [[wordnet]]
     url = "https://example.org/somewn-1.0.xml.gz"
+    gloss_language = "fi"
     truncated_suffixes = ["...", "…"]
 
 Keys of a table:
@@ -16,6 +18,15 @@ Keys of a table:
     ``.xml.gz``, ``.xml.xz``), an archive holding one or more, a ``.cyg``
     file (``.cyg``, ``.cyg.gz``, ``.cyg.xz``), or a ``file://`` path to any
     of them.  Required.
+``gloss_language``
+    The language of the source's glosses (WN-LMF ``Definition``) that do
+    not give their own: a ``Definition`` with a valid ``language``
+    attribute keeps it.  Required, and set by hand: many wordnets give
+    English glosses (copied from PWN, or written in English) without
+    saying so, and the lexicon's language would be wrong for them.  The
+    code is made canonical (cygnet_build.languages); ``mul`` is refused.
+    A ``.cyg`` source's glosses already carry their language, so there it
+    is checked but not used.
 ``language``
     A language code to use instead of the one the source gives, for a
     source whose code is wrong.  Optional.
@@ -30,7 +41,8 @@ is recognised from its contents.
 The older format, one key per language with a list of URLs
 (``en = ["https://..."]``, with ``mul`` for the multi-lexicon releases),
 is still read, with a deprecation warning, so that downstream sites whose
-copies use it keep building.
+copies use it keep building.  It cannot give ``gloss_language``: its
+glosses without a language of their own take their lexicon's, as before.
 """
 
 from __future__ import annotations
@@ -41,9 +53,11 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
+from cygnet_build.languages import LanguageCodeError, normalise_language
+
 # The key of the older format's multi-lexicon releases.
 OLD_MUL_KEY = 'mul'
-_KEYS = {'url', 'language', 'truncated_suffixes'}
+_KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes'}
 
 
 @dataclass(frozen=True)
@@ -52,6 +66,9 @@ class WordnetSource:
 
     Attributes:
         url: The download URL or file:// path.
+        gloss_language: The canonical language code of the source's
+            glosses that give none; None only in the old format, where
+            they take their lexicon's.
         language: A language code overriding the source's, or None.
         truncated_suffixes: Endings of glosses the source cut short.
         old_key: The language key an entry of the older format is listed
@@ -59,6 +76,7 @@ class WordnetSource:
     """
 
     url: str
+    gloss_language: str | None = None
     language: str | None = None
     truncated_suffixes: tuple[str, ...] = ()
     old_key: str | None = None
@@ -75,7 +93,8 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
         One WordnetSource per URL.
 
     Raises:
-        ValueError: For an entry without a URL or with an unknown key.
+        ValueError: For an entry without a URL or with an unknown key, or
+            without a valid gloss_language.
     """
     data = tomllib.loads(text)
     if 'wordnet' in data and isinstance(data['wordnet'], list):
@@ -87,10 +106,13 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
             url = entry.get('url')
             if not isinstance(url, str) or not url:
                 raise ValueError(f'{name}: wordnet {i} has no url')
+            gloss_language = _gloss_language(entry.get('gloss_language'),
+                                             f'{name}: wordnet {i} ({url})')
             suffixes = entry.get('truncated_suffixes', [])
             if isinstance(suffixes, str) or not all(isinstance(s, str) and s for s in suffixes):
                 raise ValueError(f'{name}: wordnet {i}: truncated_suffixes must be a list of strings')
-            sources.append(WordnetSource(url, entry.get('language'), tuple(suffixes)))
+            sources.append(WordnetSource(url, gloss_language, entry.get('language'),
+                                         tuple(suffixes)))
         others = set(data) - {'wordnet'}
         if others:
             raise ValueError(f'{name}: unexpected keys beside [[wordnet]]: {sorted(others)}')
@@ -108,6 +130,26 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
         for url in urls:
             sources.append(WordnetSource(url, old_key=key))
     return sources
+
+
+def _gloss_language(code: object, where: str) -> str:
+    """The canonical form of a wordnet's gloss_language.
+
+    Raises:
+        ValueError: If it is missing, not a valid language code, or 'mul'.
+    """
+    if code is None:
+        raise ValueError(f'{where} has no gloss_language (the language of its glosses '
+                         'that give none, e.g. gloss_language = "en")')
+    if not isinstance(code, str):
+        raise ValueError(f'{where}: gloss_language must be a language code, not {code!r}')
+    try:
+        canonical = normalise_language(code)
+    except LanguageCodeError as exc:
+        raise ValueError(f'{where}: gloss_language: {exc}') from exc
+    if canonical == 'mul':
+        raise ValueError(f'{where}: gloss_language cannot be "mul": give the glosses\' language')
+    return canonical
 
 
 def load_wordnets(path: Path | str) -> list[WordnetSource]:

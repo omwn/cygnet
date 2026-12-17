@@ -124,6 +124,15 @@ class TestSourceGlosses:
         assert source_glosses(tmp_path) == [
             SourceGloss('lmf-xx.xx-ghost', 'fi', 'paikallinen käsite', wordnet='lmf-xx')]
 
+    def test_english_glosses_of_a_non_english_wordnet_are_not_translated(self, tmp_path):
+        """A Finnish wordnet whose glosses are labelled English
+        (gloss_language = "en" in wordnets.toml) has nothing to translate,
+        and its concepts need no translation of other glosses either."""
+        write_source(tmp_path, [('fi.s1', 'en', 'a dog'),
+                                ('fi.s2', 'en', 'next week'), ('fi.s2', 'fi', 'ensi viikko'),
+                                ('fi.s3', 'fi', 'kissa')], wid='fi', language='fi')
+        assert source_glosses(tmp_path) == [SourceGloss('fi.s3', 'fi', 'kissa', wordnet='fi')]
+
     def test_whitespace_collapsed_and_a_concept_with_an_english_gloss_left_out(self, tmp_path):
         (tmp_path / 'wn-zz-1.0.xml').write_text(cygnet_to_lmf(
             '<CygnetResource id="wn-zz" language="zz" version="1.0">'

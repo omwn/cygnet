@@ -271,9 +271,9 @@ def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):
         '<LexicalResource><Lexicon id="omw-kin" language="mul" version="0.1"/>'
         '</LexicalResource>')
     paths["toml"].write_text(
-        '[[wordnet]]\nurl = "https://github.com/igamasniak/omw-converters/G.xml.xz"\n\n'
-        '[[wordnet]]\nurl = "https://github.com/bond-lab/wnja/wnja-2.1.tar.xz"\n\n'
-        '[[wordnet]]\nurl = "https://github.com/omwn/omw-kinship/omw-kin-0.1.tar.xz"\n')
+        '[[wordnet]]\nurl = "https://github.com/igamasniak/omw-converters/G.xml.xz"\ngloss_language = "el"\n\n'
+        '[[wordnet]]\nurl = "https://github.com/bond-lab/wnja/wnja-2.1.tar.xz"\ngloss_language = "ja"\n\n'
+        '[[wordnet]]\nurl = "https://github.com/omwn/omw-kinship/omw-kin-0.1.tar.xz"\ngloss_language = "en"\n')
     new = build_facts(**paths)
     assert new["cygnet"] == old["cygnet"]
     assert new["multilingual"] == old["multilingual"] == {"omw-kin": {"languages": 3, "kept": 2}}

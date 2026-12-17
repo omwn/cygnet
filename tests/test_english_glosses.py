@@ -1,8 +1,10 @@
 """Tests for dropping untranslated English definitions in MergeBuilder.
 
-Some wordnets (e.g. FinnWordNet) give the PWN English gloss as the definition
-in their own language.  MergeBuilder drops a non-English definition that is
-identical to an English definition of the same concept.
+Some wordnets give the PWN English gloss as the definition in their own
+language.  MergeBuilder drops a non-English definition that is identical to
+an English definition of the same concept.  A wordnet whose glosses are all
+English (e.g. FinnWordNet) says so in wordnets.toml (gloss_language = "en"):
+its glosses are then English, and merge into the concept's English gloss.
 """
 
 from conftest import BASE_CONCEPTS, wn_xml
@@ -110,3 +112,21 @@ class TestEnglishCopies:
             WHERE t.name = 'glosses' AND r.code = 'wn-fi'
         """).fetchone()[0]
         assert n == 1
+
+
+class TestEnglishLabelledGlosses:
+    def test_english_gloss_of_a_non_english_wordnet_merges(self, builder, tmp_path):
+        """A Finnish wordnet's gloss labelled English (gloss_language = "en")
+        is not a copy: it joins the concept's English gloss as provenance."""
+        found = _merge(builder, tmp_path, _gloss(
+            'cili.i1', 'en', 'a domesticated member of the genus Canis'))
+        assert found == {'en': ['dog']}       # the first English gloss stays
+        assert builder.english_glosses_dropped == {}
+        builder._flush_all()
+        resources = [code for (code,) in builder.prov_cur.execute("""
+            SELECT r.code FROM provenance p
+            JOIN prov_tables t ON t.rowid = p.table_rowid
+            JOIN prov_resources r ON r.rowid = p.resource_rowid
+            WHERE t.name = 'glosses' ORDER BY p.rowid
+        """)]
+        assert 'wn-fi' in resources
