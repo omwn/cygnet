@@ -119,6 +119,10 @@ def _check_sentencizer(translation, language: str) -> None:
     splitter (stanza, for many models) does not support every language
     whose model it has (Malay, say); for those it is replaced by
     SimpleSentencizer, rather than every gloss of the language failing."""
+    # Argos wraps its PackageTranslation (in a CachedTranslation, say)
+    while getattr(translation, 'sentencizer', None) is None and \
+            getattr(translation, 'underlying', None) is not None:
+        translation = translation.underlying
     sentencizer = getattr(translation, 'sentencizer', None)
     if sentencizer is None:
         return

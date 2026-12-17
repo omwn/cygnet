@@ -133,6 +133,12 @@ class TestSentenceSplitting:
         assert isinstance(translation.sentencizer, _mod.SimpleSentencizer)
         assert 'cannot be used' in capsys.readouterr().out
 
+    def test_a_wrapped_translation_is_unwrapped(self):
+        """Argos's get_translation() wraps the translation that splits."""
+        inner = types.SimpleNamespace(sentencizer=self._Stanza())
+        _mod._check_sentencizer(types.SimpleNamespace(underlying=inner), 'ms')
+        assert isinstance(inner.sentencizer, _mod.SimpleSentencizer)
+
     def test_a_working_splitter_is_kept(self):
         kept = types.SimpleNamespace(split_sentences=lambda text: [text])
         translation = types.SimpleNamespace(sentencizer=kept)

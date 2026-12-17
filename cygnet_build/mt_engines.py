@@ -30,8 +30,6 @@ OPUS_MT_CITATION = ('Jörg Tiedemann and Santhosh Thottingal. 2020. OPUS-MT – 
                     'Conference of the European Association for Machine Translation, '
                     'pages 479–480, Lisboa, Portugal. European Association for Machine '
                     'Translation')
-# The longest a translation may be, in tokens (glosses are short).
-MAX_NEW_TOKENS = 256
 
 
 @dataclass(frozen=True)
@@ -125,7 +123,7 @@ def _load_marian(m: MtModel) -> TranslateOne:   # pragma: no cover (needs the mo
     def translate(text: str) -> str:
         batch = tokenizer([text], return_tensors='pt', truncation=True)
         with torch.inference_mode():
-            out = model.generate(**batch, max_new_tokens=MAX_NEW_TOKENS)
+            out = model.generate(**batch)   # the model's own settings (beams, max_length)
         return tokenizer.decode(out[0], skip_special_tokens=True)
 
     return translate

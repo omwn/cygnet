@@ -1101,3 +1101,9 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
 - Step 4 ends with "Concepts without an English gloss: N of M" by reason
   (no gloss, no model, CILI, not translated), also in
   `translations-status.json`; `paper_facts.py` has `english_glosses.*`.
+- Run on real glosses (CPU, M-series Mac, models cached after the first
+  download): 0.4–1.0 s a gloss, ~2 s to load a model; all ~2,860 glosses
+  of the seven languages take well under an hour.  Quality is uneven:
+  Afrikaans is good; the Bantu models and the Celtic one for Gaelic
+  sometimes hallucinate on short glosses (a gd gloss came out as EU
+  legislative boilerplate).  Malay now translates with Argos.
