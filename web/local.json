@@ -1,7 +1,6 @@
 {
   "title":   "Cygnet",
   "name":    "Cygnet",
-  "tagline": "A Network of Signs",
   "icon":    "🦢",
 
   "databases": {
@@ -27,15 +26,32 @@
 
   "about": {
     "intro": "<p>OMW Cygnet is an experimental reformulation of Wordnet that is designed to eliminate conflicting records and improve modularity. It extends the idea of the <a href='https://omwn.org/' style='text-decoration:underline'>Open Multilingual Wordnet</a> and puts concepts at the core of the structure.</p><p>Developed by Rowan Hall Maudslay and Francis Bond.</p>",
-    "citation": "If you use Cygnet, please cite <a href='https://aclanthology.org/' style='text-decoration:underline'>Maudslay &amp; Bond (2026)</a> for Cygnet and <a href='https://aclanthology.org/P13-1133/' style='text-decoration:underline'>Bond &amp; Foster (2013)</a> for the underlying Open Multilingual Wordnet, as well as the individual wordnets whose data you use — see the Publications tab.",
-    "languageData": "The lexical data in Cygnet is drawn from a collection of open wordnets covering many languages — see the Wordnets tab for the full list of contributing projects and their licences. We are deeply grateful to every team that has worked to build and freely share these resources. Where a concept has no English gloss in any source wordnet, we add one via machine translation from another language; such glosses are marked with a small \"(from &lt;language&gt;)\" note."
+    "citation": "If you use Cygnet, please cite Maudslay &amp; Bond (2026) for Cygnet and Bond &amp; Foster (2013) for the underlying Open Multilingual Wordnet, as well as the individual wordnets whose data you use: each wordnet's page, from the list below, gives its citation.  Click a BibTeX entry to copy it.",
+    "languageData": "The lexical data in Cygnet is drawn from a collection of open wordnets covering many languages — listed below with their licences; each has a page of its own. We are deeply grateful to every team that has worked to build and freely share these resources. Where a concept has no English gloss in any source wordnet, we add one via machine translation from another language; such glosses are marked with a small \"(from &lt;language&gt;)\" note."
   },
 
   "footer": "<em><a href='https://omwn.org/'>An Open Multilingual Wordnet project</a></em>",
 
+  "citations": [
+    {
+      "key": "Maudslay & Bond (2026)",
+      "text": "Rowan Hall Maudslay &amp; Francis Bond (2026). <a href='https://aclanthology.org/2026.lrec-1.628/'>Cygnet: Refactoring the Open Multilingual Wordnet</a>. In <em>Proceedings of the Fifteenth Language Resources and Evaluation Conference (LREC 2026)</em>. Palma de Mallorca. pp. 7905–7917.",
+      "bibtex": "@inproceedings{maudslay-bond-2026-cygnet,\n    title = \"Cygnet: Refactoring the Open Multilingual {W}ordnet\",\n    author = \"Maudslay, Rowan Hall  and\n      Bond, Francis\",\n    editor = \"Piperidis, Stelios  and\n      Bel, N{\\'u}ria  and\n      van den Heuvel, Henk  and\n      Ide, Nancy  and\n      Krek, Simon  and\n      Toral, Antonio\",\n    booktitle = \"Proceedings of the Fifteenth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2026\",\n    address = \"Palma de Mallorca, Spain\",\n    publisher = \"ELRA Language Resource Association\",\n    url = \"https://aclanthology.org/2026.lrec-1.628/\",\n    doi = \"10.63317/2v96snyewr2h\",\n    pages = \"7905--7917\"\n}\n\n"
+    },
+    {
+      "key": "Bond & Foster (2013)",
+      "text": "Francis Bond &amp; Ryan Foster (2013). <a href='https://aclanthology.org/P13-1133/'>Linking and extending an open multilingual wordnet</a>. In <em>Proceedings of the 51st Annual Meeting of the Association for Computational Linguistics (ACL 2013)</em>. Sofia. pp. 1352–1362.",
+      "bibtex": "@inproceedings{bond-foster-2013-linking,\n    title = \"Linking and Extending an Open Multilingual {W}ordnet\",\n    author = \"Bond, Francis  and\n      Foster, Ryan\",\n    editor = \"Schuetze, Hinrich  and\n      Fung, Pascale  and\n      Poesio, Massimo\",\n    booktitle = \"Proceedings of the 51st Annual Meeting of the {A}ssociation for {C}omputational {L}inguistics (Volume 1: Long Papers)\",\n    month = aug,\n    year = \"2013\",\n    address = \"Sofia, Bulgaria\",\n    publisher = \"Association for Computational Linguistics\",\n    url = \"https://aclanthology.org/P13-1133/\",\n    pages = \"1352--1362\"\n}\n\n"
+    }
+  ],
+
   "publications": [
-    "Rowan Hall Maudslay &amp; Francis Bond (2026). Cygnet: Refactoring the Open Multilingual Wordnet. In <em>Proceedings of the 15th International Conference on Language Resources and Evaluation (LREC 2026)</em>. (to appear)",
-    "Francis Bond &amp; Ryan Foster (2013). <a href='https://aclanthology.org/P13-1133/' style='text-decoration:underline'>Linking and extending an open multilingual wordnet</a>. In <em>Proceedings of the 51st Annual Meeting of the Association for Computational Linguistics (ACL 2013)</em>. Sofia. pp. 1352–1362.",
     "Francis Bond &amp; Kyonghee Paik (2012). A survey of wordnets and their licenses. In <em>Proceedings of the 6th Global WordNet Conference (GWC 2012)</em>. Matsue. pp. 64–71."
-  ]
+  ],
+
+  "python": {
+    "package": "cyg",
+    "url": "https://pypi.org/project/cyg/",
+    "docs": "https://github.com/omwn/cygnet/blob/main/lib/README.md"
+  }
 }

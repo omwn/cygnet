@@ -134,7 +134,7 @@ All code lives in the single `<script type="text/babel">` block.
 | `glossTruncation(concept, lang)` | The note for a truncated gloss, or a machine translation of one |
 | `querySense(rowid)` | Runs SQL; returns sense data object |
 | `queryConcept(rowid)` | Runs SQL; returns the concept record, with `cr` its relations as links (`queryRelations()`) |
-| `queryResources()` | Returns every resource (wordnets and the others) for the Wordnets tab and the resource pages, with the manifest's keys |
+| `queryResources()` | Returns every resource (wordnets and the others) for the About tab's wordnets and the resource pages, with the manifest's keys |
 | `queryStats()` | Returns aggregate counts for the About tab |
 | `queryProvenance(table, rowid)` | Returns provenance rows for a given item |
 | `detectSearchMode(term)` | Classifies a search string as `exact`, `glob`, `ili`, or `def` |
@@ -148,7 +148,7 @@ The whole UI is a single `App` component.  Important state:
 | `dbReady` | `false` | True once sql.js + DB are initialised |
 | `relConfigLoaded` | `false` | True once `relations.json` has loaded; triggers label re-render |
 | `siteConfig` | `{}` | Loaded from `local.json`; controls branding, DB filenames, language defaults |
-| `activeTab` | `'browser'` | Top-level tab: `browser`, `about`, `publications`, `wordnets` |
+| `activeTab` | `'browser'` | Top-level tab: `browser`, `about`, `data`; a resource's page is the About tab with `selectedWordnet` set |
 | `view` | `'search'` | Within the browser tab: `search`, `concept`, or `sense` |
 | `relationsView` | `localStorage` / `'graph'` | How concept and sense relations are displayed: `graph` or `text` (an old stored `none` reads as `graph`) |
 | `selectedConcept` | `null` | Concept rowid of currently open concept |
@@ -163,7 +163,7 @@ Key `useEffect` hooks (in order):
 2. **`local.json` / site config** — runs on mount; awaits `_configPromise`, sets `siteConfig` and applies `searchLanguage`/`displayLanguage` defaults
 3. **DB init** — runs on mount; awaits `_configPromise`, loads sql.js, fetches/decompresses the DB (with IndexedDB caching keyed by filename + mtime), sets up the DB
 4. **Provenance DB** — loads provenance DB on demand when user clicks "Load provenance data"
-5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters: `#/search?q=<term>` with `search_lang=<codes>`, `class=<classes>` (e.g. `class=noun,verb`: the class filter), `display_lang=<code>` and `s=<sense>`; `#/search?concept=<rowid>`, `#/search?sense=<rowid>`, `#/resource/<code>` (any resource's page, a wordnet's included), `#/about` …
+5. **URL sync** — keeps `window.location.hash` in sync with current view/search/concept/filters: `#/search?q=<term>` with `search_lang=<codes>`, `class=<classes>` (e.g. `class=noun,verb`: the class filter), `display_lang=<code>` and `s=<sense>`; `#/search?concept=<rowid>`, `#/search?sense=<rowid>`, `#/resource/<code>` (any resource's page, a wordnet's included), `#/about`, `#/data`; the old `#/wordnets` and `#/publications` open About, scrolled to its wordnets or its citation
 6. **Original-id links** — `#/search?id=<synset id>` finds the concept whose source wordnet gave its synset that id (`provenance.original_id`), and replaces the hash with its `#/search?concept=<rowid>`. The ids pack answers with one read (above); without it the whole provenance DB is loaded. Rowids change with every build; source ids do not, so this is the form to use in links from outside (e.g. a CILI proposal's `dc:source`)
 
 ---
@@ -262,22 +262,32 @@ results) surfaces it yet.
 
 | `activeTab` value | Label shown | Contents |
 |---|---|---|
-| `browser` | Browser | Search + concept/sense view |
-| `about` | About | Download links, citation guidance, language data, ARASAAC info |
-| `publications` | Publications | Key papers + wordnet citations from DB |
-| `wordnets` | Wordnets | Per-wordnet table, and the other resources under it; each opens its resource page |
+| `browser` | Browse | Search + concept/sense view |
+| `about` | About | The intro, database statistics, **Citation** (`#citation`), **Contributing wordnets** (`#wordnets`: the table and the other resources), Source code, Cache; and the resource pages |
+| `data` | Data | **Python** (the `cyg` library: a link to PyPI and a quickstart) and **Download** (the databases) |
 
-### Wordnets table
+There is no Wordnets or Publications tab: the wordnets are a card of About, and each resource's citation is on its page.
 
-One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's).  The resources that are not wordnets (`NOT_WORDNETS`, as `merge.NOT_WORDNETS`: CILI, GlossTag, the machine-translated glosses `mtg`, PWN) are left out, and not counted as wordnets anywhere; they are listed under the table as **Other resources** (`[data-testid="other-resources"]`), each by name, linked to its page, with a line saying what it is (`RESOURCE_ROLES`).  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation, licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
+### Citation (About)
+
+`local.json`'s `about.citation` (HTML), then each of `citations`, `{key, text, bibtex}`: the reference (`text`, HTML) and its BibTeX in a box (`CopyBox`, `[data-testid="bibtex"]`) that copies it when clicked, exactly as `local.json` has it (the ACL Anthology's `.bib`, byte for byte, trailing newlines included), with `navigator.clipboard` (a text area and `execCommand('copy')` where there is no secure context).  The box says "Copied ✓" for two seconds (`data-copy-state`: `idle`, `copied`, `failed`) and tells a screen reader.  Then `publications` (HTML) as "See also".  Cygnet's are Maudslay & Bond (2026) and Bond & Foster (2013), and Bond & Paik (2012), which is not in the Anthology, under "See also".
+
+### Data
+
+With `local.json`'s `python` (`{package, url, docs}`), the **Python** card says the library is the easiest way to the data, links to PyPI (`url`, default `https://pypi.org/project/<package>/`) and gives the quickstart, `QUICKSTART` in `index.html`: install, open the database, look up a word, senses, glosses and words in other languages, relations, search, where the data comes from; each step's code in a `CopyBox`.  `tests/test_quickstart.py` runs every snippet, in order, against the `cyg` library's fixture database, so a change to the library's API that breaks one fails there.  The **Download** card lists `databases` (below) and points to the About tab's wordnets for the original releases.
+
+### Wordnets table (About)
+
+One row per wordnet (on a phone, one card: see *Phones and touch screens*) in `resources` (the manifest's, or the database's), in the About tab's **Contributing wordnets** card, after `about.languageData`.  The resources that are not wordnets (`NOT_WORDNETS`, as `merge.NOT_WORDNETS`: CILI, GlossTag, the machine-translated glosses `mtg`) are left out, and not counted as wordnets anywhere; they are listed under the table as **Other resources** (`[data-testid="other-resources"]`), each by name, linked to its page, with a line saying what it is (`RESOURCE_ROLES`) and its licence.  ARASAAC, whose pictograms the concepts show, is listed there too (`EXTERNAL_RESOURCES`), the same way, its name linked to its site (it is not in the build, so has no page).  A resource the build keeps nothing of is not in `resources` (`MergeBuilder.remove_empty_resources()`), so it is not listed.  Columns: language, name, concepts, senses, version (the source's own, as the `.cyg` file gives it; a `.🦢` from an older build's data is not shown), citation (rendered as on the resource page), licence.  The licence is its name linked to its text (`resourceLicence()`); data from a build before the names gives some licences only as an address, and then the address's host is shown, never the whole address.  There is no pop-up: the row opens the summary page, and the wordnet's name links to its own website (in a new tab), or is plain text when it has none.
 
 ### Resource pages
 
-Every resource in `resources` has a page: a row of the Wordnets table, an item of Other resources, or a source link (*Show sources*: the `code:version` after a concept, sense or gloss) sets `selectedWordnet` to the resource's code and renders its page in place of the table.  The URL updates to `#/resource/<code>` for every resource, wordnets included (`resourceHash()`); there is no other form.
+Every resource in `resources` has a page: a row of the wordnets table, an item of Other resources, or a source link (*Show sources*: the `code:version` after a concept, sense or gloss) sets `selectedWordnet` to the resource's code and renders its page in the About tab, in place of its cards.  The URL updates to `#/resource/<code>` for every resource, wordnets included (`resourceHash()`); there is no other form.  "← Back to About" returns to the About tab, scrolled to the wordnets card (`scrollTarget`).
 
 A **resource page** (`[data-testid="resource-summary"]`, for the resources that are not wordnets) shows:
 - the name, and what the resource is (`RESOURCE_ROLES`), not a wordnet and not counted as one
-- **Metadata** — ID, version, URL, licence (its name, linked to `licenceUrl`), email, citation
+- **Metadata** — ID, version, URL, licence (its name, linked to `licenceUrl`), email
+- **Citation** (`[data-testid="resource-citation"]`) — the resource's citation, its reStructuredText (`` `title <url>`_ `` links, `*italic*`) rendered by `rstToHtml()`, which escapes the text (it comes from the source)
 - **Contribution** — tiles for what it gives, those that are not zero: concepts (the resources row's, else its provenance's), senses, glosses (those its provenance is on), glosses shown (whose text is its own, when that is another number), tagged words, translated glosses (and the languages they are translated from), examples, relations, provenance records
 
 A **wordnet page** (`[data-testid="wordnet-summary"]`) is a resource page with the wordnet's own parts instead of the Contribution card:
@@ -307,7 +317,7 @@ The footer is `local.json`'s `footer`.  Cygnet's own is "An Open Multilingual Wo
 
 ### Search results
 
-Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss, and the pictogram at its right, 48 px, at the top), outlined too, which is its own link to the concept view and goes grey on hover.  The pictogram (`img.sr-picto`, no background) is part of the concept box's link: clicking it opens the concept, as clicking the box does (it does not link to ARASAAC there; the concept view's does).  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), variants, synonyms, examples and sense relations.  On a narrow screen the lemma is above the concept box.  *Compact results* (Settings) keeps the layout and tightens the spacing; its pictograms are 28 px, a little taller than a line.
+Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss, and the pictogram at its right, 32 px), outlined too, which is its own link to the concept view and goes grey on hover.  The pictogram (`img.sr-picto`, no background) is part of the concept box's link: clicking it opens the concept, as clicking the box does (it does not link to ARASAAC there; the concept view's does).  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (always: there is no setting), variants, synonyms, examples and sense relations; pronunciations are never on the result line itself.  On a narrow screen the lemma is above the concept box.  The results are compact, with no setting for it: lemma and gloss in 15 px text on 22 px lines, the language heading 16 px, the class heading 14 px, 6 px between cards, cards and concept boxes with 4 px of padding above and below, and the pictogram 32 px, centred, reaching into the box's padding so that it does not make a one-line row taller.  An old stored `compactView` or `showPronunciation` is ignored.
 
 ### Phones and touch screens
 
@@ -315,8 +325,8 @@ Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the 
 
 - **Header**: not sticky; it wraps (below): the title and the logo, then the tabs on one line (scrolled sideways if they do not fit), then the search box, nearly the full width, beside Settings.
 - **Sizes**: fields have 16 px text (iOS zooms into anything smaller).  Primary controls carry the class `tap`, which makes them at least 44 × 44 px on a phone (tabs, Help, Settings, the panels' Close, Back, the class headings of the results, Graph/Text, Find path); filter checkboxes get taller rows.
-- **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller (48 px in a result, 64 px on the concept view).
-- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The Wordnets table and a wordnet page's tables do this; the Wordnets table has a "Sort by" menu in place of its headings.
+- **Long text**: `wrap-anywhere` (`overflow-wrap: anywhere`) on glosses, lemmas, examples, metadata and citations, so a long word breaks rather than widening the page.  Pictograms are smaller on the concept view (64 px); a result's are 32 px, as on a desktop.
+- **Tables**: a table with class `rtable` becomes a list of cards: its head is hidden, the cell of class `rtable-title` comes first, and every other cell shows its `data-label` before its value.  The wordnets table and a wordnet page's tables do this; the wordnets table has a "Sort by" menu in place of its headings.
 - **No hover** (`@media (hover: none)`): the relation graph's + and − look the same as with a mouse (they never wait for hover), and their invisible hit circle (`.rg-hit`) is 26 px across under `(pointer: coarse)`; the hover previews (Help's, the sources' list) are hidden, and concept links do not open the hover preview of a concept (a tap follows the link).
 - **Notes** (`Tip`): "(truncated)", "(from …)", "Core concept", a relation's subtype and the "+N" of the sources explain themselves on hover (`title`) and with a click, a tap or Enter, which opens the explanation: a popover beside the note on a desktop, a sheet at the bottom of the screen on a phone or touch screen (`[data-testid="tip"]`).  Escape, a tap outside, scrolling or Close shuts it.  A note inside a link does not follow the link.
 - **Motion**: under `prefers-reduced-motion: reduce` animations and transitions are cut to nothing.
@@ -325,7 +335,7 @@ Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the 
 
 ## ARASAAC images
 
-The `arasaac_id` column of `concepts` in `cygnet.db` gives a concept its ARASAAC pictogram ID.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss, linked to ARASAAC; a search result at the right of its concept box, part of the box's link.
+The `arasaac_id` column of `concepts` in `cygnet.db` gives a concept its ARASAAC pictogram ID.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss, linked to ARASAAC; a search result at the right of its concept box, part of the box's link.  ARASAAC is credited, with its licence (CC BY-NC-SA 4.0), among the About tab's other resources (`EXTERNAL_RESOURCES`), not in a section of its own.
 
 Image URL pattern: `https://static.arasaac.org/pictograms/{id}/{id}_500.png`
 Attribution link: `https://arasaac.org/en/pictograms/{id}/`
@@ -357,7 +367,7 @@ uv run pytest tests/test_ui.py -v
 
 ### Add a new top-level tab
 
-1. Add the tab ID to the array in the `{['browser', 'about', 'publications', 'wordnets'].map(tab => ...)}` render block.
+1. Add the tab ID and label to the array in the `{[['browser','Browse'],['about','About'],['data','Data']].map(...)}` render block, and to the hash routing (`#/<tab>`).
 2. Add a `{activeTab === 'newtab' && ...}` block in the tab content section below.
 
 ### Add a new relation type

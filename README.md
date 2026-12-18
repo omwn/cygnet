@@ -277,6 +277,13 @@ Node.js), so visitors skip about 4 seconds of compiling on every page load.
 | `i46360`, `cili.i46360` | ILI lookup |
 | `def:domesticated animal` | Gloss search |
 
+**Tabs**: *Browse* (search and the concept and sense views); *About* (what
+Cygnet is, its statistics, the papers to cite with their BibTeX to copy,
+and the contributing wordnets and other resources, ARASAAC's pictograms
+among them, each wordnet with a page of its own and its citation); *Data*
+(the [`cyg`](https://pypi.org/project/cyg/) Python library, the easiest way
+to the data, with a quickstart, and the databases to download).
+
 See [`docs/WEB_UI.md`](docs/WEB_UI.md) for developer documentation.
 
 ### Customising the web UI
@@ -293,8 +300,7 @@ file alongside it.  All fields are optional — omit any you don't need:
 ```json
 {
   "title":       "My Wordnet",
-  "tagline":     "A multilingual lexical resource",
-  "icon":        "📚",
+    "icon":        "📚",
 
   "databases": {
     "main":       { "filename": "myproject.db.gz",            "url": "https://github.com/myorg/myproject/releases/latest/download/myproject.db.gz" },
@@ -328,16 +334,18 @@ file alongside it.  All fields are optional — omit any you don't need:
 | `tagline` | Appended to `<title>` as `— tagline` |
 | `icon` | Emoji shown in the header and as the favicon |
 | `url` | URL for the title (left side of header); omit to use click-to-home behaviour |
-| `databases.main` | Main DB: `filename` (loaded by the UI) and `url` + `description` (shown in About tab) |
+| `databases.main` | Main DB: `filename` (loaded by the UI) and `url` + `description` (shown in the Data tab) |
 | `databases.provenance` | Provenance DB: same fields |
 | `logo` | Header logo (`{src, url, alt, name}`); `name` shown left of image; `null` to hide |
 | `header` | HTML banner below the nav bar |
 | `footer` | HTML replacing the footer |
 | `about.intro` | HTML replacing the About tab intro paragraphs |
 | `about.citation` | HTML replacing the citation guidance in About |
-| `publications` | HTML strings prepended to the Publications list |
+| `publications` | HTML strings listed as "See also" under the About tab's citations |
+| `citations` | Papers to cite, in the About tab: `[{key, text, bibtex}]`, `text` HTML, `bibtex` the entry, copied exactly when its box is clicked |
+| `python` | `{package, url, docs}`: the Data tab's Python section, with its quickstart for the `cyg` library; omit to leave it out |
 
-Fields marked as "HTML" (`header`, `footer`, `about.*`, `publications`) are injected as raw HTML — treat them as trusted configuration, equivalent to editing the HTML file directly. Do not populate them from untrusted user input.
+Fields marked as "HTML" (`header`, `footer`, `about.*`, `publications`, `citations[].text`) are injected as raw HTML — treat them as trusted configuration, equivalent to editing the HTML file directly. Do not populate them from untrusted user input.
 
 This table lists the most commonly used fields. For the full reference (including `name`, `databases`, `about.languageData`, `searchLanguage`, `displayLanguage`, and more) see [`docs/CUSTOMIZE.md`](docs/CUSTOMIZE.md) or the annotated template at [`notes/local.json.example`](notes/local.json.example).
 
@@ -493,8 +501,8 @@ gh workflow run pages.yml
 
 ## Sources and acknowledgements
 
-Each wordnet's citation and licence are on its summary page (the
-Wordnets tab) and in `wordnets.toml`.  Besides the wordnets:
+Each wordnet's citation and licence are on its page (from the site's
+About tab) and in `wordnets.toml`.  Besides the wordnets:
 
 * **CILI**, the concepts and their English glosses: Francis Bond, Piek
   Vossen, John McCrae and Christiane Fellbaum. 2016. CILI: the

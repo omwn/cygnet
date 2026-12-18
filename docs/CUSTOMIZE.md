@@ -26,7 +26,7 @@ The end result is:
 
 With the static data beside it, the page downloads no database: a search
 reads a few kilobytes.  The databases are large, so they are attached to a
-GitHub release rather than committed, and the About tab links to them there.
+GitHub release rather than committed, and the Data tab links to them there.
 
 A site without `docs/data/` still works: the page then downloads the whole
 database from beside `index.html` before the first search, as it did before
@@ -294,11 +294,11 @@ then the tabs, then the search box.
 | `icon` | `"🦢"` | Emoji shown to the left of the title in the header |
 | `url` | — | URL for the title link (left side); omit to use click-to-reset-search behaviour |
 | `databases.main.filename` | `"cygnet.db.gz"` | Main DB filename; fetched from the same directory as `index.html` |
-| `databases.main.url` | — | Download URL for the main DB (shown in About tab). Give it when the database is not served beside the page: without it the About tab links the file only if it is there, and otherwise shows its name with no link |
-| `databases.main.description` | — | One-line description shown in About tab |
+| `databases.main.url` | — | Download URL for the main DB (shown in the Data tab). Give it when the database is not served beside the page: without it the Data tab links the file only if it is there, and otherwise shows its name with no link |
+| `databases.main.description` | — | One-line description shown in the Data tab |
 | `databases.provenance.filename` | `"provenance.db.gz"` | Provenance DB filename; same directory as `index.html` |
-| `databases.provenance.url` | — | Download URL for the provenance DB (shown in About tab) |
-| `databases.provenance.description` | — | One-line description shown in About tab |
+| `databases.provenance.url` | — | Download URL for the provenance DB (shown in the Data tab) |
+| `databases.provenance.description` | — | One-line description shown in the Data tab |
 | `lmf.url` | `"lmf/"` | Where the cleaned WN-LMF archives (`web/lmf/<id>-<version>.tar.gz`, one per wordnet, made only by `build.sh --with-lmf`) are served from; each wordnet's summary page links there. Attach them to the release and give its download URL, or copy `web/lmf/` next to `index.html` |
 | `data.url` | `"data/"` | Where the static data (`web/data/`: the manifest, the search index, the packed concepts) is served from. Another host must allow cross-origin reads and answer HTTP `Range` requests |
 | `data.wholeFileMax` | `1048576` | Packed data files of a pack smaller than this many bytes are fetched whole, with no `Range` request; larger ones are read in parts. GitHub Pages answers `Range`. On a host that does not, set this above the size of your largest pack (`data/manifest.json` lists them), so that every pack is fetched whole |
@@ -312,8 +312,10 @@ then the tabs, then the search box.
 | `repository` | — | URL of the site's source repository. The About tab then has a "Source code" section linking to it and, for a GitHub repository, to its issues. Omit to leave the section out |
 | `about.intro` | — | HTML replacing the About intro paragraphs |
 | `about.citation` | — | HTML replacing the citation guidance |
-| `about.languageData` | — | HTML replacing the Language Data paragraph |
-| `publications` | — | HTML strings prepended to the Publications tab list |
+| `about.languageData` | — | HTML introducing the About tab's list of contributing wordnets |
+| `publications` | — | HTML strings listed as "See also" under the About tab's citations |
+| `citations` | — | Papers to cite, in the About tab's Citation section: `[{key, text, bibtex}]`; `text` is HTML, `bibtex` the BibTeX entry, which a click on its box copies exactly (take it from the ACL Anthology's `.bib`) |
+| `python` | — | `{package, url, docs}`: the Data tab's Python section (a link to PyPI, `url` defaulting to `https://pypi.org/project/<package>/`, and a quickstart for the `cyg` library). Omit to leave it out |
 | `searchLanguage` | — | Language code (or array of codes) to pre-select in the search language filter on load; URL params override this. Use the code the lexicon itself gives (see below) |
 | `displayLanguage` | `"en"` | Language code for the default display language (glosses and concept labels); overridden by `localStorage` if the user has previously changed it manually. Use the code the lexicon itself gives (see below) |
 
@@ -439,7 +441,7 @@ See Step 6 for whether to commit it.  It is optional: without
 always did.  With it, the page loads no database: `mywn.db.gz` and
 `mywn-provenance.db.gz` need not be served beside the page, and can be release
 downloads only.  Then give each database's `url` in `local.json` (Step 3), so
-that the About tab can link to it.  If you do serve them, copy the static data together with the
+that the Data tab can link to it.  If you do serve them, copy the static data together with the
 databases of the same build, never on its own.  `WEB_UI.md` describes
 the files.
 
@@ -524,7 +526,7 @@ Commit `docs/index.html`, `docs/relations.json`, `docs/local.json` and any
 logo you name in `local.json`: these are small and needed for GitHub Pages to
 serve the UI.
 
-`docs/summaries/` (one small JSON file per resource, for its page on the Wordnets tab) and
+`docs/summaries/` (one small JSON file per resource, for its page, opened from the About tab's list of wordnets) and
 `docs/data/` must also reach the site, and change completely with every
 build.  There are two ways:
 
@@ -558,7 +560,7 @@ deploy with a workflow that unpacks it.
 
 ## Step 8 — Create a GitHub release and attach the databases
 
-The databases are for download: the About tab links to the `url` of
+The databases are for download: the Data tab links to the `url` of
 `databases.main` and `databases.provenance` in `local.json`.  The page itself
 loads `databases.main.filename` and `databases.provenance.filename`, from the
 same directory as `index.html`, only when the site has no static data.
@@ -613,7 +615,7 @@ fast.
 Open `https://<org>.github.io/<repo>/` in a browser.
 
 - The page should show your project name and branding.
-- The About tab should list your databases with the correct filenames and URLs.
+- The Data tab should list your databases with the correct filenames and URLs.
 - Clicking the download links should reach the release assets.
 - A search should answer at once.  In the browser's network panel you should
   see requests under `data/` and none for a `.db.gz` file.  If the page says

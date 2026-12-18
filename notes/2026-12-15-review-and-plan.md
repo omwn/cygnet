@@ -1176,3 +1176,21 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
   `similar` reads "similar".  On OEWN 2025+: 37,303 derivation pairs
   (74,606 links, both ways), 9,738 zero, 27,565 morphological; 8,067
   pertainyms.  Concept-level derivation and pertainym stay dropped.
+- **Tabs, citations, Data tab, compact results** (done 2026-12-18): the
+  browser tab says "Cygnet" (no tagline in web/local.json).  The tabs are
+  Browse, About and Data.  The wordnets table and the other resources are a
+  card of About (#/wordnets opens it); ARASAAC is one of the other
+  resources, with its attribution and licence, not a section.  The
+  Publications tab is gone: each resource's page has its citation (its
+  reStructuredText rendered), and About's Citation has Maudslay & Bond
+  (2026) and Bond & Foster (2013), each with the ACL Anthology's BibTeX
+  (2026.lrec-1.628.bib, P13-1133.bib, byte for byte) in a box a click
+  copies; Bond & Paik (2012), not in the Anthology, is under "See also".
+  Data has the download and the cyg library (PyPI link, an 8-step
+  quickstart, tests/test_quickstart.py runs it).  No "Compact results" or
+  "Show pronunciation" setting: the results are compact by default (15 px
+  text, 6 px between cards, 32 px pictograms), pronunciations always in
+  the drop-down.  The merge removes a resource that contributes nothing
+  (remove_empty_resources(): cantown-en; on the current data pwn too),
+  and paper_facts.py no longer leaves out DanNet.  Screenshots:
+  `notes/screenshots/{about,data,resource-omw-fr,search-bank,search-dog-open}-{desktop,phone}.png`.

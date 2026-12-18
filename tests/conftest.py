@@ -304,6 +304,7 @@ def _serve_dir_of(tmp_path_factory, name: str, wordnets: list[Path],
         'publications': [
             'Test Author (2025). A test paper. In <em>Test Proceedings</em>.',
         ],
+        'python': {'package': 'cyg'},
     }))
     return serve_dir
 

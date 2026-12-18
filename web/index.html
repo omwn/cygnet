@@ -25,30 +25,6 @@
         .rg-ctl:not(.rg-faded):hover .rg-dot { filter: brightness(0.9); }
         .relation-graph.rg-full { background: #fff; padding: 8px; box-sizing: border-box; }
         .relation-graph.rg-overlay { position: fixed; inset: 0; z-index: 70; }
-        /* Compact results (Settings): more words on a screen.  The rules are
-           !important because they override Tailwind utilities on the same
-           elements, whatever order the stylesheets load in. */
-        .compact-view > * + * { margin-top: 0.5rem !important; }
-        .compact-view .sr-lang-head { padding: 0.375rem 0.75rem !important; }
-        .compact-view .sr-lang-name { font-size: 1rem !important; line-height: 1.25rem !important; }
-        .compact-view .sr-lang-body { padding: 0 0.75rem 0.5rem !important; }
-        .compact-view .sr-lang-body > * + * { margin-top: 0.25rem !important; }
-        .compact-view .sr-pos-head { padding: 0.125rem 0 !important; }
-        .compact-view .sr-pos-head h4 { font-size: 0.875rem !important; line-height: 1.25rem !important; }
-        .compact-view .sr-rows { margin-top: 0 !important; }
-        /* Cards are outlined, so they keep a sliver of space between them. */
-        .compact-view .sr-rows > * + *, .compact-view .sr-group > * + * { margin-top: 0.25rem !important; }
-        .compact-view .sense-box { padding: 0 0.25rem !important; }
-        .compact-view .sr-lemma { padding: 0.125rem 0 !important; }
-        .compact-view .sr-lemma strong, .compact-view .sr-def { font-size: 0.875rem !important; line-height: 1.25rem !important; }
-        .compact-view .concept-inner { padding: 0.125rem 0.375rem !important; }
-        .compact-view .sr-pos { display: none; }   /* the group heading gives the class */
-        .compact-view .sr-details { margin-top: 0.25rem !important; }
-        .compact-view .sr-details > div > * + * { margin-top: 0.125rem !important; }
-        /* Pictograms are one size on every row, like the other repeated
-           parts of a row: a little taller than a line, so a one-line row
-           that has one grows slightly and nothing else changes. */
-        .compact-view .sr-picto { align-self: center; height: 1.75rem !important; width: 1.75rem !important; }
         /* Pictograms sit straight on the page (transparent PNGs, no box);
            one borrowed from a related concept is shown in greyscale. */
         .picto-borrowed { filter: grayscale(1); }
@@ -245,7 +221,72 @@
             cili: 'The concepts the wordnets share (their ILIs), with English glosses from Princeton WordNet 3.0.',
             glosstag: 'The English glosses of Princeton WordNet 3.0, with their words tagged with their senses.',
             mtg: 'Glosses no source gives in English, machine-translated into English.',
+            arasaac: 'The pictograms shown with concepts, by Sergio Palao, from the Aragonese Portal of Augmentative and Alternative Communication; owner: the Government of Aragon (Spain).  A pictogram in greyscale is borrowed: the concept has none of its own, so it shows that of a related concept, usually a more general one (its hypernym).',
         };
+        // Resources the site uses that are not in the build, listed with the
+        // other resources (each with its licence): ARASAAC, whose pictograms
+        // the concepts carry (concepts.arasaac_id).  They have no page of
+        // their own; the name links to their site.
+        const EXTERNAL_RESOURCES = [{
+            code: 'arasaac', external: true, label: 'ARASAAC', url: 'https://arasaac.org/',
+            licence: 'CC BY-NC-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-nc-sa/4.0/',
+        }];
+
+        // The Data tab's quickstart for the Python library (local.json's
+        // "python"): each step's title, a line about it, and its code.  Every
+        // snippet runs, in order, against a Cygnet database
+        // (tests/test_quickstart.py runs them).
+        const QUICKSTART = [
+            { title: 'Install it', lang: 'shell', code: 'pip install cyg' },
+            { title: 'Open the database',
+              note: 'The first time, Cygnet() downloads the newest release of the database and keeps it; after that it opens the copy it has, and looks for a newer release at most once a day.  To open a database you have downloaded yourself, give its path: Cygnet(db_path="cygnet.db").',
+              code: `from cyg import Cygnet
+
+db = Cygnet()` },
+            { title: 'Look up a word',
+              note: 'The concepts a word can mean, with their ILI, class and gloss.',
+              code: `for concept in db.concepts(form="dog", langs="en"):
+    print(concept.ili, concept.pos, concept.gloss("en"))
+# i31747 verb go after with the intent to catch
+# i46360 noun a member of the genus Canis (probably descended from the common wolf) ...
+# ...`},
+            { title: 'Senses',
+              note: 'A sense is a word in one of its meanings, numbered as in a dictionary.',
+              code: `for sense in db.senses(form="bank", langs="en", pos="noun"):
+    print(sense.lemma, sense.sense_number, sense.concept().gloss("en"))
+# bank 1 sloping land (especially the slope beside a body of water)
+# bank 2 a financial institution that accepts deposits ...`},
+            { title: 'Glosses and words in other languages',
+              note: 'A concept is shared by every language: ask it for its gloss in one, or for its senses in several.',
+              code: `dog = db.concepts(form="dog", langs="en", pos="noun")[0]
+print(dog.gloss("ja"))
+# 有史以前から人間に家畜化されて来た（おそらく普通のオオカミを先祖とする）イヌ属の動物; ...
+for sense in dog.senses(["fr", "zh"]):
+    print(sense.lang, sense.lemma)
+# zh 犬
+# zh 狗
+# fr canis familiaris
+# fr chien`},
+            { title: 'Relations',
+              note: 'Hypernyms, hyponyms, parts, antonyms and the other relations, read in either direction.',
+              code: `for hypernym in dog.hypernyms():
+    print(hypernym.gloss("en"))
+# an animal that produces gametes ...
+# any animal that feeds on flesh ...
+kinds = dog.hyponyms()        # the other way round: the kinds of dog
+hot = db.senses(form="hot", langs="en", pos="adj")[0]
+print([sense.lemma for sense in hot.antonyms()])
+# ['cold']`},
+            { title: 'Search',
+              note: 'Wildcards, matching as the site does (ignoring case and accents), and words in glosses.',
+              code: `db.senses(pattern="hot*", langs="en")       # hot, hot air, hot dog, ...
+db.senses(form="cafe", normalized=True)     # café, Café, cafè, ... in every language
+db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
+            { title: 'Where the data comes from',
+              note: 'Every wordnet and resource merged, with its licence and citation.',
+              code: `for resource in db.resources():
+    print(resource.code, resource.label, resource.licence)`},
+        ];
 
         // A gloss the source cut short (glosses.truncated), or a machine
         // translation of one: what its note says, or null.
@@ -2293,56 +2334,6 @@
             );
         }, (a, b) => Object.keys(b).every(k => typeof b[k] === 'function' || (k === 'startItem' ? a[k]?.concept === b[k]?.concept : a[k] === b[k])));
 
-        // The Publications tab lists one entry per distinct citation, with
-        // every wordnet that gives it: the OMW kinship and pronoun lexicons
-        // (one per language) and the TUFS wordnets would otherwise repeat
-        // the same paper dozens of times. Citations are compared after
-        // collapsing whitespace; resources keep their incoming order, and
-        // each group takes the position of its first resource.
-        function groupByCitation(resources) {
-            const groups = [];
-            const byText = new Map();
-            for (const r of resources) {
-                if (!r.citation) continue;
-                const key = r.citation.replace(/\s+/g, ' ').trim();
-                let group = byText.get(key);
-                if (!group) {
-                    group = { citation: r.citation, resources: [] };
-                    byText.set(key, group);
-                    groups.push(group);
-                }
-                group.resources.push(r);
-            }
-            return groups;
-        }
-
-        // The whole words most labels in a citation group start with, so
-        // that a group reads "OMW kinship (68 wordnets: Abui, Afrikaans,
-        // ...)" rather than repeating "OMW kinship" 68 times. The prefix
-        // must be at least two words and shared by at least two labels,
-        // none of which is the prefix alone; among candidates the one
-        // shared by most labels wins, then the longest. Labels that do
-        // not start with it (an "OMW pronoun concepts" beside 51 "OMW
-        // pronouns: ..." lexicons) are listed after the group. '' when
-        // nothing qualifies.
-        function commonLabelPrefix(labels) {
-            let best = '';
-            let bestCount = 0;
-            for (const label of labels) {
-                const words = label.split(' ');
-                for (let n = 2; n < words.length; n++) {
-                    const prefix = words.slice(0, n).join(' ') + ' ';
-                    const count = labels.filter(l => l.startsWith(prefix) && l.length > prefix.length).length;
-                    if (count < 2) continue;
-                    if (count > bestCount || (count === bestCount && prefix.length > best.length)) {
-                        best = prefix;
-                        bestCount = count;
-                    }
-                }
-            }
-            return best;
-        }
-        window._uiTestHook = { groupByCitation, commonLabelPrefix };
 
         // ========== HTML SAFETY ==========
         // Shared helpers for anywhere untrusted or semi-trusted text becomes HTML.
@@ -2351,6 +2342,79 @@
 
         // Only allow a safe link scheme \u2014 blocks `javascript:`/`data:` href injection.
         const safeHref = (url) => (/^(https?:)?\/\//i.test(url) || /^mailto:/i.test(url)) ? url : '#';
+
+        // A resource's citation, as the source gives it (reStructuredText:
+        // `title <url>`_ links, *italic*, {braces}), as HTML.  The text
+        // comes from third-party source data, not from trusted deployment
+        // config: every literal run is escaped and link hrefs are checked,
+        // rather than the source text being injected as HTML.
+        const rstToHtml = (text) => {
+            const linkRe = /`([^`]+?)\s+<([^>]+)>`_+/g;
+            const renderText = (t) => escapeHtml(t)
+                .replace(/\*([^*]+)\*/g, '<em>$1</em>')       // *italic*
+                .replace(/\{([^}]+)\}/g, '$1')                // {word} -> word
+                .replace(/\n\n+/g, '<br><br>')                // paragraph breaks
+                .replace(/\n/g, ' ');                         // remaining newlines
+            let html = '';
+            let lastIndex = 0;
+            let m;
+            while ((m = linkRe.exec(text)) !== null) {
+                html += renderText(text.slice(lastIndex, m.index));
+                const [, title, url] = m;
+                html += `<a href="${escapeHtml(safeHref(url.trim()))}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">${escapeHtml(title)}</a>`;
+                lastIndex = m.index + m[0].length;
+            }
+            html += renderText(text.slice(lastIndex));
+            return html;
+        };
+
+        // Copy text to the clipboard: the Clipboard API, else (a page not
+        // served over HTTPS) a hidden text area and execCommand('copy').
+        function copyText(text) {
+            if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+            return new Promise((resolve, reject) => {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.position = 'fixed';
+                area.style.opacity = '0';
+                document.body.appendChild(area);
+                area.select();
+                try { document.execCommand('copy') ? resolve() : reject(new Error('copy failed')); }
+                catch (e) { reject(e); }
+                finally { area.remove(); }
+            });
+        }
+
+        // A box of text (a BibTeX entry, a snippet of code) that copies it
+        // when clicked, and says so ("Copied") for two seconds.  Lines are
+        // not wrapped: a long one scrolls sideways, in the box.  `text` is
+        // copied exactly; the box shows it without trailing blank lines.
+        function CopyBox({ text, label, testid }) {
+            const [state, setState] = useState(null);   // null | 'copied' | 'failed'
+            const timer = useRef(null);
+            useEffect(() => () => clearTimeout(timer.current), []);
+            const copy = () => {
+                clearTimeout(timer.current);
+                copyText(text).then(() => setState('copied'), () => setState('failed'));
+                timer.current = setTimeout(() => setState(null), 2000);
+            };
+            const badge = state === 'copied' ? 'Copied ✓' : state === 'failed' ? 'Copy failed' : 'Copy';
+            return (
+                <div className="relative">
+                    <button type="button" onClick={copy} data-testid={testid} data-copy-state={state || 'idle'}
+                        title={label} aria-label={label}
+                        className="copy-box group block w-full text-left rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 cursor-copy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors">
+                        <pre className="p-3 pr-20 text-xs leading-5 text-slate-800 font-mono whitespace-pre overflow-x-auto">{text.replace(/\s+$/, '')}</pre>
+                        <span aria-hidden="true" className={`copy-badge absolute top-2 right-2 rounded-md px-2 py-0.5 text-xs font-medium border ${
+                            state === 'copied' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : state === 'failed' ? 'bg-red-50 text-red-800 border-red-200'
+                            : 'bg-white text-slate-600 border-slate-200 group-hover:text-slate-900'}`}>{badge}</span>
+                    </button>
+                    <span className="sr-only" aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : ''}</span>
+                </div>
+            );
+        }
 
         // Sanitize admin-authored HTML (local.json fields: header, about text,
         // publications, footer) down to a small allow-list of tags/attributes.
@@ -3156,13 +3220,11 @@
             const [showProvenance, setShowProvenance] = useState(() =>
                 localStorage.getItem('showProvenance') === 'true'
             );
-            const [showPronunciation, setShowPronunciation] = useState(() =>
-                localStorage.getItem('showPronunciation') !== 'false'
-            );
-            const [compactView, setCompactView] = useState(() =>
-                localStorage.getItem('compactView') === 'true'
-            );
             const [selectedWordnet, setSelectedWordnet] = useState(null);
+            // A card of the About tab to scroll to once it is shown
+            // ('wordnets', 'citation'): Back from a resource's page, and
+            // the old #/wordnets and #/publications.
+            const [scrollTarget, setScrollTarget] = useState(null);
             const [wordnetSummary, setWordnetSummary] = useState(null);
             const [searchTerm, setSearchTerm] = useState('');
             const [currentSearch, setCurrentSearch] = useState('');
@@ -3183,12 +3245,13 @@
             const [loadedLabels, setLoadedLabels] = useState({});
             const [activeTab, setActiveTab] = useState('browser');
             // For the About tab: whether this browser holds a database from
-            // an earlier visit, and which listed databases are served beside
-            // the page (a site with complete static data need not serve them).
+            // an earlier visit; for the Data tab: which listed databases are
+            // served beside the page (a site with complete static data need
+            // not serve them).
             const [cachedDatabase, setCachedDatabase] = useState(false);
             const [databasesBeside, setDatabasesBeside] = useState({});
             useEffect(() => {
-                if (activeTab !== 'about') return;
+                if (activeTab !== 'about' && activeTab !== 'data') return;
                 let current = true;
                 Promise.all([idbGet('db-filename'), idbGet('provdb-filename')])
                     .then(names => { if (current) setCachedDatabase(names.some(Boolean)); })
@@ -3805,6 +3868,14 @@
                 if (view === 'concept') window.scrollTo(0, 0);
             }, [view, selectedConcept]);
 
+            useEffect(() => {
+                if (!scrollTarget || activeTab !== 'about' || selectedWordnet) return;
+                const card = document.getElementById(scrollTarget);
+                if (!card) return;   // not yet rendered (the resources are still loading)
+                card.scrollIntoView({ block: 'start' });
+                setScrollTarget(null);
+            });
+
             // URL hash routing
             useEffect(() => {
                 if (!dbReady) return;
@@ -3812,7 +3883,7 @@
                 if (isPopStateRef.current) { isPopStateRef.current = false; return; }
 
                 let newUrl;
-                if (activeTab === 'wordnets' && selectedWordnet) {
+                if (activeTab === 'about' && selectedWordnet) {
                     newUrl = resourceHash(selectedWordnet);
                 } else if (activeTab !== 'browser') {
                     newUrl = `#/${activeTab}`;
@@ -3843,11 +3914,17 @@
                     const [path, queryString] = hash.split('?');
 
                     const tabPath = path?.replace('/', '');
-                    if (['about', 'publications', 'wordnets'].includes(tabPath)) {
+                    if (['about', 'data'].includes(tabPath)) {
                         setActiveTab(tabPath);
                         setSelectedWordnet(null);
+                    } else if (['wordnets', 'publications'].includes(tabPath)) {
+                        // The tabs these were: the wordnets, and the citations,
+                        // are on the About tab now.
+                        setActiveTab('about');
+                        setSelectedWordnet(null);
+                        setScrollTarget(tabPath === 'wordnets' ? 'wordnets' : 'citation');
                     } else if (tabPath?.startsWith('resource/')) {
-                        setActiveTab('wordnets');
+                        setActiveTab('about');
                         setSelectedWordnet(tabPath.slice('resource/'.length));
                     } else {
                         setActiveTab('browser');
@@ -4444,7 +4521,7 @@
                             <span key={s.code + (s.version || '')}>
                                 {i > 0 && ', '}
                                 <button
-                                    onClick={() => { setSelectedWordnet(s.code); setActiveTab('wordnets'); }}
+                                    onClick={() => { setSelectedWordnet(s.code); setActiveTab('about'); }}
                                     className="hover:text-indigo-500 hover:underline"
                                 >{s.code}{s.version ? `:${shownVersion(s.version)}` : ''}</button>
                             </span>
@@ -4461,14 +4538,14 @@
                 const rest = rows.slice(1);
                 return (
                     <span className="relative inline-block group text-xs text-slate-500 ml-1 cursor-default">
-                        (<button onClick={() => { setSelectedWordnet(first.code); setActiveTab('wordnets'); }}
+                        (<button onClick={() => { setSelectedWordnet(first.code); setActiveTab('about'); }}
                             className="hover:text-indigo-500 hover:underline">
                             {first.code}{first.version ? `:${shownVersion(first.version)}` : ''}
                         </button>{rest.length > 0 && <>{' '}<Tip text={'Sources: ' + rows.map(s => s.code + (s.version ? `:${shownVersion(s.version)}` : '')).join(', ')}>+{rest.length}</Tip></>})
                         {rest.length > 0 && (
                             <span className="hover-preview absolute bottom-full left-0 hidden group-hover:flex flex-col bg-white border border-slate-200 rounded shadow-lg text-xs p-1.5 z-10 whitespace-nowrap gap-0.5">
                                 {rows.map((s, i) => (
-                                    <button key={i} onClick={() => { setSelectedWordnet(s.code); setActiveTab('wordnets'); }}
+                                    <button key={i} onClick={() => { setSelectedWordnet(s.code); setActiveTab('about'); }}
                                         className="text-left hover:text-indigo-500 hover:underline">
                                         {s.code}{s.version ? `:${shownVersion(s.version)}` : ''}
                                     </button>
@@ -4480,7 +4557,7 @@
             };
 
             const renderPronunciations = (prons) => {
-                if (!showPronunciation || !prons || prons.length === 0) return null;
+                if (!prons || prons.length === 0) return null;
                 return (
                     <span className="sr-pron-list">
                         {prons.map((p, i) => (
@@ -4500,7 +4577,7 @@
                     .sort((a, b) => getLangName(a).localeCompare(getLangName(b)))
                     .map(lang => <option key={lang} value={lang}>{getLangFullName(lang)}</option>),
             ];
-            const hasActiveSettings = glossLanguage !== 'en' || !showPronunciation || compactView || showProvenance || languageFilter.size > 0 || classFilter.size > 0;
+            const hasActiveSettings = glossLanguage !== 'en' || showProvenance || languageFilter.size > 0 || classFilter.size > 0;
 
 
             const allClassValues = CLASSES;
@@ -4565,9 +4642,9 @@
                             {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
                             <nav aria-label="Tabs" className="order-3 lg:order-2 basis-full lg:basis-auto min-w-0 flex">
                                 <div className="flex flex-1 sm:flex-none flex-nowrap overflow-x-auto sm:overflow-visible gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
-                                    {[['browser','Browse'],['about','About'],['publications','Publications'],['wordnets','Wordnets']].map(([tab, label]) => (
+                                    {[['browser','Browse'],['about','About'],['data','Data']].map(([tab, label]) => (
                                         <button key={tab}
-                                            onClick={() => { setActiveTab(tab); if (tab === 'wordnets') setSelectedWordnet(null); }}
+                                            onClick={() => { setActiveTab(tab); if (tab === 'about') setSelectedWordnet(null); }}
                                             className={`tap justify-center flex-auto sm:flex-none px-2 sm:px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                                                 activeTab === tab
                                                     ? 'bg-white text-slate-900 shadow-sm'
@@ -4663,18 +4740,6 @@
                                                         {glossLanguage !== 'en' && (
                                                             <p className="text-xs text-slate-500 pl-1">Labels and glosses fall back to English if unavailable</p>
                                                         )}
-                                                        <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
-                                                            <input type="checkbox" checked={showPronunciation}
-                                                                onChange={e => { setShowPronunciation(e.target.checked); localStorage.setItem('showPronunciation', e.target.checked); }}
-                                                                className="cursor-pointer" />
-                                                            <span className="text-sm text-slate-600">Show pronunciation</span>
-                                                        </label>
-                                                        <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
-                                                            <input type="checkbox" checked={compactView}
-                                                                onChange={e => { setCompactView(e.target.checked); localStorage.setItem('compactView', e.target.checked); }}
-                                                                className="cursor-pointer" />
-                                                            <span className="text-sm text-slate-600">Compact results</span>
-                                                        </label>
                                                         <div className="flex items-center gap-2">
                                                             <label className="text-sm text-slate-600 whitespace-nowrap">Related concepts</label>
                                                             <select value={relationsView}
@@ -4910,36 +4975,36 @@
                                                     </span>
                                                 )}
                                             </div>
-                                            <div className={`space-y-6 mt-2 ${compactView ? 'compact-view' : ''}`}>
+                                            <div className="sr-results space-y-3 mt-2">
                                                 {Object.entries(groupedByLanguageAndPos)
                                                     .sort(([a], [b]) => getLangName(a).localeCompare(getLangName(b)))
                                                     .map(([lang, posByLang]) => (
                                                     <div key={lang} className="bg-white rounded-2xl border border-slate-200 shadow-sm">
                                                         <button onClick={() => toggleSection(`lang-${lang}`)}
-                                                            className="sr-lang-head w-full px-4 py-3 flex items-center justify-between hover:bg-slate-50 rounded-t-2xl">
-                                                            <h3 className="sr-lang-name text-lg font-semibold text-slate-800" title={getLangFullName(lang)}>{getLangName(lang)}</h3>
+                                                            className="sr-lang-head w-full min-h-[44px] sm:min-h-0 px-3 py-2 flex items-center justify-between hover:bg-slate-50 rounded-t-2xl">
+                                                            <h3 className="sr-lang-name text-base font-semibold text-slate-800" title={getLangFullName(lang)}>{getLangName(lang)}</h3>
                                                             <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`lang-${lang}`]} className="w-4 h-4" /></span>
                                                         </button>
                                                         {!collapsedSections[`lang-${lang}`] && (
-                                                            <div className="sr-lang-body px-4 pb-4 space-y-4">
+                                                            <div className="sr-lang-body px-3 pb-3 space-y-2">
                                                                 {Object.entries(posByLang)
                                                                     .sort(([a], [b]) => classOrder(a) - classOrder(b))
                                                                     .map(([pos, groups]) => (
                                                                     <div key={pos} className="pl-1">
                                                                         {!senseFilter && (
                                                                             <button onClick={() => toggleSection(`pos-${lang}-${pos}`)}
-                                                                                className="sr-pos-head tap w-full flex items-center justify-between py-2 hover:bg-slate-50">
-                                                                                <h4 className="font-semibold text-slate-700">{className(pos, true)}</h4>
+                                                                                className="sr-pos-head tap w-full flex items-center justify-between py-1 hover:bg-slate-50">
+                                                                                <h4 className="text-sm font-semibold text-slate-700">{className(pos, true)}</h4>
                                                                                 <span className="text-slate-500"><ChevronIcon expanded={!collapsedSections[`pos-${lang}-${pos}`]} className="w-3.5 h-3.5" /></span>
                                                                             </button>
                                                                         )}
                                                                         {(!collapsedSections[`pos-${lang}-${pos}`] || senseFilter) && (
-                                                                            <div className="sr-rows space-y-3 mt-2">
+                                                                            <div className="sr-rows space-y-1.5 mt-1">
                                                                                 {groups.map((group, idx) => {
                                                                                     const concept = getConceptData(group.conceptId);
                                                                                     return (
                                                                                         <NearViewport key={`${searchRequestIdRef.current}-${group.conceptId}`}
-                                                                                            onNear={() => loadResultGroup(group)} className="sr-group space-y-2">
+                                                                                            onNear={() => loadResultGroup(group)} className="sr-group space-y-1.5">
                                                                                             {group.senses.map(sense => {
                                                                                                 const synonyms = [];
                                                                                                 if (concept?.s?.[lang]) {
@@ -4953,7 +5018,7 @@
                                                                                                 }
                                                                                                 const [gloss, defLang] = selectDef(concept?.g, glossLanguage);
                                                                                                 const defIsFallback = defLang && defLang !== glossLanguage;
-                                                                                                const prons = showPronunciation && sense.p?.length ? sense.p : null;
+                                                                                                const prons = sense.p?.length ? sense.p : null;
                                                                                                 const { ids: pictoIds, isIndirect: pictoBorrowed } = getArasaacFallback(concept);
                                                                                                 const araId = pictoIds?.[0];
                                                                                                 const hasExtra = !!(prons || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
@@ -4966,11 +5031,11 @@
                                                                                                     // holds the pronunciations, variants, synonyms, examples and sense
                                                                                                     // relations.
                                                                                                     <div key={sense.id}
-                                                                                                        className={`px-2 py-1.5 bg-white border border-slate-200 rounded-lg sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
+                                                                                                        className={`px-1.5 py-1 bg-white border border-slate-200 rounded-lg sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
-                                                                                                        <div className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-0">
-                                                                                                            <div className="sr-lemma flex-shrink-0 py-1 sm:py-[7px] sm:pr-3 sm:max-w-[14rem] wrap-anywhere">
-                                                                                                                <strong className="text-base">{sense.l}<sub>{sense.ind}</sub></strong>
+                                                                                                        <div className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-0">
+                                                                                                            <div className="sr-lemma flex-shrink-0 pt-0.5 sm:py-[5px] sm:pr-3 sm:max-w-[14rem] wrap-anywhere">
+                                                                                                                <strong className="text-[15px] leading-[22px]">{sense.l}<sub>{sense.ind}</sub></strong>
                                                                                                             </div>
                                                                                                             <div className="sr-concept flex-1 min-w-0">
                                                                                                                 <div className="flex items-start justify-between gap-2">
@@ -4979,29 +5044,28 @@
                                                                                                                         onMouseEnter={e => showTooltip(group.conceptId, e)}
                                                                                                                         onMouseLeave={hideTooltip}
                                                                                                                         style={{textDecoration:'none',color:'inherit'}}
-                                                                                                                        className="rounded-lg p-1.5 border border-slate-200 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                                                                                                                        <span className="sr-def text-base flex-1 min-w-0 wrap-anywhere leading-6">
+                                                                                                                        className="rounded-lg px-1.5 py-1 border border-slate-200 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                                                                                                                        <span className="sr-def text-[15px] leading-[22px] flex-1 min-w-0 wrap-anywhere">
                                                                                                                             {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
-                                                                                                                            {/* sr-pos: hidden in the compact view, but only under a class heading */}
-                                                                                                                            <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
+                                                                                                                                                                                                                                                        <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
                                                                                                                             <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
                                                                                                                         </span>
                                                                                                                         {araId && (
                                                                                                                             <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
                                                                                                                                 alt="" title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}
-                                                                                                                                className={`sr-picto h-12 w-12 object-contain flex-shrink-0${pictoBorrowed ? ' picto-borrowed' : ''}`}
+                                                                                                                                className={`sr-picto h-8 w-8 -my-1 self-center object-contain flex-shrink-0${pictoBorrowed ? ' picto-borrowed' : ''}`}
                                                                                                                                 onError={e => { e.target.style.display = 'none'; }} />
                                                                                                                         )}
                                                                                                                     </a>
                                                                                                                     {hasExtra && (
-                                                                                                                        <div className="text-slate-500 text-sm pt-1 flex-shrink-0">
+                                                                                                                        <div className="sr-toggle text-slate-500 text-sm pt-1.5 flex-shrink-0">
                                                                                                                             <ChevronIcon expanded={isExpanded} className="w-4 h-4" />
                                                                                                                         </div>
                                                                                                                     )}
                                                                                                                 </div>
                                                                                                                 {isExpanded && (
-                                                                                                                    <div className="sr-details wrap-anywhere mt-2 px-1.5 flex items-start gap-3">
-                                                                                                                        <div className="flex-1 min-w-0 space-y-2">
+                                                                                                                    <div className="sr-details wrap-anywhere mt-1.5 px-1.5 flex items-start gap-3">
+                                                                                                                        <div className="flex-1 min-w-0 space-y-1">
                                                                                                                             {prons && (
                                                                                                                                 <div className="sr-prons text-sm text-slate-600">
                                                                                                                                     <span className="font-medium">Pronunciation:</span>{' '}
@@ -5493,7 +5557,7 @@
                                             <div className="mb-4">
                                                 <p className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1">Sense</p>
                                                 <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1 wrap-anywhere">{sense.l}</h2>
-                                                {showPronunciation && sense.p && sense.p.length > 0 && (
+                                                {sense.p && sense.p.length > 0 && (
                                                     <div className="text-base text-slate-500 mb-1">
                                                         {sense.p.map((p, i) => (
                                                             <span key={i} className="mr-3">
@@ -5565,193 +5629,7 @@
                             </div>
                         )}
 
-                        {activeTab === 'about' && (
-                            <div>
-                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">About</h2>
-                                {siteConfig.about?.intro &&
-                                    <div className="text-slate-700 mb-6 max-w-prose"
-                                         dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.intro) }} />
-                                }
-                                <div className="space-y-6">
-                                {dbStats && (
-                                    <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                        <h3 className="text-base font-semibold text-slate-900 mb-3">Database statistics</h3>
-                                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                                            {[
-                                                ['Wordnets',  dbStats.wordnets],
-                                                ['Languages', dbStats.languages],
-                                                ['Concepts',  dbStats.concepts],
-                                                ['Lexemes',   dbStats.lexemes],
-                                                ['Senses',    dbStats.senses],
-                                            ].map(([label, n]) => (
-                                                <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm">
-                                                    <div className="text-2xl font-semibold text-slate-900 tabular-nums">{n?.toLocaleString()}</div>
-                                                    <div className="text-xs text-slate-500 mt-0.5">{label}</div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Citation</h3>
-                                    {siteConfig.about?.citation &&
-                                        <div className="text-sm text-slate-600"
-                                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.citation) }} />
-                                    }
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Download</h3>
-                                    {(() => {
-                                        const dbs = listedDatabases(siteConfig);
-                                        return (<>
-                                            {dbs.length > 0 && <p className="text-sm text-slate-600 mb-3">
-                                                The{siteName ? ` ${siteName}` : ''} databases are available for download below. These are SQLite databases compressed with gzip.
-                                            </p>}
-                                            <ul className="space-y-3 mb-3" data-testid="database-downloads">
-                                                {dbs.map((db, i) => {
-                                                    // Without a url, the file is linked only
-                                                    // when it is served beside the page.
-                                                    const href = db.url
-                                                        || (databasesBeside[db.filename] ? db.filename : null);
-                                                    return (
-                                                        <li key={i} className="text-sm text-slate-800">
-                                                            {href ? (
-                                                                <a href={href} className="text-indigo-600 hover:underline font-medium">{db.filename}</a>
-                                                            ) : (
-                                                                <span className="font-medium">{db.filename}</span>
-                                                            )}
-                                                            {db.description ? <>{' '}— {db.description}</> : null}
-                                                        </li>
-                                                    );
-                                                })}
-                                            </ul>
-                                            <p className="text-sm text-slate-600">
-                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see the <button onClick={() => setActiveTab('wordnets')} className="text-indigo-600 hover:underline">Wordnets</button> tab for the full list with links. Each wordnet's summary page also links to its original release, for download.
-                                            </p>
-                                        </>);
-                                    })()}
-                                </div>
-                                {/^https?:\/\//i.test(siteConfig.repository || '') && (() => {
-                                    const repo = siteConfig.repository.replace(/\/+$/, '');
-                                    const onGitHub = /^https?:\/\/github\.com\//i.test(repo);
-                                    return (
-                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                            <h3 className="text-base font-semibold text-slate-900 mb-2">Source code</h3>
-                                            <p className="text-sm text-slate-600">
-                                                The code and configuration behind this site are at <a href={repo} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline about-repository">{repo.replace(/^https?:\/\//i, '')}</a>.
-                                                {onGitHub && <> To report a problem or suggest a change, <a href={repo + '/issues'} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">open an issue</a>.</>}
-                                            </p>
-                                        </div>
-                                    );
-                                })()}
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Language Data</h3>
-                                    {siteConfig.about?.languageData &&
-                                        <div className="text-sm text-slate-600"
-                                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.languageData) }} />
-                                    }
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Images</h3>
-                                    <p className="text-sm text-slate-600">
-                                        Concept images are pictograms from <a href="https://arasaac.org/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">ARASAAC</a> (Aragonese Portal of Augmentative and Alternative Communication), by Sergio Palao. License: <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">CC BY-NC-SA 4.0</a>. Owner: Government of Aragon (Spain).
-                                    </p>
-                                    <p className="text-sm text-slate-500 mt-1">
-                                        A pictogram is shown on the concept view, and in a search result's concept box. A pictogram in greyscale is borrowed: the concept has none of its own, so it shows the pictogram of a related concept, usually a more general one (its hypernym).
-                                    </p>
-                                </div>
-                                {/* Only where there is a cached database, or will be:
-                                    a page with complete static data downloads none. */}
-                                {(cachedDatabase || !staticDataComplete()) && (
-                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="about-cache">
-                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Cache</h3>
-                                    <p className="text-sm text-slate-500 mb-2">
-                                        {staticDataComplete()
-                                            ? 'A database from an earlier visit is stored in your browser. This site no longer downloads one, so it can be cleared.'
-                                            : 'The database is cached locally in your browser to avoid re-downloading on each visit.'}
-                                    </p>
-                                    <button
-                                        onClick={async () => {
-                                            const question = staticDataComplete()
-                                                ? 'Clear cached database?'
-                                                : 'Clear cached database? It will be re-downloaded on next page load.';
-                                            if (confirm(question)) {
-                                                await idbClear();
-                                                _provDb = null;
-                                                location.href = location.pathname;
-                                            }
-                                        }}
-                                        className="text-sm text-red-600 hover:text-red-800 underline"
-                                    >Clear cached database</button>
-                                </div>
-                                )}
-                                </div>
-                            </div>
-                        )}
-                        {activeTab === 'publications' && (() => {
-                            // Citation text comes from third-party source wordnet XML, not
-                            // from trusted deployment config — escape every literal run and
-                            // validate link hrefs rather than injecting raw source text as HTML.
-                            const rstToHtml = (text) => {
-                                const linkRe = /`([^`]+?)\s+<([^>]+)>`_+/g;
-                                const renderText = (t) => escapeHtml(t)
-                                    .replace(/\*([^*]+)\*/g, '<em>$1</em>')       // *italic*
-                                    .replace(/\{([^}]+)\}/g, '$1')                // {word} -> word
-                                    .replace(/\n\n+/g, '<br><br>')                // paragraph breaks
-                                    .replace(/\n/g, ' ');                         // remaining newlines
-                                let html = '';
-                                let lastIndex = 0;
-                                let m;
-                                while ((m = linkRe.exec(text)) !== null) {
-                                    html += renderText(text.slice(lastIndex, m.index));
-                                    const [, title, url] = m;
-                                    html += `<a href="${escapeHtml(safeHref(url.trim()))}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline">${escapeHtml(title)}</a>`;
-                                    lastIndex = m.index + m[0].length;
-                                }
-                                html += renderText(text.slice(lastIndex));
-                                return html;
-                            };
-                            const citationGroups = groupByCitation(allResources);
-                            return (
-                            <div>
-                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Publications</h2>
-                                <ul className="space-y-4 mb-8">
-                                    {(siteConfig.publications || []).map((pub, i) => (
-                                        <li key={`cfg-pub-${i}`} className="text-sm text-slate-800 wrap-anywhere"
-                                            dangerouslySetInnerHTML={{ __html: sanitizeHtml(pub) }} />
-                                    ))}
-                                </ul>
-                                <h2 className="text-xl font-semibold mb-2">Wordnet Citations</h2>
-                                <p className="text-sm text-slate-500 italic mb-4">Citation data taken from each wordnet's source XML.</p>
-                                {citationGroups.length === 0
-                                    ? <p className="text-sm text-slate-500">No wordnet citation data available (database not loaded).</p>
-                                    : <ul className="space-y-4">
-                                        {citationGroups.map(g => {
-                                            const labels = g.resources.map(r => r.label);
-                                            const prefix = commonLabelPrefix(labels);
-                                            const members = labels.filter(l => l.startsWith(prefix) && l.length > prefix.length);
-                                            const others = prefix ? labels.filter(l => !members.includes(l)) : labels;
-                                            const heading = <>
-                                                {prefix && <><span className="font-medium">{prefix.trim().replace(/:$/, '')}</span>
-                                                    <span className="text-slate-500"> ({members.length} wordnets: {members.map(l => l.slice(prefix.length)).join(', ')})</span>
-                                                    {others.length > 0 && ', '}</>}
-                                                {others.length > 0 && <span className="font-medium">{others.join(', ')}</span>}
-                                                {!prefix && labels.length > 1 && <span className="text-slate-500"> ({labels.length} wordnets)</span>}
-                                            </>;
-                                            return (
-                                                <li key={g.resources[0].code} className="text-sm text-slate-800 wrap-anywhere">
-                                                    {heading}<span className="font-medium">:</span>{' '}
-                                                    <span dangerouslySetInnerHTML={{ __html: rstToHtml(g.citation) }} />
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                }
-                            </div>
-                            );
-                        })()}
-                        {activeTab === 'wordnets' && (() => {
-                            if (selectedWordnet) {
+                        {activeTab === 'about' && selectedWordnet && (() => {
                                 const r = allResources.find(res => res.code === selectedWordnet);
                                 if (!r) return <p className="text-slate-600">Resource not found.</p>;
                                 // Every resource's page has its metadata and what it
@@ -5799,7 +5677,6 @@
                                     ['URL',        r.url],
                                     ['Licence',    resourceLicence(r)?.name, resourceLicence(r)?.url],
                                     ['Email',      r.email],
-                                    ['Citation',   r.citation],
                                 ].filter(([, v]) => v != null && v !== '');
                                 const byClass = {};
                                 (summary?.examples || []).forEach(e => {
@@ -5808,9 +5685,9 @@
                                 });
                                 return (
                                 <div data-testid={wordnet ? 'wordnet-summary' : 'resource-summary'} data-resource={r.code}>
-                                    <button onClick={() => setSelectedWordnet(null)}
+                                    <button onClick={() => { setSelectedWordnet(null); setScrollTarget('wordnets'); }}
                                             className="tap text-sm text-indigo-600 hover:underline mb-4 sm:block">
-                                        ← Back to Wordnets
+                                        ← Back to About
                                     </button>
                                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1">{r.label || r.code}</h2>
                                     {r.language && <p className="text-sm text-slate-500 mb-4">{getLangFullName(r.language)} ({r.language})</p>}
@@ -5836,6 +5713,14 @@
                                             ))}
                                         </dl>
                                     </div>
+                                    {r.citation && (
+                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="resource-citation">
+                                            <h3 className="text-base font-semibold text-slate-900 mb-2">Citation</h3>
+                                            <p className="text-sm text-slate-600 mb-2">If you use data from {r.label || r.code}, please cite:</p>
+                                            <p className="text-sm text-slate-800 wrap-anywhere"
+                                               dangerouslySetInnerHTML={{ __html: rstToHtml(r.citation) }} />
+                                        </div>
+                                    )}
 
                                     {!wordnet && (
                                         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="resource-contribution">
@@ -6067,15 +5952,79 @@
                                     </div>
                                 </div>
                                 );
-                            }
-
+                        })()}
+                        {activeTab === 'about' && !selectedWordnet && (
+                            <div>
+                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">About</h2>
+                                {siteConfig.about?.intro &&
+                                    <div className="text-slate-700 mb-6 max-w-prose"
+                                         dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.intro) }} />
+                                }
+                                <div className="space-y-6">
+                                {dbStats && (
+                                    <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                        <h3 className="text-base font-semibold text-slate-900 mb-3">Database statistics</h3>
+                                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                                            {[
+                                                ['Wordnets',  dbStats.wordnets],
+                                                ['Languages', dbStats.languages],
+                                                ['Concepts',  dbStats.concepts],
+                                                ['Lexemes',   dbStats.lexemes],
+                                                ['Senses',    dbStats.senses],
+                                            ].map(([label, n]) => (
+                                                <div key={label} className="bg-white border border-slate-200 rounded-xl p-4 text-center shadow-sm">
+                                                    <div className="text-2xl font-semibold text-slate-900 tabular-nums">{n?.toLocaleString()}</div>
+                                                    <div className="text-xs text-slate-500 mt-0.5">{label}</div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                <div id="citation" data-testid="about-citation" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Citation</h3>
+                                    {siteConfig.about?.citation &&
+                                        <div className="text-sm text-slate-600"
+                                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.citation) }} />
+                                    }
+                                    {/* Each paper to cite, with its BibTeX in a box that copies it. */}
+                                    {Array.isArray(siteConfig.citations) && siteConfig.citations.length > 0 && (
+                                        <ul className="mt-4 space-y-5" data-testid="citations">
+                                            {siteConfig.citations.map((c, i) => (
+                                                <li key={i} data-citation={i}>
+                                                    {c.text && <p className="text-sm text-slate-800 mb-2 wrap-anywhere"
+                                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(c.text) }} />}
+                                                    {typeof c.bibtex === 'string' && c.bibtex &&
+                                                        <CopyBox text={c.bibtex} testid="bibtex"
+                                                            label={`Copy the BibTeX${c.key ? ' of ' + c.key : ''}`} />}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    {/* Further reading (local.json's "publications"). */}
+                                    {Array.isArray(siteConfig.publications) && siteConfig.publications.length > 0 && (
+                                        <div className="mt-5" data-testid="publications">
+                                            <h4 className="text-sm font-semibold text-slate-900 mb-1">See also</h4>
+                                            <ul className="space-y-2">
+                                                {siteConfig.publications.map((pub, i) => (
+                                                    <li key={i} className="text-sm text-slate-700 wrap-anywhere"
+                                                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(pub) }} />
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    )}
+                                </div>
+                                {(() => {
                             const sortResources = (col) => setWnSort(s => ({ col, asc: s.col === col ? !s.asc : true }));
                             // The table lists the wordnets; CILI, GlossTag and the
                             // machine-translated glosses are listed under it
-                            // (NOT_WORDNETS), each linked to its page.
+                            // (NOT_WORDNETS), each linked to its page, and so is
+                            // ARASAAC (EXTERNAL_RESOURCES), linked to its site.
                             const tableResources = resourcesThatAreWordnets(allResources);
-                            const otherResources = allResources.filter(r => !isWordnet(r.code))
-                                .sort((a, b) => NOT_WORDNETS.indexOf(a.code) - NOT_WORDNETS.indexOf(b.code));
+                            const otherResources = [
+                                ...allResources.filter(r => !isWordnet(r.code))
+                                    .sort((a, b) => NOT_WORDNETS.indexOf(a.code) - NOT_WORDNETS.indexOf(b.code)),
+                                ...EXTERNAL_RESOURCES,
+                            ];
                             const openWordnet = (code) => setSelectedWordnet(code);
                             const sortedResources = (() => {
                                 if (!wnSort.col) return tableResources;
@@ -6104,8 +6053,12 @@
                                 </th>;
                             };
                             return (
-                            <div>
-                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Contributing Wordnets</h2>
+                            <section id="wordnets" data-testid="about-wordnets" className="scroll-mt-4 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                <h3 className="text-base font-semibold text-slate-900 mb-2">Contributing wordnets</h3>
+                                {siteConfig.about?.languageData &&
+                                    <div className="text-sm text-slate-600 mb-4" data-testid="language-data"
+                                         dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.languageData) }} />
+                                }
                                 {tableResources.length === 0 ? (
                                     <p className="text-slate-600">No resource metadata available.</p>
                                 ) : (
@@ -6160,7 +6113,7 @@
                                                     <td className="px-3 py-2 whitespace-nowrap" data-label="Version">{shownVersion(r.version) || '—'}</td>
                                                     <td className="px-3 py-2" data-label="Citation">
                                                         {r.citation
-                                                            ? <details className="inline-block sm:block align-top"><summary className="cursor-pointer text-indigo-600 hover:underline list-none w-fit">cite</summary><p className="mt-1 text-xs text-slate-600 max-w-sm">{r.citation}</p></details>
+                                                            ? <details className="inline-block sm:block align-top"><summary className="cursor-pointer text-indigo-600 hover:underline list-none w-fit">cite</summary><p className="mt-1 text-xs text-slate-600 max-w-sm" dangerouslySetInnerHTML={{ __html: rstToHtml(r.citation) }} /></details>
                                                             : '—'}
                                                     </td>
                                                     <td className="px-3 py-2 whitespace-nowrap" data-licence data-label="Licence">
@@ -6179,25 +6132,148 @@
                                 )}
                                 {otherResources.length > 0 && (
                                     <section className="mt-6" data-testid="other-resources">
-                                        <h3 className="text-base font-semibold text-slate-900 mb-1">Other resources</h3>
+                                        <h4 className="text-sm font-semibold text-slate-900 mb-1">Other resources</h4>
                                         <p className="text-sm text-slate-600 mb-2">
                                             These are not wordnets, and are not counted as wordnets.
                                         </p>
                                         <ul className="text-sm text-slate-700 space-y-1.5">
-                                            {otherResources.map(r => (
+                                            {otherResources.map(r => {
+                                                const licence = resourceLicence(r);
+                                                // A resource of the build has a page; one that is not
+                                                // in the build (ARASAAC) links to its own site.
+                                                return (
                                                 <li key={r.code} data-resource={r.code} className="wrap-anywhere">
-                                                    <a href={resourceHash(r.code)}
-                                                        onClick={e => { e.preventDefault(); openWordnet(r.code); }}
-                                                        className="text-indigo-600 hover:underline font-medium">{r.label || r.code}</a>
+                                                    {r.external
+                                                        ? <a href={r.url} target="_blank" rel="noopener noreferrer"
+                                                            className="text-indigo-600 hover:underline font-medium">{r.label}</a>
+                                                        : <a href={resourceHash(r.code)}
+                                                            onClick={e => { e.preventDefault(); openWordnet(r.code); }}
+                                                            className="text-indigo-600 hover:underline font-medium">{r.label || r.code}</a>}
                                                     {RESOURCE_ROLES[r.code] && <span className="text-slate-600">: {RESOURCE_ROLES[r.code]}</span>}
+                                                    {licence && <span className="text-slate-500" data-licence>{' '}Licence:{' '}
+                                                        {licence.url
+                                                            ? <a href={licence.url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{licence.name}</a>
+                                                            : licence.name}.</span>}
                                                 </li>
-                                            ))}
+                                                );
+                                            })}
                                         </ul>
                                     </section>
                                 )}
-                            </div>
+                            </section>
                             );
-                        })()}
+                                })()}
+                                {/^https?:\/\//i.test(siteConfig.repository || '') && (() => {
+                                    const repo = siteConfig.repository.replace(/\/+$/, '');
+                                    const onGitHub = /^https?:\/\/github\.com\//i.test(repo);
+                                    return (
+                                        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
+                                            <h3 className="text-base font-semibold text-slate-900 mb-2">Source code</h3>
+                                            <p className="text-sm text-slate-600">
+                                                The code and configuration behind this site are at <a href={repo} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline about-repository">{repo.replace(/^https?:\/\//i, '')}</a>.
+                                                {onGitHub && <> To report a problem or suggest a change, <a href={repo + '/issues'} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">open an issue</a>.</>}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
+                                {/* Only where there is a cached database, or will be:
+                                    a page with complete static data downloads none. */}
+                                {(cachedDatabase || !staticDataComplete()) && (
+                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="about-cache">
+                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Cache</h3>
+                                    <p className="text-sm text-slate-500 mb-2">
+                                        {staticDataComplete()
+                                            ? 'A database from an earlier visit is stored in your browser. This site no longer downloads one, so it can be cleared.'
+                                            : 'The database is cached locally in your browser to avoid re-downloading on each visit.'}
+                                    </p>
+                                    <button
+                                        onClick={async () => {
+                                            const question = staticDataComplete()
+                                                ? 'Clear cached database?'
+                                                : 'Clear cached database? It will be re-downloaded on next page load.';
+                                            if (confirm(question)) {
+                                                await idbClear();
+                                                _provDb = null;
+                                                location.href = location.pathname;
+                                            }
+                                        }}
+                                        className="text-sm text-red-600 hover:text-red-800 underline"
+                                    >Clear cached database</button>
+                                </div>
+                                )}
+                                </div>
+                            </div>
+                        )}
+                        {activeTab === 'data' && (
+                            <div data-testid="data-tab">
+                                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">Data</h2>
+                                <div className="space-y-6">
+                                {siteConfig.python?.package && (() => {
+                                    // The Python library (local.json's "python"): the easiest
+                                    // way to the data, with a quickstart (QUICKSTART).
+                                    const py = siteConfig.python;
+                                    const pypi = py.url || `https://pypi.org/project/${py.package}/`;
+                                    return (
+                                    <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="data-python">
+                                        <h3 className="text-base font-semibold text-slate-900 mb-2">Python</h3>
+                                        <p className="text-sm text-slate-600 mb-1">
+                                            The easiest way to use{siteName ? ` ${siteName}'s` : ' the'} data is the <a href={pypi} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline font-medium" data-testid="pypi-link">{py.package}</a> Python library, from PyPI.  It downloads the database for you, keeps it up to date, and answers most questions in a line or two of Python: no SQL needed.
+                                        </p>
+                                        <h4 className="text-sm font-semibold text-slate-900 mt-4 mb-2">Quickstart</h4>
+                                        <ol className="space-y-4" data-testid="quickstart">
+                                            {QUICKSTART.map((step, i) => (
+                                                <li key={i}>
+                                                    <p className="text-sm font-medium text-slate-800">{i + 1}. {step.title}</p>
+                                                    {step.note && <p className="text-sm text-slate-600 mb-1.5">{step.note}</p>}
+                                                    <div className={step.note ? '' : 'mt-1.5'}>
+                                                        <CopyBox text={step.code} testid="quickstart-code" label={`Copy: ${step.title}`} />
+                                                    </div>
+                                                </li>
+                                            ))}
+                                        </ol>
+                                        {py.docs && (
+                                            <p className="text-sm text-slate-600 mt-4">
+                                                The <a href={py.docs} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">library's documentation</a> has the rest: every relation, lexemes and wordforms, examples, pronunciations and pictograms, and how the database is found and updated.
+                                            </p>
+                                        )}
+                                    </div>
+                                    );
+                                })()}
+                                <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm" data-testid="data-download">
+                                    <h3 className="text-base font-semibold text-slate-900 mb-2">Download</h3>
+                                    {(() => {
+                                        const dbs = listedDatabases(siteConfig);
+                                        return (<>
+                                            {dbs.length > 0 && <p className="text-sm text-slate-600 mb-3">
+                                                The{siteName ? ` ${siteName}` : ''} databases are available for download below. These are SQLite databases compressed with gzip.
+                                            </p>}
+                                            <ul className="space-y-3 mb-3" data-testid="database-downloads">
+                                                {dbs.map((db, i) => {
+                                                    // Without a url, the file is linked only
+                                                    // when it is served beside the page.
+                                                    const href = db.url
+                                                        || (databasesBeside[db.filename] ? db.filename : null);
+                                                    return (
+                                                        <li key={i} className="text-sm text-slate-800">
+                                                            {href ? (
+                                                                <a href={href} className="text-indigo-600 hover:underline font-medium">{db.filename}</a>
+                                                            ) : (
+                                                                <span className="font-medium">{db.filename}</span>
+                                                            )}
+                                                            {db.description ? <>{' '}— {db.description}</> : null}
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
+                                            <p className="text-sm text-slate-600">
+                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see <a href="#/about" onClick={e => { e.preventDefault(); setSelectedWordnet(null); setActiveTab('about'); setScrollTarget('wordnets'); }} className="text-indigo-600 hover:underline">the list of wordnets</a> on the About tab, with links. Each wordnet's page also links to its original release, for download.
+                                            </p>
+                                        </>);
+                                    })()}
+                                </div>
+                                </div>
+                            </div>
+                        )}
                     </main>
 
                     {siteConfig.footer && (
