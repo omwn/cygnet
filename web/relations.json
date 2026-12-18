@@ -8,7 +8,7 @@
    "label": "hyponym of",
    "inverse_label": "hypernym of",
    "category": "taxonomy",
-   "colour": "#2563eb",
+   "colour": "#003c69",
    "labels": {
     "ja": "下位語"
    },
@@ -20,10 +20,10 @@
    "parent": "hyponym_of",
    "top": "hyponym_of",
    "symmetric": false,
-   "label": "class hyponym of",
-   "inverse_label": "class hypernym of",
+   "label": "hyponym of",
+   "inverse_label": "hypernym of",
    "category": "taxonomy",
-   "colour": "#3b82f6",
+   "colour": "#2563eb",
    "labels": {
     "ja": "下位語"
    },
@@ -38,7 +38,7 @@
    "label": "instance of",
    "inverse_label": "has instance",
    "category": "taxonomy",
-   "colour": "#6366f1",
+   "colour": "#0096f0",
    "labels": {
     "ja": "事例"
    },
@@ -50,10 +50,10 @@
    "parent": null,
    "top": "meronym_of",
    "symmetric": false,
-   "label": "part or member of",
-   "inverse_label": "has part or member",
+   "label": "meronym of",
+   "inverse_label": "holonym of",
    "category": "parts",
-   "colour": "#c084fc"
+   "colour": "#69004b"
   },
   "member_meronym_of": {
    "parent": "meronym_of",
@@ -62,7 +62,7 @@
    "label": "member of",
    "inverse_label": "has member",
    "category": "parts",
-   "colour": "#8b5cf6"
+   "colour": "#ff00d2"
   },
   "part_meronym_of": {
    "parent": "meronym_of",
@@ -71,7 +71,7 @@
    "label": "part of",
    "inverse_label": "has part",
    "category": "parts",
-   "colour": "#a855f7"
+   "colour": "#962db4"
   },
   "substance_meronym_of": {
    "parent": "meronym_of",
@@ -80,16 +80,16 @@
    "label": "substance of",
    "inverse_label": "made of",
    "category": "parts",
-   "colour": "#d946ef"
+   "colour": "#964b00"
   },
   "location_meronym_of": {
    "parent": "meronym_of",
    "top": "meronym_of",
    "symmetric": false,
-   "label": "location in",
-   "inverse_label": "has location",
+   "label": "located in",
+   "inverse_label": "contains",
    "category": "parts",
-   "colour": "#c026d3"
+   "colour": "#0096a5"
   },
   "portion_meronym_of": {
    "parent": "meronym_of",
@@ -98,7 +98,7 @@
    "label": "portion of",
    "inverse_label": "has portion",
    "category": "parts",
-   "colour": "#9333ea"
+   "colour": "#a587c3"
   },
   "opposite": {
    "parent": null,
@@ -107,7 +107,7 @@
    "label": "opposite of",
    "inverse_label": "opposite of",
    "category": "opposites",
-   "colour": "#ef4444",
+   "colour": "#dc2626",
    "labels": {
     "ja": "対義語"
    },
@@ -122,7 +122,7 @@
    "label": "gradable opposite of",
    "inverse_label": "gradable opposite of",
    "category": "opposites",
-   "colour": "#f87171"
+   "colour": "#f0690f"
   },
   "complementary_opposite": {
    "parent": "opposite",
@@ -131,7 +131,7 @@
    "label": "complementary opposite of",
    "inverse_label": "complementary opposite of",
    "category": "opposites",
-   "colour": "#dc2626"
+   "colour": "#690000"
   },
   "converse_opposite": {
    "parent": "opposite",
@@ -140,7 +140,7 @@
    "label": "converse opposite of",
    "inverse_label": "converse opposite of",
    "category": "opposites",
-   "colour": "#fca5a5"
+   "colour": "#c3005a"
   },
   "similar": {
    "parent": null,
@@ -149,7 +149,7 @@
    "label": "similar to",
    "inverse_label": "similar to",
    "category": "similarity",
-   "colour": "#ec4899",
+   "colour": "#059669",
    "labels": {
     "ja": "類似語"
    },
@@ -164,7 +164,7 @@
    "label": "see also",
    "inverse_label": "see also",
    "category": "similarity",
-   "colour": "#94a3b8",
+   "colour": "#64748b",
    "labels": {
     "ja": "関連語"
    },
@@ -179,7 +179,7 @@
    "label": "value of",
    "inverse_label": "has value",
    "category": "attributes",
-   "colour": "#f472b6"
+   "colour": "#c38700"
   },
   "state_of": {
    "parent": null,
@@ -188,7 +188,7 @@
    "label": "state of",
    "inverse_label": "has state",
    "category": "attributes",
-   "colour": "#0ea5e9"
+   "colour": "#004b2d"
   },
   "distinguished_by": {
    "parent": null,
@@ -197,7 +197,7 @@
    "label": "distinguished by",
    "inverse_label": "distinguishes",
    "category": "attributes",
-   "colour": "#06b6d4"
+   "colour": "#c37887"
   },
   "causes": {
    "parent": null,
@@ -206,7 +206,7 @@
    "label": "causes",
    "inverse_label": "caused by",
    "category": "events",
-   "colour": "#f43f5e",
+   "colour": "#0000b4",
    "labels": {
     "ja": "引き起こし"
    }
@@ -218,7 +218,7 @@
    "label": "entails",
    "inverse_label": "entailed by",
    "category": "events",
-   "colour": "#14b8a6",
+   "colour": "#1ea500",
    "labels": {
     "ja": "含意"
    }
@@ -230,7 +230,7 @@
    "label": "subevent of",
    "inverse_label": "has subevent",
    "category": "events",
-   "colour": "#f59e0b"
+   "colour": "#788700"
   },
   "classifier_of": {
    "parent": null,
@@ -239,7 +239,7 @@
    "label": "classifier of",
    "inverse_label": "classified by",
    "category": "classifiers",
-   "colour": "#84cc16"
+   "colour": "#4b3c00"
   },
   "restrictor_of": {
    "parent": null,
@@ -248,7 +248,7 @@
    "label": "restrictor of",
    "inverse_label": "restricted by",
    "category": "classifiers",
-   "colour": "#22c55e"
+   "colour": "#007800"
   }
  },
  "sense": {
@@ -259,7 +259,7 @@
    "label": "antonym of",
    "inverse_label": "antonym of",
    "category": "opposites",
-   "colour": "#ef4444",
+   "colour": "#dc2626",
    "labels": {
     "ja": "対義語"
    },
@@ -274,7 +274,7 @@
    "label": "gradable antonym of",
    "inverse_label": "gradable antonym of",
    "category": "opposites",
-   "colour": "#f87171"
+   "colour": "#f0690f"
   },
   "complementary_antonym": {
    "parent": "antonym",
@@ -283,7 +283,7 @@
    "label": "complementary antonym of",
    "inverse_label": "complementary antonym of",
    "category": "opposites",
-   "colour": "#dc2626"
+   "colour": "#690000"
   },
   "converse_antonym": {
    "parent": "antonym",
@@ -292,61 +292,61 @@
    "label": "converse antonym of",
    "inverse_label": "converse antonym of",
    "category": "opposites",
-   "colour": "#fca5a5"
+   "colour": "#c3005a"
   },
   "extension_of": {
    "parent": null,
    "top": "extension_of",
    "symmetric": false,
    "label": "extension of",
-   "inverse_label": "extended as",
+   "inverse_label": "extension to",
    "category": "extensions",
-   "colour": "#f59e0b"
+   "colour": "#2563eb"
   },
   "metaphor_of": {
    "parent": "extension_of",
    "top": "extension_of",
    "symmetric": false,
    "label": "metaphor of",
-   "inverse_label": "used as a metaphor in",
+   "inverse_label": "metaphor to",
    "category": "extensions",
-   "colour": "#fbbf24"
+   "colour": "#962db4"
   },
   "metonym_of": {
    "parent": "extension_of",
    "top": "extension_of",
    "symmetric": false,
    "label": "metonym of",
-   "inverse_label": "used as a metonym in",
+   "inverse_label": "metonym to",
    "category": "extensions",
-   "colour": "#f97316"
+   "colour": "#059669"
   },
   "synecdoche_of": {
    "parent": "metonym_of",
    "top": "extension_of",
    "symmetric": false,
    "label": "synecdoche of",
-   "inverse_label": "used as a synecdoche in",
+   "inverse_label": "synecdoche to",
    "category": "extensions",
-   "colour": "#fb923c"
+   "colour": "#1ea500"
   },
   "generalization_of": {
    "parent": "extension_of",
    "top": "extension_of",
    "symmetric": false,
    "label": "generalization of",
-   "inverse_label": "generalized as",
+   "inverse_label": "generalization to",
    "category": "extensions",
-   "colour": "#eab308"
+   "colour": "#c38700"
   },
   "specialization_of": {
    "parent": "extension_of",
    "top": "extension_of",
    "symmetric": false,
    "label": "specialization of",
-   "inverse_label": "specialized as",
+   "inverse_label": "specialization to",
    "category": "extensions",
-   "colour": "#ca8a04"
+   "colour": "#0096a5"
   },
   "see_also": {
    "parent": null,
@@ -355,7 +355,7 @@
    "label": "see also",
    "inverse_label": "see also",
    "category": "similarity",
-   "colour": "#94a3b8",
+   "colour": "#64748b",
    "labels": {
     "ja": "関連語"
    },

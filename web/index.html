@@ -45,7 +45,10 @@
         .compact-view .sr-pos { display: none; }   /* the group heading gives the class */
         .compact-view .sr-details { margin-top: 0.25rem !important; }
         .compact-view .sr-details > div > * + * { margin-top: 0.125rem !important; }
-        .compact-view .sr-picto { height: 3rem !important; width: 3rem !important; }
+        /* Pictograms are one size on every row, like the other repeated
+           parts of a row: a little taller than a line, so a one-line row
+           that has one grows slightly and nothing else changes. */
+        .compact-view .sr-picto { align-self: center; height: 1.75rem !important; width: 1.75rem !important; }
         /* Pictograms sit straight on the page (transparent PNGs, no box);
            one borrowed from a related concept is shown in greyscale. */
         .picto-borrowed { filter: grayscale(1); }
@@ -1055,18 +1058,20 @@
         // each relation is drawn one way only (edgeEnds()), so that its
         // label, an "X of" phrase, reads along the arrow from tail to head
         // ("animal → hypernym of → dog": edgeLabel()):
-        //   - hypernymy: from the hypernym to the hyponym, "hypernym of",
-        //     "hypernym of (class)"; but an instance, as stored, from the
+        //   - hypernymy: from the hypernym to the hyponym, "hypernym of"
+        //     (the inverse label); but an instance, as stored, from the
         //     instance to its class, "instance of";
-        //   - meronymy, as stored: from the part to the whole, "meronym of
-        //     (part)", "meronym of (member)", "meronym of" untyped;
+        //   - meronymy, as stored: from the part to the whole, "part of",
+        //     "member of", "meronym of" untyped;
         //   - sense extensions: from the sense extended to its extension,
-        //     "metaphor to", "metonym to", "extension to" (the stored
-        //     "X metaphor_of Y" is drawn Y → X);
+        //     "metaphor to", "metonym to", "extension to" (the inverse
+        //     label: the stored "X metaphor_of Y" is drawn Y → X);
         //   - every other relation, as stored, with the registry's label
         //     ("value of", "causes", "subevent of");
-        //   - a symmetric relation ("similar to", "opposite of (gradable)",
+        //   - a symmetric relation ("similar to", "gradable opposite of",
         //     "antonym of"): a line without an arrow.
+        // Edges between the same two nodes (two relations, or one each
+        // way) are drawn as curves bowed apart, their labels apart too.
         // At most RG.maxNodes nodes are on screen (RG.maxNodesNarrow on a
         // phone).  Each node has + (green: adds as many of its neighbours
         // as there is room for) and − (red: removes it) in its top right
@@ -1101,6 +1106,9 @@
             charge: -900, chargeRange: 600, linkDistance: 80, linkStrength: 0.3, gap: 14,
             levelGap: 56, sideGap: 100, upStrength: 0.3, upPos: 0.1, sideStrength: 0.2, centring: 0.03, passes: 4,
             noteMs: 3500,
+            // Edges between the same two nodes: px between their curves at
+            // the middle, and the share of the edge between their labels.
+            bendGap: 30, labelStep: 0.2,
         };
         RG.wordFont = `600 ${RG.fontSize}px ${RG.fontFamily}`;
         RG.classFont = `italic ${RG.fontSize}px ${RG.fontFamily}`;
@@ -1253,30 +1261,33 @@
             return { name, symmetric, source, target, tail: reversed ? target : source, head: reversed ? source : target };
         }
 
-        // An edge's label: an "X of" phrase that reads tail → head.  The
-        // families with subtypes name the family and give the subtype in
-        // brackets ("hypernym of (class)", "meronym of (part)", "opposite
-        // of (gradable)", "antonym of (converse)"); sense extensions read
-        // "<kind> to" ("metaphor to"); the rest take the registry's label
-        // ("instance of", "similar to", "causes").  A display language the
-        // registry has labels in takes its own ("上位語").
+        // An edge's label, which reads tail → head: the registry's label
+        // where the edge is drawn as stored ("instance of", "part of",
+        // "similar to", "causes"), its inverse label where it is drawn the
+        // other way ("hypernym of", "metaphor to"), in the display language
+        // where the registry has one ("上位語").  The text view labels its
+        // rows with the same pair, from the item shown.
         const capitalise = (text) => text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-        const FAMILY_PHRASES = { hyponym_of: 'hypernym of', meronym_of: 'meronym of', opposite: 'opposite of', antonym: 'antonym of' };
         function edgeLabel(name, kind = 'concept', lang = _relLang) {
-            const info = relInfo(name, kind), top = info?.top || name;
-            const own = (isReversedRel(name, kind) ? info?.inverse_labels : info?.labels)?.[lang];
-            if (own) return own;
-            if (top === 'extension_of') return `${name.replace(/_of$/, '').replace(/_/g, ' ')} to`;
-            const phrase = FAMILY_PHRASES[top];
-            if (phrase && name !== 'instance_hyponym_of') {
-                if (name === top) return phrase;
-                const subtype = name.endsWith('_' + top) ? name.slice(0, -top.length - 1) : name.replace(/_of$/, '');
-                return `${phrase} (${subtype.replace(/_/g, ' ')})`;
-            }
+            const info = relInfo(name, kind);
             if (!info) return name.replace(/_/g, ' ');
-            return info.label;
+            return isReversedRel(name, kind)
+                ? (info.inverse_labels?.[lang] ?? info.inverse_label)
+                : (info.labels?.[lang] ?? info.label);
+        }
+        // A text-view row's label: the relation as the item shown sees it,
+        // the registry's label when it is the stored source ('out') or the
+        // relation is symmetric ('sym'), its inverse label when it is the
+        // target ('in').
+        function textRelLabel(name, dir, kind = 'concept', lang = _relLang) {
+            const info = relInfo(name, kind);
+            if (!info) return name.replace(/_/g, ' ');
+            return dir === 'in'
+                ? (info.inverse_labels?.[lang] ?? info.inverse_label)
+                : (info.labels?.[lang] ?? info.label);
         }
         window._relTestHook.edgeLabel = (name, kind, lang) => edgeLabel(name, kind, lang);
+        window._relTestHook.textLabel = (name, dir, kind, lang) => textRelLabel(name, dir, kind, lang);
         window._relTestHook.edgeEnds = (from, link, to, kind) => edgeEnds(from, link, to, kind);
 
         // Where a link's item is first placed from the item it is reached
@@ -1302,13 +1313,33 @@
         // An edge's line, from box to box (stopping short of the head for
         // its arrow), and where its label goes: a third of the way from the
         // end with fewer edges, where labels crowd less, or in the middle
-        // of a short line.
+        // of a short line.  One of several edges between the same two
+        // nodes (e.bend, -1/2 … 1/2 … from rebuild()) is a curve bowed
+        // e.bend × RG.bendGap to one side of the straight line (sides
+        // taken from the pair in id order, so that edges either way part),
+        // its label moved along it by e.bend × RG.labelStep.
         function edgeGeometry(e) {
-            const [x1, y1] = boxPoint(e.target, e.source, 1), [x2, y2] = boxPoint(e.source, e.target, e.symmetric ? 1 : 3);
-            const short = Math.hypot(x2 - x1, y2 - y1) < 1.6 * (e.labelW || 60);
-            const fromTail = short ? 0.5 : e.source.degree <= e.target.degree ? 0.35 : 0.65;
-            return { d: `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`,
-                     lx: x1 + (x2 - x1) * fromTail, ly: y1 + (y2 - y1) * fromTail };
+            const a = e.source, b = e.target;
+            if (!(e.parallel > 1)) {
+                const [x1, y1] = boxPoint(b, a, 1), [x2, y2] = boxPoint(a, b, e.symmetric ? 1 : 3);
+                const short = Math.hypot(x2 - x1, y2 - y1) < 1.6 * (e.labelW || 60);
+                const fromTail = short ? 0.5 : a.degree <= b.degree ? 0.35 : 0.65;
+                return { d: `M${x1.toFixed(1)},${y1.toFixed(1)}L${x2.toFixed(1)},${y2.toFixed(1)}`,
+                         lx: x1 + (x2 - x1) * fromTail, ly: y1 + (y2 - y1) * fromTail };
+            }
+            const sign = e.flip ? -1 : 1;
+            const dx = (b.x - a.x) * sign, dy = (b.y - a.y) * sign, len = Math.hypot(dx, dy) || 1;
+            // The control point: twice the bow from the middle (a quadratic
+            // curve's middle is halfway to it).
+            const off = 2 * e.bend * RG.bendGap;
+            const c = { x: (a.x + b.x) / 2 - dy / len * off, y: (a.y + b.y) / 2 + dx / len * off };
+            const [x1, y1] = boxPoint(c, a, 1), [x2, y2] = boxPoint(c, b, e.symmetric ? 1 : 3);
+            // Along the pair in id order, so that labels of edges drawn
+            // either way are apart.
+            const along = Math.min(0.8, Math.max(0.2, 0.5 + e.bend * RG.labelStep * 2));
+            const t = e.flip ? 1 - along : along, u = 1 - t;
+            const lx = u * u * x1 + 2 * u * t * c.x + t * t * x2, ly = u * u * y1 + 2 * u * t * c.y + t * t * y2;
+            return { d: `M${x1.toFixed(1)},${y1.toFixed(1)}Q${c.x.toFixed(1)},${c.y.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`, lx, ly };
         }
 
         // The graph and its simulation: plain data, no DOM.  A node is
@@ -1462,6 +1493,20 @@
                     }
                 }
                 this.edges = [...edges.values()];
+                // Edges between the same two nodes: each bowed its own way
+                // (bend from -(n-1)/2 to (n-1)/2, flip when drawn against
+                // the pair's id order), in registry order.
+                const pairs = new Map();
+                for (const e of this.edges) {
+                    const ids = [e.source.id, e.target.id].sort(), key = ids.join('|');
+                    e.flip = e.source.id !== ids[0];
+                    if (!pairs.has(key)) pairs.set(key, []);
+                    pairs.get(key).push(e);
+                }
+                for (const group of pairs.values()) {
+                    group.sort((x, y) => relOrder(x.name, kind) - relOrder(y.name, kind) || (x.key < y.key ? -1 : 1));
+                    group.forEach((e, i) => { e.bend = i - (group.length - 1) / 2; e.parallel = group.length; });
+                }
                 this.list = [...this.nodes.values()];
                 for (const n of this.list) { n.degree = 0; n.asHi = 0; n.asLo = 0; }
                 for (const e of this.edges) {
@@ -2182,7 +2227,7 @@
                                             const sentence = `${e.source.vis?.word ?? ''} ${label} ${e.target.vis?.word ?? ''}`;
                                             return (
                                                 <g key={e.key} className="rg-edge" data-rel={e.name} data-from={e.source.id} data-to={e.target.id}
-                                                    data-label={label} data-arrow={e.symmetric ? 'none' : 'head'}
+                                                    data-label={label} data-arrow={e.symmetric ? 'none' : 'head'} data-bend={e.bend || 0}
                                                     ref={el => { if (el) edgeEls.current.set(e.key, el); else edgeEls.current.delete(e.key); }}>
                                                     <path d={d} fill="none" stroke={colour} strokeWidth="1.5"
                                                         markerEnd={e.symmetric ? undefined : `url(#${marker(colour)})`}>
@@ -2241,7 +2286,6 @@
                         <div className="rg-view-ctl absolute right-1.5 bottom-1.5 flex gap-1" role="group" aria-label="View">
                             {viewButton('zoom-in', 'Zoom in', '+', () => zoomBy(RG.zoomStep))}
                             {viewButton('zoom-out', 'Zoom out', '−', () => zoomBy(1 / RG.zoomStep))}
-                            {viewButton('fit', 'Fit to view', '⤢', () => { view.current.touched = false; fit(); })}
                             {viewButton('full', full ? 'Leave full screen' : 'Full screen', full ? '✕' : '⛶', toggleFull)}
                         </div>
                     </div>
@@ -4221,10 +4265,12 @@
             // Relations as text: by the relation hierarchy, in registry
             // order (relations.toml, the paper's table).  A family with
             // subtypes has a heading and its relations nested under it; a
-            // row per relation and direction, labelled as the graph's edges
-            // are ("hypernym of (class)"): "→" when this item is the
-            // tail (this is hypernym of the items), "←" when it is the head
-            // (the items are hypernyms of this); none when symmetric.
+            // row per relation and direction, labelled as this item sees
+            // it, in the relation's colour: the registry's label where
+            // this item is the stored source ("hyponym of: animal",
+            // "part of: dog", "metaphor of: …"), its inverse label where
+            // it is the target ("hypernym of: dog", "has part: tail",
+            // "metaphor to: …"), the one label of a symmetric relation.
             const FAMILY_HEADINGS = { hyponym_of: 'Hypernymy', meronym_of: 'Meronymy', opposite: 'Opposites',
                                       antonym: 'Antonyms', extension_of: 'Extensions' };
             const relDepth = (name, kind) => {
@@ -4236,14 +4282,14 @@
                 const families = new Map();
                 for (const rel of rels) {
                     const name = relName(rel.t), info = relInfo(name, kind);
-                    const dir = info?.symmetric ? 'sym' : (isInverseRel(rel.t) !== isReversedRel(name, kind)) ? 'in' : 'out';
+                    const dir = info?.symmetric ? 'sym' : isInverseRel(rel.t) ? 'in' : 'out';
                     const top = relTop(name, kind);
                     if (!families.has(top)) families.set(top, new Map());
                     const rows = families.get(top), key = `${name}|${dir}`;
                     if (!rows.has(key)) rows.set(key, { name, dir, rels: [] });
                     rows.get(key).rels.push(rel);
                 }
-                const order = (row) => relOrder(row.name, kind) * 3 + { in: 0, out: 1, sym: 2 }[row.dir];
+                const order = (row) => relOrder(row.name, kind) * 3 + { out: 0, in: 1, sym: 2 }[row.dir];
                 const tops = [...families.keys()].sort((a, b) => relOrder(a, kind) - relOrder(b, kind));
                 const hasSubtypes = (top) => Object.values(_relConfig[kind] || {}).some(info => info.parent && info.top === top);
                 const renderRow = (row, nested) => {
@@ -4251,15 +4297,13 @@
                     const isExpanded = expandedRelGroups.has(groupKey);
                     const shown = isExpanded ? row.rels : row.rels.slice(0, 10);
                     const hidden = row.rels.length - 10;
-                    const label = edgeLabel(row.name, kind, glossLanguage);
-                    const arrow = row.dir === 'out' ? '→ ' : row.dir === 'in' ? '← ' : '';
-                    const title = row.dir === 'out' ? `this is ${label} each of these`
-                        : row.dir === 'in' ? `each of these is ${label} this` : label;
+                    const label = textRelLabel(row.name, row.dir, kind, glossLanguage);
+                    const title = `this ${label} each of these`;
                     const indent = nested ? Math.max(0, relDepth(row.name, kind) - 1) : 0;
                     return (
                         <div key={groupKey} className="flex gap-x-2 flex-wrap items-baseline" data-relation={row.name} data-dir={row.dir}
                             style={indent ? { marginLeft: `${indent}rem` } : undefined}>
-                            <span className="rel-label text-slate-500 italic flex-shrink-0" title={title}>{arrow}{label}:</span>
+                            <span className="rel-label italic flex-shrink-0" style={{ color: relColour(row.name, kind) }} title={title}>{label}:</span>
                             {shown.map(renderTarget)}
                             {!isExpanded && hidden > 0 && (
                                 <button onClick={e => { e.stopPropagation(); setExpandedRelGroups(prev => new Set([...prev, groupKey])); }}
@@ -4912,14 +4956,15 @@
                                                                                                 const prons = showPronunciation && sense.p?.length ? sense.p : null;
                                                                                                 const { ids: pictoIds, isIndirect: pictoBorrowed } = getArasaacFallback(concept);
                                                                                                 const araId = pictoIds?.[0];
-                                                                                                const hasExtra = !!(prons || araId || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
+                                                                                                const hasExtra = !!(prons || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
                                                                                                 const isExpanded = synonymsCollapsed[sense.id] === false;
                                                                                                 return (
                                                                                                     // A result card, outlined: the lemma and its sense index, then the
-                                                                                                    // concept box, outlined too (its own link, grey on hover).  The
-                                                                                                    // drop-down sits under the concept box, lined up with it, and holds
-                                                                                                    // the pronunciations, the pictogram, variants, synonyms, examples
-                                                                                                    // and sense relations.
+                                                                                                    // concept box, outlined too (its own link, grey on hover), with the
+                                                                                                    // pictogram at its right (part of the link: not a link to ARASAAC).
+                                                                                                    // The drop-down sits under the concept box, lined up with it, and
+                                                                                                    // holds the pronunciations, variants, synonyms, examples and sense
+                                                                                                    // relations.
                                                                                                     <div key={sense.id}
                                                                                                         className={`px-2 py-1.5 bg-white border border-slate-200 rounded-lg sense-box ${hasExtra ? 'hover:bg-slate-50 cursor-pointer' : ''}`}
                                                                                                         onClick={hasExtra ? () => toggleSynonyms(sense.id) : undefined}>
@@ -4934,13 +4979,19 @@
                                                                                                                         onMouseEnter={e => showTooltip(group.conceptId, e)}
                                                                                                                         onMouseLeave={hideTooltip}
                                                                                                                         style={{textDecoration:'none',color:'inherit'}}
-                                                                                                                        className="rounded-lg p-1.5 border border-slate-200 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                                                                                                                        <span className="sr-def text-base wrap-anywhere leading-6">
+                                                                                                                        className="rounded-lg p-1.5 border border-slate-200 hover:bg-indigo-50/60 transition-colors text-left cursor-pointer min-w-0 flex-1 concept-inner flex items-start gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                                                                                                                        <span className="sr-def text-base flex-1 min-w-0 wrap-anywhere leading-6">
                                                                                                                             {(() => { const li = getConceptLabelDual(parseInt(group.conceptId), glossLanguage); return li ? <><span className="font-semibold text-slate-800">{li.form}</span>{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />}{' · '}</> : null; })()}
                                                                                                                             {/* sr-pos: hidden in the compact view, but only under a class heading */}
                                                                                                                             <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
                                                                                                                             <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
                                                                                                                         </span>
+                                                                                                                        {araId && (
+                                                                                                                            <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
+                                                                                                                                alt="" title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}
+                                                                                                                                className={`sr-picto h-12 w-12 object-contain flex-shrink-0${pictoBorrowed ? ' picto-borrowed' : ''}`}
+                                                                                                                                onError={e => { e.target.style.display = 'none'; }} />
+                                                                                                                        )}
                                                                                                                     </a>
                                                                                                                     {hasExtra && (
                                                                                                                         <div className="text-slate-500 text-sm pt-1 flex-shrink-0">
@@ -4995,17 +5046,6 @@
                                                                                                                                 </div>
                                                                                                                             )}
                                                                                                                         </div>
-                                                                                                                        {araId && (
-                                                                                                                            <a href={`https://arasaac.org/pictograms/en/${araId}`}
-                                                                                                                                target="_blank" rel="noopener noreferrer"
-                                                                                                                                onClick={e => e.stopPropagation()}
-                                                                                                                                className="sr-picto-link flex-shrink-0"
-                                                                                                                                title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}>
-                                                                                                                                <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
-                                                                                                                                    alt="" className={`sr-picto h-12 w-12 sm:h-16 sm:w-16 object-contain${pictoBorrowed ? ' picto-borrowed' : ''}`}
-                                                                                                                                    onError={e => { e.target.parentElement.style.display = 'none'; }} />
-                                                                                                                            </a>
-                                                                                                                        )}
                                                                                                                     </div>
                                                                                                                 )}
                                                                                                             </div>

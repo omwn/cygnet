@@ -404,11 +404,11 @@ name is accepted too.
 | `hyponym_of` | | hyponym of | — |
 |   `class_hyponym_of` | | class hyponym of | `hypernym`, `class_hypernym`; `hyponym`, `class_hyponym` |
 |   `instance_hyponym_of` | | instance of | `instance_hypernym`; `instance_hyponym` |
-| `meronym_of` | | part or member of | `holonym`; `meronym` |
+| `meronym_of` | | meronym of | `holonym`; `meronym` |
 |   `member_meronym_of` | | member of | `holo_member`, `member_holonym`; `mero_member`, `member_meronym` |
 |   `part_meronym_of` | | part of | `holo_part`, `part_holonym`; `mero_part`, `part_meronym` |
 |   `substance_meronym_of` | | substance of | `holo_substance`, `substance_holonym`; `mero_substance`, `substance_meronym` |
-|   `location_meronym_of` | | location in | `holo_location`; `mero_location` |
+|   `location_meronym_of` | | located in | `holo_location`; `mero_location` |
 |   `portion_meronym_of` | | portion of | `holo_portion`; `mero_portion` |
 | `opposite` | sym. | opposite of | `antonym`, `opposite` |
 |   `gradable_opposite` | sym. | gradable opposite of | `anto_gradable` |

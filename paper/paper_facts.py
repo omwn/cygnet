@@ -46,6 +46,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from cygnet_build.merge import NOT_WORDNETS as MERGE_NOT_WORDNETS
 from cygnet_build.multilex import read_lexicon_header, url_stem
 from cygnet_build.presynth import example_counts, read_manifest
 from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
@@ -53,10 +54,9 @@ from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Resources that are not wordnets: the concept index, the sense-tagged
-# glosses (GlossTag) and the machine-translated glosses.  The databases of
-# earlier releases (the paper's among them) also have a row 'pwn', which
-# their CILI concepts cited; a build now has none.
-NOT_WORDNETS = {"cili", "glosstag", "mtg", "pwn"}
+# glosses (GlossTag) and the machine-translated glosses (the build's own
+# list).
+NOT_WORDNETS = set(MERGE_NOT_WORDNETS)
 # Wordnets not in the release the paper describes, though a later build may
 # hold them.  dn is DanNet: wordnets.toml has it in place of omw-da since
 # schema 2, but the paper's build did not.

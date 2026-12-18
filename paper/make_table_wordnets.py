@@ -52,14 +52,13 @@ def main() -> None:
         )
     }
 
-    # Not the wordnets: CILI, GlossTag, the machine translations, and the
-    # 'pwn' row earlier releases (the paper's) have.
+    # Not the wordnets: CILI, GlossTag and the machine translations.
     raw_rows = main_con.execute(
         """SELECT r.code, r.label, l.code, l.name,
                   r.concept_count, r.sense_count, r.licence
            FROM resources r
            LEFT JOIN languages l ON r.language_rowid = l.rowid
-           WHERE r.code NOT IN ('cili', 'glosstag', 'mtg', 'pwn')""",
+           WHERE r.code NOT IN ('cili', 'glosstag', 'mtg')""",
     ).fetchall()
 
     display_rows = [

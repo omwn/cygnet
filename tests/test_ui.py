@@ -27,6 +27,7 @@ Expected search results (exact/glob match on normalized_form):
 import gzip
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -984,7 +985,6 @@ class TestArasaac:
     def test_search_result_image_has_no_box(self, page_ready: Page):
         """The pictogram in a search result has no border or background."""
         _search(page_ready, 'dog')
-        _expand_first_result(page_ready)
         img = page_ready.locator('img.sr-picto').first
         expect(img).to_be_visible()
         style = self._style(img)
@@ -1247,13 +1247,13 @@ class TestRelationNames:
 
     def test_a_relation_is_labelled_from_relations_json(self, page_ready: Page):
         """The registry's label, for a relation read from its source."""
-        assert self._label(page_ready, 'class_hyponym_of') == 'class hyponym of'
+        assert self._label(page_ready, 'class_hyponym_of') == 'hyponym of'
         assert self._label(page_ready, 'part_meronym_of') == 'part of'
-        assert self._label(page_ready, 'meronym_of') == 'part or member of'
+        assert self._label(page_ready, 'meronym_of') == 'meronym of'
 
     def test_an_incoming_relation_has_the_inverse_label(self, page_ready: Page):
         """'-' marks a relation read from its target."""
-        assert self._label(page_ready, '-class_hyponym_of') == 'class hypernym of'
+        assert self._label(page_ready, '-class_hyponym_of') == 'hypernym of'
         assert self._label(page_ready, '-part_meronym_of') == 'has part'
 
     def test_a_sense_relation_is_labelled_as_one(self, page_ready: Page):
@@ -1787,22 +1787,53 @@ def _expand_first_result(page: Page) -> None:
 
 
 class TestArasaacInSearch:
-    """A result's pictogram is in its drop-down, shown only when it is open."""
+    """A result's pictogram is in its concept box, at the right of the
+    gloss, as it was before it moved to the drop-down; it has no box or
+    background, and is part of the concept box's link, not a link to
+    ARASAAC."""
 
-    def test_arasaac_image_only_in_the_open_drop_down(self, page_ready: Page):
-        """Search results for 'dog' show a pictogram once the card is opened."""
+    def test_arasaac_image_is_in_the_concept_box(self, page_ready: Page):
+        """Search results for 'dog' show the pictogram in the concept box,
+        with the card closed, and not in the drop-down."""
         _search(page_ready, 'dog')
-        expect(page_ready.locator('.sense-box').first).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
-        expect(page_ready.locator('img[src*="arasaac.org"]')).to_have_count(0)
-        _expand_first_result(page_ready)
-        img = page_ready.locator('.sr-details img[src*="arasaac.org"]').first
+        box = page_ready.locator('.sense-box .concept-inner').first
+        expect(box).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
+        img = box.locator('img.sr-picto[src*="arasaac.org"]')
         expect(img).to_be_visible()
+        expect(page_ready.locator('.sr-details img[src*="arasaac.org"]')).to_have_count(0)
 
-    def test_arasaac_image_in_search_links_to_arasaac(self, page_ready: Page):
-        """The search-result pictogram is wrapped in a link to arasaac.org."""
+    def test_arasaac_image_sits_at_the_right_of_the_gloss(self, page_ready: Page):
+        """The pictogram is inside the concept box, to the right of its
+        text, at its top, 48 px square."""
         _search(page_ready, 'dog')
-        _expand_first_result(page_ready)
-        expect(page_ready.locator('.sr-details a[href*="arasaac.org/pictograms/en"]').first).to_be_visible()
+        box = page_ready.locator('.sense-box .concept-inner').first
+        img = box.locator('img.sr-picto')
+        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        b, t, i = (el.bounding_box() for el in (box, box.locator('.sr-def'), img))
+        assert i['x'] >= t['x'] + t['width'] - 1
+        assert b['x'] <= i['x'] and i['x'] + i['width'] <= b['x'] + b['width'] + 0.5
+        assert abs(i['y'] - t['y']) < 4
+        assert round(i['width']) == 48 and round(i['height']) == 48
+
+    def test_arasaac_image_in_search_is_not_a_link_to_arasaac(self, page_ready: Page):
+        """The pictogram is not wrapped in a link to arasaac.org: the link
+        around it is the concept box's own."""
+        _search(page_ready, 'dog')
+        img = page_ready.locator('.sense-box img.sr-picto').first
+        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('.sense-box a[href*="arasaac.org"]')).to_have_count(0)
+        assert img.evaluate("el => el.closest('a').classList.contains('concept-inner')")
+
+    def test_clicking_the_image_opens_the_concept(self, page_ready: Page):
+        """Clicking the pictogram does what clicking the concept box does:
+        it opens the concept view."""
+        _search(page_ready, 'dog')
+        img = page_ready.locator('.sense-box img.sr-picto').first
+        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        img.click()
+        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        assert 'concept=' in page_ready.url
+        assert len(page_ready.context.pages) == 1
 
     def test_no_arasaac_image_for_brightness_in_search(self, page_ready: Page):
         """Search results for 'brightness' (no ARASAAC data) show no pictogram."""
@@ -1818,11 +1849,10 @@ class TestArasaacInSearch:
     ])
     def test_borrowed_image_is_greyscale_in_search_results(self, page_ready: Page, word, via):
         """A concept with no pictogram of its own shows a borrowed one, in
-        greyscale, in the drop-down: no click-through needed."""
+        greyscale, in its concept box."""
         _search(page_ready, word)
-        _expand_first_result(page_ready)
-        img = page_ready.locator('.sr-details img[src*="arasaac.org"]').first
-        expect(img).to_be_visible()
+        img = page_ready.locator('.concept-inner img[src*="arasaac.org"]').first
+        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
         assert 'picto-borrowed' in (img.get_attribute('class') or ''), via
 
 
@@ -1857,7 +1887,7 @@ class TestDatabaseBeforeSubtypes:
         expect(page.locator('span.italic', has_text='antonym of')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         page.go_back()
         _open_concept_text_view(page, 'dog')
-        expect(page.locator('text=hypernym of (class)').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(page.locator('.rel-label', has_text='hyponym of').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         assert not [e for e in errors if 'SQL error' in e]
 
 
@@ -3403,50 +3433,82 @@ def parts_page(request, page: Page) -> Page:
 class TestRelationGroups:
     """The text view: by the relation hierarchy in registry order, a family
     with subtypes under a heading, a row per relation and direction,
-    labelled as the graph's edges are: "→" this is X of them, "←" they are
-    X of this."""
+    labelled as the item shown sees it, with no arrows: the registry's
+    label where it is the stored source ('out': "hyponym of: animal"), the
+    inverse label where it is the target ('in': "hypernym of: dog"), in
+    the relation's colour."""
 
     def test_a_family_has_a_heading_and_its_subtypes_under_it(self, parts_page: Page):
-        """tail is part of dog and part or member of mouse."""
+        """tail is part of dog and meronym (untyped) of mouse."""
         _open_concept_text_view(parts_page, 'tail')
         group = parts_page.locator('[data-relation-group="meronym_of"]')
         expect(group).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         expect(group.locator('.rel-family')).to_have_text('Meronymy')
         untyped = group.locator('[data-relation="meronym_of"][data-dir="out"]')
         part = group.locator('[data-relation="part_meronym_of"][data-dir="out"]')
-        expect(untyped.locator('.rel-label')).to_have_text('→ meronym of:')
+        expect(untyped.locator('.rel-label')).to_have_text('meronym of:')
         expect(untyped).to_contain_text('mouse')
-        expect(part.locator('.rel-label')).to_have_text('→ meronym of (part):')
+        expect(part.locator('.rel-label')).to_have_text('part of:')
         expect(part).to_contain_text('dog')
         # The relation itself first, then its subtypes, in registry order
         assert group.locator('[data-relation]').evaluate_all(
             'rows => rows.map(r => r.dataset.relation)') == ['meronym_of', 'part_meronym_of']
 
-    def test_rows_read_as_the_edges_do(self, parts_page: Page):
-        """dog: animal is hypernym of it (←), tail meronym of it (←); the
-        families in registry order."""
+    def test_rows_read_from_the_item_shown(self, parts_page: Page):
+        """dog: hyponym of animal, has part tail; the families in registry
+        order."""
         _open_concept_text_view(parts_page, 'dog')
         hyper = parts_page.locator('[data-relation-group="hyponym_of"] [data-relation="class_hyponym_of"]')
-        expect(hyper).to_have_attribute('data-dir', 'in', timeout=_TEXT_VIEW_TIMEOUT)
-        expect(hyper.locator('.rel-label')).to_have_text('← hypernym of (class):')
+        expect(hyper).to_have_attribute('data-dir', 'out', timeout=_TEXT_VIEW_TIMEOUT)
+        expect(hyper.locator('.rel-label')).to_have_text('hyponym of:')
         expect(hyper).to_contain_text('animal')
         part = parts_page.locator('[data-relation="part_meronym_of"]')
         expect(part).to_have_attribute('data-dir', 'in')
-        expect(part.locator('.rel-label')).to_have_text('← meronym of (part):')
+        expect(part.locator('.rel-label')).to_have_text('has part:')
         expect(part).to_contain_text('tail')
         tree = parts_page.locator('[data-relation-tree="cr"]')
         assert tree.locator('[data-relation-group]').evaluate_all(
             'groups => groups.map(g => g.dataset.relationGroup)') == ['hyponym_of', 'meronym_of']
         expect(tree.locator('[data-relation-group="hyponym_of"] .rel-family')).to_have_text('Hypernymy')
 
-    def test_a_hypernym_reads_outward(self, parts_page: Page):
+    def test_no_arrows(self, parts_page: Page):
+        _open_concept_text_view(parts_page, 'dog')
+        labels = parts_page.locator('[data-relation-tree="cr"] .rel-label')
+        expect(labels.first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        assert not [t for t in labels.all_inner_texts() if '→' in t or '←' in t]
+
+    def test_a_hypernym_reads_hyponym_of_then_hypernym_of(self, parts_page: Page):
+        """animal: hyponym of entity, then hypernym of dog."""
         _open_concept_text_view(parts_page, 'animal')
         rows = parts_page.locator('[data-relation="class_hyponym_of"]')
         expect(rows).to_have_count(2, timeout=_TEXT_VIEW_TIMEOUT)
-        assert rows.evaluate_all('rows => rows.map(r => r.dataset.dir)') == ['in', 'out']
+        assert rows.evaluate_all('rows => rows.map(r => r.dataset.dir)') == ['out', 'in']
+        expect(rows.nth(0).locator('.rel-label')).to_have_text('hyponym of:')
         expect(rows.nth(0)).to_contain_text('entity')
-        expect(rows.nth(1).locator('.rel-label')).to_have_text('→ hypernym of (class):')
+        expect(rows.nth(1).locator('.rel-label')).to_have_text('hypernym of:')
         expect(rows.nth(1)).to_contain_text('dog')
+
+    _COLOURS = """name => {
+        const el = document.querySelector(`[data-relation="${name}"] .rel-label`);
+        const probe = document.createElement('span');
+        probe.style.color = window._relTestHook.getConfig().concept[name].colour;
+        document.body.appendChild(probe);
+        const want = getComputedStyle(probe).color;
+        probe.remove();
+        return [getComputedStyle(el).color, want]; }"""
+
+    def test_a_label_has_its_relations_colour(self, parts_page: Page):
+        """The text view's labels are in the colours the graph draws the
+        relations in (relations.json)."""
+        _open_concept_text_view(parts_page, 'dog')
+        expect(parts_page.locator('[data-relation="class_hyponym_of"] .rel-label')).to_be_visible(
+            timeout=_TEXT_VIEW_TIMEOUT)
+        seen = set()
+        for name in ('class_hyponym_of', 'part_meronym_of'):
+            colour, want = parts_page.evaluate(self._COLOURS, name)
+            assert colour == want, name
+            seen.add(colour)
+        assert len(seen) == 2
 
     def test_a_symmetric_relation_has_no_direction(self, parts_page: Page):
         """bright similar gleaming is stored once, from bright: no heading
@@ -3458,6 +3520,25 @@ class TestRelationGroups:
         expect(row.locator('.rel-label')).to_have_text('similar to:')
         expect(row).to_contain_text('bright')
         expect(group.locator('.rel-family')).to_have_count(0)
+
+    @pytest.mark.parametrize('name, kind, out, inverse', [
+        ('class_hyponym_of', 'concept', 'hyponym of', 'hypernym of'),
+        ('instance_hyponym_of', 'concept', 'instance of', 'has instance'),
+        ('part_meronym_of', 'concept', 'part of', 'has part'),
+        ('member_meronym_of', 'concept', 'member of', 'has member'),
+        ('causes', 'concept', 'causes', 'caused by'),
+        ('metaphor_of', 'sense', 'metaphor of', 'metaphor to'),
+        ('metonym_of', 'sense', 'metonym of', 'metonym to'),
+        ('extension_of', 'sense', 'extension of', 'extension to'),
+    ])
+    def test_a_row_label_pair(self, page_ready: Page, name, kind, out, inverse):
+        """Each relation's pair of row labels, from its source ('out') and
+        from its target ('in')."""
+        page_ready.wait_for_function(
+            "() => Object.keys(window._relTestHook.getConfig()).length > 0", timeout=5_000)
+        got = page_ready.evaluate(
+            '([n, k]) => ["out", "in"].map(d => window._relTestHook.textLabel(n, d, k, "en"))', [name, kind])
+        assert got == [out, inverse]
 
 
 class TestTruncatedGlosses:
@@ -3512,8 +3593,9 @@ class TestCoreConcepts:
 
 class TestResultCard:
     """A search result: an outlined card with the lemma and sense index,
-    then the concept box, outlined too; the drop-down under the concept
-    box, lined up with it, has the pronunciations and the pictogram."""
+    then the concept box, outlined too, with the pictogram at its right;
+    the drop-down under the concept box, lined up with it, has the
+    pronunciations."""
 
     _BORDER = """el => { const s = getComputedStyle(el);
         return ['Top', 'Right', 'Bottom', 'Left'].map(side =>
@@ -3578,7 +3660,8 @@ class TestResultCard:
         assert abs(details['x'] - concept['x']) <= 2
         assert details['x'] >= lemma['x'] + lemma['width'] - 1
         expect(card.locator('.sr-details')).to_contain_text('Variants')
-        expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
+        expect(card.locator('.concept-inner img.sr-picto')).to_be_visible()
+        expect(card.locator('.sr-details img.sr-picto')).to_have_count(0)
 
     def test_compact_view_keeps_the_layout(self, page_ready: Page):
         page_ready.add_init_script("localStorage.setItem('compactView', 'true')")
@@ -3588,9 +3671,11 @@ class TestResultCard:
         expect(page_ready.locator('.compact-view')).to_have_count(1)
         card = page_ready.locator('.sense-box').first
         expect(card).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
-        expect(card.locator('img.sr-picto')).to_have_count(0)
+        # The pictogram is in the concept box, a little taller than a line.
+        picto = card.locator('.concept-inner img.sr-picto')
+        expect(picto).to_be_visible()
+        assert round(picto.bounding_box()['width']) == 28
         _expand_first_result(page_ready)
-        expect(card.locator('.sr-details img.sr-picto')).to_be_visible()
         details = card.locator('.sr-details').bounding_box()
         concept = card.locator('.concept-inner').bounding_box()
         assert abs(details['x'] - concept['x']) <= 2
@@ -3753,20 +3838,20 @@ def _controls(page: Page, word: str) -> dict:
 # The label of every registry relation's edge, read along its arrow.
 _EDGE_LABELS = {
     'concept': {
-        'hyponym_of': 'hypernym of', 'class_hyponym_of': 'hypernym of (class)', 'instance_hyponym_of': 'instance of',
-        'meronym_of': 'meronym of', 'member_meronym_of': 'meronym of (member)', 'part_meronym_of': 'meronym of (part)',
-        'substance_meronym_of': 'meronym of (substance)', 'location_meronym_of': 'meronym of (location)',
-        'portion_meronym_of': 'meronym of (portion)',
-        'opposite': 'opposite of', 'gradable_opposite': 'opposite of (gradable)',
-        'complementary_opposite': 'opposite of (complementary)', 'converse_opposite': 'opposite of (converse)',
+        'hyponym_of': 'hypernym of', 'class_hyponym_of': 'hypernym of', 'instance_hyponym_of': 'instance of',
+        'meronym_of': 'meronym of', 'member_meronym_of': 'member of', 'part_meronym_of': 'part of',
+        'substance_meronym_of': 'substance of', 'location_meronym_of': 'located in',
+        'portion_meronym_of': 'portion of',
+        'opposite': 'opposite of', 'gradable_opposite': 'gradable opposite of',
+        'complementary_opposite': 'complementary opposite of', 'converse_opposite': 'converse opposite of',
         'similar': 'similar to', 'see_also': 'see also',
         'value_of': 'value of', 'state_of': 'state of', 'distinguished_by': 'distinguished by',
         'causes': 'causes', 'entails': 'entails', 'subevent_of': 'subevent of',
         'classifier_of': 'classifier of', 'restrictor_of': 'restrictor of',
     },
     'sense': {
-        'antonym': 'antonym of', 'gradable_antonym': 'antonym of (gradable)',
-        'complementary_antonym': 'antonym of (complementary)', 'converse_antonym': 'antonym of (converse)',
+        'antonym': 'antonym of', 'gradable_antonym': 'gradable antonym of',
+        'complementary_antonym': 'complementary antonym of', 'converse_antonym': 'converse antonym of',
         'extension_of': 'extension to', 'metaphor_of': 'metaphor to', 'metonym_of': 'metonym to',
         'synecdoche_of': 'synecdoche to', 'generalization_of': 'generalization to',
         'specialization_of': 'specialization to', 'see_also': 'see also',
@@ -3824,17 +3909,17 @@ class TestRelationGraph:
         expect(parts_page.locator(f'{_GRAPH} .rg-status')).to_have_count(0)
 
     def test_edges_read_along_their_arrows(self, parts_page: Page):
-        """animal → dog "hypernym of (class)", tail → dog "meronym of (part)"."""
+        """animal → dog "hypernym of", tail → dog "part of"."""
         _open_concept_graph(parts_page, 'dog')
         dog, animal, tail = (_id(parts_page, w) for w in ('dog', 'animal', 'tail'))
         edges = {e['rel']: e for e in _edges(parts_page)}
         assert set(edges) == {'class_hyponym_of', 'part_meronym_of'}
         hyper, part = edges['class_hyponym_of'], edges['part_meronym_of']
-        assert (hyper['from'], hyper['to'], hyper['label'], hyper['text']) == (animal, dog, 'hypernym of (class)', 'hypernym of (class)')
-        assert (part['from'], part['to'], part['label']) == (tail, dog, 'meronym of (part)')
+        assert (hyper['from'], hyper['to'], hyper['label'], hyper['text']) == (animal, dog, 'hypernym of', 'hypernym of')
+        assert (part['from'], part['to'], part['label']) == (tail, dog, 'part of')
         assert hyper['arrow'] == part['arrow'] == 'head'
         assert hyper['marker'] and hyper['marker'].startswith('url(#') and part['marker']
-        expect(parts_page.locator(f'{_GRAPH} text.rg-edge-label', has_text='hypernym of (class)')).to_be_visible()
+        expect(parts_page.locator(f'{_GRAPH} text.rg-edge-label', has_text='hypernym of')).to_be_visible()
 
     def test_a_hypernym_points_down_to_its_hyponym_and_stays_above(self, parts_page: Page):
         _open_concept_graph(parts_page, 'animal')
@@ -3847,11 +3932,11 @@ class TestRelationGraph:
         assert parts_page.evaluate('window._graphTestHook.metrics()')['wrongSide'] == 0
 
     def test_an_untyped_meronym_has_the_family_name(self, parts_page: Page):
-        """tail is part of dog, and part or member (untyped) of mouse."""
+        """tail is part of dog, and meronym (untyped) of mouse."""
         _open_concept_graph(parts_page, 'tail')
         tail = _id(parts_page, 'tail')
         by_to = {e['to']: e for e in _edges(parts_page)}
-        assert by_to[_id(parts_page, 'dog')]['label'] == 'meronym of (part)'
+        assert by_to[_id(parts_page, 'dog')]['label'] == 'part of'
         assert by_to[_id(parts_page, 'mouse')]['label'] == 'meronym of'
         assert all(e['from'] == tail for e in by_to.values())
 
@@ -3871,7 +3956,7 @@ class TestRelationGraph:
         # The tail is what the label says of the head.
         assert ends('dog', 'class_hyponym_of', 'animal')['tail'] == 'animal'          # animal hypernym of dog
         assert ends('poodle', 'instance_hyponym_of', 'dog')['tail'] == 'poodle'       # poodle instance of dog
-        assert ends('tail', 'part_meronym_of', 'dog')['tail'] == 'tail'               # tail meronym of (part) dog
+        assert ends('tail', 'part_meronym_of', 'dog')['tail'] == 'tail'               # tail part of dog
         assert ends('fox2', 'metaphor_of', 'fox1', 'sense')['tail'] == 'fox1'         # fox1 metaphor to fox2
         config = page_ready.evaluate('window._relTestHook.getConfig()')
         for kind in ('concept', 'sense'):
@@ -4032,10 +4117,11 @@ class TestGraphView:
         view.locator('[data-rg-view="zoom-out"]').click()
         view.locator('[data-rg-view="zoom-out"]').click()
         assert _zoom(parts_page) == 0.8
-        view.locator('[data-rg-view="fit"]').click()
-        assert _zoom(parts_page) == 1
+        # Zoom in, zoom out and full screen: no button to zoom to a set level.
+        assert view.locator('button').evaluate_all('bs => bs.map(b => b.dataset.rgView)') == \
+            ['zoom-in', 'zoom-out', 'full']
+        expect(view.locator('[data-rg-view="fit"]')).to_have_count(0)
         # Square and grey: not the round green and red of a node's + and −.
-        assert view.locator('button').count() == 4
         assert view.locator('[data-rg-view="zoom-in"]').evaluate('b => getComputedStyle(b).backgroundColor') != 'rgb(22, 163, 74)'
 
     def test_the_wheel_scrolls_the_page_and_zooms_with_ctrl(self, parts_page: Page):
@@ -4098,6 +4184,61 @@ class TestGraphView:
         expect(graph).not_to_have_attribute('data-full', re.compile('.'))
 
 
+class TestParallelEdges:
+    """Several relations between the same two concepts (wn-par: fire
+    causes smoke, smoke entails fire, fire see also smoke) are drawn as
+    distinct curves, their labels apart; a lone relation (fire causes
+    ash) is a straight line."""
+
+    _GEOMETRY = """edges => edges.map(e => {
+        const path = e.querySelector('path'), len = path.getTotalLength();
+        const mid = path.getPointAtLength(len / 2), r = e.querySelector('text.rg-edge-label').getBoundingClientRect();
+        return { rel: e.dataset.rel, from: e.dataset.from, to: e.dataset.to, bend: Number(e.dataset.bend),
+                 d: path.getAttribute('d'), stroke: path.getAttribute('stroke'), mid: [mid.x, mid.y],
+                 label: [r.left, r.top, r.right, r.bottom] }; })"""
+
+    @pytest.fixture
+    def fire(self, page: Page, http_server_with_parallel) -> Page:
+        _open(page, http_server_with_parallel)
+        _open_concept_graph(page, 'fire')
+        _settled(page)
+        return page
+
+    def _geometry(self, page: Page) -> list[dict]:
+        return page.locator(f'{_GRAPH} .rg-edge').evaluate_all(self._GEOMETRY)
+
+    def test_edges_between_one_pair_are_distinct_curves(self, fire: Page):
+        assert _words(fire) == ['ash', 'fire', 'smoke']
+        smoke, ash = _id(fire, 'smoke'), _id(fire, 'ash')
+        edges = self._geometry(fire)
+        pair = [e for e in edges if smoke in (e['from'], e['to'])]
+        assert sorted(e['rel'] for e in pair) == ['causes', 'entails', 'see_also']
+        assert sorted(e['bend'] for e in pair) == [-1, 0, 1]
+        # All three are drawn as curves (the middle one straight); their
+        # middles are well apart.
+        assert all('Q' in e['d'] for e in pair)
+        for a, b in itertools.combinations(pair, 2):
+            assert math.dist(a['mid'], b['mid']) > 20, (a['rel'], b['rel'])
+        # One each way between the pair.
+        by_rel = {e['rel']: e for e in pair}
+        assert by_rel['causes']['from'] == by_rel['entails']['to']
+        # The lone edge is a straight line.
+        lone = next(e for e in edges if ash in (e['from'], e['to']))
+        assert lone['bend'] == 0 and 'Q' not in lone['d'] and 'L' in lone['d']
+
+    def test_labels_of_parallel_edges_do_not_overlap(self, fire: Page):
+        boxes = [e['label'] for e in self._geometry(fire)]
+        for a, b in itertools.combinations(boxes, 2):
+            apart = a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+            assert apart, (a, b)
+
+    def test_each_relation_has_its_own_colour(self, fire: Page):
+        colours = {e['rel']: e['stroke'] for e in self._geometry(fire)}
+        assert len({colours['causes'], colours['entails'], colours['see_also']}) == 3
+        config = fire.evaluate('window._relTestHook.getConfig().concept')
+        assert all(colours[rel] == config[rel]['colour'] for rel in colours)
+
+
 class TestRelationGraphOfManyNeighbours:
     """hub (conftest.write_hub_cyg()) has 560 hyponyms, 30 similar concepts,
     20 parts and a hypernym: 611 neighbours."""
@@ -4113,8 +4254,8 @@ class TestRelationGraphOfManyNeighbours:
         _wait_for_labels(hub_page)
         # The hypernym, then 60% of the room for hyponyms, then the others in turn.
         labels = [e['label'] for e in _edges(hub_page)]
-        assert labels.count('hypernym of (class)') == 1 + 14
-        assert labels.count('meronym of (part)') == 4 and labels.count('similar to') == 4
+        assert labels.count('hypernym of') == 1 + 14
+        assert labels.count('part of') == 4 and labels.count('similar to') == 4
         renders = hub_page.evaluate('window._graphTestHook.renders')
         assert renders and all(r['renderMs'] < 1000 for r in renders), renders
         _settled(hub_page)
@@ -4305,13 +4446,16 @@ class TestPhone:
         _expand_first_result(phone)
         details = card.locator('.sr-details')
         expect(details).to_contain_text('Variants')
-        # The long example (a literal <script> payload) wraps, the pictogram is small.
+        # The long example (a literal <script> payload) wraps; the
+        # pictogram is small, at the right of the concept box.
         expect(details).to_contain_text('dangerous')
         _fits_the_phone(phone)
-        assert abs(details.bounding_box()['x'] - card.locator('.concept-inner').bounding_box()['x']) <= 2
-        picto = details.locator('img.sr-picto')
+        box = card.locator('.concept-inner').bounding_box()
+        assert abs(details.bounding_box()['x'] - box['x']) <= 2
+        picto = card.locator('.concept-inner img.sr-picto')
         expect(picto).to_be_visible()
-        assert picto.bounding_box()['width'] <= 48
+        p = picto.bounding_box()
+        assert p['width'] <= 48 and p['x'] + p['width'] <= box['x'] + box['width'] + 0.5
 
     def test_the_concept_page_graph_and_text(self, phone: Page):
         _search(phone, 'tail')

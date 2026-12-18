@@ -23,12 +23,12 @@ render_tex = _mod.render_tex
 
 
 def _seed_db(path: Path) -> None:
-    """Two languages plus 'mul'; CILI, PWN, three wordnets and a kinship release."""
+    """Two languages plus 'mul'; CILI, three wordnets and a kinship release."""
     con = sqlite3.connect(path)
     con.executescript(SCHEMA)
     for rowid, code in enumerate(["en", "ja", "mul"], 1):
         con.execute("INSERT INTO languages (rowid, code) VALUES (?, ?)", (rowid, code))
-    for code in ["cili", "pwn", "oewn", "wnja", "tufs-ja",
+    for code in ["cili", "oewn", "wnja", "tufs-ja",
                  "omw-kin", "omw-kin-en", "omw-kin-ja"]:
         con.execute("INSERT INTO resources (code, version) VALUES (?, '0.1')",
                     (code,))
@@ -99,7 +99,16 @@ def test_coverage_counts_languages_and_wordnets(tmp_path):
     assert cygnet["languages"] == 2       # 'mul' is not a language
     assert cygnet["wordnets"] == 4        # oewn, wnja, tufs-ja, and omw-kin once
     assert cygnet["tufs"] == 1
-    assert cygnet["lexicons"] == 6        # every resource but cili and pwn
+    assert cygnet["lexicons"] == 6        # every resource but cili
+
+
+def test_only_the_builds_non_wordnets_are_left_out():
+    """The paper leaves out what the build does (CILI, GlossTag, the
+    machine-translated glosses), and no longer a 'pwn' row: there is no
+    PWN resource."""
+    from cygnet_build.merge import NOT_WORDNETS
+    assert _mod.NOT_WORDNETS == set(NOT_WORDNETS)
+    assert "pwn" not in _mod.NOT_WORDNETS
 
 
 def test_examples_use_only_planned_files(tmp_path):

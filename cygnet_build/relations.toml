@@ -11,8 +11,14 @@
 #                  indentation).  Parents are types in their own right: a
 #                  source that says only "meronym" gives meronym_of.
 #   symmetric      X r Y implies Y r X; stored once, from the lower id.
-#   label          English label of X -> Y.
-#   inverse_label  English label of Y -> X ("class hypernym of").
+#   label          English label of X -> Y, as X sees it: "dog hyponym of
+#                  animal".  The page's text view labels a relation of the
+#                  item shown with it when the item is the source.
+#   inverse_label  English label of Y -> X, as Y sees it: "animal hypernym
+#                  of dog".  The pair reads naturally from either end
+#                  ("part of"/"has part", "metaphor of"/"metaphor to");
+#                  a symmetric relation has the same label both ways.  A
+#                  graph edge takes the label for the way it is drawn.
 #   lmf            WN-LMF relType names (and legacy aliases) that mean this
 #                  relation as written: X <lmf> Y is X <name> Y.
 #   lmf_inverse    names that mean it the other way round: X <lmf_inverse> Y
@@ -21,8 +27,11 @@
 #                  relations.json put it and its subtypes in (taxonomy,
 #                  parts, opposites, similarity, attributes, events,
 #                  classifiers, extensions).
-#   colour         the colour the page draws it in (a subtype without one
-#                  takes its parent's).
+#   colour         the colour the page draws it in (graph edges, the text
+#                  view's labels).  Every relation has its own, chosen to be
+#                  clearly different (CIEDE2000 distance over 13 from every
+#                  other relation of its kind, contrast over 3:1 on white);
+#                  a subtype without one would take its parent's.
 #   labels, inverse_labels
 #                  label and inverse_label in other languages, by language
 #                  code (the page shows them in that display language).
@@ -40,7 +49,7 @@
 [concept.hyponym_of]
 symmetric = false
 category = "taxonomy"
-colour = "#2563eb"
+colour = "#003c69"
 labels = { ja = "下位語" }
 inverse_labels = { ja = "上位語" }
 label = "hyponym of"
@@ -49,18 +58,18 @@ inverse_label = "hypernym of"
 [concept.class_hyponym_of]
 parent = "hyponym_of"
 symmetric = false
-colour = "#3b82f6"
+colour = "#2563eb"
 labels = { ja = "下位語" }
 inverse_labels = { ja = "上位語" }
-label = "class hyponym of"
-inverse_label = "class hypernym of"
+label = "hyponym of"
+inverse_label = "hypernym of"
 lmf = ["hypernym", "class_hypernym"]
 lmf_inverse = ["hyponym", "class_hyponym"]
 
 [concept.instance_hyponym_of]
 parent = "hyponym_of"
 symmetric = false
-colour = "#6366f1"
+colour = "#0096f0"
 labels = { ja = "事例" }
 inverse_labels = { ja = "事例あり" }
 label = "instance of"
@@ -71,16 +80,16 @@ lmf_inverse = ["instance_hyponym"]
 [concept.meronym_of]
 symmetric = false
 category = "parts"
-colour = "#c084fc"
-label = "part or member of"
-inverse_label = "has part or member"
+colour = "#69004b"
+label = "meronym of"
+inverse_label = "holonym of"
 lmf = ["holonym"]
 lmf_inverse = ["meronym"]
 
 [concept.member_meronym_of]
 parent = "meronym_of"
 symmetric = false
-colour = "#8b5cf6"
+colour = "#ff00d2"
 label = "member of"
 inverse_label = "has member"
 lmf = ["holo_member", "member_holonym"]
@@ -89,7 +98,7 @@ lmf_inverse = ["mero_member", "member_meronym"]
 [concept.part_meronym_of]
 parent = "meronym_of"
 symmetric = false
-colour = "#a855f7"
+colour = "#962db4"
 label = "part of"
 inverse_label = "has part"
 lmf = ["holo_part", "part_holonym"]
@@ -98,7 +107,7 @@ lmf_inverse = ["mero_part", "part_meronym"]
 [concept.substance_meronym_of]
 parent = "meronym_of"
 symmetric = false
-colour = "#d946ef"
+colour = "#964b00"
 label = "substance of"
 inverse_label = "made of"
 lmf = ["holo_substance", "substance_holonym"]
@@ -107,16 +116,16 @@ lmf_inverse = ["mero_substance", "substance_meronym"]
 [concept.location_meronym_of]
 parent = "meronym_of"
 symmetric = false
-colour = "#c026d3"
-label = "location in"
-inverse_label = "has location"
+colour = "#0096a5"
+label = "located in"
+inverse_label = "contains"
 lmf = ["holo_location"]
 lmf_inverse = ["mero_location"]
 
 [concept.portion_meronym_of]
 parent = "meronym_of"
 symmetric = false
-colour = "#9333ea"
+colour = "#a587c3"
 label = "portion of"
 inverse_label = "has portion"
 lmf = ["holo_portion"]
@@ -125,7 +134,7 @@ lmf_inverse = ["mero_portion"]
 [concept.opposite]
 symmetric = true
 category = "opposites"
-colour = "#ef4444"
+colour = "#dc2626"
 labels = { ja = "対義語" }
 inverse_labels = { ja = "対義語" }
 label = "opposite of"
@@ -135,7 +144,7 @@ lmf = ["antonym", "opposite"]
 [concept.gradable_opposite]
 parent = "opposite"
 symmetric = true
-colour = "#f87171"
+colour = "#f0690f"
 label = "gradable opposite of"
 inverse_label = "gradable opposite of"
 lmf = ["anto_gradable"]
@@ -143,7 +152,7 @@ lmf = ["anto_gradable"]
 [concept.complementary_opposite]
 parent = "opposite"
 symmetric = true
-colour = "#dc2626"
+colour = "#690000"
 label = "complementary opposite of"
 inverse_label = "complementary opposite of"
 lmf = ["anto_simple"]
@@ -151,7 +160,7 @@ lmf = ["anto_simple"]
 [concept.converse_opposite]
 parent = "opposite"
 symmetric = true
-colour = "#fca5a5"
+colour = "#c3005a"
 label = "converse opposite of"
 inverse_label = "converse opposite of"
 lmf = ["anto_converse"]
@@ -159,7 +168,7 @@ lmf = ["anto_converse"]
 [concept.similar]
 symmetric = true
 category = "similarity"
-colour = "#ec4899"
+colour = "#059669"
 labels = { ja = "類似語" }
 inverse_labels = { ja = "類似語" }
 label = "similar to"
@@ -169,7 +178,7 @@ lmf = ["similar"]
 [concept.see_also]
 symmetric = true
 category = "similarity"
-colour = "#94a3b8"
+colour = "#64748b"
 labels = { ja = "関連語" }
 inverse_labels = { ja = "関連語" }
 label = "see also"
@@ -179,7 +188,7 @@ lmf = ["also"]
 [concept.value_of]
 symmetric = false
 category = "attributes"
-colour = "#f472b6"
+colour = "#c38700"
 label = "value of"
 inverse_label = "has value"
 lmf = ["attribute"]
@@ -189,7 +198,7 @@ target_class = "noun"
 [concept.state_of]
 symmetric = false
 category = "attributes"
-colour = "#0ea5e9"
+colour = "#004b2d"
 label = "state of"
 inverse_label = "has state"
 lmf = ["state_of"]
@@ -198,7 +207,7 @@ lmf_inverse = ["be_in_state"]
 [concept.distinguished_by]
 symmetric = false
 category = "attributes"
-colour = "#06b6d4"
+colour = "#c37887"
 label = "distinguished by"
 inverse_label = "distinguishes"
 lmf = ["in_manner"]
@@ -207,7 +216,7 @@ lmf_inverse = ["manner_of"]
 [concept.causes]
 symmetric = false
 category = "events"
-colour = "#f43f5e"
+colour = "#0000b4"
 labels = { ja = "引き起こし" }
 label = "causes"
 inverse_label = "caused by"
@@ -217,7 +226,7 @@ lmf_inverse = ["is_caused_by", "caused_by"]
 [concept.entails]
 symmetric = false
 category = "events"
-colour = "#14b8a6"
+colour = "#1ea500"
 labels = { ja = "含意" }
 label = "entails"
 inverse_label = "entailed by"
@@ -227,7 +236,7 @@ lmf_inverse = ["is_entailed_by", "entailed_by"]
 [concept.subevent_of]
 symmetric = false
 category = "events"
-colour = "#f59e0b"
+colour = "#788700"
 label = "subevent of"
 inverse_label = "has subevent"
 lmf = ["is_subevent_of"]
@@ -236,7 +245,7 @@ lmf_inverse = ["subevent"]
 [concept.classifier_of]
 symmetric = false
 category = "classifiers"
-colour = "#84cc16"
+colour = "#4b3c00"
 label = "classifier of"
 inverse_label = "classified by"
 lmf = ["classifies"]
@@ -245,7 +254,7 @@ lmf_inverse = ["classified_by"]
 [concept.restrictor_of]
 symmetric = false
 category = "classifiers"
-colour = "#22c55e"
+colour = "#007800"
 label = "restrictor of"
 inverse_label = "restricted by"
 lmf = ["restricts"]
@@ -256,7 +265,7 @@ lmf_inverse = ["restricted_by"]
 [sense.antonym]
 symmetric = true
 category = "opposites"
-colour = "#ef4444"
+colour = "#dc2626"
 labels = { ja = "対義語" }
 inverse_labels = { ja = "対義語" }
 label = "antonym of"
@@ -266,7 +275,7 @@ lmf = ["antonym"]
 [sense.gradable_antonym]
 parent = "antonym"
 symmetric = true
-colour = "#f87171"
+colour = "#f0690f"
 label = "gradable antonym of"
 inverse_label = "gradable antonym of"
 lmf = ["anto_gradable"]
@@ -274,7 +283,7 @@ lmf = ["anto_gradable"]
 [sense.complementary_antonym]
 parent = "antonym"
 symmetric = true
-colour = "#dc2626"
+colour = "#690000"
 label = "complementary antonym of"
 inverse_label = "complementary antonym of"
 lmf = ["anto_simple"]
@@ -282,7 +291,7 @@ lmf = ["anto_simple"]
 [sense.converse_antonym]
 parent = "antonym"
 symmetric = true
-colour = "#fca5a5"
+colour = "#c3005a"
 label = "converse antonym of"
 inverse_label = "converse antonym of"
 lmf = ["anto_converse"]
@@ -290,53 +299,53 @@ lmf = ["anto_converse"]
 [sense.extension_of]
 symmetric = false
 category = "extensions"
-colour = "#f59e0b"
+colour = "#2563eb"
 label = "extension of"
-inverse_label = "extended as"
+inverse_label = "extension to"
 
 [sense.metaphor_of]
 parent = "extension_of"
 symmetric = false
-colour = "#fbbf24"
+colour = "#962db4"
 label = "metaphor of"
-inverse_label = "used as a metaphor in"
+inverse_label = "metaphor to"
 lmf = ["metaphor"]
 lmf_inverse = ["has_metaphor"]
 
 [sense.metonym_of]
 parent = "extension_of"
 symmetric = false
-colour = "#f97316"
+colour = "#059669"
 label = "metonym of"
-inverse_label = "used as a metonym in"
+inverse_label = "metonym to"
 lmf = ["metonym"]
 lmf_inverse = ["has_metonym"]
 
 [sense.synecdoche_of]
 parent = "metonym_of"
 symmetric = false
-colour = "#fb923c"
+colour = "#1ea500"
 label = "synecdoche of"
-inverse_label = "used as a synecdoche in"
+inverse_label = "synecdoche to"
 
 [sense.generalization_of]
 parent = "extension_of"
 symmetric = false
-colour = "#eab308"
+colour = "#c38700"
 label = "generalization of"
-inverse_label = "generalized as"
+inverse_label = "generalization to"
 
 [sense.specialization_of]
 parent = "extension_of"
 symmetric = false
-colour = "#ca8a04"
+colour = "#0096a5"
 label = "specialization of"
-inverse_label = "specialized as"
+inverse_label = "specialization to"
 
 [sense.see_also]
 symmetric = true
 category = "similarity"
-colour = "#94a3b8"
+colour = "#64748b"
 labels = { ja = "関連語" }
 inverse_labels = { ja = "関連語" }
 label = "see also"

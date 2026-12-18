@@ -221,13 +221,100 @@ class TestWebRelations:
     def test_a_top_level_relation_is_its_own_top(self):
         meronym = web_relations()['concept']['meronym_of']
         assert meronym['parent'] is None and meronym['top'] == 'meronym_of'
-        assert meronym['label'] == 'part or member of'
+        assert (meronym['label'], meronym['inverse_label']) == ('meronym of', 'holonym of')
 
     def test_category_and_colour_come_from_the_parent_if_not_given(self):
         web = web_relations()['concept']
         assert web['part_meronym_of']['category'] == web['meronym_of']['category'] == 'parts'
         assert all(entry['colour'] for entry in web.values())
         assert all(entry['category'] for entry in web.values())
+
+    # Every relation's label and inverse label: how it reads from its
+    # source and from its target ("dog hyponym of animal", "animal
+    # hypernym of dog").  Chosen one by one to read naturally as a pair.
+    LABEL_PAIRS = {
+        'concept': {
+            'hyponym_of': ('hyponym of', 'hypernym of'),
+            'class_hyponym_of': ('hyponym of', 'hypernym of'),
+            'instance_hyponym_of': ('instance of', 'has instance'),
+            'meronym_of': ('meronym of', 'holonym of'),
+            'member_meronym_of': ('member of', 'has member'),
+            'part_meronym_of': ('part of', 'has part'),
+            'substance_meronym_of': ('substance of', 'made of'),
+            'location_meronym_of': ('located in', 'contains'),
+            'portion_meronym_of': ('portion of', 'has portion'),
+            'opposite': ('opposite of', 'opposite of'),
+            'gradable_opposite': ('gradable opposite of', 'gradable opposite of'),
+            'complementary_opposite': ('complementary opposite of', 'complementary opposite of'),
+            'converse_opposite': ('converse opposite of', 'converse opposite of'),
+            'similar': ('similar to', 'similar to'),
+            'see_also': ('see also', 'see also'),
+            'value_of': ('value of', 'has value'),
+            'state_of': ('state of', 'has state'),
+            'distinguished_by': ('distinguished by', 'distinguishes'),
+            'causes': ('causes', 'caused by'),
+            'entails': ('entails', 'entailed by'),
+            'subevent_of': ('subevent of', 'has subevent'),
+            'classifier_of': ('classifier of', 'classified by'),
+            'restrictor_of': ('restrictor of', 'restricted by'),
+        },
+        'sense': {
+            'antonym': ('antonym of', 'antonym of'),
+            'gradable_antonym': ('gradable antonym of', 'gradable antonym of'),
+            'complementary_antonym': ('complementary antonym of', 'complementary antonym of'),
+            'converse_antonym': ('converse antonym of', 'converse antonym of'),
+            'extension_of': ('extension of', 'extension to'),
+            'metaphor_of': ('metaphor of', 'metaphor to'),
+            'metonym_of': ('metonym of', 'metonym to'),
+            'synecdoche_of': ('synecdoche of', 'synecdoche to'),
+            'generalization_of': ('generalization of', 'generalization to'),
+            'specialization_of': ('specialization of', 'specialization to'),
+            'see_also': ('see also', 'see also'),
+        },
+    }
+
+    def test_every_relation_has_its_label_pair(self):
+        web = web_relations()
+        for kind in KINDS:
+            assert {name: (e['label'], e['inverse_label']) for name, e in web[kind].items()} \
+                == self.LABEL_PAIRS[kind]
+
+    def test_a_symmetric_relation_reads_the_same_both_ways(self):
+        for kind in KINDS:
+            for name, e in web_relations()[kind].items():
+                if e['symmetric']:
+                    assert e['label'] == e['inverse_label'], name
+
+    @staticmethod
+    def _lab(hex_colour):
+        """CIE L*a*b* (D65) of '#rrggbb'."""
+        def lin(c):
+            c /= 255
+            return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+        r, g, b = (lin(int(hex_colour[i:i + 2], 16)) for i in (1, 3, 5))
+        x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+        y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+        f = lambda t: t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116
+        return 116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))
+
+    def test_every_relation_has_its_own_clearly_different_colour(self):
+        """Each relation of a kind is drawn in its own colour (none taken
+        from its parent), each far from every other (CIE76 distance over
+        20), and dark enough on white for its label (contrast over 3:1)."""
+        import itertools
+        import math
+        reg = registry()
+        for kind in KINDS:
+            for name in reg.names(kind):
+                assert reg.get(kind, name).colour, f'{kind}.{name} has no colour of its own'
+            colours = {name: e['colour'] for name, e in web_relations()[kind].items()}
+            for (a, ca), (b, cb) in itertools.combinations(colours.items(), 2):
+                assert math.dist(self._lab(ca), self._lab(cb)) > 20, (kind, a, ca, b, cb)
+            for name, colour in colours.items():
+                lum = (self._lab(colour)[0] + 16) / 116
+                lum = lum ** 3 if lum ** 3 > 0.008856 else (lum - 16 / 116) / 7.787
+                assert 1.05 / (lum + 0.05) > 3, (kind, name, colour)
 
     def test_labels_in_other_languages(self):
         hyponym = web_relations()['concept']['class_hyponym_of']

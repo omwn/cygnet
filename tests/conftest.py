@@ -389,6 +389,41 @@ def http_server_with_hub(hub_db_dir):
     server.shutdown()
 
 
+def write_parallel_cyg(path: Path) -> Path:
+    """A small synthetic wordnet with several relations between one pair
+    of concepts: fire causes smoke, smoke entails fire (the other way)
+    and fire see_also smoke (symmetric); fire also causes ash (one
+    relation alone).  For the relation graph's parallel edges."""
+    items = [('fire', 'the process of combustion'), ('smoke', 'a cloud of fine particles given off by burning'),
+             ('ash', 'the residue that remains when something is burned')]
+    rels = [('causes', 'fire', 'smoke'), ('entails', 'smoke', 'fire'),
+            ('see_also', 'fire', 'smoke'), ('causes', 'fire', 'ash')]
+    path.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<CygnetResource id="wn-par" label="Test Parallel WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="A synthetic test wordnet." email="test@example.org">\n'
+        '<ConceptLayer>\n' + '\n'.join(f'<Concept id="wn-par.{w}" class="noun"/>' for w, _ in items)
+        + '</ConceptLayer>\n<LexemeLayer>\n'
+        + '\n'.join(f'<Lexeme id="wn-par-{w}-n" language="en"><Wordform form="{w}"/></Lexeme>' for w, _ in items)
+        + '</LexemeLayer>\n<SenseLayer>\n'
+        + '\n'.join(f'<Sense id="wn-par-{w}-s" signifier="wn-par-{w}-n" signified="wn-par.{w}"/>' for w, _ in items)
+        + '</SenseLayer>\n<GlossLayer>\n'
+        + '\n'.join(f'<Gloss definiendum="wn-par.{w}" language="en">{g}</Gloss>' for w, g in items)
+        + '</GlossLayer>\n<ConceptRelationLayer>\n'
+        + '\n'.join(f'<ConceptRelation relation_type="{r}" source="wn-par.{a}" target="wn-par.{b}"/>' for r, a, b in rels)
+        + '</ConceptRelationLayer>\n</CygnetResource>\n', encoding='utf-8')
+    return path
+
+
+@pytest.fixture(scope='session')
+def http_server_with_parallel(tmp_path_factory):
+    """wn-en + the synthetic wn-par (write_parallel_cyg()), from its static data."""
+    par = write_parallel_cyg(tmp_path_factory.mktemp('par_cyg') / 'wn-par.cyg')
+    serve_dir = _serve_dir_of(tmp_path_factory, 'serve_parallel', [_WORDNETS_DIR / 'wn-en.cyg', par])
+    server, url = _start_server(str(serve_dir))
+    yield url
+    server.shutdown()
+
+
 @pytest.fixture(scope='session')
 def http_server_with_parts(parts_db_dir):
     """The wn-parts build, from its static data."""
