@@ -1156,3 +1156,23 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
   are retried); a gloss no engine translates counts as failed.  The two
   wnja glosses: 極限に至る -> "To the limit.", 無理矢理起こす -> "I'll force
   you to do it." (the second is wrong: "wake forcibly").
+- **Search pictogram, graph and text view, relation labels and colours**
+  (done 2026-12-18): a search result's pictogram is back at the right of
+  its concept box (no background), part of the box's link, not a link to
+  ARASAAC.  The relation graph has no fit button; edges between the same
+  two nodes are curves bowed apart, labels apart.  Every relation has its
+  own, clearly different colour (relations.toml; the text view's labels
+  too), and label/inverse_label pairs that read from either end
+  ("hyponym of"/"hypernym of", "part of"/"has part", "metaphor
+  of"/"metaphor to"); the text view has no arrows.  The paper tooling no
+  longer leaves out a `pwn` row.  Screenshots:
+  `notes/screenshots/search-picto-*.png`, `graph-parallel-*.png`,
+  `relations-text-labels-*.png`, `relations-text-hypernyms-*.png`.
+- **Derivation, pertainyms and sense `similar` kept** (done 2026-12-18):
+  WN-LMF `derivation` is a symmetric sense relation `derivation`
+  (category morphology) that the cleaner writes as `zero_derivation` (the
+  same lemma, ignoring case) or `morphological_derivation`; `pertainym`
+  is `pertainym_of` (atomic pertainym_of atom); sense `similar` is kept.
+  `similar` reads "similar".  On OEWN 2025+: 37,303 derivation pairs
+  (74,606 links, both ways), 9,738 zero, 27,565 morphological; 8,067
+  pertainyms.  Concept-level derivation and pertainym stay dropped.

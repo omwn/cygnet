@@ -177,8 +177,8 @@ The relation registry, `cygnet_build/relations.toml`, is the one source of relat
  "format": 1,
  "concept": {
   "meronym_of": {"parent": null, "top": "meronym_of", "symmetric": false,
-                 "label": "part or member of", "inverse_label": "has part or member",
-                 "category": "parts", "colour": "#c084fc"},
+                 "label": "meronym of", "inverse_label": "holonym of",
+                 "category": "parts", "colour": "#69004b"},
   "part_meronym_of": {"parent": "meronym_of", "top": "meronym_of", ...,
                       "label": "part of", "inverse_label": "has part", ...},
   ...
@@ -192,36 +192,39 @@ The relation registry, `cygnet_build/relations.toml`, is the one source of relat
 | `parent` | The relation this one is a subtype of (`relation_types.parent_rowid`) |
 | `top` | The relation without a parent it comes under: the page groups by it |
 | `symmetric` | Stored once and read the same from both ends |
-| `label`, `inverse_label` | How the relation reads from its source, and from its target |
+| `label`, `inverse_label` | How the relation reads from its source, and from its target: a pair that reads naturally from either end ("hyponym of" / "hypernym of", "part of" / "has part", "metaphor of" / "metaphor to"); one label both ways for a symmetric relation |
 | `labels`, `inverse_labels` | The same in other languages, by code (`{"ja": "下位語"}`), where the registry has them |
 | `category` | The group heading (the top-level relation's) |
-| `colour` | Graph edges and legend (the nearest ancestor's where the relation has none) |
+| `colour` | Graph edges and the text view's labels.  Every relation has its own, clearly different from the others of its kind (the registry's comment says how far; `tests/test_relations_registry.py` checks it); a relation without one would take its nearest ancestor's |
 
 Relations are shown as a graph or as text, one choice (`relationsView`, Settings, and a Graph/Text toggle by every list of relations: the concept view's, a sense's in its drop-down and on the sense view).  There is no "hidden" choice.
 
-**Text** (`renderRelationTree()`) follows the relation hierarchy in registry order (`relations.toml`, the paper's relation table): a family (`top`) with subtypes has a heading (Hypernymy, Meronymy, Opposites, Antonyms, Extensions) with its relations nested under it, the relation itself first and subtypes indented by depth; a family without subtypes is a row on its own.  A row is one relation read one way (`data-relation`, `data-dir`), labelled with the graph's edge label (below): "→ hypernym of (class): dog" (this concept is hypernym of dog), "← hypernym of (class): entity" (entity is hypernym of this), "similar to: bright" (symmetric).  The tooltip spells it out.  A row shows 10 items, then "…N more".  The graph (below) orders a concept's neighbours by the same top-level relations and directions.
+**Text** (`renderRelationTree()`) follows the relation hierarchy in registry order (`relations.toml`, the paper's relation table): a family (`top`) with subtypes has a heading (Hypernymy, Meronymy, Opposites, Antonyms, Extensions, Derivation) with its relations nested under it, the relation itself first and subtypes indented by depth; a family without subtypes is a row on its own.  A row is one relation read one way from the item shown (`data-relation`, `data-dir`), with no arrows, labelled (`textRelLabel()`) with the registry's `label` where the item is the stored source (`data-dir="out"`: "hyponym of: animal", "part of: dog", "metaphor of: …", "pertainym of: atom"), its `inverse_label` where it is the target (`in`: "hypernym of: dog", "has part: tail", "metaphor to: …", "has pertainym: atomic"), and the one label of a symmetric relation (`sym`: "similar: bright", "derivation (zero): fish").  Rows that read from the source come first.  The label is in the relation's colour, as its graph edges are; the tooltip spells it out ("this has part each of these").  A row shows 10 items, then "…N more".  The graph (below) orders a concept's neighbours by the same top-level relations and directions.
 
 ### The relation graph (`RelationGraph`)
 
 One React component, defined outside `App`, draws a concept's relations (the concept view) and a sense's (in a search result's drop-down, and on the sense view: whenever the sense has sense relations).  It is mounted only when shown, keyed by the item it starts from, and memoised: an `App` render that does not change its start, links, language or `relations.json` does not touch it.  With *Text* chosen it is not mounted at all.  Nothing is written above or below it: no counts, no notes, no help.
 
 - **Nodes** look like a search result's concept box: the word (a concept's label, a sense's lemma), a language badge when it is not in the display language, the class and the gloss, as "**dog** · *noun* · a domesticated …", wrapped (`wrapRuns()`) at 172 px (140 on a phone; narrower in a narrow box) to at most 4 lines (3 on a phone), the last cut with an ellipsis; the whole text is the node's `aria-label` and tooltip.  Every node is drawn the same way; the one the graph started from (`data-rg-start`) only has a darker border.  Each node's record is read once it is on screen (`loadConceptItem()`, `loadSenseItem()`: the class, the glosses and its links); until then it shows what it has, greyed.
-- **Edges**: one for each relation between two nodes on screen, coloured by the relation (`colour`), and drawn one way only (`edgeEnds()`), so that its label reads along the arrow, "tail *label* head", whichever end it is seen from:
+- **Edges**: one for each relation between two nodes on screen, coloured by the relation (`colour`), and drawn one way only (`edgeEnds()`), so that its label reads along the arrow, "tail *label* head", whichever end it is seen from.  The label is the registry's: `label` where the edge is drawn as stored, `inverse_label` where it is drawn against it, so it is the label the text view gives the tail's row:
 
   | Relation | Label | Arrow |
   |---|---|---|
-  | `hyponym_of`, `class_hyponym_of` | hypernym of, hypernym of (class) | hypernym → hyponym (against the stored direction) |
+  | `hyponym_of`, `class_hyponym_of` | hypernym of | hypernym → hyponym (against the stored direction) |
   | `instance_hyponym_of` | instance of | instance → class (as stored) |
-  | `meronym_of`, `part_`/`member_`/`substance_`/`location_`/`portion_meronym_of` | meronym of, meronym of (part) … | part → whole (as stored) |
-  | `opposite`, `gradable_`/`complementary_`/`converse_opposite` | opposite of, opposite of (gradable) … | none (symmetric) |
-  | `antonym`, `gradable_`/`complementary_`/`converse_antonym` (sense) | antonym of, antonym of (gradable) … | none (symmetric) |
-  | `similar`, `see_also` | similar to, see also | none (symmetric) |
+  | `meronym_of`, `part_`/`member_`/`substance_`/`location_`/`portion_meronym_of` | meronym of, part of, member of, substance of, located in, portion of | part → whole (as stored) |
+  | `opposite`, `gradable_`/`complementary_`/`converse_opposite` | opposite of, gradable opposite of … | none (symmetric) |
+  | `antonym`, `gradable_`/`complementary_`/`converse_antonym` (sense) | antonym of, gradable antonym of … | none (symmetric) |
+  | `similar` (concept and sense), `see_also` | similar, see also | none (symmetric) |
+  | `derivation`, `zero_derivation`, `morphological_derivation` (sense) | derivation, derivation (zero), derivation (morphological) | none (symmetric) |
+  | `pertainym_of` (sense) | pertainym of | adjective or adverb → the word it pertains to (as stored) |
   | `value_of`, `state_of`, `distinguished_by`, `causes`, `entails`, `subevent_of`, `classifier_of`, `restrictor_of` | the registry's label | source → target (as stored) |
   | `extension_of`, `metaphor_of`, `metonym_of`, `synecdoche_of`, `generalization_of`, `specialization_of` (sense) | extension to, metaphor to, metonym to, synecdoche to, generalization to, specialization to | the extended sense's source → the extension (against the stored direction) |
 
-  The sense extensions read the other way from the rest ("metaphor to", not "of"), so they are drawn from the stored target to the stored source.  Instance hyponymy keeps its stored direction ("poodle instance of dog"), so its arrow points up while a class hypernym's points down.  A display language with registry labels takes its own: the `inverse_labels` where the edge is drawn against the stored direction (上位語), else `labels`.  `edgeLabel()` makes the labels and `isReversedRel()` says which relations are drawn reversed; `window._relTestHook` has both.  A label sits a third of the way along its edge from the end with fewer edges, or in the middle of a short edge.
+  The sense extensions read the other way from the rest ("metaphor to", the inverse label), so they are drawn from the stored target to the stored source.  Instance hyponymy keeps its stored direction ("poodle instance of dog"), so its arrow points up while a class hypernym's points down.  A display language with registry labels takes its own: the `inverse_labels` where the edge is drawn against the stored direction (上位語), else `labels`.  `edgeLabel()` makes the labels and `isReversedRel()` says which relations are drawn reversed; `window._relTestHook` has both (and `textLabel()`, the text view's).  A label sits a third of the way along its edge from the end with fewer edges, or in the middle of a short edge.
+- **Parallel edges**: several edges between the same two nodes (two relations, or one each way) are quadratic curves bowed apart (`edgeGeometry()`): `rebuild()` gives each of a pair's edges a `bend` from −(n−1)/2 to (n−1)/2 in registry order (`data-bend`), which bows it `bend` × `RG.bendGap` (30 px apart at the middle) to one side of the straight line, the sides taken from the pair in id order so that edges drawn either way part; its label moves along it by `bend` × 2 × `RG.labelStep` of its length, so labels are apart on a vertical edge as well as a level one.  A lone edge is a straight line.
 - **Shape**: fixed, not fitted to the nodes: 16:10 (`RG.aspect`), 300 to 620 px high; on a phone (narrower than 600 px) taller than wide, width × 1.28 up to 440 px.  Nodes may lie outside it; when the simulation first settles, and when the graph's shape changes (full screen, a new width), the view zooms out to show them all (`fit()`, never past 100%), unless it was zoomed by hand.
-- **Zoom and pan**: buttons in the bottom right corner (`.rg-view-ctl`, square and grey, unlike the round coloured + and −): zoom in, zoom out (×1.25, from 25% to 300%), fit, and full screen.  The view is a transform on `g.rg-view`; the `<svg>` carries `data-zoom` and `data-pan`.  So that the page still scrolls past the graph: the wheel zooms only with Ctrl or ⌘ held (as a trackpad pinch sends it) or in full screen, else it scrolls the page; dragging the background with a mouse pans; a finger on the background scrolls the page, except in full screen, where it pans; two fingers anywhere on the graph pinch to zoom.
+- **Zoom and pan**: buttons in the bottom right corner (`.rg-view-ctl`, square and grey, unlike the round coloured + and −): zoom in, zoom out (×1.25, from 25% to 300%) and full screen.  There is no button to zoom to a set level; the view fits itself to the nodes as below.  The view is a transform on `g.rg-view`; the `<svg>` carries `data-zoom` and `data-pan`.  So that the page still scrolls past the graph: the wheel zooms only with Ctrl or ⌘ held (as a trackpad pinch sends it) or in full screen, else it scrolls the page; dragging the background with a mouse pans; a finger on the background scrolls the page, except in full screen, where it pans; two fingers anywhere on the graph pinch to zoom.
 - **Full screen**: the Fullscreen API on the graph's box; where there is none (iOS Safari), a fixed overlay over the page (`.rg-overlay`; `window._graphForceOverlay` forces it for tests).  The graph fills the screen (`data-full` is `native` or `overlay`); Esc or the button leaves.  Following a node leaves full screen first.
 - **Limit**: at most `RG.maxNodes` (24) nodes, `RG.maxNodesNarrow` (10) below 600 px: about as many as a reader can follow with their labels.  Cost is not the reason: simulating 24 nodes to rest takes about 20 ms.
 - **Filling** (`neighbourOrder()`): the first view fills up to the limit with the start's neighbours: its hypernyms, then its hyponyms up to 60% of the room, then the other relations in turn (one of each, round and round), then the rest of the hyponyms.
@@ -304,7 +307,7 @@ The footer is `local.json`'s `footer`.  Cygnet's own is "An Open Multilingual Wo
 
 ### Search results
 
-Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss), outlined too, which is its own link to the concept view and goes grey on hover.  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), the pictogram, variants, synonyms, examples and sense relations.  The pictogram is shown only there, not on the closed card.  On a narrow screen the lemma is above the concept box.  *Compact results* (Settings) keeps the layout and tightens the spacing.
+Results are grouped by language, then by class.  A result card (`.sense-box`, outlined with a thin grey line) has two parts: the lemma with its sense index, then the concept box (`.concept-inner`: label, class, gloss, and the pictogram at its right, 48 px, at the top), outlined too, which is its own link to the concept view and goes grey on hover.  The pictogram (`img.sr-picto`, no background) is part of the concept box's link: clicking it opens the concept, as clicking the box does (it does not link to ARASAAC there; the concept view's does).  Clicking elsewhere on the card opens its drop-down (`.sr-details`), which sits under the concept box, lined up with it, and holds the pronunciations (unless turned off in Settings), variants, synonyms, examples and sense relations.  On a narrow screen the lemma is above the concept box.  *Compact results* (Settings) keeps the layout and tightens the spacing; its pictograms are 28 px, a little taller than a line.
 
 ### Phones and touch screens
 
@@ -322,7 +325,7 @@ Below Tailwind's `sm` breakpoint (640 px) the page is laid out for a phone; the 
 
 ## ARASAAC images
 
-The `arasaac_id` column of `concepts` in `cygnet.db` gives a concept its ARASAAC pictogram ID.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss; a search result only in its open drop-down.
+The `arasaac_id` column of `concepts` in `cygnet.db` gives a concept its ARASAAC pictogram ID.  A concept with none borrows the pictogram of a hypernym (a `hyponym_of` relation or one under it), else of a `similar` concept (`PICTOGRAM_VIA` in `cygnet_build/merge.py`; `arv` in the static data), shown in greyscale.  Pictograms have no box or background.  The concept view shows them beside the gloss, linked to ARASAAC; a search result at the right of its concept box, part of the box's link.
 
 Image URL pattern: `https://static.arasaac.org/pictograms/{id}/{id}_500.png`
 Attribution link: `https://arasaac.org/en/pictograms/{id}/`
@@ -333,7 +336,7 @@ Attribution link: `https://arasaac.org/en/pictograms/{id}/`
 
 UI tests live in `tests/test_ui.py` and use Playwright (Chromium).  The test fixture in `tests/conftest.py`:
 
-1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral, a pronunciation; that build makes mouse, i9, a core concept; and, for the relation graph's performance test, a synthetic `wn-hub.cyg` written by `write_hub_cyg()`: "hub" with 560 hyponyms, 30 similar concepts and 20 parts)
+1. Builds a small DB from `tests/wordnets/wn-en.cyg` + `wn-fr.cyg` (and, for the schema-2 display tests, `wn-parts.cyg`: a part and an untyped meronym, a truncated gloss, a numeral, a pronunciation; that build makes mouse, i9, a core concept; and, for the relation graph's performance test, a synthetic `wn-hub.cyg` written by `write_hub_cyg()`: "hub" with 560 hyponyms, 30 similar concepts and 20 parts; and, for parallel edges and the morphological sense relations, `wn-par.cyg` written by `write_parallel_cyg()`: fire causes smoke, smoke entails fire, fire see also smoke, fire causes ash; smoke n / smoke v a zero derivation, smoke v / smoker a morphological one, smoky a pertainym of smoke)
 2. Gzips both DBs
 3. Copies `web/index.html`, `web/relations.json`, and the gzipped DBs into a temp directory
 4. Starts a local HTTP server on port 9877 serving that directory
