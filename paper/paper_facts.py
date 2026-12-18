@@ -53,8 +53,10 @@ from cygnet_build.wordnets import OLD_MUL_KEY, WordnetSource, load_wordnets
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Resources that are not wordnets: the concept index, the sense-tagged
-# glosses (GlossTag) and the implicit PWN.
-NOT_WORDNETS = {"cili", "glosstag", "pwn"}
+# glosses (GlossTag) and the machine-translated glosses.  The databases of
+# earlier releases (the paper's among them) also have a row 'pwn', which
+# their CILI concepts cited; a build now has none.
+NOT_WORDNETS = {"cili", "glosstag", "mtg", "pwn"}
 # Wordnets not in the release the paper describes, though a later build may
 # hold them.  dn is DanNet: wordnets.toml has it in place of omw-da since
 # schema 2, but the paper's build did not.
@@ -193,7 +195,7 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         Facts under 'cygnet': languages (excluding 'mul', counting the
         SAME_LANGUAGE pairs once), wordnets (each multilingual release counted
         once), tufs (TUFS vocabularies among the wordnets), lexicons (every
-        resource but CILI and PWN), and table sizes under the keys of
+        resource that is not a wordnet: NOT_WORDNETS), and table sizes under the keys of
         SIZE_TABLES.  A database of schema 1 (an earlier release) is read
         under its own table names.
     """

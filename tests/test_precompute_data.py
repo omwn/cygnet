@@ -693,14 +693,14 @@ class TestWriteOriginalIds:
 
     def test_wordnets_share_the_key_their_ids_end_in(self, builder_precompute, tmp_path):
         b = builder_precompute
-        b._insert_prov('concepts', b.animal_rowid, [('pwn', '3.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
+        b._insert_prov('concepts', b.animal_rowid, [('cili', '1.0', '0042-n'), ('wn-d', '1.0', 'wn-d-0042-n')])
         b._insert_prov(CONCEPT_IDS, b.dog_rowid, [('wn-b', '2.0', 'wn-b-0042-n'), ('wn-c', '1.0', 'wn-c-0042-n')])
 
         entry = b.write_original_ids(tmp_path, VERSION)
 
-        pwn, wn_b, wn_c, wn_d = (entry['names'].index(code) for code in ('pwn', 'wn-b', 'wn-c', 'wn-d'))
+        cili, wn_b, wn_c, wn_d = (entry['names'].index(code) for code in ('cili', 'wn-b', 'wn-c', 'wn-d'))
         assert _pack(tmp_path, 'ids')['0042-n'] == sorted(
-            [[b.animal_rowid, [wn_d], [pwn]], [b.dog_rowid, sorted([wn_b, wn_c])]])
+            [[b.animal_rowid, [wn_d], [cili]], [b.dog_rowid, sorted([wn_b, wn_c])]])
 
     def test_an_id_that_does_not_begin_with_its_wordnet_is_keyed_whole(self, builder_precompute, tmp_path):
         b = builder_precompute
@@ -786,19 +786,19 @@ class TestWriteManifest:
 
     def test_the_wordnet_count_leaves_out_the_resources_that_are_not_wordnets(
             self, builder_precompute, tmp_path):
-        """CILI, PWN, the GlossTag layer and the machine-translated glosses
+        """CILI, the GlossTag layer and the machine-translated glosses
         (resource mtg, one however many translation files) are not counted
         as wordnets."""
         builder_precompute.write_manifest(tmp_path / 'before', VERSION)
         before = json.loads((tmp_path / 'before' / 'manifest.json').read_text())['stats']['wordnets']
-        for code in ('cili', 'pwn', 'glosstag', 'mtg'):
+        for code in ('cili', 'glosstag', 'mtg'):
             builder_precompute.cur.execute('INSERT INTO resources (code, version, label) VALUES (?, ?, ?)',
                                            (code, '1', code))
         builder_precompute.write_manifest(tmp_path / 'after', VERSION)
         manifest = json.loads((tmp_path / 'after' / 'manifest.json').read_text())
         assert manifest['stats']['wordnets'] == before
-        assert {'cili', 'pwn', 'glosstag', 'mtg'} <= {r['code'] for r in manifest['resources']}
-        assert set(NOT_WORDNETS) == {'cili', 'glosstag', 'pwn', 'mtg'}
+        assert {'cili', 'glosstag', 'mtg'} <= {r['code'] for r in manifest['resources']}
+        assert set(NOT_WORDNETS) == {'cili', 'glosstag', 'mtg'}
 
     def test_the_page_leaves_out_the_same_resources(self):
         """web/index.html counts without a manifest (database mode) as the

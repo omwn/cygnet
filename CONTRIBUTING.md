@@ -89,7 +89,7 @@ relations (`domain_topic`, `derivation`, `pertainym`, the semantic roles,
 ...) are dropped, and counted per type in the cleaning log.
 
 **`id`** — A short, 3–7 character lowercase ASCII identifier for the lexicon
-(e.g. `pwn`, `bhsind`). Lexicon IDs are persistent across versions and
+(e.g. `oewn`, `bhsind`). Lexicon IDs are persistent across versions and
 registered with the ILI maintainers, who keep a list of known IDs. If you do
 not have an ID yet, contact us. For multi-language resources, suffix the ID
 with the language code: e.g. `wnbahasa_zsm`, `wnbahasa_id`.

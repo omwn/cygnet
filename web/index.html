@@ -229,21 +229,19 @@
         // The resources that are not wordnets (merge.py's NOT_WORDNETS): CILI,
         // the sense-tagged glosses (GlossTag) and the machine-translated
         // glosses, which the build makes (one resource, "mtg", however many
-        // translation files), and PWN, which CILI's concepts cite.  The
-        // wordnet count and the Wordnets table leave them out; they are
-        // listed under the table as "Other resources".  Every resource has a
-        // page (its summary): a wordnet's at #/wordnet/<code>, the others'
-        // at #/resource/<code>.
-        const NOT_WORDNETS = ['cili', 'glosstag', 'mtg', 'pwn'];
+        // translation files).  The wordnet count and the Wordnets table leave
+        // them out; they are listed under the table as "Other resources".
+        // Every resource, wordnet or not, has a page (its summary) at
+        // #/resource/<code>.
+        const NOT_WORDNETS = ['cili', 'glosstag', 'mtg'];
         const isWordnet = (code) => !NOT_WORDNETS.includes(code);
         const resourcesThatAreWordnets = (resources) => resources.filter(r => isWordnet(r.code));
-        const resourceHash = (code) => `#/${isWordnet(code) ? 'wordnet' : 'resource'}/${code}`;
+        const resourceHash = (code) => `#/resource/${code}`;
         // What each of the other resources is, in a line.
         const RESOURCE_ROLES = {
-            cili: 'The concepts the wordnets share (their ILIs), with English glosses from Princeton WordNet 3.0, which are credited to it.',
+            cili: 'The concepts the wordnets share (their ILIs), with English glosses from Princeton WordNet 3.0.',
             glosstag: 'The English glosses of Princeton WordNet 3.0, with their words tagged with their senses.',
             mtg: 'Glosses no source gives in English, machine-translated into English.',
-            pwn: 'The source of the concepts and glosses of CILI, which are credited to it.',
         };
 
         // A gloss the source cut short (glosses.truncated), or a machine
@@ -3804,10 +3802,9 @@
                     if (['about', 'publications', 'wordnets'].includes(tabPath)) {
                         setActiveTab(tabPath);
                         setSelectedWordnet(null);
-                    } else if (tabPath?.startsWith('wordnet/') || tabPath?.startsWith('resource/')) {
-                        // Either opens any resource's page.
+                    } else if (tabPath?.startsWith('resource/')) {
                         setActiveTab('wordnets');
-                        setSelectedWordnet(tabPath.slice(tabPath.indexOf('/') + 1));
+                        setSelectedWordnet(tabPath.slice('resource/'.length));
                     } else {
                         setActiveTab('browser');
                         const params = new URLSearchParams(queryString || '');
@@ -6033,8 +6030,8 @@
                             }
 
                             const sortResources = (col) => setWnSort(s => ({ col, asc: s.col === col ? !s.asc : true }));
-                            // The table lists the wordnets; CILI, GlossTag, the
-                            // machine-translated glosses and PWN are listed under it
+                            // The table lists the wordnets; CILI, GlossTag and the
+                            // machine-translated glosses are listed under it
                             // (NOT_WORDNETS), each linked to its page.
                             const tableResources = resourcesThatAreWordnets(allResources);
                             const otherResources = allResources.filter(r => !isWordnet(r.code))

@@ -307,7 +307,8 @@ and `instance_hyponym_of` under `hyponym_of`; `part_meronym_of` under
 One row per contributing resource, from its `.cyg` header: the wordnets,
 CILI (`cili`) and the machine-translated glosses (`mtg`).  CILI and `mtg`
 are the build's own bookkeeping and have no language.  A resource named
-only in provenance (PWN, which CILI's concepts cite) gets a row of its own.
+in provenance that no header describes gets a bare row of its own (there
+is none in a normal build).
 
 ```sql
 CREATE TABLE resources (
@@ -456,7 +457,7 @@ Which resource each merged item came from.  It has no foreign keys into
 ```sql
 CREATE TABLE prov_resources (
     rowid INTEGER PRIMARY KEY,
-    code  TEXT NOT NULL UNIQUE    -- resources.code: "oewn", "pwn", ...
+    code  TEXT NOT NULL UNIQUE    -- resources.code: "oewn", "cili", ...
 );
 CREATE TABLE prov_tables (
     rowid INTEGER PRIMARY KEY,
@@ -481,8 +482,9 @@ names are the `cygnet.db` tables, and `concept_ids`: a concept's
 `concepts` rows name the resource that brought it in, with its own id for
 it; each other resource with the same concept (the same ILI, say) has a
 `concept_ids` row with its id.  The two together give every source id of
-a concept.  CILI's concepts and glosses are attributed to `pwn` 3.0 with
-the PWN offset, which is where they come from.
+a concept.  CILI's concepts and glosses are attributed to `cili`, with
+the PWN 3.0 synset id the CILI release gives as their origin
+(`00001740-a`) as the original id.
 
 ```sql
 -- Which resources have the concept with rowid 35549?
@@ -534,7 +536,7 @@ files only (`docs/CYG_FORMAT.md`), all from `bin/cyg/`:
 |---|---|---|
 | `<lexicon id>-<version>.cyg` | Step 1 | One source lexicon, cleaned (`cygnet_build/clean.py`); a source given as `.cyg` is validated and copied as it is |
 | `manifest.txt` | Step 1 | The files this build planned, after a line naming the cleaner version; Step 5 ignores any other `.cyg` file there |
-| `cili.cyg` | Step 1 | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to PWN 3.0 |
+| `cili.cyg` | Step 1 | The CILI release (`bin/cili.tsv`): a concept and an English gloss per ILI, attributed to CILI with its PWN 3.0 origin as the original id |
 | `glosstag.cyg` | Step 3 (unless `--without-glosstag`) | The GlossTag layer (resource `glosstag`, not a wordnet): the sense-tagged English gloss of each PWN 3.0 concept, its tagged words naming OEWN senses (`cygnet_build/glosstag.py`) |
 | `translations.cyg.gz` | Fetched from the `translated-glosses` release; Step 4 compares it with the glosses, and brings it up to date with `--with-translate` | The machine-translated glosses of every wordnet (resource `mtg`): English translations of the glosses of concepts without an English gloss, each with `translated_from`, `source_text` and `truncated`, and the MT model in its `Provenance` (`cygnet_build/mtg.py`).  The merge reads only the translations whose source gloss (concept, language, text) is in this build, which Step 5 writes to `bin/cygnets_presynth/translations-selected.cyg.gz` |
 | `translations-status.json` | Step 4 | How many glosses have a translation, were translated or reused, are left for a later run (`pending`), or are in a language the model cannot translate, in all and per wordnet |

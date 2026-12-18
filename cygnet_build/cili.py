@@ -44,9 +44,9 @@ class CiliRow:
     ili: str
     status: str
     superseded_by: str
-    resource: str      # 'pwn'
-    version: str       # '3.0'
-    original_id: str   # PWN synset id, e.g. '00001740-a'
+    origin_resource: str  # 'pwn': the wordnet the ILI was made from
+    origin_version: str   # '3.0'
+    original_id: str      # its synset there, e.g. '00001740-a'
     pos: str           # POS label, from the id's trailing letter
     definition: str
 
@@ -124,7 +124,8 @@ def write_cili_cyg(
 ) -> dict[str, int]:
     """Write CILI as a .cyg file: one concept per ILI (``cili.<ili>``), of
     the class its PWN 3.0 synset's part of speech gives, and its English
-    gloss, both attributed to PWN 3.0, as the CILI release does.
+    gloss, both attributed to CILI, with the PWN 3.0 synset id the CILI
+    release gives (its origin) as their original id.
 
     Args:
         tsv_path: bin/cili.tsv.
@@ -154,7 +155,7 @@ def write_cili_cyg(
             if letter not in cyg.CLASS_OF_POS:
                 raise ValueError(f'{row.ili}: no class for {row.original_id!r}')
             cid = f'cili.{row.ili}'
-            prov = [cyg.Provenance(row.resource, row.version, row.original_id)]
+            prov = [cyg.Provenance(CILI_HEADER.id, CILI_HEADER.version, row.original_id)]
             writer.write(cyg.Concept(cid, cyg.CLASS_OF_POS[letter], row.ili, provenance=prov))
             counts['concepts'] += 1
             if not row.definition:

@@ -332,16 +332,16 @@ def test_glosstag_gloss_is_kept_first_then_cilis_then_oewns(glosstag_files, tmp_
     kept one's provenance, whatever its text."""
     glosses = _english_glosses(_merged(glosstag_files, tmp_path, order))
     # CILI's `Canis' and OEWN's own gloss differ from GlossTag's: their
-    # provenance joins all the same (CILI's is PWN 3.0's)
-    assert glosses['i3'] == ('a member of the genus Canis', ['glosstag', 'oewn', 'pwn'])
-    # CILI's text is the same: its provenance (PWN 3.0) joins
+    # provenance joins all the same
+    assert glosses['i3'] == ('a member of the genus Canis', ['cili', 'glosstag', 'oewn'])
+    # CILI's text is the same: its provenance joins
     assert glosses['i10'] == ('(of a baseball pitch) on the far side of home plate',
-                              ['glosstag', 'pwn'])
+                              ['cili', 'glosstag'])
     # OEWN's text is the same as both
-    assert glosses['i61'] == ('a taxonomic group', ['glosstag', 'oewn', 'pwn'])
+    assert glosses['i61'] == ('a taxonomic group', ['cili', 'glosstag', 'oewn'])
     # No GlossTag gloss: CILI's is kept before OEWN's, which differs
     assert glosses['i60'] == ('one of the persons who compose a social group',
-                              ['oewn', 'pwn'])
+                              ['cili', 'oewn'])
 
 
 @pytest.mark.parametrize('translation_first', [True, False])
@@ -379,8 +379,8 @@ def test_cilis_gloss_is_kept_before_oewns_merged_first(tmp_path):
     db_dir.mkdir()
     build_test_db(db_dir / 'c.db', db_dir / 'p.db', [oewn, tmp_path / 'cili.cyg'])
     glosses = _english_glosses(_open_db(db_dir))
-    assert glosses['i3'] == ("a member of the genus `Canis'", ['oewn', 'pwn'])
-    assert glosses['i61'] == ('a taxonomic group', ['oewn', 'pwn'])
+    assert glosses['i3'] == ("a member of the genus `Canis'", ['cili', 'oewn'])
+    assert glosses['i61'] == ('a taxonomic group', ['cili', 'oewn'])
 
 
 @pytest.mark.parametrize('order', [('cili', 'glosstag', 'oewn'), ('cili', 'oewn', 'glosstag')])

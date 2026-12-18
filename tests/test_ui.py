@@ -1543,7 +1543,7 @@ class TestWordnetsTable:
         self._open_wordnets(page_ready)
         page_ready.locator('tr[data-wordnet="wn-fr"] td').nth(2).click()
         expect(page_ready.locator('[data-testid="wordnet-summary"] h2')).to_have_text('Test French WordNet')
-        assert page_ready.url.endswith('#/wordnet/wn-fr')
+        assert page_ready.url.endswith('#/resource/wn-fr')
 
     def test_versions_have_no_emoji(self, page: Page, http_server):
         """The version is the source's own; a ".🦢" from an older build's
@@ -1602,7 +1602,7 @@ class TestWordnetsTable:
 
 class TestWhatCountsAsAWordnet:
     """The machine-translated glosses (resource mtg, however many
-    translation files), the GlossTag layer, CILI and PWN are not counted as
+    translation files), the GlossTag layer and CILI are not counted as
     wordnets (merge.NOT_WORDNETS); the Wordnets table leaves them out, and
     lists them under it as "Other resources"."""
 
@@ -1659,7 +1659,7 @@ class TestWhatCountsAsAWordnet:
 class TestResourcePages:
     """Every resource has a page (its summary): a wordnet's has its
     coverage, relations and downloads; another resource's (CILI, GlossTag,
-    the machine translations, PWN) says what it is and what it
+    the machine translations) says what it is and what it
     contributes.  The test build has GlossTag's layer, and CILI's row
     (insert_resources() always adds it)."""
 
@@ -1734,7 +1734,7 @@ class TestResourcePages:
         assert page.url.endswith('#/resource/glosstag')
 
     def test_a_wordnet_page_still_has_its_parts(self, page: Page, http_server):
-        page.goto(http_server + '#/wordnet/wn-en')
+        page.goto(http_server + '#/resource/wn-en')
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         summary = page.locator('[data-testid="wordnet-summary"][data-resource="wn-en"]')
         expect(summary).to_be_visible(timeout=10_000)
@@ -1745,11 +1745,22 @@ class TestResourcePages:
         expect(summary.locator('[data-testid="resource-role"]')).to_have_count(0)
         expect(summary.locator('[data-testid="resource-contribution"]')).to_have_count(0)
 
-    def test_an_old_wordnet_link_still_opens_a_resource(self, page: Page, http_server):
-        page.goto(http_server + '#/wordnet/glosstag')
+    def test_there_is_no_wordnet_url(self, page: Page, http_server):
+        """A resource's page, a wordnet's included, is at #/resource/<code>
+        only: #/wordnet/<code> opens none."""
+        page.goto(http_server + '#/wordnet/wn-en')
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        expect(page.locator('[data-testid="resource-summary"][data-resource="glosstag"]')
-               ).to_be_visible(timeout=10_000)
+        page.wait_for_timeout(500)
+        expect(page.locator('[data-testid="wordnet-summary"]')).to_have_count(0)
+        expect(page.locator('[data-testid="resource-summary"]')).to_have_count(0)
+
+    def test_there_is_no_pwn_resource(self, page_ready: Page):
+        """CILI's concepts cite CILI, not PWN: no PWN resource is listed."""
+        page_ready.locator('[data-testid="tabs"] button', has_text='Wordnets').click()
+        page_ready.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
+        expect(page_ready.locator('[data-testid="other-resources"] li[data-resource="pwn"]')
+               ).to_have_count(0)
+        expect(page_ready.locator('tr[data-wordnet="pwn"]')).to_have_count(0)
 
 
 class TestAboutHasNoWordnetsSection:
@@ -2210,14 +2221,14 @@ class TestWordnetSummary:
         ).not_to_be_visible()
 
     def test_summary_url_contains_wordnet_code(self, page_ready: Page):
-        """Navigating to a summary updates the URL hash to #/wordnet/<code>."""
+        """Navigating to a summary updates the URL hash to #/resource/<code>."""
         _open_wordnet_summary(page_ready)
         page_ready.wait_for_timeout(300)
-        assert '/wordnet/' in page_ready.url
+        assert '#/resource/' in page_ready.url
 
     def test_direct_url_loads_summary(self, page: Page, http_server):
-        """Loading #/wordnet/wn-en directly opens the summary page."""
-        page.goto(http_server + '#/wordnet/wn-en')
+        """Loading #/resource/wn-en directly opens the summary page."""
+        page.goto(http_server + '#/resource/wn-en')
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         expect(
             page_ready := page.locator('[data-testid="wordnet-summary"]')
@@ -2284,7 +2295,7 @@ class TestWordnetSummaryLeftOut:
 
     def test_a_wordnet_with_a_concept_without_a_gloss_says_so(self, page: Page, http_server):
         """wn-fr has two concepts; wn-fr-sans-definition-n has no gloss."""
-        page.goto(http_server + '#/wordnet/wn-fr')
+        page.goto(http_server + '#/resource/wn-fr')
 
         note = page.locator('[data-testid="wordnet-left-out"]')
         expect(note).to_contain_text("1 of this wordnet's 2 concepts are not in", timeout=_DB_LOAD_TIMEOUT)
@@ -2292,7 +2303,7 @@ class TestWordnetSummaryLeftOut:
         expect(note).not_to_contain_text('With them go')
 
     def test_a_wordnet_that_lost_nothing_has_no_note(self, page: Page, http_server):
-        page.goto(http_server + '#/wordnet/wn-en')
+        page.goto(http_server + '#/resource/wn-en')
 
         expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
             'Concept relations', timeout=_DB_LOAD_TIMEOUT)
@@ -2301,7 +2312,7 @@ class TestWordnetSummaryLeftOut:
     def test_a_wordnet_without_a_summary_says_there_are_no_details(self, page: Page, http_server):
         page.route('**/summaries/wn-en.json*', lambda route: route.fulfill(status=404, body='Not found'))
 
-        page.goto(http_server + '#/wordnet/wn-en')
+        page.goto(http_server + '#/resource/wn-en')
 
         summary = page.locator('[data-testid="wordnet-summary"]')
         expect(summary.locator('[data-testid="wordnet-no-summary"]')).to_contain_text(
@@ -2309,7 +2320,7 @@ class TestWordnetSummaryLeftOut:
         expect(summary).not_to_contain_text('Concept relations')
 
     def test_a_wordnet_with_a_summary_does_not_say_so(self, page: Page, http_server):
-        page.goto(http_server + '#/wordnet/wn-en')
+        page.goto(http_server + '#/resource/wn-en')
 
         expect(page.locator('[data-testid="wordnet-summary"]')).to_contain_text(
             'Concept relations', timeout=_DB_LOAD_TIMEOUT)
@@ -2361,7 +2372,7 @@ class TestWordnetSummaryLeftOut:
             route.fulfill(json=summary)
         page.route('**/summaries/wn-en.json*', with_examples_left_out)
 
-        page.goto(http_server + '#/wordnet/wn-en')
+        page.goto(http_server + '#/resource/wn-en')
 
         note = page.locator('[data-testid="wordnet-left-out"]')
         expect(note).to_contain_text("3 of the source's 7 examples are not shown", timeout=_DB_LOAD_TIMEOUT)
@@ -4465,7 +4476,7 @@ class TestPhone:
         expect(phone.locator('tr[data-wordnet]').first).to_have_attribute('data-wordnet', 'wn-fr')
 
     def test_a_wordnet_summary(self, phone: Page):
-        phone.goto(f'{_site(phone)}/#/wordnet/wn-parts')
+        phone.goto(f'{_site(phone)}/#/resource/wn-parts')
         phone.reload()
         summary = phone.locator('[data-testid="wordnet-summary"]')
         summary.wait_for(timeout=_DB_LOAD_TIMEOUT)

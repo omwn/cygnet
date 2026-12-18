@@ -47,7 +47,6 @@ from cygnet_build.format import cyg
 from cygnet_build.graph import FORMAT as GRAPH_FORMAT
 from cygnet_build.graph import MAGIC as GRAPH_MAGIC
 from cygnet_build.graph import REVERSED as GRAPH_REVERSED
-from cygnet_build.licences import normalise_licence
 from cygnet_build.lmf import (
     CONFIDENCE_THRESHOLD,
     PARSER_OPTIONS,
@@ -272,27 +271,11 @@ def english_gloss_rank(resource: str) -> int:
     except ValueError:
         return len(ENGLISH_GLOSS_PRIORITY)
 
-# Resources named in provenance that no .cyg header describes.
-IMPLICIT_RESOURCES = {
-    'pwn': {
-        'version': '3.0',
-        'label': 'Princeton WordNet',
-        'language': 'en',
-        'url': 'https://wordnet.princeton.edu/',
-        'licence': 'wordnet',
-        'citation': (
-            'Christiane Fellbaum (Ed.) 1998 '
-            'WordNet: An electronic lexical database. MIT Press.'
-        ),
-    },
-}
-
 # The resources that are not wordnets, which the manifest's stats.wordnets
 # leaves out: the build's own (CILI, the sense-tagged glosses, and the
 # machine-translated glosses, one resource however many translation files
-# there are) and PWN, which
-# CILI's concepts cite.  web/index.html has the same list (NOT_WORDNETS).
-NOT_WORDNETS = (*BOOKKEEPING_RESOURCES, *IMPLICIT_RESOURCES)
+# there are).  web/index.html has the same list (NOT_WORDNETS).
+NOT_WORDNETS = BOOKKEEPING_RESOURCES
 
 # Resources with a documented, systematic hypernym-direction bug in their
 # source data, ordered WORST FIRST, that ISN'T corrected automatically by
@@ -2769,8 +2752,8 @@ class MergeBuilder:
 
     def insert_resources(self) -> None:
         """Write the resources: one per .cyg file merged (its header), plus
-        those only named in provenance (IMPLICIT_RESOURCES), with the
-        number of concepts and senses each contributes."""
+        a bare row for any resource named in provenance that no header
+        describes, with the number of concepts and senses each contributes."""
         for header in self._resources.values():
             language = None if header.id in BOOKKEEPING_RESOURCES else header.language
             self.cur.execute(
@@ -2791,20 +2774,8 @@ class MergeBuilder:
         self.cur.execute('SELECT code FROM resources')
         existing = {r[0] for r in self.cur.fetchall()}
         for code in sorted(prov_codes - existing):
-            meta = IMPLICIT_RESOURCES.get(code, {})
-            lang = meta.get('language')
-            licence = licence_url = None
-            if meta.get('licence'):
-                licence, licence_url = normalise_licence(meta['licence'])
-            self.cur.execute(
-                'INSERT INTO resources '
-                '(code, version, label, language_rowid, url, licence, licence_url, citation) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                (code, meta.get('version'), meta.get('label'),
-                 self._lang_rowid(lang) if lang else None,
-                 meta.get('url'), licence, licence_url, meta.get('citation')),
-            )
-            print(f'  Added implicit resource: {code}')
+            self.cur.execute('INSERT INTO resources (code) VALUES (?)', (code,))
+            print(f'  Added a resource named only in provenance: {code}')
 
         # Compute per-resource concept and sense coverage
         prov_senses_table = self._prov_table_rowid('senses')
@@ -3311,8 +3282,8 @@ class MergeBuilder:
 
         self.cur.execute('DROP TABLE _sum_senses')
         self.cur.execute('DROP TABLE _sum_concepts')
-        # The other resources (CILI, GlossTag, the machine translations,
-        # PWN, ...): what they contribute, and nothing else.
+        # The other resources (CILI, GlossTag, the machine translations):
+        # what they contribute, and nothing else.
         for (code,) in self.cur.execute('SELECT code FROM resources').fetchall():
             if code in resource_senses:
                 continue

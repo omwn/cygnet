@@ -1128,3 +1128,13 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
   Afrikaans is good; the Bantu models and the Celtic one for Gaelic
   sometimes hallucinate on short glosses (a gd gloss came out as EU
   legislative boilerplate).  Malay now translates with Argos.
+- **No PWN resource** (done 2026-12-18): CILI's concepts and glosses are
+  attributed to `cili` (version 1.0) with the PWN 3.0 synset id CILI gives
+  as their origin (`00001740-a`) as the original id, so `#/search?id=`
+  links by that id still work.  `IMPLICIT_RESOURCES` is gone; a resource
+  named only in provenance would get a bare row.  `NOT_WORDNETS` is
+  `cili`, `glosstag`, `mtg` (merge.py and web/index.html).  The paper
+  tooling still leaves out a `pwn` row, which earlier releases' databases
+  (the paper's) have.
+- **Resource pages at `#/resource/<code>` only** (done 2026-12-18): every
+  resource, wordnets included; `#/wordnet/<code>` no longer opens anything.

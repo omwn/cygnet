@@ -347,9 +347,9 @@ gloss, example or relation.
 
 | Attribute | Type | Req. | Meaning |
 |---|---|---|---|
-| `resource` | NonEmpty | yes | The resource the element came from: a resource id (a source's Lexicon id, `pwn` for CILI's PWN 3.0 origin, `mtg`) |
+| `resource` | NonEmpty | yes | The resource the element came from: a resource id (a source's Lexicon id, `cili`, `mtg`) |
 | `version` | string | no | That resource's version |
-| `original_id` | string | no | The element's id there: a source synset, LexicalEntry or Sense id, or a PWN synset offset |
+| `original_id` | string | no | The element's id there: a source synset, LexicalEntry or Sense id; for a CILI concept or gloss, the PWN 3.0 synset id CILI gives as its origin (`00001740-a`) |
 
 An element merged from several (two LexicalEntries the cleaner joined, a
 sense with duplicates collapsed into it) has one `Provenance` per origin.

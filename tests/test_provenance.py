@@ -34,7 +34,7 @@ def db():
 
     # Seed reference data
     conn.execute("INSERT INTO prov_resources (code) VALUES ('oewn')")
-    conn.execute("INSERT INTO prov_resources (code) VALUES ('pwn')")
+    conn.execute("INSERT INTO prov_resources (code) VALUES ('cili')")
     conn.execute("INSERT INTO prov_tables (name) VALUES ('synsets')")
     conn.execute("INSERT INTO prov_tables (name) VALUES ('senses')")
 
@@ -46,7 +46,7 @@ def db():
     # Second row same item – different resource (many-to-one merge case)
     conn.execute(
         "INSERT INTO provenance (table_rowid, item_rowid, resource_rowid, version, original_id) "
-        "VALUES (1, 42, 2, '3.1', 'pwn-00001234-n')"
+        "VALUES (1, 42, 2, '1.0', '00001234-n')"
     )
     # Row for a different table/item
     conn.execute(
@@ -88,7 +88,7 @@ def test_query_by_table_and_item(db):
     assert len(rows) == 2
     codes = [r['code'] for r in rows]
     assert 'oewn' in codes
-    assert 'pwn' in codes
+    assert 'cili' in codes
 
 
 def test_no_null_original_id(db):

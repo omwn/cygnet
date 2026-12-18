@@ -427,14 +427,16 @@ class TestCiliAndMtg:
         conn.execute(f"ATTACH '{d / 'p.db'}' AS p")
         return conn
 
-    def test_cili_concepts_and_glosses_attributed_to_pwn(self, db):
+    def test_cili_concepts_and_glosses_attributed_to_cili(self, db):
+        """With the PWN 3.0 synset id CILI gives as their origin as the
+        original id; there is no PWN resource."""
         rowid = _concept(db, 'i2')
-        assert _prov(db, 'concepts', rowid) == [('pwn', '3.0', '00015388-n')]
+        assert _prov(db, 'concepts', rowid) == [('cili', '1.0', '00015388-n')]
         glosses = db.execute('''SELECT d.rowid, d.gloss FROM glosses d
             JOIN languages l ON l.rowid = d.language_rowid
             WHERE d.concept_rowid = ? AND l.code = 'en' ''', (rowid,)).fetchall()
         assert [text for _r, text in glosses] == ['a living organism']
-        assert _prov(db, 'glosses', glosses[0][0]) == [('pwn', '3.0', '00015388-n')]
+        assert _prov(db, 'glosses', glosses[0][0]) == [('cili', '1.0', '00015388-n')]
         # i50 has no gloss in the TSV, so cascade_delete() removed it
         assert db.execute("SELECT COUNT(*) FROM concepts WHERE ili = 'i50'").fetchone()[0] == 0
 
@@ -445,7 +447,7 @@ class TestCiliAndMtg:
 
     def test_a_concept_that_joins_another_leaves_its_id(self, db):
         rowid = _concept(db, 'i3')
-        assert _prov(db, 'concepts', rowid) == [('pwn', '3.0', '02084071-n')]
+        assert _prov(db, 'concepts', rowid) == [('cili', '1.0', '02084071-n')]
         assert _prov(db, 'concept_ids', rowid) == [('lmf-xx', '1.0', 'xx-dog')]
 
     def test_a_concept_brought_in_is_recorded_once(self, db):
@@ -466,7 +468,7 @@ class TestCiliAndMtg:
             JOIN p.prov_resources pr ON pr.rowid = pv.resource_rowid
             WHERE d.concept_rowid = ? AND l.code = 'en' ORDER BY pv.rowid''',
             (_concept(db, 'i3'),)).fetchall()
-        assert [c for (c,) in rows] == ['pwn', 'lmf-xx']
+        assert [c for (c,) in rows] == ['cili', 'lmf-xx']
 
     def test_glosstag_annotation_resolves_once_its_wordnet_is_merged(self, db):
         (_s, koira), = _senses_of(db, 'koira')
@@ -488,7 +490,7 @@ class TestCiliAndMtg:
         build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', files)
         conn = sqlite3.connect(str(tmp_path / 'c.db'))
         codes = sorted(c for (c,) in conn.execute('SELECT code FROM resources'))
-        assert codes == ['cili', 'lmf-xx', 'mtg', 'pwn']
+        assert codes == ['cili', 'lmf-xx', 'mtg']
         builder = MergeBuilder.__new__(MergeBuilder)
         builder.cur = conn.cursor()
         builder.write_manifest(tmp_path / 'data', '1')
@@ -533,27 +535,30 @@ def test_the_merge_reads_the_one_translation_file(tmp_path):
     assert rows == [('EN koira', 'fi')]
 
 
-_PWN = _MUL_HEADER + """<Lexicon id="pwn" label="PWN" language="en" email="e" license="l" version="3.0" url="u">
+_SAME_IDS = _MUL_HEADER + """<Lexicon id="xw" label="XW" language="en" email="e" license="l" version="3.0" url="u">
   <Synset id="00001740-n" ili="i1" partOfSpeech="n"/>
-  <Synset id="pwn-organism" ili="i2" partOfSpeech="n"/>
+  <Synset id="xw-organism" ili="i2" partOfSpeech="n"/>
 </Lexicon>
 </LexicalResource>
 """
 
 
-def test_an_id_cili_recorded_for_a_wordnet_is_not_recorded_again(tmp_path):
-    """CILI's concepts carry PWN's synset ids; PWN's own file then joins them."""
+def test_a_wordnet_id_the_same_as_cilis_original_id_is_its_own(tmp_path):
+    """CILI's concepts carry, as CILI's original ids, the PWN 3.0 synset
+    ids CILI gives as their origin.  A wordnet that gives a synset the
+    same id records it as its own: they are not one resource's ids."""
     (tmp_path / 'cili.tsv').write_text(_CILI_TSV, encoding='utf-8')
     write_cili_cyg(tmp_path / 'cili.tsv', tmp_path / 'cili.cyg')
-    (tmp_path / 'pwn-3.0.xml').write_text(_PWN, encoding='utf-8')
+    (tmp_path / 'xw-3.0.xml').write_text(_SAME_IDS, encoding='utf-8')
 
-    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [tmp_path / 'cili.cyg', tmp_path / 'pwn-3.0.xml'])
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [tmp_path / 'cili.cyg', tmp_path / 'xw-3.0.xml'])
 
     conn = sqlite3.connect(str(tmp_path / 'c.db'))
     conn.execute(f"ATTACH '{tmp_path / 'p.db'}' AS p")
-    assert _prov(conn, 'concepts', _concept(conn, 'i1')) == [('pwn', '3.0', '00001740-n')]
-    assert _prov(conn, 'concept_ids', _concept(conn, 'i1')) == []
-    assert _prov(conn, 'concept_ids', _concept(conn, 'i2')) == [('pwn', '3.0', 'pwn-organism')]
+    assert _prov(conn, 'concepts', _concept(conn, 'i1')) == [('cili', '1.0', '00001740-n')]
+    assert _prov(conn, 'concept_ids', _concept(conn, 'i1')) == [('xw', '3.0', '00001740-n')]
+    assert _prov(conn, 'concept_ids', _concept(conn, 'i2')) == [('xw', '3.0', 'xw-organism')]
+    assert 'pwn' not in {c for (c,) in conn.execute('SELECT code FROM resources')}
 
 
 _DEPENDENT = _MUL_HEADER + """<Lexicon id="dep" label="Depends on OEWN" language="xx" email="e" license="l" version="1.0" url="u">
