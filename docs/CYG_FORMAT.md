@@ -384,7 +384,8 @@ CILI's own parts of speech map to `noun`, `verb`, `adj` and `adv`.
 ### Relation types
 
 The relation types are those of `cygnet_build/relations.toml`: Table 5 of
-the WN-LMF 2026 paper, in lowercase.  Every name reads from source to
+the WN-LMF 2026 paper, in lowercase, and the sense relations `similar`,
+`derivation` (with two subtypes) and `pertainym_of`.  Every name reads from source to
 target as an English sentence: "X `class_hyponym_of` Y" is "X is a class
 hyponym of Y".  A relation is stored once, in that direction, and the
 inverse (Y "class hypernym of" X) is implied, never stored.  A subtype
@@ -414,7 +415,7 @@ name is accepted too.
 |   `gradable_opposite` | sym. | gradable opposite of | `anto_gradable` |
 |   `complementary_opposite` | sym. | complementary opposite of | `anto_simple` |
 |   `converse_opposite` | sym. | converse opposite of | `anto_converse` |
-| `similar` | sym. | similar to | `similar` |
+| `similar` | sym. | similar | `similar` |
 | `see_also` | sym. | see also | `also` |
 | `value_of` | | value of (adjective → noun) | `attribute`, in either direction¹ |
 | `state_of` | | state of | `state_of`; `be_in_state` |
@@ -437,16 +438,30 @@ adjective (relations.toml's `source_class` and `target_class`).
 |   `gradable_antonym` | sym. | gradable antonym of | `anto_gradable` |
 |   `complementary_antonym` | sym. | complementary antonym of | `anto_simple` |
 |   `converse_antonym` | sym. | converse antonym of | `anto_converse` |
+| `similar` | sym. | similar | `similar` |
 | `extension_of` | | extension of | — |
 |   `metaphor_of` | | metaphor of | `metaphor`; `has_metaphor` |
 |   `metonym_of` | | metonym of | `metonym`; `has_metonym` |
 |     `synecdoche_of` | | synecdoche of | — |
 |   `generalization_of` | | generalization of | — |
 |   `specialization_of` | | specialization of | — |
+| `derivation` | sym. | derivation | `derivation`² |
+|   `zero_derivation` | sym. | derivation (zero) | — |
+|   `morphological_derivation` | sym. | derivation (morphological) | — |
+| `pertainym_of` | | pertainym of | `pertainym` |
 | `see_also` | sym. | see also | `also` |
 
-The other WN-LMF relTypes (`domain_topic`, `derivation`, `pertainym`,
-`other`, ..., relations.toml's `[dropped]`) and any type in neither list
+² The cleaner writes a WN-LMF `derivation` as one of its subtypes:
+`zero_derivation` when the two senses' lexemes have the same lemma,
+ignoring case (*fish* n / *fish* v, *Braille* / *braille*), else
+`morphological_derivation` (*deliver* / *delivery*)
+(`relations.derivation_subtype()`); its log counts them
+(`cyg.derivations`).  A .cyg source may use any of the three.
+`pertainym_of` reads as WN-LMF's `pertainym` does: *atomic* pertainym_of
+*atom*.
+
+The other WN-LMF relTypes (`domain_topic`, `participle`, `other`, ...,
+relations.toml's `[dropped]`) and any type in neither list
 have no Cygnet type.  The cleaner drops them and counts them per type in
 its log (`cyg.relations_dropped`).
 
@@ -649,8 +664,8 @@ as described.
     stored.  A relation whose WN-LMF name reads the other way
     (`hyponym`, `mero_part`, `has_metaphor`, ...) is turned round.
 18. **Symmetric relations once, from the lower id.**  For a symmetric
-    type (`opposite`, `similar`, `see_also`, `antonym` and their
-    subtypes) the source is the id that sorts first in code-point
+    type (`opposite`, `similar`, `see_also`, `antonym`, `derivation`
+    and their subtypes) the source is the id that sorts first in code-point
     order: `source < target`.
 19. **No self-relations, no duplicates.**  Source and target differ.  No
     two relations share type, source and target.

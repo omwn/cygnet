@@ -3517,7 +3517,7 @@ class TestRelationGroups:
         group = parts_page.locator('[data-relation-group="similar"]')
         row = group.locator('[data-relation="similar"]')
         expect(row).to_have_attribute('data-dir', 'sym', timeout=_TEXT_VIEW_TIMEOUT)
-        expect(row.locator('.rel-label')).to_have_text('similar to:')
+        expect(row.locator('.rel-label')).to_have_text('similar:')
         expect(row).to_contain_text('bright')
         expect(group.locator('.rel-family')).to_have_count(0)
 
@@ -3844,7 +3844,7 @@ _EDGE_LABELS = {
         'portion_meronym_of': 'portion of',
         'opposite': 'opposite of', 'gradable_opposite': 'gradable opposite of',
         'complementary_opposite': 'complementary opposite of', 'converse_opposite': 'converse opposite of',
-        'similar': 'similar to', 'see_also': 'see also',
+        'similar': 'similar', 'see_also': 'see also',
         'value_of': 'value of', 'state_of': 'state of', 'distinguished_by': 'distinguished by',
         'causes': 'causes', 'entails': 'entails', 'subevent_of': 'subevent of',
         'classifier_of': 'classifier of', 'restrictor_of': 'restrictor of',
@@ -3854,7 +3854,10 @@ _EDGE_LABELS = {
         'complementary_antonym': 'complementary antonym of', 'converse_antonym': 'converse antonym of',
         'extension_of': 'extension to', 'metaphor_of': 'metaphor to', 'metonym_of': 'metonym to',
         'synecdoche_of': 'synecdoche to', 'generalization_of': 'generalization to',
-        'specialization_of': 'specialization to', 'see_also': 'see also',
+        'specialization_of': 'specialization to', 'similar': 'similar',
+        'derivation': 'derivation', 'zero_derivation': 'derivation (zero)',
+        'morphological_derivation': 'derivation (morphological)', 'pertainym_of': 'pertainym of',
+        'see_also': 'see also',
     },
 }
 
@@ -3971,7 +3974,7 @@ class TestRelationGraph:
         _open_concept_graph(page_ready, 'bright')
         assert _words(page_ready) == ['bright', 'gleaming', 'glowing']
         edges = _edges(page_ready)
-        assert len(edges) == 2 and all(e['rel'] == 'similar' and e['label'] == 'similar to' for e in edges)
+        assert len(edges) == 2 and all(e['rel'] == 'similar' and e['label'] == 'similar' for e in edges)
         assert all(e['arrow'] == 'none' and e['marker'] is None for e in edges)
 
     def test_plus_and_minus_sit_together_in_the_top_right_corner(self, parts_page: Page):
@@ -4239,6 +4242,62 @@ class TestParallelEdges:
         assert all(colours[rel] == config[rel]['colour'] for rel in colours)
 
 
+class TestMorphologicalRelations:
+    """Derivation (zero or morphological, undirected) and pertainyms, in a
+    sense's graph and text view (wn-par: smoke n / smoke v zero, smoke v /
+    smoker morphological, smoky pertainym of smoke n)."""
+
+    @staticmethod
+    def _open_sense(page: Page, server: str, word: str, gloss: str):
+        """The sense relations of the result of *word* whose gloss has *gloss*."""
+        _open(page, server)
+        _search(page, word)
+        card = page.locator('.sense-box', has_text=gloss)
+        expect(card).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        card.locator('.text-slate-500.text-sm.pt-1').click()
+        relations = card.locator('.sr-details [data-sense-relations]')
+        expect(relations).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        return relations
+
+    def test_derivations_in_the_graph(self, page: Page, http_server_with_parallel):
+        relations = self._open_sense(page, http_server_with_parallel, 'smoke', 'to give off smoke')
+        expect(relations.locator(f'{_GRAPH} [data-rg-start]')).to_be_visible(timeout=10_000)
+        _wait_for_labels(page)
+        edges = {e['rel']: e for e in _edges(page)}
+        assert set(edges) == {'zero_derivation', 'morphological_derivation'}
+        assert edges['zero_derivation']['label'] == 'derivation (zero)'
+        assert edges['morphological_derivation']['label'] == 'derivation (morphological)'
+        assert all(e['arrow'] == 'none' for e in edges.values())          # undirected
+        strokes = relations.locator('.rg-edge path').evaluate_all('ps => ps.map(p => p.getAttribute("stroke"))')
+        assert len(set(strokes)) == 2
+
+    def test_derivations_in_the_text_view(self, page: Page, http_server_with_parallel):
+        relations = self._open_sense(page, http_server_with_parallel, 'smoke', 'to give off smoke')
+        relations.locator('[aria-label="Show sense relations as"] button', has_text='Text').click()
+        group = relations.locator('[data-relation-group="derivation"]')
+        expect(group.locator('.rel-family')).to_have_text('Derivation')
+        zero = group.locator('[data-relation="zero_derivation"][data-dir="sym"]')
+        expect(zero.locator('.rel-label')).to_have_text('derivation (zero):')
+        expect(zero).to_contain_text('smoke')
+        morph = group.locator('[data-relation="morphological_derivation"][data-dir="sym"]')
+        expect(morph.locator('.rel-label')).to_have_text('derivation (morphological):')
+        expect(morph).to_contain_text('smoker')
+
+    def test_a_pertainym_reads_both_ways(self, page: Page, http_server_with_parallel):
+        """smoky: pertainym of smoke; smoke: has pertainym smoky."""
+        page.add_init_script("localStorage.setItem('relationsView', 'text')")
+        relations = self._open_sense(page, http_server_with_parallel, 'smoky', 'full of')
+        row = relations.locator('[data-relation="pertainym_of"]')
+        expect(row).to_have_attribute('data-dir', 'out')
+        expect(row.locator('.rel-label')).to_have_text('pertainym of:')
+        expect(row).to_contain_text('smoke')
+        relations = self._open_sense(page, http_server_with_parallel, 'smoke', 'a cloud of fine particles')
+        row = relations.locator('[data-relation="pertainym_of"]')
+        expect(row).to_have_attribute('data-dir', 'in')
+        expect(row.locator('.rel-label')).to_have_text('has pertainym:')
+        expect(row).to_contain_text('smoky')
+
+
 class TestRelationGraphOfManyNeighbours:
     """hub (conftest.write_hub_cyg()) has 560 hyponyms, 30 similar concepts,
     20 parts and a hypernym: 611 neighbours."""
@@ -4255,7 +4314,7 @@ class TestRelationGraphOfManyNeighbours:
         # The hypernym, then 60% of the room for hyponyms, then the others in turn.
         labels = [e['label'] for e in _edges(hub_page)]
         assert labels.count('hypernym of') == 1 + 14
-        assert labels.count('part of') == 4 and labels.count('similar to') == 4
+        assert labels.count('part of') == 4 and labels.count('similar') == 4
         renders = hub_page.evaluate('window._graphTestHook.renders')
         assert renders and all(r['renderMs'] < 1000 for r in renders), renders
         _settled(hub_page)

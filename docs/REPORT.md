@@ -155,7 +155,7 @@ The script combines three sources, using whichever are available:
 | Issue | Cause | What Cygnet does |
 |---|---|---|
 | **Non-standard relation types** | Relation type is not in the GWA standard set | Not kept unless it is in Cygnet's registry; other tools may not understand it |
-| **Relations Cygnet does not keep** | Relation type is not in Cygnet's relation registry (`cygnet_build/relations.toml`, Table 5 of the WN-LMF 2026 paper): `domain_topic`, `derivation`, `pertainym`, the semantic roles, ... | Dropped by the cleaner and counted per type |
+| **Relations Cygnet does not keep** | Relation type is not in Cygnet's relation registry (`cygnet_build/relations.toml`, Table 5 of the WN-LMF 2026 paper): `domain_topic`, `participle`, the semantic roles, ... | Dropped by the cleaner and counted per type |
 | **Concept relations already covered by another wordnet** | Relation is a duplicate of one already loaded from another source | Silently ignored (stored once) |
 | **Synsets without a CILI mapping** | Synset has no ILI and becomes a concept of this wordnet only | Not interlinked with other wordnets |
 | **Defined concepts with no senses in this file** | Concept has a gloss but no word sense in this file links to it | Remains a concept with a gloss and no senses unless another wordnet provides senses |

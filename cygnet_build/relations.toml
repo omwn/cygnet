@@ -1,4 +1,6 @@
-# The relations Cygnet keeps: Table 5 of the WN-LMF 2026 paper, in lowercase.
+# The relations Cygnet keeps: Table 5 of the WN-LMF 2026 paper, in lowercase,
+# and the sense relations similar, derivation (with its two subtypes) and
+# pertainym_of.
 #
 # Read by cygnet_build/relations.py.  One table per relation, under
 # [concept.<name>] (relations between concepts) or [sense.<name>] (between
@@ -26,7 +28,7 @@
 #   category       on a relation without a parent: the group the page and
 #                  relations.json put it and its subtypes in (taxonomy,
 #                  parts, opposites, similarity, attributes, events,
-#                  classifiers, extensions).
+#                  classifiers, extensions, morphology).
 #   colour         the colour the page draws it in (graph edges, the text
 #                  view's labels).  Every relation has its own, chosen to be
 #                  clearly different (CIEDE2000 distance over 13 from every
@@ -171,8 +173,8 @@ category = "similarity"
 colour = "#059669"
 labels = { ja = "類似語" }
 inverse_labels = { ja = "類似語" }
-label = "similar to"
-inverse_label = "similar to"
+label = "similar"
+inverse_label = "similar"
 lmf = ["similar"]
 
 [concept.see_also]
@@ -296,6 +298,16 @@ label = "converse antonym of"
 inverse_label = "converse antonym of"
 lmf = ["anto_converse"]
 
+[sense.similar]
+symmetric = true
+category = "similarity"
+colour = "#059669"
+labels = { ja = "類似語" }
+inverse_labels = { ja = "類似語" }
+label = "similar"
+inverse_label = "similar"
+lmf = ["similar"]
+
 [sense.extension_of]
 symmetric = false
 category = "extensions"
@@ -315,7 +327,7 @@ lmf_inverse = ["has_metaphor"]
 [sense.metonym_of]
 parent = "extension_of"
 symmetric = false
-colour = "#059669"
+colour = "#788700"
 label = "metonym of"
 inverse_label = "metonym to"
 lmf = ["metonym"]
@@ -341,6 +353,44 @@ symmetric = false
 colour = "#0096a5"
 label = "specialization of"
 inverse_label = "specialization to"
+
+# Derivation: the two senses' words are related in form (WN-LMF
+# "derivation").  Undirected.  The cleaner (Step 1) gives each link one of
+# the two subtypes: zero_derivation when the two senses' lexemes have the
+# same lemma, ignoring case (fish n / fish v, Braille / braille), else
+# morphological_derivation (deliver / delivery).
+[sense.derivation]
+symmetric = true
+category = "morphology"
+colour = "#4b3c00"
+label = "derivation"
+inverse_label = "derivation"
+lmf = ["derivation"]
+
+[sense.zero_derivation]
+parent = "derivation"
+symmetric = true
+colour = "#ff00d2"
+label = "derivation (zero)"
+inverse_label = "derivation (zero)"
+
+[sense.morphological_derivation]
+parent = "derivation"
+symmetric = true
+colour = "#0000b4"
+label = "derivation (morphological)"
+inverse_label = "derivation (morphological)"
+
+# X pertainym_of Y: X, an adjective or adverb, pertains to Y, as WN-LMF
+# writes it (X pertainym Y): atomic pertainym_of atom, quickly
+# pertainym_of quick.
+[sense.pertainym_of]
+symmetric = false
+category = "morphology"
+colour = "#964b00"
+label = "pertainym of"
+inverse_label = "has pertainym"
+lmf = ["pertainym"]
 
 [sense.see_also]
 symmetric = true
@@ -381,13 +431,12 @@ concept = [
     "xpos_near_antonym", "young",
 ]
 sense = [
-    "agent", "augmentative", "body_part", "by_means_of", "derivation",
-    "destination", "diminutive", "domain_region", "domain_topic", "event",
-    "exemplifies", "feminine", "has_augmentative", "has_diminutive",
-    "has_domain_region", "has_domain_topic", "has_feminine", "has_masculine",
-    "has_young", "instrument", "is_exemplified_by", "location", "masculine",
-    "material", "other", "participle", "pertainym", "property", "result",
-    "secondary_aspect_ip", "secondary_aspect_pi", "similar",
-    "simple_aspect_ip", "simple_aspect_pi", "state", "undergoer", "uses",
-    "vehicle", "young",
+    "agent", "augmentative", "body_part", "by_means_of", "destination",
+    "diminutive", "domain_region", "domain_topic", "event", "exemplifies",
+    "feminine", "has_augmentative", "has_diminutive", "has_domain_region",
+    "has_domain_topic", "has_feminine", "has_masculine", "has_young",
+    "instrument", "is_exemplified_by", "location", "masculine", "material",
+    "other", "participle", "property", "result", "secondary_aspect_ip",
+    "secondary_aspect_pi", "simple_aspect_ip", "simple_aspect_pi", "state",
+    "undergoer", "uses", "vehicle", "young",
 ]

@@ -137,7 +137,7 @@ from cygnet_build.languages import LanguageCodeError, normalise_language
 from cygnet_build.licences import UnknownLicence, normalise_licence
 from cygnet_build.multilex import encode_for_xml_id, is_junk_ili
 from cygnet_build.presynth import log_path
-from cygnet_build.relations import registry
+from cygnet_build.relations import derivation_subtype, registry
 from cygnet_build.wordnets import LABELLED
 
 logger = logging.getLogger(__name__)
@@ -1477,6 +1477,9 @@ class LmfCleaner:
             # format) the lexicon's
             'gloss_language_from': {'labelled': {}, 'gloss_language': {}, 'lexicon': {}},
             'relations_dropped': {'concept': {}, 'sense': {}},
+            # WN-LMF derivation links, by the subtype the cleaner gives them
+            # (relations.derivation_subtype()), each pair once.
+            'derivations': {'zero_derivation': 0, 'morphological_derivation': 0},
             'relations_of_left_out': {'concept': 0, 'sense': 0},
             'cross_class_hyponymy': 0,
             'gaps_and_placeholders': 0,
@@ -1720,14 +1723,20 @@ class LmfCleaner:
                         continue
                     if relation.symmetric and b < a:
                         a, b = b, a
-                    if (mapping.name, a, b) in seen:
+                    name = mapping.name
+                    if kind == 'sense' and name == 'derivation':
+                        name = derivation_subtype(self._entry_of(self.senses[a]).forms[0],
+                                                  self._entry_of(self.senses[b]).forms[0])
+                    if (name, a, b) in seen:
                         continue
-                    seen.add((mapping.name, a, b))
+                    seen.add((name, a, b))
+                    if name in log['derivations']:
+                        log['derivations'][name] += 1
                     if (kind == 'concept' and mapping.name in family
                             and class_of_concept.get(a) != class_of_concept.get(b)):
                         log['cross_class_hyponymy'] += 1
                     subtype, label = _subtype(attrs, resolved, rel_type)
-                    out.write(Relation(kind, mapping.name, a, b, subtype, label))
+                    out.write(Relation(kind, name, a, b, subtype, label))
             log['relations_dropped'][kind] = dict(sorted(dropped.items()))
 
 

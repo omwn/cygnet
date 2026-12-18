@@ -1068,7 +1068,7 @@
         //     label: the stored "X metaphor_of Y" is drawn Y → X);
         //   - every other relation, as stored, with the registry's label
         //     ("value of", "causes", "subevent of");
-        //   - a symmetric relation ("similar to", "gradable opposite of",
+        //   - a symmetric relation ("similar", "gradable opposite of",
         //     "antonym of"): a line without an arrow.
         // Edges between the same two nodes (two relations, or one each
         // way) are drawn as curves bowed apart, their labels apart too.
@@ -1263,7 +1263,7 @@
 
         // An edge's label, which reads tail → head: the registry's label
         // where the edge is drawn as stored ("instance of", "part of",
-        // "similar to", "causes"), its inverse label where it is drawn the
+        // "similar", "causes"), its inverse label where it is drawn the
         // other way ("hypernym of", "metaphor to"), in the display language
         // where the registry has one ("上位語").  The text view labels its
         // rows with the same pair, from the item shown.
@@ -4272,7 +4272,7 @@
             // it is the target ("hypernym of: dog", "has part: tail",
             // "metaphor to: …"), the one label of a symmetric relation.
             const FAMILY_HEADINGS = { hyponym_of: 'Hypernymy', meronym_of: 'Meronymy', opposite: 'Opposites',
-                                      antonym: 'Antonyms', extension_of: 'Extensions' };
+                                      antonym: 'Antonyms', extension_of: 'Extensions', derivation: 'Derivation' };
             const relDepth = (name, kind) => {
                 let depth = 0, info = relInfo(name, kind);
                 while (info?.parent) { depth++; info = relInfo(info.parent, kind); }

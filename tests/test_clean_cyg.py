@@ -189,11 +189,59 @@ def test_relations_are_mapped(tmp_path):
     }
     assert _rels(by_type, 'sense') == {
         ('antonym', 's1', 's2'),
+        ('morphological_derivation', 's1', 's2'),      # dog / cat: lemmas differ
         ('metaphor_of', 's2', 's1'),                   # has_metaphor flipped
     }
     dropped = log['cyg']['relations_dropped']
     assert dropped['concept'] == {'domain_topic': 1}
-    assert dropped['sense'] == {'derivation': 1}
+    assert dropped['sense'] == {}
+
+
+def test_derivation_is_zero_or_morphological(tmp_path):
+    """A WN-LMF derivation link becomes zero_derivation between senses of
+    the same lemma (ignoring case; different lexemes, classes), else
+    morphological_derivation; undirected, so written once from the lower
+    id however many directions the source gives it."""
+    body = (
+        _entry('e1', 'fish', _sense('s1', 'tt-1',
+               '      <SenseRelation relType="derivation" target="s2"/>\n'
+               '      <SenseRelation relType="derivation" target="s3"/>\n')) +
+        _entry('e2', 'fish', _sense('s2', 'tt-2',
+               '      <SenseRelation relType="derivation" target="s1"/>\n'), pos='v') +
+        _entry('e3', 'fisher', _sense('s3', 'tt-1',
+               '      <SenseRelation relType="derivation" target="s1"/>\n')) +
+        _entry('e4', 'Braille', _sense('s4', 'tt-1')) +
+        _entry('e5', 'braille', _sense('s5', 'tt-2',
+               '      <SenseRelation relType="derivation" target="s4"/>\n'), pos='v') +
+        _synset('tt-1', 'i1') + _synset('tt-2', 'i3', pos='v')
+    )
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body))
+    assert _rels(by_type, 'sense') == {
+        ('zero_derivation', 's1', 's2'),
+        ('morphological_derivation', 's1', 's3'),
+        ('zero_derivation', 's4', 's5'),               # Braille / braille: case ignored
+    }
+    assert log['cyg']['derivations'] == {'zero_derivation': 2, 'morphological_derivation': 1}
+
+
+def test_pertainym_and_sense_similar(tmp_path):
+    """pertainym is kept as written (atomic pertainym_of atom); sense-level
+    similar is kept, symmetric, once."""
+    body = (
+        _entry('e1', 'atomic', _sense('s1', 'tt-4',
+               '      <SenseRelation relType="pertainym" target="s2"/>\n'
+               '      <SenseRelation relType="similar" target="s3"/>\n'), pos='a') +
+        _entry('e2', 'atom', _sense('s2', 'tt-1')) +
+        _entry('e3', 'nuclear', _sense('s3', 'tt-4',
+               '      <SenseRelation relType="similar" target="s1"/>\n'), pos='a') +
+        _synset('tt-1', 'i1') + _synset('tt-4', 'i4', pos='a')
+    )
+    _r, _h, by_type, log = _cyg(tmp_path, _lexicon(body))
+    assert _rels(by_type, 'sense') == {
+        ('pertainym_of', 's1', 's2'),
+        ('similar', 's1', 's3'),
+    }
+    assert log['cyg']['relations_dropped']['sense'] == {}
 
 
 def test_ili_and_provenance_are_kept(tmp_path):

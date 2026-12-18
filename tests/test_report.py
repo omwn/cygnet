@@ -742,14 +742,14 @@ class TestIssuesFromJsonLog:
     def test_relations_cygnet_does_not_keep(self):
         log = {"cyg": {"relations_dropped": {
             "concept": {"domain_topic": 5, "agent": 7},
-            "sense": {"derivation": 3},
+            "sense": {"participle": 3},
         }}}
         result = issues_from_json_log(log)
         issue = next(i for i in result if i.title == "Relations Cygnet does not keep")
         assert issue.severity == "INFO" and issue.total == 15
         assert issue.items == ["concept relation 'agent': 7",
                                "concept relation 'domain_topic': 5",
-                               "sense relation 'derivation': 3"]
+                               "sense relation 'participle': 3"]
 
     def test_concepts_with_no_class(self):
         log = {"cyg": {"without_class": {"concepts": 4, "senses": 9, "lexemes": 2},

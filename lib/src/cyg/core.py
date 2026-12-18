@@ -847,6 +847,10 @@ class Sense(_Related):
         return self.related("converse_antonym")
 
     # similarity (symmetric)
+    def similar(self) -> list[Sense]:
+        """The senses similar to this one: ``similar`` (symmetric)."""
+        return self.related("similar")
+
     def see_also(self) -> list[Sense]:
         """The senses to see also: ``see_also`` (symmetric)."""
         return self.related("see_also")
@@ -900,6 +904,32 @@ class Sense(_Related):
     def specializations(self) -> list[Sense]:
         """The specializations of this sense: ``specialization_of``, inverted."""
         return self.related("specialization_of", inverse=True)
+
+    # morphology
+    def derivations(self) -> list[Sense]:
+        """The senses this one is derivationally related to: ``derivation``,
+        with its subtypes (symmetric)."""
+        return self.related("derivation")
+
+    def zero_derivations(self) -> list[Sense]:
+        """Derivations with the same lemma (fish n / fish v):
+        ``zero_derivation`` (symmetric)."""
+        return self.related("zero_derivation")
+
+    def morphological_derivations(self) -> list[Sense]:
+        """Derivations with another lemma (deliver / delivery):
+        ``morphological_derivation`` (symmetric)."""
+        return self.related("morphological_derivation")
+
+    def pertainym_of(self) -> list[Sense]:
+        """The senses this one (an adjective or adverb) pertains to:
+        ``pertainym_of`` (atomic pertainym_of atom)."""
+        return self.related("pertainym_of")
+
+    def pertainyms(self) -> list[Sense]:
+        """The adjectives and adverbs that pertain to this sense:
+        ``pertainym_of``, inverted."""
+        return self.related("pertainym_of", inverse=True)
 
 
 class Lexeme(_Item):

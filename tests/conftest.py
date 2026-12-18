@@ -393,22 +393,36 @@ def write_parallel_cyg(path: Path) -> Path:
     """A small synthetic wordnet with several relations between one pair
     of concepts: fire causes smoke, smoke entails fire (the other way)
     and fire see_also smoke (symmetric); fire also causes ash (one
-    relation alone).  For the relation graph's parallel edges."""
-    items = [('fire', 'the process of combustion'), ('smoke', 'a cloud of fine particles given off by burning'),
-             ('ash', 'the residue that remains when something is burned')]
+    relation alone).  For the relation graph's parallel edges.  Its
+    senses have the morphological relations: smoke (n) and smoke (v) are
+    a zero derivation, smoke (v) and smoker a morphological one, and
+    smoky is a pertainym of smoke (n)."""
+    # (id, lemma, class, gloss)
+    items = [('fire', 'fire', 'noun', 'the process of combustion'),
+             ('smoke', 'smoke', 'noun', 'a cloud of fine particles given off by burning'),
+             ('ash', 'ash', 'noun', 'the residue that remains when something is burned'),
+             ('smoke_v', 'smoke', 'verb', 'to give off smoke'),
+             ('smoker', 'smoker', 'noun', 'a person who smokes tobacco'),
+             ('smoky', 'smoky', 'adj', 'full of or giving off smoke')]
     rels = [('causes', 'fire', 'smoke'), ('entails', 'smoke', 'fire'),
             ('see_also', 'fire', 'smoke'), ('causes', 'fire', 'ash')]
+    sense_rels = [('zero_derivation', 'smoke', 'smoke_v'),
+                  ('morphological_derivation', 'smoke_v', 'smoker'),
+                  ('pertainym_of', 'smoky', 'smoke')]
+    sense = lambda cid: f'wn-par-{cid}-s'
     path.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<CygnetResource id="wn-par" label="Test Parallel WordNet" version="1.0" language="en" licence="CC BY 4.0" licence_url="https://creativecommons.org/licenses/by/4.0/" url="https://example.org/" citation="A synthetic test wordnet." email="test@example.org">\n'
-        '<ConceptLayer>\n' + '\n'.join(f'<Concept id="wn-par.{w}" class="noun"/>' for w, _ in items)
+        '<ConceptLayer>\n' + '\n'.join(f'<Concept id="wn-par.{c}" class="{k}"/>' for c, _, k, _ in items)
         + '</ConceptLayer>\n<LexemeLayer>\n'
-        + '\n'.join(f'<Lexeme id="wn-par-{w}-n" language="en"><Wordform form="{w}"/></Lexeme>' for w, _ in items)
+        + '\n'.join(f'<Lexeme id="wn-par-{c}-l" language="en"><Wordform form="{w}"/></Lexeme>' for c, w, _, _ in items)
         + '</LexemeLayer>\n<SenseLayer>\n'
-        + '\n'.join(f'<Sense id="wn-par-{w}-s" signifier="wn-par-{w}-n" signified="wn-par.{w}"/>' for w, _ in items)
+        + '\n'.join(f'<Sense id="{sense(c)}" signifier="wn-par-{c}-l" signified="wn-par.{c}"/>' for c, _, _, _ in items)
         + '</SenseLayer>\n<GlossLayer>\n'
-        + '\n'.join(f'<Gloss definiendum="wn-par.{w}" language="en">{g}</Gloss>' for w, g in items)
-        + '</GlossLayer>\n<ConceptRelationLayer>\n'
+        + '\n'.join(f'<Gloss definiendum="wn-par.{c}" language="en">{g}</Gloss>' for c, _, _, g in items)
+        + '</GlossLayer>\n<SenseRelationLayer>\n'
+        + '\n'.join(f'<SenseRelation relation_type="{r}" source="{sense(a)}" target="{sense(b)}"/>' for r, a, b in sense_rels)
+        + '</SenseRelationLayer>\n<ConceptRelationLayer>\n'
         + '\n'.join(f'<ConceptRelation relation_type="{r}" source="wn-par.{a}" target="wn-par.{b}"/>' for r, a, b in rels)
         + '</ConceptRelationLayer>\n</CygnetResource>\n', encoding='utf-8')
     return path

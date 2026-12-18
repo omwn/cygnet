@@ -126,6 +126,7 @@ meronym_of      ⊃ member_, part_, substance_, location_, portion_meronym_of
 opposite        ⊃ gradable_, complementary_, converse_opposite       (symmetric)
 antonym         ⊃ gradable_, complementary_, converse_antonym        (senses, symmetric)
 extension_of    ⊃ metaphor_of, metonym_of (⊃ synecdoche_of), generalization_of, specialization_of
+derivation      ⊃ zero_derivation, morphological_derivation          (senses, symmetric)
 ```
 
 ```python
@@ -170,13 +171,16 @@ Symmetric relations (`opposite`, `similar`, `see_also`, sense `antonym`, ...) ar
 |---|---|
 | `antonyms()` | `antonym` and its subtypes (symmetric) |
 | `gradable_antonyms()`, `complementary_antonyms()`, `converse_antonyms()` | the subtypes of `antonym` |
-| `see_also()` | `see_also` (symmetric) |
+| `similar()`, `see_also()` | `similar`, `see_also` (symmetric) |
 | `extension_of()` / `extensions()` | `extension_of` and its subtypes |
 | `metaphor_of()` / `metaphors()` | `metaphor_of` |
 | `metonym_of()` / `metonyms()` | `metonym_of` (with `synecdoche_of`) |
 | `synecdoche_of()` / `synecdoches()` | `synecdoche_of` |
 | `generalization_of()` / `generalizations()` | `generalization_of` |
 | `specialization_of()` / `specializations()` | `specialization_of` |
+| `derivations()` | `derivation` and its subtypes (symmetric) |
+| `zero_derivations()`, `morphological_derivations()` | the subtypes of `derivation`: the same lemma (fish n / fish v), or another (deliver / delivery) |
+| `pertainym_of()` / `pertainyms()` | `pertainym_of` (atomic pertainym_of atom) |
 
 Every type of the registry has a method, and every asymmetric one a method for each direction: the first reads "self type result", the second the other way round.
 

@@ -173,12 +173,17 @@
       <xs:enumeration value="gradable_antonym"/>
       <xs:enumeration value="complementary_antonym"/>
       <xs:enumeration value="converse_antonym"/>
+      <xs:enumeration value="similar"/>
       <xs:enumeration value="extension_of"/>
       <xs:enumeration value="metaphor_of"/>
       <xs:enumeration value="metonym_of"/>
       <xs:enumeration value="synecdoche_of"/>
       <xs:enumeration value="generalization_of"/>
       <xs:enumeration value="specialization_of"/>
+      <xs:enumeration value="derivation"/>
+      <xs:enumeration value="zero_derivation"/>
+      <xs:enumeration value="morphological_derivation"/>
+      <xs:enumeration value="pertainym_of"/>
       <xs:enumeration value="see_also"/>
     </xs:restriction>
   </xs:simpleType>

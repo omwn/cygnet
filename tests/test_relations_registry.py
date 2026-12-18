@@ -35,18 +35,23 @@ TABLE5_SENSE = {
     'extension_of', 'metaphor_of', 'metonym_of', 'synecdoche_of',
     'generalization_of', 'specialization_of', 'see_also',
 }
+# Kept beyond Table 5: sense similar, derivation (zero or morphological,
+# undirected) and pertainym_of.
+BEYOND_TABLE5_SENSE = {'similar', 'derivation', 'zero_derivation',
+                       'morphological_derivation', 'pertainym_of'}
 SYMMETRIC = {
     'concept': {'opposite', 'gradable_opposite', 'complementary_opposite',
                 'converse_opposite', 'similar', 'see_also'},
     'sense': {'antonym', 'gradable_antonym', 'complementary_antonym',
-              'converse_antonym', 'see_also'},
+              'converse_antonym', 'see_also', 'similar', 'derivation',
+              'zero_derivation', 'morphological_derivation'},
 }
 
 
 def test_names_are_table5():
     reg = registry()
     assert set(reg.names('concept')) == TABLE5_CONCEPT
-    assert set(reg.names('sense')) == TABLE5_SENSE
+    assert set(reg.names('sense')) == TABLE5_SENSE | BEYOND_TABLE5_SENSE
     assert 'other' not in reg.names('concept') + reg.names('sense')
 
 
@@ -171,6 +176,9 @@ def test_every_known_lmf_type_is_mapped_or_dropped(kind, dtd, reverse):
     ('sense', 'metonym', Mapping('metonym_of', False)),
     ('sense', 'has_metonym', Mapping('metonym_of', True)),
     ('sense', 'also', Mapping('see_also', False)),
+    ('sense', 'similar', Mapping('similar', False)),
+    ('sense', 'derivation', Mapping('derivation', False)),     # the cleaner picks the subtype
+    ('sense', 'pertainym', Mapping('pertainym_of', False)),    # atomic pertainym atom
 ])
 def test_lmf_mapping(kind, rel_type, expected):
     assert registry().map_lmf(kind, rel_type) == expected
@@ -179,11 +187,22 @@ def test_lmf_mapping(kind, rel_type, expected):
 @pytest.mark.parametrize('kind, rel_type', [
     ('concept', 'other'), ('concept', 'domain_topic'), ('concept', 'eq_synonym'),
     ('concept', 'agent'), ('concept', 'xpos_near_antonym'), ('concept', 'feminine'),
-    ('sense', 'derivation'), ('sense', 'pertainym'), ('sense', 'similar'),
-    ('sense', 'other'), ('sense', 'participle'),
+    ('concept', 'derivation'), ('concept', 'pertainym'),
+    ('sense', 'other'), ('sense', 'participle'), ('sense', 'domain_topic'),
 ])
 def test_outside_table5_is_dropped(kind, rel_type):
     assert registry().map_lmf(kind, rel_type) is None
+
+
+@pytest.mark.parametrize('a, b, subtype', [
+    ('fish', 'fish', 'zero_derivation'),
+    ('Braille', 'braille', 'zero_derivation'),          # case is ignored
+    ('deliver', 'delivery', 'morphological_derivation'),
+    ('run', 'runner', 'morphological_derivation'),
+])
+def test_derivation_subtype(a, b, subtype):
+    from cygnet_build.relations import derivation_subtype
+    assert derivation_subtype(a, b) == derivation_subtype(b, a) == subtype
 
 
 def test_value_of_is_oriented_by_class():
@@ -247,7 +266,7 @@ class TestWebRelations:
             'gradable_opposite': ('gradable opposite of', 'gradable opposite of'),
             'complementary_opposite': ('complementary opposite of', 'complementary opposite of'),
             'converse_opposite': ('converse opposite of', 'converse opposite of'),
-            'similar': ('similar to', 'similar to'),
+            'similar': ('similar', 'similar'),
             'see_also': ('see also', 'see also'),
             'value_of': ('value of', 'has value'),
             'state_of': ('state of', 'has state'),
@@ -263,12 +282,17 @@ class TestWebRelations:
             'gradable_antonym': ('gradable antonym of', 'gradable antonym of'),
             'complementary_antonym': ('complementary antonym of', 'complementary antonym of'),
             'converse_antonym': ('converse antonym of', 'converse antonym of'),
+            'similar': ('similar', 'similar'),
             'extension_of': ('extension of', 'extension to'),
             'metaphor_of': ('metaphor of', 'metaphor to'),
             'metonym_of': ('metonym of', 'metonym to'),
             'synecdoche_of': ('synecdoche of', 'synecdoche to'),
             'generalization_of': ('generalization of', 'generalization to'),
             'specialization_of': ('specialization of', 'specialization to'),
+            'derivation': ('derivation', 'derivation'),
+            'zero_derivation': ('derivation (zero)', 'derivation (zero)'),
+            'morphological_derivation': ('derivation (morphological)', 'derivation (morphological)'),
+            'pertainym_of': ('pertainym of', 'has pertainym'),
             'see_also': ('see also', 'see also'),
         },
     }
@@ -316,6 +340,14 @@ class TestWebRelations:
                 lum = lum ** 3 if lum ** 3 > 0.008856 else (lum - 16 / 116) / 7.787
                 assert 1.05 / (lum + 0.05) > 3, (kind, name, colour)
 
+    def test_derivation_has_two_undirected_subtypes(self):
+        web = web_relations()['sense']
+        assert web['derivation']['category'] == 'morphology'
+        for name in ('zero_derivation', 'morphological_derivation'):
+            assert web[name]['parent'] == 'derivation' and web[name]['symmetric'] is True
+        assert web['zero_derivation']['colour'] != web['morphological_derivation']['colour']
+        assert web['pertainym_of']['symmetric'] is False
+
     def test_labels_in_other_languages(self):
         hyponym = web_relations()['concept']['class_hyponym_of']
         assert hyponym['labels'] == {'ja': '下位語'} and hyponym['inverse_labels'] == {'ja': '上位語'}
@@ -324,6 +356,8 @@ class TestWebRelations:
     def test_a_symmetric_relation_is_marked(self):
         web = web_relations()
         assert web['concept']['similar']['symmetric'] is True
+        assert web['sense']['similar']['symmetric'] is True
+        assert web['sense']['zero_derivation']['symmetric'] is True
         assert web['sense']['antonym']['symmetric'] is True
 
     def test_written_as_json(self, tmp_path):

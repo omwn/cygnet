@@ -199,6 +199,10 @@ RELATION_TYPES = [
     ("synecdoche_of", "metonym_of", False),
     ("generalization_of", "extension_of", False),
     ("specialization_of", "extension_of", False),
+    ("derivation", None, True),
+    ("zero_derivation", "derivation", True),
+    ("morphological_derivation", "derivation", True),
+    ("pertainym_of", None, False),
 ]
 
 LANGUAGES = [("en", "English"), ("fr", "French"), ("de", None)]

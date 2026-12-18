@@ -188,6 +188,25 @@ def registry() -> Registry:
 WEB_RELATIONS_FORMAT = 1
 
 
+def derivation_subtype(lemma_a: str, lemma_b: str) -> str:
+    """The subtype of a WN-LMF derivation link between senses of two lemmas.
+
+    Zero derivation when the lemmas are the same, ignoring case (fish n /
+    fish v; Braille / braille: a capital is spelling, not morphology), else
+    morphological derivation (deliver / delivery).
+
+    Args:
+        lemma_a: The lemma of one sense's lexeme.
+        lemma_b: The lemma of the other's.
+
+    Returns:
+        'zero_derivation' or 'morphological_derivation'.
+    """
+    if lemma_a.casefold() == lemma_b.casefold():
+        return 'zero_derivation'
+    return 'morphological_derivation'
+
+
 def web_relations(reg: Registry | None = None) -> dict:
     """The registry as the web page reads it (``web/relations.json``).
 

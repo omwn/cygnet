@@ -274,14 +274,17 @@ round for the same pair is a conflict: it is skipped and recorded in
 `relation_conflicts.json`.
 
 **A symmetric relation** (`relation_types.symmetric = 1`: concept
-`opposite` and its subtypes, `similar`, `see_also`; sense `antonym` and
-its subtypes, `see_also`) is stored once, **with the lower rowid as its
+`opposite` and its subtypes, `similar`, `see_also`; sense `antonym`,
+`derivation` and their subtypes, `similar`, `see_also`) is stored once, **with the lower rowid as its
 source** (`source_rowid < target_rowid`), whichever way the source file
 gave it; a query for the relations of X reads both columns.
 
 Only the types of the registry are merged; a source relation outside it
-(`other`, `derivation`, `pertainym`, `domain_*`, ...) is dropped by the
-cleaner.  `subtype` / `subtype_label` hold a finer sub-relation the
+(`other`, `participle`, `domain_*`, ...) is dropped by the cleaner.  A
+WN-LMF `derivation` is stored as `zero_derivation` (the two senses'
+lexemes have the same lemma, ignoring case) or `morphological_derivation`
+(otherwise), the subtypes of `derivation`; `pertainym` as `pertainym_of`
+(*atomic* pertainym_of *atom*).  `subtype` / `subtype_label` hold a finer sub-relation the
 source gives beyond the type (plWordnet's `dc:type="plwn:56"` and its
 `dc:description`); NULL for most relations.
 

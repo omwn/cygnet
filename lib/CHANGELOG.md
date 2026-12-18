@@ -58,6 +58,12 @@ collections, or take arguments.  There are no compatibility aliases.
   `metonym_of()`, `metonyms()`, `synecdoche_of()`, `synecdoches()`,
   `generalization_of()`, `generalizations()`, `specialization_of()`,
   `specializations()` on senses.  Their docstrings name their type.
+- New sense relation types from the build, with their shortcuts:
+  `similar` (`Sense.similar()`), `derivation` with its subtypes
+  `zero_derivation` (the same lemma, ignoring case) and
+  `morphological_derivation` (`derivations()`, `zero_derivations()`,
+  `morphological_derivations()`; all symmetric), and `pertainym_of`
+  (`pertainym_of()`, `pertainyms()`).
 - **Faster searches**: exact, prefix and wildcard searches on forms read the
   index on `wordforms.normalized_form` (they scanned every wordform).
 - **Fewer queries**: `relations()`, `related()` and the shortcuts read their

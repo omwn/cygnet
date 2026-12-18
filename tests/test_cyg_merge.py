@@ -229,6 +229,20 @@ class TestRelations:
         assert [r for r in rows if set(r) == {koira, kissa}] == [(min(koira, kissa), max(koira, kissa))]
 
 
+    def test_derivation_is_merged_as_its_subtype(self, dbs):
+        """lmf-xx's 'kissa derivation koira' (lemmas differ) is a
+        morphological derivation: stored once, lower rowid first, under
+        the derivation type."""
+        (_d, koira), = _senses_of(dbs, 'koira')
+        (_c, kissa), = _senses_of(dbs, 'kissa')
+        rows = dbs.execute('''SELECT rt.type, p.type, r.source_rowid, r.target_rowid
+                              FROM sense_relations r
+                              JOIN relation_types rt ON rt.rowid = r.type_rowid
+                              JOIN relation_types p ON p.rowid = rt.parent_rowid
+                              WHERE p.type = 'derivation' ''').fetchall()
+        assert rows == [('morphological_derivation', 'derivation', min(koira, kissa), max(koira, kissa))]
+
+
 _MUL_HEADER = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                '<!DOCTYPE LexicalResource SYSTEM "https://globalwordnet.github.io/schemas/WN-LMF-1.4.dtd">\n'
                '<LexicalResource xmlns:dc="https://globalwordnet.github.io/schemas/dc/">\n')

@@ -146,8 +146,8 @@
    "parent": null,
    "top": "similar",
    "symmetric": true,
-   "label": "similar to",
-   "inverse_label": "similar to",
+   "label": "similar",
+   "inverse_label": "similar",
    "category": "similarity",
    "colour": "#059669",
    "labels": {
@@ -294,6 +294,21 @@
    "category": "opposites",
    "colour": "#c3005a"
   },
+  "similar": {
+   "parent": null,
+   "top": "similar",
+   "symmetric": true,
+   "label": "similar",
+   "inverse_label": "similar",
+   "category": "similarity",
+   "colour": "#059669",
+   "labels": {
+    "ja": "類似語"
+   },
+   "inverse_labels": {
+    "ja": "類似語"
+   }
+  },
   "extension_of": {
    "parent": null,
    "top": "extension_of",
@@ -319,7 +334,7 @@
    "label": "metonym of",
    "inverse_label": "metonym to",
    "category": "extensions",
-   "colour": "#059669"
+   "colour": "#788700"
   },
   "synecdoche_of": {
    "parent": "metonym_of",
@@ -347,6 +362,42 @@
    "inverse_label": "specialization to",
    "category": "extensions",
    "colour": "#0096a5"
+  },
+  "derivation": {
+   "parent": null,
+   "top": "derivation",
+   "symmetric": true,
+   "label": "derivation",
+   "inverse_label": "derivation",
+   "category": "morphology",
+   "colour": "#4b3c00"
+  },
+  "zero_derivation": {
+   "parent": "derivation",
+   "top": "derivation",
+   "symmetric": true,
+   "label": "derivation (zero)",
+   "inverse_label": "derivation (zero)",
+   "category": "morphology",
+   "colour": "#ff00d2"
+  },
+  "morphological_derivation": {
+   "parent": "derivation",
+   "top": "derivation",
+   "symmetric": true,
+   "label": "derivation (morphological)",
+   "inverse_label": "derivation (morphological)",
+   "category": "morphology",
+   "colour": "#0000b4"
+  },
+  "pertainym_of": {
+   "parent": null,
+   "top": "pertainym_of",
+   "symmetric": false,
+   "label": "pertainym of",
+   "inverse_label": "has pertainym",
+   "category": "morphology",
+   "colour": "#964b00"
   },
   "see_also": {
    "parent": null,

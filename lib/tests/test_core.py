@@ -766,13 +766,20 @@ SENSE_SHORTCUTS = {
     "generalizations": ("generalization_of", True),
     "specialization_of": ("specialization_of", False),
     "specializations": ("specialization_of", True),
+    "similar": ("similar", False),
+    "derivations": ("derivation", False),
+    "zero_derivations": ("zero_derivation", False),
+    "morphological_derivations": ("morphological_derivation", False),
+    "pertainym_of": ("pertainym_of", False),
+    "pertainyms": ("pertainym_of", True),
     "see_also": ("see_also", False),
 }
 #: The sense types of the registry (relations.toml [sense.*]); the rest are concept types.
 SENSE_TYPES = {
     "antonym", "gradable_antonym", "complementary_antonym", "converse_antonym",
     "extension_of", "metaphor_of", "metonym_of", "synecdoche_of",
-    "generalization_of", "specialization_of", "see_also",
+    "generalization_of", "specialization_of", "see_also", "similar",
+    "derivation", "zero_derivation", "morphological_derivation", "pertainym_of",
 }  # fmt: skip
 
 
@@ -788,7 +795,9 @@ def test_relation_shortcuts(
     from conftest import RELATION_TYPES
 
     symmetric = {name for name, _, sym in RELATION_TYPES if sym}
-    concept_types = {name for name, _, _ in RELATION_TYPES} - (SENSE_TYPES - {"see_also"})
+    concept_types = {name for name, _, _ in RELATION_TYPES} - (
+        SENSE_TYPES - {"see_also", "similar"}
+    )
     types = SENSE_TYPES if cls is Sense else concept_types
     # every type has a shortcut, an asymmetric one in both directions
     expected = {(t, False) for t in types} | {(t, True) for t in types - symmetric}

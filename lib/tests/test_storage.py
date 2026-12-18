@@ -21,7 +21,7 @@ from typing import Union
 import pytest
 
 import cyg
-from conftest import gzipped, make_db
+from conftest import RELATION_TYPES, gzipped, make_db
 from cyg import Cygnet
 from cyg.storage import (
     ENV_DATABASE_PATH,
@@ -607,7 +607,7 @@ def test_cygnet_upgrade_resets_caches(
         assert db.upgrade("2026.12.20") == "2026.12.20"
         assert db._lang_codes is None and db._rel_types is None
         assert db.release == "2026.12.20"
-        assert len(db.relation_types()) == 33
+        assert len(db.relation_types()) == len(RELATION_TYPES)
 
 
 def test_no_network_guard() -> None:
