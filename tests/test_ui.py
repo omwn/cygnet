@@ -1056,12 +1056,13 @@ class TestTabs:
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         expect(page).to_have_title('Cygnet')
 
-    @pytest.mark.parametrize('old, card', [('wordnets', 'about-wordnets'),
-                                           ('publications', 'about-citation')])
-    def test_the_old_tab_urls_open_about(self, page: Page, http_server, old, card):
+    @pytest.mark.parametrize('old', ['wordnets', 'publications'])
+    def test_the_old_tab_urls_are_gone(self, page: Page, http_server, old):
+        """No backwards compatibility: the removed tabs' URLs open Browse."""
         page.goto(f'{http_server}#/{old}')
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        expect(page.locator(f'[data-testid="{card}"]')).to_be_in_viewport(timeout=10_000)
+        expect(page.locator('[data-testid="about-wordnets"]')).to_have_count(0)
+        expect(page.locator('input[placeholder*="word"]')).to_be_visible()
 
     def test_data_has_its_url(self, page: Page, http_server):
         page.goto(f'{http_server}#/data')

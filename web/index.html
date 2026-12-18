@@ -3222,8 +3222,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             );
             const [selectedWordnet, setSelectedWordnet] = useState(null);
             // A card of the About tab to scroll to once it is shown
-            // ('wordnets', 'citation'): Back from a resource's page, and
-            // the old #/wordnets and #/publications.
+            // ('wordnets'): Back from a resource's page, and the Data tab's
+            // link to the list of wordnets.
             const [scrollTarget, setScrollTarget] = useState(null);
             const [wordnetSummary, setWordnetSummary] = useState(null);
             const [searchTerm, setSearchTerm] = useState('');
@@ -3917,12 +3917,6 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     if (['about', 'data'].includes(tabPath)) {
                         setActiveTab(tabPath);
                         setSelectedWordnet(null);
-                    } else if (['wordnets', 'publications'].includes(tabPath)) {
-                        // The tabs these were: the wordnets, and the citations,
-                        // are on the About tab now.
-                        setActiveTab('about');
-                        setSelectedWordnet(null);
-                        setScrollTarget(tabPath === 'wordnets' ? 'wordnets' : 'citation');
                     } else if (tabPath?.startsWith('resource/')) {
                         setActiveTab('about');
                         setSelectedWordnet(tabPath.slice('resource/'.length));
