@@ -986,15 +986,6 @@ class TestArasaac:
         assert style['bg'] in ('rgba(0, 0, 0, 0)', 'transparent')
         assert style['border'] == '0px' or style['borderStyle'] == 'none'
 
-    def test_search_result_image_has_no_box(self, page_ready: Page):
-        """The pictogram in a search result has no border or background."""
-        _search(page_ready, 'dog')
-        img = page_ready.locator('img.sr-picto').first
-        expect(img).to_be_visible()
-        style = self._style(img)
-        assert style['bg'] in ('rgba(0, 0, 0, 0)', 'transparent')
-        assert style['border'] == '0px' or style['borderStyle'] == 'none'
-
     @pytest.mark.parametrize('word, via', [
         ('animal', 'class_hyponym_of entity'),
         ('gleaming', 'similar bright'),
@@ -1827,6 +1818,12 @@ class TestAboutHasNoWordnetsSection:
 # ARASAAC images in search results
 # ---------------------------------------------------------------------------
 
+def _show_sense_graph(page: Page) -> None:
+    """Sense relations open as text; switch the open drop-down's to the
+    graph (a choice kept for later pages too)."""
+    page.locator('[aria-label="Show sense relations as"] button', has_text='Graph').first.click()
+
+
 def _expand_first_result(page: Page) -> None:
     """Open the first search result's drop-down (its arrow appears once the
     sense and its concept are in)."""
@@ -1837,73 +1834,24 @@ def _expand_first_result(page: Page) -> None:
 
 
 class TestArasaacInSearch:
-    """A result's pictogram is in its concept box, at the right of the
-    gloss, as it was before it moved to the drop-down; it has no box or
-    background, and is part of the concept box's link, not a link to
-    ARASAAC."""
+    """Pictograms are shown on a concept's page only, not in search results."""
 
-    def test_arasaac_image_is_in_the_concept_box(self, page_ready: Page):
-        """Search results for 'dog' show the pictogram in the concept box,
-        with the card closed, and not in the drop-down."""
-        _search(page_ready, 'dog')
-        box = page_ready.locator('.sense-box .concept-inner').first
-        expect(box).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
-        img = box.locator('img.sr-picto[src*="arasaac.org"]')
-        expect(img).to_be_visible()
-        expect(page_ready.locator('.sr-details img[src*="arasaac.org"]')).to_have_count(0)
-
-    def test_arasaac_image_sits_at_the_right_of_the_gloss(self, page_ready: Page):
-        """The pictogram is inside the concept box, to the right of its
-        text, centred on it, 32 px square."""
-        _search(page_ready, 'dog')
-        box = page_ready.locator('.sense-box .concept-inner').first
-        img = box.locator('img.sr-picto')
-        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
-        b, t, i = (el.bounding_box() for el in (box, box.locator('.sr-def'), img))
-        assert i['x'] >= t['x'] + t['width'] - 1
-        assert b['x'] <= i['x'] and i['x'] + i['width'] <= b['x'] + b['width'] + 0.5
-        assert abs((i['y'] + i['height'] / 2) - (t['y'] + t['height'] / 2)) < 2
-        assert round(i['width']) == 32 and round(i['height']) == 32
-
-    def test_arasaac_image_in_search_is_not_a_link_to_arasaac(self, page_ready: Page):
-        """The pictogram is not wrapped in a link to arasaac.org: the link
-        around it is the concept box's own."""
-        _search(page_ready, 'dog')
-        img = page_ready.locator('.sense-box img.sr-picto').first
-        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
-        expect(page_ready.locator('.sense-box a[href*="arasaac.org"]')).to_have_count(0)
-        assert img.evaluate("el => el.closest('a').classList.contains('concept-inner')")
-
-    def test_clicking_the_image_opens_the_concept(self, page_ready: Page):
-        """Clicking the pictogram does what clicking the concept box does:
-        it opens the concept view."""
-        _search(page_ready, 'dog')
-        img = page_ready.locator('.sense-box img.sr-picto').first
-        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
-        img.click()
-        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
-        assert 'concept=' in page_ready.url
-        assert len(page_ready.context.pages) == 1
-
-    def test_no_arasaac_image_for_brightness_in_search(self, page_ready: Page):
-        """Search results for 'brightness' (no ARASAAC data) show no pictogram."""
-        _search(page_ready, 'brightness')
-        page_ready.wait_for_selector('.concept-inner', timeout=_SEARCH_TIMEOUT)
-        page_ready.locator('.sense-box').first.click()
-        expect(page_ready.locator('img[src*="arasaac.org"]')).to_have_count(0)
-
-    @pytest.mark.parametrize('word, via', [
-        ('animal', 'class_hyponym_of entity'),
-        ('gleaming', 'similar bright'),
-        ('glowing', 'similar bright'),
-    ])
-    def test_borrowed_image_is_greyscale_in_search_results(self, page_ready: Page, word, via):
-        """A concept with no pictogram of its own shows a borrowed one, in
-        greyscale, in its concept box."""
+    @pytest.mark.parametrize('word', ['dog', 'animal', 'gleaming'])
+    def test_search_results_have_no_pictograms(self, page_ready: Page, word):
+        """Not in the concept box, nor in an opened drop-down, even for a
+        concept with a pictogram of its own (dog) or a borrowed one."""
         _search(page_ready, word)
-        img = page_ready.locator('.concept-inner img[src*="arasaac.org"]').first
-        expect(img).to_be_visible(timeout=_SEARCH_TIMEOUT)
-        assert 'picto-borrowed' in (img.get_attribute('class') or ''), via
+        card = page_ready.locator('.sense-box').first
+        card.wait_for(timeout=_SEARCH_TIMEOUT)
+        card.click()
+        expect(page_ready.locator('.sense-box img[src*="arasaac.org"]')).to_have_count(0)
+        expect(page_ready.locator('img.sr-picto')).to_have_count(0)
+
+    def test_the_concept_page_still_has_its_pictogram(self, page_ready: Page):
+        _search(page_ready, 'dog')
+        page_ready.locator('.sense-box .concept-inner').first.click()
+        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=10_000)
+        expect(page_ready.locator('img[src*="arasaac.org"]').first).to_be_visible()
 
 
 # ---------------------------------------------------------------------------
@@ -1928,49 +1876,60 @@ class TestDatabaseBeforeSubtypes:
 
     def test_relations_show_without_subtype_columns(
             self, page: Page, http_server_with_database_before_subtypes):
-        """The concept view lists sense and concept relations, with no SQL error."""
+        """A sense's relations and a concept's are listed, with no SQL error."""
         errors = []
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         page.goto(http_server_with_database_before_subtypes)
         page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
-        _open_concept_text_view(page, 'gleaming')
-        expect(page.locator('span.italic', has_text='antonym of')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
-        page.go_back()
+        _search(page, 'gleaming')
+        _expand_first_result(page)
+        expect(page.locator('.sense-relations .rel-label', has_text='antonym')).to_be_visible(
+            timeout=_TEXT_VIEW_TIMEOUT)
         _open_concept_text_view(page, 'dog')
         expect(page.locator('.rel-label', has_text='hyponym of').first).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
         assert not [e for e in errors if 'SQL error' in e]
 
 
 class TestSenseRelations:
-    """Sense-level relations (antonym gleaming ↔ glowing) appear in the UI."""
+    """Sense relations (antonym gleaming ↔ glowing) are shown under the
+    sense, and only there: the concept view has concept relations only."""
 
-    def test_concept_text_view_shows_sense_relation_type(self, page_ready: Page):
-        """Gleaming concept text view lists 'antonym of' from the antonym sense relation."""
+    def test_the_concept_text_view_has_no_sense_relations(self, page_ready: Page):
         _open_concept_text_view(page_ready, 'gleaming')
-        expect(
-            page_ready.locator('span.italic', has_text='antonym of')
-        ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(page_ready.locator('[data-relation-tree="cr"]')).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        expect(page_ready.locator('[data-relation-tree="sr"]')).to_have_count(0)
+        expect(page_ready.locator('text=Related through senses')).to_have_count(0)
+        expect(page_ready.locator('.rel-label', has_text='antonym')).to_have_count(0)
 
-    def test_concept_text_view_shows_subheader_and_target(self, page_ready: Page):
-        """Gleaming concept text view has 'Related through senses' header and shows target."""
-        _open_concept_text_view(page_ready, 'gleaming')
-        page_ready.wait_for_selector('span.italic:has-text("antonym of")', timeout=_TEXT_VIEW_TIMEOUT)
-        expect(
-            page_ready.locator('text=Related through senses')
-        ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
-        content = page_ready.content()
-        assert 'glowing' in content
+    def test_the_sense_drop_down_shows_them_as_text_by_default(self, page_ready: Page):
+        _search(page_ready, 'gleaming')
+        _expand_first_result(page_ready)
+        relations = page_ready.locator('.sense-box .sense-relations').first
+        expect(relations.locator('[aria-label="Show sense relations as"] button[aria-pressed="true"]')
+               ).to_have_text('Text')
+        row = relations.locator('[data-relation="antonym"]')
+        expect(row.locator('.rel-label')).to_have_text('antonym of:')
+        expect(row).to_contain_text('glowing')
 
-    def test_concept_text_view_antonym_link_navigates(self, page_ready: Page):
-        """Clicking the antonym 'glowing' link in gleaming's concept view navigates to glowing."""
-        _open_concept_text_view(page_ready, 'gleaming')
-        page_ready.wait_for_selector('span.italic:has-text("antonym of")', timeout=_TEXT_VIEW_TIMEOUT)
-        # Click the 'glowing' button in the sense relations section
-        page_ready.locator('button', has_text='glowing').first.click()
-        # App switches back to search view — wait for results summary
-        _wait_for_results(page_ready)
-        content = page_ready.content()
-        assert 'glowing' in content
+    def test_the_antonym_link_navigates(self, page_ready: Page):
+        _search(page_ready, 'gleaming')
+        _expand_first_result(page_ready)
+        page_ready.locator('.sense-relations button', has_text='glowing').first.click()
+        expect(page_ready.locator('input[placeholder*="word"]').first).to_have_value(
+            'glowing', timeout=10_000)
+
+    def test_a_family_heading_is_the_size_of_its_rows(self, page: Page, http_server_with_parallel):
+        """Derivation's heading is not smaller than the rows under it."""
+        page.goto(http_server_with_parallel)
+        page.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
+        _search(page, 'smoke')
+        card = page.locator('.sense-box', has_text='to give off smoke')
+        expect(card).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        card.locator('.sr-toggle').click()
+        group = card.locator('.sense-relations [data-relation-group="derivation"]')
+        sizes = group.evaluate("""g => [g.querySelector('.rel-family'), g.querySelector('.rel-label')]
+            .map(el => getComputedStyle(el).fontSize)""")
+        assert sizes[0] == sizes[1]
 
 
 class TestSenseTaggedGloss:
@@ -2088,12 +2047,12 @@ class TestViewTypeLabels:
         in the graph, and in the text view."""
         self._expand_gleaming_card(page_ready)
         expect(
-            page_ready.locator('.sense-box .rg-edge[data-rel="antonym"] text.rg-edge-label')
-        ).to_have_text('antonym of', timeout=_TEXT_VIEW_TIMEOUT)
-        page_ready.locator('.sense-box [aria-label="Show sense relations as"] button', has_text='Text').click()
-        expect(
             page_ready.locator('.sense-box .rel-label', has_text='antonym of')
         ).to_be_visible(timeout=_TEXT_VIEW_TIMEOUT)
+        _show_sense_graph(page_ready)
+        expect(
+            page_ready.locator('.sense-box .rg-edge[data-rel="antonym"] text.rg-edge-label')
+        ).to_have_text('antonym of', timeout=_TEXT_VIEW_TIMEOUT)
 
     def test_search_sense_card_relation_target_clickable(self, page_ready: Page):
         """Antonym link in expanded gleaming sense card navigates to glowing."""
@@ -2785,29 +2744,19 @@ class TestCompactResults:
             lemma: px(document.querySelector('.sr-lemma strong'), 'fontSize'),
             gloss: px(document.querySelector('.sr-def'), 'fontSize'),
             language: px(document.querySelector('.sr-lang-name'), 'fontSize'),
-            picto: document.querySelector('.sr-picto').getBoundingClientRect().width,
             cardPadding: px(document.querySelector('.sense-box'), 'paddingTop'),
         };
     }"""
 
     def test_the_results_are_compact(self, page_ready: Page):
-        """Between the old default (16px text, 12px between cards, 48px
-        pictograms) and the old compact view (14px, 4px, 28px), nearer the
-        compact view."""
+        """Between the old default (16px text, 12px between cards) and the
+        old compact view (14px, 4px), nearer the compact view."""
         _search(page_ready, 'dog*')
         expect(page_ready.locator('.sense-box').first).to_contain_text('domesticated',
                                                                        timeout=_SEARCH_TIMEOUT)
         sizes = page_ready.evaluate(self._SIZES)
-        assert sizes == {'gap': 6, 'lemma': 15, 'gloss': 15, 'language': 16, 'picto': 32,
+        assert sizes == {'gap': 6, 'lemma': 15, 'gloss': 15, 'language': 16,
                          'cardPadding': 4}
-
-    def test_a_one_line_row_is_not_made_taller_by_its_pictogram(self, page_ready: Page):
-        _search(page_ready, 'dog')
-        card = page_ready.locator('.sense-box').filter(has=page_ready.locator('img.sr-picto')).first
-        expect(card).to_contain_text('domesticated', timeout=_SEARCH_TIMEOUT)
-        inner = card.locator('.concept-inner').bounding_box()
-        text = card.locator('.sr-def').bounding_box()
-        assert inner['height'] <= text['height'] + 10
 
 
 class TestDataFilesCarryTheBuildVersion:
@@ -3558,27 +3507,15 @@ class TestRelationGroups:
         expect(rows.nth(1).locator('.rel-label')).to_have_text('hypernym of:')
         expect(rows.nth(1)).to_contain_text('dog')
 
-    _COLOURS = """name => {
-        const el = document.querySelector(`[data-relation="${name}"] .rel-label`);
-        const probe = document.createElement('span');
-        probe.style.color = window._relTestHook.getConfig().concept[name].colour;
-        document.body.appendChild(probe);
-        const want = getComputedStyle(probe).color;
-        probe.remove();
-        return [getComputedStyle(el).color, want]; }"""
-
-    def test_a_label_has_its_relations_colour(self, parts_page: Page):
-        """The text view's labels are in the colours the graph draws the
-        relations in (relations.json)."""
+    def test_the_labels_are_not_coloured(self, parts_page: Page):
+        """The text view's labels are all one plain colour, not the
+        relations' graph colours."""
         _open_concept_text_view(parts_page, 'dog')
         expect(parts_page.locator('[data-relation="class_hyponym_of"] .rel-label')).to_be_visible(
             timeout=_TEXT_VIEW_TIMEOUT)
-        seen = set()
-        for name in ('class_hyponym_of', 'part_meronym_of'):
-            colour, want = parts_page.evaluate(self._COLOURS, name)
-            assert colour == want, name
-            seen.add(colour)
-        assert len(seen) == 2
+        colours = parts_page.evaluate("""() => [...document.querySelectorAll('.rel-label')]
+            .map(el => getComputedStyle(el).color)""")
+        assert len(colours) >= 2 and set(colours) == {'rgb(71, 85, 105)'}   # slate-600
 
     def test_a_symmetric_relation_has_no_direction(self, parts_page: Page):
         """bright similar gleaming is stored once, from bright: no heading
@@ -3742,8 +3679,6 @@ class TestResultCard:
         assert abs(details['x'] - concept['x']) <= 2
         assert details['x'] >= lemma['x'] + lemma['width'] - 1
         expect(card.locator('.sr-details')).to_contain_text('Variants')
-        expect(card.locator('.concept-inner img.sr-picto')).to_be_visible()
-        expect(card.locator('.sr-details img.sr-picto')).to_have_count(0)
 
     def test_a_truncated_gloss_is_marked_in_the_card(self, parts_page: Page):
         """With French as the display language, tail's gloss is the truncated one."""
@@ -4326,6 +4261,7 @@ class TestMorphologicalRelations:
 
     def test_derivations_in_the_graph(self, page: Page, http_server_with_parallel):
         relations = self._open_sense(page, http_server_with_parallel, 'smoke', 'to give off smoke')
+        _show_sense_graph(page)
         expect(relations.locator(f'{_GRAPH} [data-rg-start]')).to_be_visible(timeout=10_000)
         _wait_for_labels(page)
         edges = {e['rel']: e for e in _edges(page)}
@@ -4430,6 +4366,7 @@ class TestSenseRelationGraph:
     def test_the_drop_down_shows_the_graph_of_its_sense_relations(self, page_ready: Page):
         _search(page_ready, 'gleaming')
         _expand_first_result(page_ready)
+        _show_sense_graph(page_ready)
         relations = page_ready.locator('.sr-details [data-sense-relations]')
         graph = relations.locator(_GRAPH)
         expect(graph.locator('[data-rg-start]')).to_have_attribute('aria-label', re.compile(r'^gleaming · '))
@@ -4445,22 +4382,28 @@ class TestSenseRelationGraph:
         _wait_for_results(page_ready)
         expect(page_ready.locator('.sense-box').first).to_contain_text('glowing')
 
-    def test_the_drop_down_has_a_text_view_too(self, page_ready: Page):
+    def test_the_drop_down_has_a_graph_view_too(self, page_ready: Page):
+        """Text by default; the toggle shows the graph, and the choice is
+        the sense relations' own: the concept view keeps its graph."""
+        page_ready.evaluate("localStorage.removeItem('senseRelationsView')")
+        page_ready.reload()
+        page_ready.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _search(page_ready, 'gleaming')
         _expand_first_result(page_ready)
         relations = page_ready.locator('.sr-details [data-sense-relations]')
         toggle = relations.locator('[aria-label="Show sense relations as"] button')
         expect(toggle).to_have_text(['Graph', 'Text'])
-        toggle.filter(has_text='Text').click()
         expect(relations.locator(_GRAPH)).to_have_count(0)
         row = relations.locator('[data-relation="antonym"][data-dir="sym"]')
         expect(row).to_contain_text('antonym of:')
         expect(row).to_contain_text('glowing')
-        expect(page_ready.locator('.sr-details')).to_be_visible()        # the card stayed open
-        # One choice for every list of relations.
-        assert page_ready.evaluate("localStorage.getItem('relationsView')") == 'text'
         toggle.filter(has_text='Graph').click()
         expect(relations.locator(_GRAPH)).to_have_count(1)
+        expect(page_ready.locator('.sr-details')).to_be_visible()        # the card stayed open
+        assert page_ready.evaluate("localStorage.getItem('senseRelationsView')") == 'graph'
+        assert page_ready.evaluate("localStorage.getItem('relationsView')") is None
+        toggle.filter(has_text='Text').click()
+        expect(relations.locator(_GRAPH)).to_have_count(0)
 
     def test_a_sense_without_relations_has_no_graph(self, page_ready: Page):
         _search(page_ready, 'dog')
@@ -4471,6 +4414,7 @@ class TestSenseRelationGraph:
     def test_the_sense_view_has_the_graph_too(self, page_ready: Page, http_server):
         _search(page_ready, 'gleaming')
         _expand_first_result(page_ready)
+        _show_sense_graph(page_ready)
         sense = page_ready.locator('.sr-details [data-sense-relations]').get_attribute('data-sense-relations')
         page_ready.goto(f'{http_server}/#/search?sense={sense}')
         page_ready.reload()
@@ -4489,8 +4433,16 @@ class TestRelationViews:
         _open_concept_graph(page_ready, 'dog')
         expect(page_ready.locator('[aria-label="Show related concepts as"] button')).to_have_text(['Graph', 'Text'])
         page_ready.locator('button[title="Settings"]').click()
-        select = page_ready.locator('select').filter(has=page_ready.locator('option[value="graph"]'))
-        assert select.locator('option').evaluate_all('os => os.map(o => o.value)') == ['graph', 'text']
+        selects = page_ready.locator('select').filter(has=page_ready.locator('option[value="graph"]'))
+        expect(selects).to_have_count(2)            # related concepts, sense relations
+        for i in range(2):
+            assert selects.nth(i).locator('option').evaluate_all('os => os.map(o => o.value)') == ['graph', 'text']
+
+    def test_concepts_default_to_the_graph_and_senses_to_text(self, page_ready: Page):
+        page_ready.locator('button[title="Settings"]').click()
+        concept = page_ready.locator('select').filter(has=page_ready.locator('option[value="graph"]')).first
+        expect(concept).to_have_value('graph')
+        expect(page_ready.locator('[data-testid="sense-relations-view"]')).to_have_value('text')
 
 
 # ---------------------------------------------------------------------------
@@ -4570,16 +4522,11 @@ class TestPhone:
         _expand_first_result(phone)
         details = card.locator('.sr-details')
         expect(details).to_contain_text('Variants')
-        # The long example (a literal <script> payload) wraps; the
-        # pictogram is small, at the right of the concept box.
+        # The long example (a literal <script> payload) wraps.
         expect(details).to_contain_text('dangerous')
         _fits_the_phone(phone)
         box = card.locator('.concept-inner').bounding_box()
         assert abs(details.bounding_box()['x'] - box['x']) <= 2
-        picto = card.locator('.concept-inner img.sr-picto')
-        expect(picto).to_be_visible()
-        p = picto.bounding_box()
-        assert p['width'] <= 48 and p['x'] + p['width'] <= box['x'] + box['width'] + 0.5
 
     def test_the_concept_page_graph_and_text(self, phone: Page):
         _search(phone, 'tail')
@@ -4706,6 +4653,7 @@ class TestPhone:
     def test_the_sense_view(self, phone: Page):
         _search(phone, 'gleaming')
         _expand_first_result(phone)
+        _show_sense_graph(phone)
         sense = phone.locator('.sr-details [data-sense-relations]').get_attribute('data-sense-relations')
         phone.goto(f'{_site(phone)}/#/search?sense={sense}')
         phone.reload()
@@ -4718,6 +4666,7 @@ class TestPhone:
     def test_the_drop_down_graph_fits(self, phone: Page):
         _search(phone, 'gleaming')
         _expand_first_result(phone)
+        _show_sense_graph(phone)
         phone.locator(f'.sr-details {_GRAPH} [data-rg-start]').wait_for(timeout=10_000)
         _wait_for_labels(phone)
         _settled(phone)

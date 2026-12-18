@@ -3268,8 +3268,13 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             const [synonymsCollapsed, setSynonymsCollapsed] = useState({});
             const [settingsOpen, setSettingsOpen] = useState(false);
             const [helpOpen, setHelpOpen] = useState(false);
+            // How relations are shown, one choice for each kind: concept
+            // relations as a graph, sense relations as text, by default.
             const [relationsView, setRelationsView] = useState(() =>
                 localStorage.getItem('relationsView') === 'text' ? 'text' : 'graph'
+            );
+            const [senseRelationsView, setSenseRelationsView] = useState(() =>
+                localStorage.getItem('senseRelationsView') === 'graph' ? 'graph' : 'text'
             );
             const [glossLanguage, setGlossLanguage] = useState(() =>
                 localStorage.getItem('definitionLanguage') || 'en'
@@ -4318,20 +4323,26 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             };
 
             // Relations shown as a graph or as text (Settings, and a toggle
-            // by every list of relations: one choice for all of them).
-            const chooseRelationsView = (mode) => { setRelationsView(mode); localStorage.setItem('relationsView', mode); };
-            const relationsToggle = (label) => (
+            // by every list of relations: one choice for each kind).
+            const chooseRelationsView = (mode, kind = 'concept') => {
+                if (kind === 'sense') { setSenseRelationsView(mode); localStorage.setItem('senseRelationsView', mode); }
+                else { setRelationsView(mode); localStorage.setItem('relationsView', mode); }
+            };
+            const relationsToggle = (label, kind = 'concept') => {
+                const current = kind === 'sense' ? senseRelationsView : relationsView;
+                return (
                 <div className="rel-view-toggle flex flex-shrink-0 whitespace-nowrap rounded border border-slate-300 overflow-hidden text-sm sm:text-xs" role="group" aria-label={label}
                     onClick={e => e.stopPropagation()}>
                     {['graph', 'text'].map(mode => (
-                        <button key={mode} type="button" onClick={() => chooseRelationsView(mode)}
-                            aria-pressed={relationsView === mode}
-                            className={`tap justify-center px-3 sm:px-2 py-0.5 ${relationsView === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                        <button key={mode} type="button" onClick={() => chooseRelationsView(mode, kind)}
+                            aria-pressed={current === mode}
+                            className={`tap justify-center px-3 sm:px-2 py-0.5 ${current === mode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
                             {mode === 'graph' ? 'Graph' : 'Text'}
                         </button>
                     ))}
                 </div>
-            );
+                );
+            };
 
             // Relations as text: by the relation hierarchy, in registry
             // order (relations.toml, the paper's table).  A family with
@@ -4342,6 +4353,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             // "part of: dog", "metaphor of: …"), its inverse label where
             // it is the target ("hypernym of: dog", "has part: tail",
             // "metaphor to: …"), the one label of a symmetric relation.
+            // The labels are plain (grey); only the graph is coloured.
             const FAMILY_HEADINGS = { hyponym_of: 'Hypernymy', meronym_of: 'Meronymy', opposite: 'Opposites',
                                       antonym: 'Antonyms', extension_of: 'Extensions', derivation: 'Derivation' };
             const relDepth = (name, kind) => {
@@ -4374,7 +4386,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     return (
                         <div key={groupKey} className="flex gap-x-2 flex-wrap items-baseline" data-relation={row.name} data-dir={row.dir}
                             style={indent ? { marginLeft: `${indent}rem` } : undefined}>
-                            <span className="rel-label italic flex-shrink-0" style={{ color: relColour(row.name, kind) }} title={title}>{label}:</span>
+                            <span className="rel-label italic text-slate-600 flex-shrink-0" title={title}>{label}:</span>
                             {shown.map(renderTarget)}
                             {!isExpanded && hidden > 0 && (
                                 <button onClick={e => { e.stopPropagation(); setExpandedRelGroups(prev => new Set([...prev, groupKey])); }}
@@ -4393,7 +4405,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                             return (
                                 <div key={`${keyPrefix}-${top}`} data-relation-group={top}>
                                     {heading && (
-                                        <div className="rel-family text-xs font-semibold text-slate-600">
+                                        <div className="rel-family font-semibold text-slate-600">
                                             {FAMILY_HEADINGS[top] || capitalise(edgeLabel(top, kind, glossLanguage))}
                                         </div>
                                     )}
@@ -4415,9 +4427,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     <div className="sense-relations space-y-1.5" data-sense-relations={sid}>
                         <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-medium text-slate-600 whitespace-nowrap">Sense relations</span>
-                            {relationsToggle('Show sense relations as')}
+                            {relationsToggle('Show sense relations as', 'sense')}
                         </div>
-                        {relationsView === 'graph' ? (
+                        {senseRelationsView === 'graph' ? (
                             <div className="sense-graph" data-sense-graph={sid}>
                                 <RelationGraph key={`sense-${sid}`} kind="sense" startId={sid}
                                     startItem={{ concept: sense.c ?? conceptId, form: sense.l }} title={sense.l}
@@ -4743,6 +4755,15 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                 <option value="text">Text</option>
                                                             </select>
                                                         </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <label className="text-sm text-slate-600 whitespace-nowrap">Sense relations</label>
+                                                            <select value={senseRelationsView} data-testid="sense-relations-view"
+                                                                onChange={e => chooseRelationsView(e.target.value, 'sense')}
+                                                                className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                                                                <option value="graph">Graph</option>
+                                                                <option value="text">Text</option>
+                                                            </select>
+                                                        </div>
                                                         <label className="flex items-center gap-2 cursor-pointer py-1.5 sm:py-0">
                                                             <input type="checkbox" checked={showProvenance}
                                                                 onChange={e => {
@@ -5013,14 +5034,12 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                                                 const [gloss, defLang] = selectDef(concept?.g, glossLanguage);
                                                                                                 const defIsFallback = defLang && defLang !== glossLanguage;
                                                                                                 const prons = sense.p?.length ? sense.p : null;
-                                                                                                const { ids: pictoIds, isIndirect: pictoBorrowed } = getArasaacFallback(concept);
-                                                                                                const araId = pictoIds?.[0];
                                                                                                 const hasExtra = !!(prons || sense.v?.length || synonyms.length || sense.ex?.length || sense.sr?.length);
                                                                                                 const isExpanded = synonymsCollapsed[sense.id] === false;
                                                                                                 return (
                                                                                                     // A result card, outlined: the lemma and its sense index, then the
-                                                                                                    // concept box, outlined too (its own link, grey on hover), with the
-                                                                                                    // pictogram at its right (part of the link: not a link to ARASAAC).
+                                                                                                    // concept box, outlined too (its own link, grey on hover; no
+                                                                                                    // pictogram: that is on the concept's page only).
                                                                                                     // The drop-down sits under the concept box, lined up with it, and
                                                                                                     // holds the pronunciations, variants, synonyms, examples and sense
                                                                                                     // relations.
@@ -5044,12 +5063,6 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                                                                                                                                                                                                         <span className={senseFilter ? '' : 'sr-pos'}><span className="text-slate-600 italic">{className(pos)}</span>{' · '}</span>
                                                                                                                             <span className="text-slate-700">{gloss}</span>{<TruncatedNote concept={concept} lang={defLang} />}{<LangBadge lang={defLang} currentLang={glossLanguage} />}
                                                                                                                         </span>
-                                                                                                                        {araId && (
-                                                                                                                            <img src={`https://static.arasaac.org/pictograms/${araId}/${araId}_300.png`}
-                                                                                                                                alt="" title={pictoBorrowed ? 'ARASAAC pictogram, borrowed from a related concept' : 'ARASAAC pictogram'}
-                                                                                                                                className={`sr-picto h-8 w-8 -my-1 self-center object-contain flex-shrink-0${pictoBorrowed ? ' picto-borrowed' : ''}`}
-                                                                                                                                onError={e => { e.target.style.display = 'none'; }} />
-                                                                                                                        )}
                                                                                                                     </a>
                                                                                                                     {hasExtra && (
                                                                                                                         <div className="sr-toggle text-slate-500 text-sm pt-1.5 flex-shrink-0">
@@ -5231,23 +5244,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                             </div>
 
                                             {(() => {
-                                                // Sense relations: collect from all senses in this concept
-                                                const allSenseIds = concept.s ? Object.values(concept.s).flat().map(s => s.toString()) : [];
-                                                const senseRels = [];
-                                                allSenseIds.forEach(sid => {
-                                                    const sd = loadedSenses[sid];
-                                                    if (!sd?.sr) return;
-                                                    sd.sr.forEach(rel => {
-                                                        senseRels.push({
-                                                            t: rel.t, fromLemma: sd.l, toSenseId: rel.to.toString(),
-                                                            toForm: rel.toForm, toConcept: rel.toConcept,
-                                                            subtype: rel.subtype, subtypeLabel: rel.subtypeLabel,
-                                                        });
-                                                    });
-                                                });
-                                                const hasSenseRels = senseRels.length > 0;
-
-                                                if (!concept.cr?.length && !hasSenseRels) return null;
+                                                // Concept relations only: a sense's relations are
+                                                // shown under the sense (its drop-down, its page).
+                                                if (!concept.cr?.length) return null;
 
                                                 return (
                                                 <div className="mb-4">
@@ -5255,7 +5254,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                         <h3 className="font-semibold text-base">Related Concepts</h3>
                                                         {relationsToggle('Show related concepts as')}
                                                     </div>
-                                                    {relationsView === 'graph' && (concept.cr?.length > 0 ? (
+                                                    {relationsView === 'graph' && (
                                                         <div className="concept-graph">
                                                             <RelationGraph key={`concept-${selectedConcept}`} kind="concept"
                                                                 startId={String(selectedConcept)} title={conceptLabel || concept.ili || ''}
@@ -5264,9 +5263,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                 ensureLabels={ensureConceptLabels} hrefOf={conceptPath}
                                                                 onNavigate={id => handleConceptClick(id)} />
                                                         </div>
-                                                    ) : (
-                                                        <p className="text-sm text-slate-500 italic ml-1">No concept relations; the relations through senses are in the Text view.</p>
-                                                    ))}
+                                                    )}
                                                     {relationsView === 'text' && (() => {
                                                         const renderConceptTarget = (rel) => {
                                                             const li = getConceptLabelDual(parseInt(rel.to), glossLanguage);
@@ -5287,44 +5284,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                 </span>
                                                             );
                                                         };
-                                                        const renderSenseTarget = ({ toSenseId, toForm, toConcept, subtype, subtypeLabel }, i) => {
-                                                            // toForm/toConcept are precomputed on the relation itself
-                                                            // so the target label never waits on a separate sense
-                                                            // fetch -- still kick one off for the richer fields.
-                                                            if (loadedSenses[toSenseId] === undefined) loadSenseData(toSenseId, toConcept);
-                                                            const toSense = loadedSenses[toSenseId] || (_db ? querySense(parseInt(toSenseId)) : null);
-                                                            const cid = (toSense?.c ?? toConcept)?.toString();
-                                                            const li = cid ? getConceptLabelDual(parseInt(cid), glossLanguage) : null;
-                                                            const conceptLabel = li?.form;
-                                                            const targetLabel = toSense?.l || toForm || '…';
-                                                            return (
-                                                                <span key={i} className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
-                                                                    <button onClick={() => targetLabel !== '…' && handleWordformClickWithSense(targetLabel, toSenseId)}
-                                                                        className="text-indigo-600 hover:underline">
-                                                                        {targetLabel}
-                                                                    </button>
-                                                                    {conceptLabel && conceptLabel !== targetLabel && (
-                                                                        <span className="text-slate-500">
-                                                                            ({conceptLabel}{<LangBadge lang={li.lang} currentLang={glossLanguage} ml="ml-0.5" />})
-                                                                        </span>
-                                                                    )}
-                                                                    {li?.lang && li.lang !== glossLanguage && conceptLabel === targetLabel && (
-                                                                        <LangBadge lang={li.lang} currentLang={glossLanguage} ml="" />
-                                                                    )}
-                                                                    {subtypeLabel && (subtype
-                                                                        ? <Tip text={subtype} className="text-slate-400 text-xs italic">({subtypeLabel})</Tip>
-                                                                        : <span className="text-slate-400 text-xs italic">({subtypeLabel})</span>)}
-                                                                    {renderCompactProvenance('senses', parseInt(toSenseId))}
-                                                                </span>
-                                                            );
-                                                        };
                                                         return (
                                                             <div className="space-y-1.5 text-sm ml-1">
-                                                                {concept.cr && renderRelationTree('cr', concept.cr, 'concept', renderConceptTarget)}
-                                                                {hasSenseRels && <>
-                                                                    <div className="text-xs text-slate-500 italic mt-1 mb-0.5">Related through senses:</div>
-                                                                    {renderRelationTree('sr', senseRels, 'sense', renderSenseTarget)}
-                                                                </>}
+                                                                {renderRelationTree('cr', concept.cr, 'concept', renderConceptTarget)}
                                                             </div>
                                                         );
                                                     })()}
