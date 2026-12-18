@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from cygnet_build.format import cyg
-from cygnet_build.merge import PROV_SCHEMA, SCHEMA
+from cygnet_build.merge import SCHEMA
 from cygnet_build.wordnets import WordnetSource
 
 _PATH = Path(__file__).parent.parent / "paper" / "paper_facts.py"
@@ -214,13 +214,12 @@ def test_languages_include_failed_downloads(tmp_path):
     assert build_facts(**paths)["cygnet"]["languages"] == 3   # en, ja + ga
 
 
-def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
-    """cygnet.db and provenance.db with omw-da, TUFS Arabic and unreleased dn.
+def _seed_dannet(tmp_path: Path) -> Path:
+    """cygnet.db with omw-arb, TUFS Arabic, omw-da and DanNet (dn).
 
-    Lexemes: 1 Arabic (arb), 2 Arabic (ar), 3 Danish from omw-da and dn,
-    4 Danish from dn alone.  Concept 1 is from both Danish wordnets, 2 from dn.
+    Lexemes: 1 Arabic (arb), 2 Arabic (ar), 3 and 4 Danish.
     """
-    db, prov = tmp_path / "cygnet.db", tmp_path / "provenance.db"
+    db = tmp_path / "cygnet.db"
     con = sqlite3.connect(db)
     con.executescript(SCHEMA)
     for rowid, code in enumerate(["arb", "ar", "da"], 1):
@@ -233,41 +232,22 @@ def _seed_dannet(tmp_path: Path) -> tuple[Path, Path]:
         con.execute("INSERT INTO concepts (rowid, id, class) VALUES (?, ?, 'noun')", (rowid, f"c{rowid}"))
     con.commit()
     con.close()
-
-    con = sqlite3.connect(prov)
-    con.executescript(PROV_SCHEMA)
-    con.executemany("INSERT INTO prov_resources (rowid, code) VALUES (?, ?)",
-                    [(1, "omw-arb"), (2, "tufs-ar"), (3, "omw-da"), (4, "dn")])
-    con.executemany("INSERT INTO prov_tables (rowid, name) VALUES (?, ?)",
-                    [(1, "concepts"), (2, "lexemes")])
-    rows = [(2, 1, 1), (2, 2, 2), (2, 3, 3), (2, 3, 4), (2, 4, 4),
-            (1, 1, 3), (1, 1, 4), (1, 2, 4)]
-    con.executemany("INSERT INTO provenance (table_rowid, item_rowid, resource_rowid) "
-                    "VALUES (?, ?, ?)", rows)
-    con.commit()
-    con.close()
-    return db, prov
+    return db
 
 
 def test_ar_and_arb_count_as_one_language(tmp_path):
-    db, prov = _seed_dannet(tmp_path)
-    assert baseline_facts(db, (), prov)["languages"] == 2     # Arabic, Danish
+    assert baseline_facts(_seed_dannet(tmp_path), ())["languages"] == 2     # Arabic, Danish
 
 
-def test_unreleased_dannet_and_its_rows_not_counted(tmp_path):
-    db, prov = _seed_dannet(tmp_path)
-    cygnet = baseline_facts(db, (), prov)
-    assert cygnet["wordnets"] == 3        # omw-arb, tufs-ar, omw-da; not dn
-    assert cygnet["lexicons"] == 3
-    assert cygnet["entries"] == 3         # lexeme 4 came from dn alone
-    assert cygnet["synsets"] == 1         # concept 2 came from dn alone
-
-
-def test_unreleased_without_provenance_omits_sizes(tmp_path):
-    db, _ = _seed_dannet(tmp_path)
-    cygnet = baseline_facts(db, ())
-    assert cygnet["wordnets"] == 3
-    assert "entries" not in cygnet and "synsets" not in cygnet
+def test_every_wordnet_and_row_in_the_build_is_counted(tmp_path):
+    """The figures are the build's: DanNet (dn) and every row are counted;
+    no wordnet is left out as unreleased."""
+    assert not hasattr(_mod, "NEVER_RELEASED")
+    cygnet = baseline_facts(_seed_dannet(tmp_path), ())
+    assert cygnet["wordnets"] == 4        # omw-arb, tufs-ar, omw-da, dn
+    assert cygnet["lexicons"] == 4
+    assert cygnet["entries"] == 4
+    assert cygnet["synsets"] == 2
 
 
 def test_flat_wordnets_toml_finds_the_release_from_its_files(tmp_path):

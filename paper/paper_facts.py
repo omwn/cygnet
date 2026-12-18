@@ -7,7 +7,7 @@ missed.  This recomputes them from a finished build and writes one macro per
 figure, so the paper says \\fact{relations.reversed} and a rebuild updates it.
 
 Sources (all produced by build.sh):
-    web/cygnet.db, provenance.db     the merged database
+    web/cygnet.db                    the merged database
     bin/cyg/                         the .cyg files the merge read, and their manifest
     bin/relation_conflicts.json      relations dropped while merging (Step 5)
     bin/cyg/translations-status.json why concepts are left without an English
@@ -31,7 +31,6 @@ quietly.
 Usage:
     uv run python paper/paper_facts.py     # reports/facts.json, reports/facts.tex
     uv run python paper/paper_facts.py --baseline lrec2026.db   # also first.*
-        [--baseline-prov lrec2026-provenance.db]
     uv run python paper/paper_facts.py --tex ~/papers/GWC/2027/cygnet/facts.tex
 """
 
@@ -57,15 +56,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # glosses (GlossTag) and the machine-translated glosses (the build's own
 # list).
 NOT_WORDNETS = set(MERGE_NOT_WORDNETS)
-# Wordnets not in the release the paper describes, though a later build may
-# hold them.  dn is DanNet: wordnets.toml has it in place of omw-da since
-# schema 2, but the paper's build did not.
-# Neither they nor rows that only they supplied are counted.
-NEVER_RELEASED = {"dn"}
 # Language codes the paper counts as one language: a macrolanguage code
 # (TUFS uses ar and zh) and the individual language other wordnets use.
 SAME_LANGUAGE = {"ar": "arb", "zh": "cmn-Hans"}
-# Tables whose size the paper cites, and which provenance.db tracks: the
+# Tables whose size the paper cites: the
 # key the paper uses (\fact{cygnet.synsets}) -> the table in schema 2.
 # The keys are the schema-1 table names, kept so the paper's source need
 # not change.
@@ -137,33 +131,6 @@ def multilingual_releases(sources: list[WordnetSource],
     return tuple(releases)
 
 
-def unreleased_rows(con: sqlite3.Connection, prov: Path) -> None:
-    """Fill temp.unreleased with the rows that only NEVER_RELEASED supplied.
-
-    A row also supplied by a released wordnet (or with no provenance, such as
-    CILI's concepts) is kept.
-
-    Args:
-        con: Connection to cygnet.db, opened with uri=True.
-        prov: provenance.db of the same build.
-    """
-    con.execute("ATTACH DATABASE ? AS prov", (f"file:{prov}?mode=ro",))
-    excluded = ",".join("?" * len(NEVER_RELEASED))
-    con.execute("CREATE TEMP TABLE unreleased (tbl TEXT, item INTEGER, "
-                "PRIMARY KEY (tbl, item)) WITHOUT ROWID")
-    con.execute(f"""
-        INSERT INTO temp.unreleased
-        SELECT t.name, p.item_rowid
-        FROM prov.provenance p
-        JOIN prov.prov_tables t ON t.rowid = p.table_rowid
-        JOIN prov.prov_resources r ON r.rowid = p.resource_rowid
-        GROUP BY p.table_rowid, p.item_rowid
-        HAVING SUM(r.code NOT IN ({excluded})) = 0
-    """, sorted(NEVER_RELEASED))
-    con.commit()  # end the insert's transaction, or DETACH finds prov locked
-    con.execute("DETACH DATABASE prov")
-
-
 def _table_names(con: sqlite3.Connection) -> dict[str, str]:
     """Schema 2's table names -> this database's: themselves, or the
     schema-1 names in a database from before schema 2 (no ``lexemes``)."""
@@ -176,18 +143,13 @@ def _table_names(con: sqlite3.Connection) -> dict[str, str]:
 
 
 def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
-                   prov: Path | None = None,
                    extra_languages: frozenset[str] = frozenset()) -> dict:
-    """Languages, wordnets and size of the merged database.
-
-    NEVER_RELEASED wordnets are left out.  Leaving out their rows as well
-    needs provenance.db; if they are present and it is not given, the table
-    sizes are omitted (so the paper shows ??) rather than overstated.
+    """Languages, wordnets and size of the merged database: every resource
+    and row it holds.
 
     Args:
         con: Connection to cygnet.db, opened with uri=True.
         releases: Resource codes of the multilingual releases.
-        prov: provenance.db of the same build, if available.
         extra_languages: Language codes to count though the database has no
             lexemes in them (wordnets whose download failed).
 
@@ -200,24 +162,15 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         under its own table names.
     """
     tables = _table_names(con)
-    all_codes = [c for (c,) in con.execute("SELECT code FROM resources")]
-    unreleased = NEVER_RELEASED.intersection(all_codes)
-    codes = [c for c in all_codes
-             if c not in NOT_WORDNETS and c not in NEVER_RELEASED]
+    codes = [c for (c,) in con.execute("SELECT code FROM resources")
+             if c not in NOT_WORDNETS]
     single = [c for c in codes if not c.startswith(releases)]
     present = {r for r in releases for c in codes if c.startswith(r)}
-
-    if unreleased and prov is not None:
-        unreleased_rows(con, prov)
-    exact = not unreleased or prov is not None
-    keep = ("NOT EXISTS (SELECT 1 FROM temp.unreleased u "
-            "WHERE u.tbl = '{table}' AND u.item = {alias}.rowid)"
-            if unreleased and prov is not None else "1")
 
     lang_codes = {c for (c,) in con.execute(f"""
         SELECT DISTINCT l.code
         FROM {tables['lexemes']} x JOIN languages l ON l.rowid = x.language_rowid
-        WHERE l.code != 'mul' AND {keep.format(table=tables['lexemes'], alias='x')}
+        WHERE l.code != 'mul'
     """)}
     facts = {
         "languages": len({SAME_LANGUAGE.get(c, c)
@@ -226,15 +179,8 @@ def coverage_facts(con: sqlite3.Connection, releases: tuple[str, ...],
         "tufs": sum(c.startswith("tufs-") for c in single),
         "lexicons": len(codes),
     }
-    if not exact:
-        print(f"warning: {', '.join(sorted(unreleased))} present but no "
-              "provenance.db given; table sizes omitted", file=sys.stderr)
-        return facts
     for key, table in SIZE_TABLES.items():
-        table = tables[table]
-        facts[key] = con.execute(
-            f"SELECT COUNT(*) FROM {table} x "
-            f"WHERE {keep.format(table=table, alias='x')}").fetchone()[0]
+        facts[key] = con.execute(f"SELECT COUNT(*) FROM {tables[table]}").fetchone()[0]
     return facts
 
 
@@ -414,27 +360,25 @@ def english_gloss_facts(con: sqlite3.Connection, cyg_dir: Path) -> dict:
     return facts
 
 
-def baseline_facts(db: Path, releases: tuple[str, ...],
-                   prov: Path | None = None) -> dict:
+def baseline_facts(db: Path, releases: tuple[str, ...]) -> dict:
     """Coverage of an earlier release, measured as coverage_facts() measures this one.
 
     Args:
         db: cygnet.db of the earlier release.
         releases: Resource codes of the multilingual releases.
-        prov: provenance.db of that release, if available.
 
     Returns:
         The same keys as coverage_facts().
     """
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        return coverage_facts(con, releases, prov)
+        return coverage_facts(con, releases)
     finally:
         con.close()
 
 
 def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
-                raw_wns: Path, prov: Path | None = None) -> dict:
+                raw_wns: Path) -> dict:
     """Every figure the paper cites, as a nested dict.
 
     cygnet.wordnets and cygnet.languages count the wordnets in the database
@@ -446,7 +390,6 @@ def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
         conflicts: bin/relation_conflicts.json.
         toml: wordnets.toml.
         raw_wns: bin/raw_wns.
-        prov: provenance.db, needed only if NEVER_RELEASED wordnets are present.
 
     Returns:
         Facts keyed by topic.
@@ -459,7 +402,7 @@ def build_facts(db: Path, cyg_dir: Path, conflicts: Path, toml: Path,
               "though it was not downloaded", file=sys.stderr)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        cygnet = coverage_facts(con, releases, prov,
+        cygnet = coverage_facts(con, releases,
                                 frozenset(lang for lang, _ in missing if lang))
         multilingual = multilingual_facts(con, raw_wns, releases)
         english = english_gloss_facts(con, cyg_dir)
@@ -508,8 +451,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=PROJECT_ROOT / "web" / "cygnet.db")
-    parser.add_argument("--prov", type=Path,
-                        default=PROJECT_ROOT / "web" / "provenance.db")
     parser.add_argument("--cyg-dir", type=Path, default=PROJECT_ROOT / "bin" / "cyg")
     parser.add_argument("--conflicts", type=Path,
                         default=PROJECT_ROOT / "bin" / "relation_conflicts.json")
@@ -517,21 +458,15 @@ def main() -> int:
     parser.add_argument("--raw", type=Path, default=PROJECT_ROOT / "bin" / "raw_wns")
     parser.add_argument("--baseline", type=Path,
                         help="cygnet.db of an earlier release, measured as first.*")
-    parser.add_argument("--baseline-prov", type=Path,
-                        help="provenance.db of that release, to leave out "
-                             "rows from wordnets it never released")
     reports = PROJECT_ROOT / "reports"
     parser.add_argument("--json", type=Path, default=reports / "facts.json")
     parser.add_argument("--tex", type=Path, default=reports / "facts.tex")
     args = parser.parse_args()
 
-    prov = args.prov if args.prov.exists() else None
-    facts = build_facts(args.db, args.cyg_dir, args.conflicts, args.toml, args.raw,
-                        prov)
+    facts = build_facts(args.db, args.cyg_dir, args.conflicts, args.toml, args.raw)
     if args.baseline:
         sources = load_wordnets(args.toml)
-        facts["first"] = baseline_facts(args.baseline, multilingual_releases(sources, args.raw),
-                                        args.baseline_prov)
+        facts["first"] = baseline_facts(args.baseline, multilingual_releases(sources, args.raw))
     for out in (args.json, args.tex):
         out.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")

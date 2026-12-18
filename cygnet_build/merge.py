@@ -2836,6 +2836,54 @@ class MergeBuilder:
                 (h.id, h.version, h.label, h.url, h.licence, h.licence_url, h.citation,
                  cili_count))
 
+        for code in self.remove_empty_resources():
+            print(f'  Removed a resource that contributes nothing: {code}')
+
+    # The table of the main database each provenance table's items are in.
+    PROV_ITEM_TABLES = {
+        'concepts': 'concepts', CONCEPT_IDS: 'concepts', 'glosses': 'glosses',
+        'lexemes': 'lexemes', 'senses': 'senses', 'examples': 'examples',
+        'concept_relations': 'concept_relations', 'sense_relations': 'sense_relations',
+    }
+
+    def remove_empty_resources(self) -> list[str]:
+        """Remove the resources that contribute nothing: those none of
+        whose provenance rows names an item the database still has.
+
+        cascade_delete() can leave out all a resource brought: the
+        Cantonese Wordnet's file has a second lexicon, cantown-en, of five
+        English labels for concepts no wordnet glosses, and nothing of it
+        is kept.  Such a resource would otherwise be listed (and counted)
+        as a wordnet with no metadata and nothing in it.  Its provenance
+        rows stay: they name the wordnet whose items were left out (an
+        original-id link to one says so).  Run at the end of
+        insert_resources(), once the counts are in.
+
+        Returns:
+            The codes of the resources removed, sorted.
+        """
+        self._flush_prov()
+        tables = dict(self.prov_cur.execute('SELECT rowid, name FROM prov_tables'))
+        prov_rowids = dict(self.prov_cur.execute('SELECT code, rowid FROM prov_resources'))
+        # Only a resource with no concepts and no senses counted can be
+        # empty; its provenance is read until an item still there is found.
+        candidates = [code for (code,) in self.cur.execute(
+            'SELECT code FROM resources '
+            'WHERE COALESCE(concept_count, 0) = 0 AND COALESCE(sense_count, 0) = 0')]
+        removed = []
+        for code in candidates:
+            rows = self.prov_cur.execute(
+                'SELECT table_rowid, item_rowid FROM provenance WHERE resource_rowid = ?',
+                (prov_rowids.get(code, -1),))
+            if not any(
+                    tables.get(table) in self.PROV_ITEM_TABLES and self.cur.execute(
+                        f'SELECT 1 FROM {self.PROV_ITEM_TABLES[tables[table]]} WHERE rowid = ?',
+                        (item,)).fetchone()
+                    for table, item in rows):
+                removed.append(code)
+        self.cur.executemany('DELETE FROM resources WHERE code = ?', [(c,) for c in removed])
+        return sorted(removed)
+
     def load_core_concepts(self, tab_path: Path | None = None) -> int:
         """Mark the core concepts (``concepts.core``) from a tab file of ILI
         codes (one per line).
@@ -3127,6 +3175,10 @@ class MergeBuilder:
         n_written = 0
 
         for code, sense_rowids in resource_senses.items():
+            # A resource that contributes nothing has no row, and no page
+            # (remove_empty_resources()).
+            if code not in lang_by_code:
+                continue
             self.cur.execute('DELETE FROM _sum_senses')
             self.cur.execute('DELETE FROM _sum_concepts')
             self.cur.executemany(

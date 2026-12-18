@@ -788,3 +788,35 @@ class TestConceptIds:
         conn = sqlite3.connect(str(tmp_path / 'c.db'))
         rows = conn.execute("SELECT id, ili FROM concepts WHERE id LIKE 'wn-%'").fetchall()
         assert sorted(rows) == [('wn-a.wn-a-new', None), ('wn-b.wn-b-new', None)]
+
+
+def test_a_resource_that_contributes_nothing_is_removed(tmp_path, capsys):
+    """A resource all of whose items cascade_delete() leaves out (as the
+    Cantonese Wordnet's cantown-en: English labels of concepts no wordnet
+    glosses) is not a row of resources, so it is not listed or counted as
+    a wordnet; its provenance stays, naming the wordnet of the items left
+    out.  A resource with something kept stays."""
+    d = tmp_path / 'cyg'
+    d.mkdir()
+    cyg.write_cyg(d / 'fw-1.cyg', cyg.Header('fw', 'F', '1', 'fi', citation='F 2026'), [
+        cyg.Concept('fw.c1', 'noun'), cyg.Gloss('fw.c1', 'fi', 'koira'),
+        cyg.Lexeme('fw.l1', 'fi', [cyg.Wordform('koira')]),
+        cyg.Sense('fw.s1', 'fw.l1', 'fw.c1')])
+    cyg.write_cyg(d / 'fw-en-1.cyg', cyg.Header('fw-en', 'F (English)', '1', 'en'), [
+        cyg.Concept('fw-en.c9', 'noun'),
+        cyg.Lexeme('fw-en.l9', 'en', [cyg.Wordform('label')]),
+        cyg.Sense('fw-en.s9', 'fw-en.l9', 'fw-en.c9')])
+    build_test_db(tmp_path / 'c.db', tmp_path / 'p.db', [d / 'fw-1.cyg', d / 'fw-en-1.cyg'])
+    assert 'Removed a resource that contributes nothing: fw-en' in capsys.readouterr().out
+    conn = sqlite3.connect(str(tmp_path / 'c.db'))
+    conn.execute(f"ATTACH '{tmp_path / 'p.db'}' AS p")
+    assert sorted(c for (c,) in conn.execute('SELECT code FROM resources')) == ['fw']
+    assert conn.execute("SELECT COUNT(*) FROM p.provenance pv JOIN p.prov_resources pr "
+                        "ON pr.rowid = pv.resource_rowid WHERE pr.code = 'fw-en'").fetchone()[0] > 0
+    builder = MergeBuilder.__new__(MergeBuilder)
+    builder.cur = conn.cursor()
+    builder.write_manifest(tmp_path / 'data', '1')
+    manifest = json.loads((tmp_path / 'data' / 'manifest.json').read_text())
+    assert [r['code'] for r in manifest['resources']] == ['fw']
+    assert manifest['stats']['wordnets'] == 1
+    assert not (tmp_path / 'summaries' / 'fw-en.json').exists()
