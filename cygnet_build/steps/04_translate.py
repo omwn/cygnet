@@ -11,11 +11,15 @@ whose source gloss is unchanged).  With --translate (build.sh
 translation of its exact text by its language's current model is
 translated: by Argos Translate, or, for the languages Argos has no model
 for, by the pinned OPUS-MT model of cygnet_build/data/mt_models.toml
-(cygnet_build.mt_engines).  Then the translations of glosses that have gone are dropped, and
-the file is written if anything changed.  The journal
+(cygnet_build.mt_engines).  A gloss Argos translates as nothing is
+given to the language's fallback OPUS-MT model, if mt_models.toml lists
+one (fallback = true); a gloss no engine translates counts as failed and
+is tried again next run.  Then the translations of glosses that have gone
+are dropped, and the file is written if anything changed.  The journal
 (bin/translated_glosses.jsonl) records each translation as it is made, so
 an interrupted run resumes where it stopped.  At the end the step reports
-how many of the wordnets' concepts still have no English gloss, and why.
+how many of the concepts the merge will keep still have no English gloss,
+and why, and how many the merge leaves out for having no gloss at all.
 
 --retranslate-all reuses nothing: the file and the journal are set aside
 (<name>.bak) and every gloss is translated again.  --time-budget stops
@@ -136,7 +140,9 @@ def _check_sentencizer(translation, language: str) -> None:
 
 class CombinedTranslator(Translator):
     """Argos Translate, and OPUS-MT for the languages mt_models.toml lists
-    (which Argos has no model for): a listed language never goes to Argos."""
+    (which Argos has no model for): a listed language never goes to Argos.
+    A language listed as a fallback goes to Argos, and its OPUS-MT model is
+    the fallback (fallback_for()) for the glosses Argos translates as nothing."""
 
     def __init__(self, argos: Translator | None, opus: mt_engines.OpusMtTranslator | None) -> None:
         self.argos = argos
@@ -147,13 +153,19 @@ class CombinedTranslator(Translator):
         self.name = 'cygnet-mt ' + ', '.join(names)
 
     def for_language(self, language: str):
-        if self.opus is not None and language in self.opus.models:
+        if language in mt_engines.primary(mt_engines.load_models()):
+            if self.opus is None:
+                raise RuntimeError('transformers is not installed')   # left for a later run
             return self.opus.for_language(language)
-        if language in mt_engines.load_models():
-            raise RuntimeError('transformers is not installed')   # left for a later run
         if self.argos is None:
             raise RuntimeError('argostranslate is not installed')
         return self.argos.for_language(language)
+
+    def fallback_for(self, language: str):
+        m = mt_engines.load_models().get(language)
+        if self.opus is None or m is None or not m.fallback:
+            return None
+        return self.opus.for_language(language)
 
 
 def load_argos() -> Translator | None:
@@ -196,7 +208,6 @@ def load_translator() -> Translator | None:
 
 
 _REASONS = {
-    'no_gloss': 'have no gloss in any language',
     'no_model': 'have glosses only in languages no MT engine translates',
     'cili': 'are CILI concepts with neither an English gloss nor a CILI definition',
     'not_translated': 'have glosses whose translation failed, ran out of time or was '
@@ -204,15 +215,26 @@ _REASONS = {
 }
 
 
-def english_gaps_lines(report) -> list[str]:
-    """What Step 4 says about the concepts left without an English gloss."""
+def english_gaps_lines(report, most: int = 5) -> list[str]:
+    """What Step 4 says about the concepts the merge keeps that are left
+    without an English gloss, and, apart, the concepts the merge leaves out
+    (no gloss in any language: they are not in the database)."""
     total = sum(report.without_english.values())
-    lines = [f'  Concepts without an English gloss: {total:,} of {report.concepts:,}']
+    lines = [f'  Concepts without an English gloss: {total:,} of {report.concepts:,} '
+             f'(the concepts with a gloss, which the merge keeps)']
     for reason, n in report.without_english.items():
         lines.append(f'    {n:>7,} {_REASONS.get(reason, reason)}')
     if report.no_model_languages:
         listed = ', '.join(f'{lang} {n:,}' for lang, n in sorted(report.no_model_languages.items()))
         lines.append(f'    (glosses in languages without a model: {listed})')
+    left_out = sum(report.left_out.values())
+    if left_out:
+        shown = list(report.left_out.items())
+        listed = ', '.join(f'{w} {n:,}' for w, n in shown[:most])
+        if len(shown) > most:
+            listed += f', {len(shown) - most} more'
+        lines.append(f'  Concepts the merge leaves out (no gloss in any language; not English '
+                     f'gaps): {left_out:,} ({listed})')
     return lines
 
 
@@ -276,8 +298,11 @@ def main(argv: list[str] | None = None) -> int:
               f'{report.dropped:,} dropped (their gloss has gone or changed)')
     if report.no_model:
         print(f'  {report.no_model:,} in languages no MT engine can translate')
+    if report.fallback:
+        print(f'  {report.fallback:,} translated by a fallback model (the first gave nothing)')
     if report.failed:
-        print(f'  {report.failed:,} failed (a model that could not be had, or that failed)')
+        print(f'  {report.failed:,} failed (a model that could not be had, that failed, or '
+              f'that gave nothing)')
     if report.out_of_time:
         print(f'  The time budget ({args.time_budget:g} min) ran out: '
               f'{report.pending:,} gloss(es) are left for the next run, and the build '

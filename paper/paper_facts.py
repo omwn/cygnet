@@ -381,8 +381,11 @@ def english_gloss_facts(con: sqlite3.Connection, cyg_dir: Path) -> dict:
     Returns:
         {'concepts': n, 'with_english': k, 'without_english': m,
         'without_any_gloss': g, 'machine_translated': t} and, when Step 4's
-        status is there, 'reasons': its counts of the wordnets' concepts left
-        without one, by reason (no_gloss, no_model, cili, not_translated).
+        status is there, 'reasons': its counts of the concepts the merge
+        keeps that are left without one, by reason (no_model, cili,
+        not_translated), and 'left_out_no_gloss': the wordnets' concepts
+        the merge leaves out for having no gloss in any language (not in
+        the database, so not among 'concepts').
     """
     if "lexemes" != _table_names(con)["lexemes"]:
         return {}
@@ -401,10 +404,13 @@ def english_gloss_facts(con: sqlite3.Connection, cyg_dir: Path) -> dict:
                    "machine_translated": translated}
     status = cyg_dir / "translations-status.json"
     if status.exists():
-        reasons = json.loads(status.read_text(encoding="utf-8")).get("without_english")
+        found = json.loads(status.read_text(encoding="utf-8"))
+        reasons = found.get("without_english")
         if reasons is not None:
             facts["reasons"] = {k: reasons.get(k, 0)
-                                for k in ("no_gloss", "no_model", "cili", "not_translated")}
+                                for k in ("no_model", "cili", "not_translated")}
+        if found.get("left_out") is not None:
+            facts["left_out_no_gloss"] = sum(found["left_out"].values())
     return facts
 
 

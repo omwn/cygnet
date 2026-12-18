@@ -167,6 +167,21 @@ class TestOpusMt:
         assert translator.name.startswith('cygnet-mt argostranslate')
         assert 'transformers' in translator.name
 
+    def test_a_fallback_language_goes_to_argos_and_falls_back_to_opus_mt(self, monkeypatch):
+        modules = _stub_argos([_Package('ja')])
+        for name, module in modules.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        fake = _FakeOpusMt()
+        monkeypatch.setattr(_mod, 'load_opus_mt', lambda: _mod.mt_engines.OpusMtTranslator(
+            _mod.mt_engines.load_models(), load=fake))
+        translator = _mod.load_translator()
+        assert translator.for_language('ja')('犬') == '[ja] 犬'               # Argos
+        assert translator.fallback_for('ja')('犬') == '<opus-mt-ja-en@0770961a39> 犬'
+        assert translator.fallback_for('da') is None
+        assert translator.fallback_for('af') is None    # OPUS-MT is af's first engine
+        monkeypatch.setattr(_mod, 'load_opus_mt', lambda: None)
+        assert _mod.load_translator().fallback_for('ja') is None
+
     def test_translations_record_their_engine(self, argos, monkeypatch, tmp_path):
         fake = _FakeOpusMt()
         monkeypatch.setattr(_mod, 'load_opus_mt', lambda: _mod.mt_engines.OpusMtTranslator(
@@ -205,6 +220,27 @@ class TestOpusMt:
         assert (status['pending'], status['failed'], status['no_model']) == (1, 1, 0)
         assert status['without_english'] == {'not_translated': 1}
         assert 'Concepts without an English gloss: 1 of 3' in out
+
+
+class TestEnglishGapsLines:
+    def test_left_out_concepts_are_a_line_of_their_own(self):
+        from cygnet_build.mtg import Report
+        report = Report(concepts=407_731, without_english={'not_translated': 2},
+                        left_out={'norwegian-nb': 301_768, 'plwn': 67_335, 'russian-ru': 29_637,
+                                  'a': 3, 'b': 2, 'c': 1})
+        lines = _mod.english_gaps_lines(report)
+        assert lines[0].startswith('  Concepts without an English gloss: 2 of 407,731')
+        assert 'have glosses whose translation failed' in lines[1]
+        assert lines[2] == ('  Concepts the merge leaves out (no gloss in any language; not '
+                            'English gaps): 398,746 (norwegian-nb 301,768, plwn 67,335, '
+                            'russian-ru 29,637, a 3, b 2, 1 more)')
+        assert len(lines) == 3
+
+    def test_no_left_out_line_when_none_are(self):
+        from cygnet_build.mtg import Report
+        lines = _mod.english_gaps_lines(Report(concepts=3))
+        assert lines == ['  Concepts without an English gloss: 0 of 3 (the concepts with a '
+                         'gloss, which the merge keeps)']
 
 
 def _cyg_dir(tmp_path):

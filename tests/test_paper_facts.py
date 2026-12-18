@@ -293,10 +293,11 @@ def test_english_gloss_facts(tmp_path):
     con.commit()
     con.close()
     (paths["cyg_dir"] / "translations-status.json").write_text(
-        json.dumps({"without_english": {"no_gloss": 1, "not_translated": 1}}))
+        json.dumps({"without_english": {"not_translated": 1},
+                    "left_out": {"wn-a": 5, "wn-b": 2}}))
     facts = build_facts(**paths)["english_glosses"]
     assert facts == {"concepts": 4, "with_english": 2, "without_english": 2,
                      "without_any_gloss": 1, "machine_translated": 1,
-                     "reasons": {"no_gloss": 1, "no_model": 0, "cili": 0,
-                                 "not_translated": 1}}
+                     "reasons": {"no_model": 0, "cili": 0, "not_translated": 1},
+                     "left_out_no_gloss": 7}
     assert "english_glosses.without_english" in _mod.flatten({"english_glosses": facts})

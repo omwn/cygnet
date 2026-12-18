@@ -7,6 +7,11 @@
 # to Argos; list a language only after checking that Argos has no model
 # for it (Step 4 logs "No <code> -> en model" for those).
 #
+# The exception is an entry with "fallback = true": its language is
+# translated by Argos, and the OPUS-MT model only translates the glosses
+# Argos translates as nothing (an empty string); such a gloss records the
+# OPUS-MT model.  Only if that is empty too is the gloss counted as failed.
+#
 # Each model is pinned to a Hugging Face commit (revision), so a build is
 # reproducible, and the revision is part of the model name each
 # translation records (the journal's "model", the Provenance version in
@@ -20,8 +25,9 @@
 #   revision  its commit
 #   licence   the model's licence (SPDX), from its model card
 #   note      optional
+#   fallback  optional; true: Argos first, this model for its empty translations
 #
-# Checked 17 December 2026.
+# Checked 17 December 2026 (ja: 18 December 2026).
 
 [af]
 model = "Helsinki-NLP/opus-mt-af-en"
@@ -33,6 +39,13 @@ model = "Helsinki-NLP/opus-mt-cel-en"
 revision = "f536f454b1320ff4bfed9435845bd960390c81cf"
 licence = "Apache-2.0"
 note = "Celtic languages (bre cor cym gla gle glv) into English; one target, so no target token"
+
+[ja]
+model = "Helsinki-NLP/opus-mt-ja-en"
+revision = "0770961a39ba6bd66305b149c3f4110bcafca2e6"
+licence = "Apache-2.0"
+fallback = true
+note = "Argos translates Japanese; this model only the glosses it translates as nothing"
 
 [nso]
 model = "Helsinki-NLP/opus-mt-nso-en"

@@ -575,8 +575,8 @@ class TestPerLanguageModels:
 
 
 class TestEnglishGaps:
-    """After Step 4, how many of the wordnets' concepts have no English
-    gloss, and why."""
+    """After Step 4, how many of the concepts the merge keeps have no
+    English gloss, and why; and, apart, how many it leaves out."""
 
     def test_reasons(self, tmp_path):
         d = tmp_path / 'cyg'
@@ -589,11 +589,58 @@ class TestEnglishGaps:
         cyg.write_cyg(d / 'x-1.cyg', cyg.Header('x', 'x', '1', 'da'),
                       [cyg.Concept('x.s5', 'noun')])    # no gloss at all
         report = update_translations(d, translator=StubTranslator(), log=_quiet)
-        assert report.concepts == 6
-        assert report.without_english == {'cili': 1, 'no_gloss': 1, 'no_model': 1,
-                                          'not_translated': 1}
+        # x.s5 has no gloss: the merge leaves it out, so it is no English gap
+        assert report.concepts == 5
+        assert report.without_english == {'cili': 1, 'no_model': 1, 'not_translated': 1}
+        assert report.left_out == {'x': 1}
         assert report.no_model_languages == {'xx': 1}
         assert report.failed == 1
+
+    def test_left_out_by_wordnet_most_first(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'da', 'en hund')], 'w')
+        cyg.write_cyg(d / 'x-1.cyg', cyg.Header('x', 'x', '1', 'da'),
+                      [cyg.Concept('x.s1', 'noun')])
+        cyg.write_cyg(d / 'y-1.cyg', cyg.Header('y', 'y', '1', 'da'),
+                      [cyg.Concept('y.s1', 'noun'), cyg.Concept('y.s2', 'noun'),
+                       cyg.Concept('w.s1', 'noun')])   # w.s1 has w's gloss
+        report = update_translations(d, log=_quiet)
+        assert report.left_out == {'y': 2, 'x': 1}
+        assert report.concepts == 1
+        mtg.write_status(d / 'status.json', report)
+        assert json.loads((d / 'status.json').read_text())['left_out'] == {'y': 2, 'x': 1}
+
+    def test_the_counts_are_those_of_the_merged_database(self, tmp_path):
+        """What Step 4 counts is what the merge makes: its concepts are the
+        merged database's, and so are those without an English gloss."""
+        from cygnet_build.merge import MergeBuilder
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'da', 'en hund'),      # translated
+                         ('w.s2', 'xx', 'blah'),         # no model
+                         ('w.s4', 'en', 'an animal'),    # English
+                         ('cili.i9', 'da', 'en køter')], 'w')
+        cyg.write_cyg(d / 'x-1.cyg', cyg.Header('x', 'x', '1', 'da'),
+                      [cyg.Concept('x.s5', 'noun'), cyg.Concept('x.s6', 'noun')])
+        cyg.write_cyg(d / 'cili.cyg', cyg.Header('cili', 'CILI', '1', 'en'),
+                      [cyg.Concept('cili.i8', 'noun', ili='i8'),
+                       cyg.Gloss('cili.i8', 'en', 'a thing')])
+        report = update_translations(d, translator=StubTranslator(), log=_quiet)
+        b = MergeBuilder(tmp_path / 'c.db', tmp_path / 'p.db')
+        for f in (d / 'cili.cyg', d / 'w-1.cyg', d / 'x-1.cyg', _path(d)):
+            b.process_file(f)
+        removed = b.cascade_delete()
+        b.conn.commit()
+        merged = b.cur.execute("""SELECT COUNT(*) FROM concepts WHERE id NOT IN
+                                  (SELECT id FROM concepts WHERE id = 'cili.i8')""").fetchone()[0]
+        english = b.cur.execute("""SELECT COUNT(DISTINCT g.concept_rowid) FROM glosses g
+                                   JOIN languages l ON l.rowid = g.language_rowid
+                                   JOIN concepts c ON c.rowid = g.concept_rowid
+                                   WHERE l.code = 'en' AND c.id != 'cili.i8'""").fetchone()[0]
+        assert removed['concepts'] == sum(report.left_out.values()) == 2
+        assert merged == report.concepts == 4
+        assert merged - english == sum(report.without_english.values()) == 2
 
     def test_none_when_every_concept_has_one(self, cyg_dir):
         cyg.write_cyg(cyg_dir / 'cili.cyg', cyg.Header('cili', 'CILI', '1', 'en'),
@@ -604,6 +651,119 @@ class TestEnglishGaps:
         mtg.write_status(cyg_dir / 'status.json', report)
         status = json.loads((cyg_dir / 'status.json').read_text())
         assert status['without_english'] == {} and status['concepts'] == 4
+
+
+class FallbackStub(StubTranslator):
+    """Translates 'ja' as nothing for a text in *empty*; its fallback
+    translates as '<fb> TEXT', or as nothing for a text in *fallback_empty*;
+    with *broken* the fallback cannot be had."""
+
+    def __init__(self, empty=(), fallback_empty=(), broken=False, has_fallback=True):
+        super().__init__()
+        self.empty, self.fallback_empty = set(empty), set(fallback_empty)
+        self.broken, self.has_fallback = broken, has_fallback
+        self.fallback_asked: list[str] = []
+        self.by_fallback: list[str] = []
+
+    def for_language(self, language):
+        upper = super().for_language(language)
+        return lambda text: '  ' if text in self.empty else upper(text)
+
+    def fallback_for(self, language):
+        self.fallback_asked.append(language)
+        if self.broken:
+            raise ConnectionError('no network')
+        if not self.has_fallback:
+            return None
+
+        def translate(text):
+            self.by_fallback.append(text)
+            return '' if text in self.fallback_empty else f'<fb> {text.upper()}'
+        return translate
+
+
+_FALLBACKS = {'ja': 'opus-mt-ja-en@0770961a39'}
+
+
+class TestFallback:
+    """A gloss its engine translates as nothing goes to the language's
+    fallback model; failing that, it has failed."""
+
+    @pytest.fixture()
+    def ja(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('wnja.s1', 'ja', '犬'), ('wnja.s2', 'ja', '極限に至る'),
+                         ('wnja.s3', 'ja', '無理矢理起こす')], 'wnja', 'ja')
+        return d
+
+    def test_an_empty_translation_goes_to_the_fallback(self, ja, tmp_path):
+        journal = tmp_path / 'j.jsonl'
+        stub = FallbackStub(empty={'極限に至る', '無理矢理起こす'})
+        report = update_translations(ja, translator=stub, journal=journal, models={},
+                                     fallbacks=_FALLBACKS, log=_quiet)
+        assert stub.by_fallback == ['極限に至る', '無理矢理起こす']
+        assert stub.fallback_asked == ['ja']              # loaded once
+        assert (report.translated, report.fallback, report.failed) == (3, 2, 0)
+        assert report.complete
+        models = {g.source_text: (g.text, g.provenance[0].version) for g in _glosses(_path(ja))}
+        assert models == {'犬': ('犬', 'argos-1'),
+                          '極限に至る': ('<fb> 極限に至る', 'opus-mt-ja-en@0770961a39'),
+                          '無理矢理起こす': ('<fb> 無理矢理起こす', 'opus-mt-ja-en@0770961a39')}
+        records = {r['source_text']: r['model'] for r in map(json.loads, journal.open())}
+        assert records['極限に至る'] == 'opus-mt-ja-en@0770961a39'
+        assert records['犬'] == 'argos-1'
+        # the next run reuses them all, from the file or from the journal alone
+        for path in (_path(ja), None):
+            if path is None:
+                _path(ja).unlink()
+            stub = FallbackStub(empty={'極限に至る', '無理矢理起こす'})
+            report = update_translations(ja, translator=stub, journal=journal, models={},
+                                         fallbacks=_FALLBACKS, log=_quiet)
+            assert (report.reused, report.translated) == (3, 0)
+            assert stub.translated == stub.by_fallback == []
+
+    def test_an_empty_journal_translation_is_tried_again(self, ja, tmp_path):
+        journal = tmp_path / 'j.jsonl'
+        journal.write_text(''.join(
+            json.dumps({'translated_definition': text, 'definiendum_id': c,
+                        'source_language': 'ja', 'source_text': s, 'model': 'argos-1'},
+                       ensure_ascii=False) + '\n'
+            for c, s, text in (('wnja.s1', '犬', 'dog'), ('wnja.s2', '極限に至る', ''),
+                               ('wnja.s3', '無理矢理起こす', ' '))), encoding='utf-8')
+        stub = FallbackStub(empty={'極限に至る'})
+        report = update_translations(ja, translator=stub, journal=journal, models={},
+                                     fallbacks=_FALLBACKS, log=_quiet)
+        assert stub.translated == ['無理矢理起こす']   # 極限に至る came back empty again
+        assert stub.by_fallback == ['極限に至る']
+        assert (report.reused, report.translated, report.fallback) == (1, 2, 1)
+        assert _texts(_path(ja)) == {'犬': 'dog', '極限に至る': '<fb> 極限に至る',
+                                     '無理矢理起こす': '無理矢理起こす'}
+
+    @pytest.mark.parametrize('stub, fallbacks', [
+        (FallbackStub(empty={'極限に至る'}), {}),                                 # none listed
+        (FallbackStub(empty={'極限に至る'}, has_fallback=False), _FALLBACKS),     # not installed
+        (FallbackStub(empty={'極限に至る'}, broken=True), _FALLBACKS),            # cannot be had
+        (FallbackStub(empty={'極限に至る'}, fallback_empty={'極限に至る'}), _FALLBACKS),
+    ])
+    def test_otherwise_the_gloss_has_failed(self, ja, tmp_path, stub, fallbacks):
+        journal = tmp_path / 'j.jsonl'
+        report = update_translations(ja, translator=stub, journal=journal, models={},
+                                     fallbacks=fallbacks, log=_quiet)
+        assert (report.translated, report.failed, report.pending) == (2, 1, 1)
+        assert not report.complete
+        assert '極限に至る' not in _texts(_path(ja))
+        assert '極限に至る' not in journal.read_text(encoding='utf-8')
+        assert report.without_english == {'not_translated': 1}
+
+    def test_a_language_without_a_fallback_is_not_offered_one(self, tmp_path):
+        d = tmp_path / 'cyg'
+        d.mkdir()
+        write_source(d, [('w.s1', 'da', 'en hund')], 'w')
+        stub = FallbackStub(empty={'en hund'})
+        report = update_translations(d, translator=stub, models={}, fallbacks=_FALLBACKS,
+                                     log=_quiet)
+        assert stub.fallback_asked == [] and report.failed == 1
 
 
 class TestMtModelsFile:
@@ -617,7 +777,17 @@ class TestMtModelsFile:
             # no non-commercial licences: the output is released CC BY-style
             assert m.licence in {'Apache-2.0', 'MIT', 'CC-BY-4.0'}
 
+    def test_japanese_is_a_fallback(self):
+        from cygnet_build import mt_engines
+        models = mt_engines.load_models()
+        assert models['ja'].fallback and not models['af'].fallback
+        assert 'ja' not in mt_engines.model_names(models)
+        assert mt_engines.fallback_names(models) == {'ja': 'opus-mt-ja-en@0770961a39'}
+        assert 'glosses Argos translates as nothing' in mt_engines.citation(models)
+
     @pytest.mark.parametrize('entry, message', [
+        ('[af]\nmodel = "m"\nrevision = "' + 'a' * 40 + '"\nlicence = "Apache-2.0"\n'
+         'fallback = "yes"\n', 'fallback must be'),
         ('[af]\nmodel = "m"\nrevision = "main"\nlicence = "Apache-2.0"\n', 'full commit'),
         ('[af]\nrevision = "' + 'a' * 40 + '"\nlicence = "Apache-2.0"\n', 'model and a licence'),
     ])

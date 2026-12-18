@@ -9,7 +9,11 @@ Each gloss's ``Provenance`` names the MT model that made it
 (``version``): ``argos-1`` (:data:`MT_MODEL`, Argos Translate) or, for a
 language Argos has no model for, the pinned OPUS-MT model of
 ``cygnet_build/data/mt_models.toml`` (:mod:`cygnet_build.mt_engines`, e.g.
-``opus-mt-af-en@53646a6a13``).  The root's ``version`` is
+``opus-mt-af-en@53646a6a13``).  When the engine of a language translates
+a gloss as nothing (an empty string), the language's fallback OPUS-MT
+model is tried, if mt_models.toml lists one (``fallback = true``), and
+the gloss records that model; a gloss no engine translates is counted as
+failed, and tried again by the next run.  The root's ``version`` is
 :data:`MT_MODEL`, its ``citation`` credits both engines.
 
 Which glosses need translating (the build's **source glosses**): the
@@ -21,8 +25,8 @@ source's own id, or the shared concept of a multi-lexicon release.
 The comparison is per gloss.  A translation is **reused** when its
 (language, concept, exact source text) is still a source gloss and its
 model is the current one for its language (:data:`MT_MODEL`, or the
-language's OPUS-MT model); any other source gloss is
-translated afresh, and a translation whose source gloss has gone is
+language's OPUS-MT model, or its fallback model) and its text is not
+empty; any other source gloss is translated afresh, and a translation whose source gloss has gone is
 dropped.  ``retranslate_all`` reuses nothing.  Translation can be given a
 time budget: what does not fit is left for the next run, and the file is
 written with what there is.
@@ -54,7 +58,7 @@ from pathlib import Path
 from cygnet_build import mt_engines
 from cygnet_build.format import cyg
 from cygnet_build.lmf import collapse_whitespace
-from cygnet_build.merge import concept_of, is_english, shared_concept_ids
+from cygnet_build.merge import concept_of, is_english, kept_concepts, shared_concept_ids
 from cygnet_build.presynth import read_manifest
 
 # The resource the translations are attributed to.
@@ -118,6 +122,13 @@ class _Scan:
     concepts: set[str]
     glossed: set[str]
     english: set[str]
+    wordnet_of: dict[str, str] = field(default_factory=dict)   # its first wordnet
+
+    @property
+    def kept(self) -> set[str]:
+        """The concepts the merge keeps (merge.kept_concepts()): those with
+        a gloss.  A translation is only ever of a glossed concept."""
+        return kept_concepts(self.concepts, self.glossed)
 
 
 def source_glosses(cyg_dir: Path) -> list[SourceGloss]:
@@ -137,6 +148,7 @@ def _scan(cyg_dir: Path) -> _Scan:
     shared = shared_concept_ids(files)
     english: set[str] = set()
     concepts: set[str] = set()
+    wordnet_of: dict[str, str] = {}
     glossed: set[str] = set()
     found: list[SourceGloss] = []
     for path in files:
@@ -146,6 +158,7 @@ def _scan(cyg_dir: Path) -> _Scan:
             if isinstance(rec, cyg.Concept):
                 cid = concept_of(rec, shared)
                 concepts.add(cid)
+                wordnet_of.setdefault(cid, wordnet)
                 if cid != rec.id:
                     remap[rec.id] = cid
             elif isinstance(rec, cyg.Gloss):
@@ -180,7 +193,7 @@ def _scan(cyg_dir: Path) -> _Scan:
         if g.concept not in english and g.key not in seen:
             seen.add(g.key)
             glosses.append(g)
-    return _Scan(glosses, concepts, glossed, english)
+    return _Scan(glosses, concepts, glossed, english, wordnet_of)
 
 
 def wordnet_ids(cyg_dir: Path) -> list[str]:
@@ -312,6 +325,12 @@ class Translator:
     def for_language(self, language: str) -> TranslateOne | None:   # pragma: no cover
         raise NotImplementedError
 
+    def fallback_for(self, language: str) -> TranslateOne | None:
+        """A function translating *language* into English for the glosses
+        for_language()'s translates as nothing, or None if there is none.
+        It may raise, as for_language() does."""
+        return None
+
 
 @dataclass
 class Report:
@@ -324,6 +343,8 @@ class Report:
     pending: int = 0        # left for a later run (no translator, out of time, a failure)
     no_model: int = 0       # in a language the model cannot translate
     failed: int = 0         # of the pending: a model that could not be had, or that failed
+                            # (an exception, or nothing but an empty translation)
+    fallback: int = 0       # of the translated: by the fallback model (the first was empty)
     outdated: int = 0       # kept, with an older model, until translated again
     dropped: int = 0        # translations in the old file whose source gloss has gone
     out_of_time: bool = False
@@ -331,10 +352,13 @@ class Report:
     wordnets: dict[str, dict[str, int]] = field(default_factory=dict)
     # the languages without a model, and their glosses
     no_model_languages: dict[str, int] = field(default_factory=dict)
-    # the wordnets' concepts without an English gloss once the translations
-    # are merged, by reason (english_gaps())
+    # the concepts the merge keeps without an English gloss once the
+    # translations are merged, by reason (english_gaps())
     without_english: dict[str, int] = field(default_factory=dict)
-    concepts: int = 0       # the wordnets' concepts
+    concepts: int = 0       # the wordnets' concepts the merge keeps (those with a gloss)
+    # the wordnets' concepts the merge leaves out, having no gloss in any
+    # language, by (first) wordnet (left_out())
+    left_out: dict[str, int] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
@@ -348,7 +372,8 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
                         retranslate_all: bool = False, budget: float | None = None,
                         log: Callable[[str], None] = print,
                         clock: Callable[[], float] = time.monotonic,
-                        models: Mapping[str, str] | None = None) -> Report:
+                        models: Mapping[str, str] | None = None,
+                        fallbacks: Mapping[str, str] | None = None) -> Report:
     """Bring the translation file up to date with a .cyg directory's glosses.
 
     Without a *translator* nothing is written: the file is only compared
@@ -377,7 +402,11 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
         clock: The time in seconds (replaced in tests).
         models: The model of each language another engine translates
             (default: the OPUS-MT models of mt_models.toml); a gloss is
-            current when its translation is by its language's model.
+            current when its translation is by its language's model (or
+            its fallback model) and is not empty.
+        fallbacks: The fallback model of each language that has one, tried
+            for a gloss its model translates as nothing (default: the
+            mt_models.toml models marked fallback).
 
     Returns:
         The report.
@@ -392,11 +421,17 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     path = Path(path or cyg_dir / TRANSLATIONS_NAME)
     start = clock()
     deadline = start + budget if budget else None
-    if models is None:
-        models = mt_engines.model_names(mt_engines.load_models())
+    if models is None or fallbacks is None:
+        listed = mt_engines.load_models()
+        models = mt_engines.model_names(listed) if models is None else models
+        fallbacks = mt_engines.fallback_names(listed) if fallbacks is None else fallbacks
 
     def model_of(language: str) -> str:
         return models.get(language, model)
+
+    def current(language: str, t: Translation) -> bool:
+        return bool(collapse_whitespace(t.text)) and t.model in (
+            model_of(language), fallbacks.get(language))
 
     scan = _scan(cyg_dir)
     glosses = scan.glosses
@@ -416,7 +451,7 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     todo: dict[str, list[SourceGloss]] = {}
     for g in glosses:
         t = known.get(g.key)
-        if t is not None and t.model == model_of(g.language):
+        if t is not None and current(g.language, t):
             done[g.key] = Translation(collapse_whitespace(t.text), t.model, g.truncated)
             report.reused += 1
         elif translator is not None and (wanted is None or g.wordnet in wanted):
@@ -427,7 +462,8 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
     report.dropped = sum(1 for k in old if k not in keys)
 
     if translator is not None:
-        _translate(todo, translator, model_of, journal, deadline, clock, done, report, log)
+        _translate(todo, translator, model_of, fallbacks, journal, deadline, clock, done,
+                   report, log)
         # A gloss not translated again keeps its translation by an older
         # model until it is.
         for g in glosses:
@@ -443,22 +479,35 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
         report.written = sum(1 for g in glosses if old.get(g.key) and old[g.key].text)
     current = done if translator is not None else old
     _per_wordnet(cyg_dir, glosses, current, report)
-    report.concepts = len(scan.concepts)
+    report.concepts = len(scan.kept)
+    report.left_out = left_out(scan)
     report.without_english = english_gaps(scan, current, report.no_model_languages)
     return report
 
 
+def left_out(scan: _Scan) -> dict[str, int]:
+    """The wordnets' concepts the merge leaves out because they have no
+    gloss in any language (merge.kept_concepts()), by the first wordnet
+    that has each, most first."""
+    counts: dict[str, int] = {}
+    for cid in scan.concepts - scan.kept:
+        wordnet = scan.wordnet_of.get(cid, '')
+        counts[wordnet] = counts.get(wordnet, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def english_gaps(scan: _Scan, translations: Mapping[Key, Translation],
                  no_model: Iterable[str] = ()) -> dict[str, int]:
-    """The wordnets' concepts that have no English gloss, from a source or
-    a translation, by reason.
+    """The concepts the merge keeps (those with a gloss: left_out()
+    counts the others) that have no English gloss, from a source or a
+    translation, by reason.
 
     Returns:
-        Counts under 'no_gloss' (no gloss in any language), 'no_model'
-        (its glosses are in languages no engine translates), 'cili' (a CILI
-        concept with neither an English gloss nor CILI's: not translated
-        by design) and 'not_translated' (a translation failed, ran out of
-        time or was not tried, or is empty); only the reasons that occur.
+        Counts under 'no_model' (its glosses are in languages no engine
+        translates), 'cili' (a CILI concept with neither an English gloss
+        nor CILI's: not translated by design) and 'not_translated' (a
+        translation failed, ran out of time or was not tried, or is
+        empty); only the reasons that occur.
     """
     translated = {g.concept for g in scan.glosses
                   if (t := translations.get(g.key)) is not None and t.text}
@@ -467,10 +516,8 @@ def english_gaps(scan: _Scan, translations: Mapping[Key, Translation],
         languages.setdefault(g.concept, set()).add(g.language)
     no_model = set(no_model)
     gaps: dict[str, int] = {}
-    for cid in scan.concepts - scan.english - translated:
-        if cid not in scan.glossed:
-            reason = 'no_gloss'
-        elif cid.startswith('cili.'):
+    for cid in scan.kept - scan.english - translated:
+        if cid.startswith('cili.'):
             reason = 'cili'
         elif languages.get(cid) and languages[cid] <= no_model:
             reason = 'no_model'
@@ -481,12 +528,15 @@ def english_gaps(scan: _Scan, translations: Mapping[Key, Translation],
 
 
 def _translate(todo: dict[str, list[SourceGloss]], translator: Translator,
-               model_of: Callable[[str], str],
+               model_of: Callable[[str], str], fallbacks: Mapping[str, str],
                journal: Path | None, deadline: float | None, clock: Callable[[], float],
                done: dict[Key, Translation], report: Report,
                log: Callable[[str], None]) -> None:
     """Translate the glosses of *todo*, language by language, until done or
-    out of time, journalling each."""
+    out of time, journalling each.  A gloss translated as nothing is given
+    to the language's fallback model, if it has one; if that gives nothing
+    too (or there is none), the gloss has failed and is left for a later
+    run."""
     if not todo:
         return
     log(f'  {sum(map(len, todo.values())):,} gloss(es) to translate')
@@ -516,23 +566,36 @@ def _translate(todo: dict[str, list[SourceGloss]], translator: Translator,
                 continue
             model = model_of(language)
             log(f'  Translating {len(glosses):,} {language} gloss(es) with {model}')
+            fallback = _Fallback(translator, language, fallbacks.get(language), log)
             for i, g in enumerate(glosses):
                 if deadline is not None and clock() >= deadline:
                     report.out_of_time = True
                     report.pending += len(glosses) - i
                     break
                 try:
-                    text = collapse_whitespace(translate(g.text))
+                    text, used = collapse_whitespace(translate(g.text)), model
+                    if not text:
+                        text, used = fallback.translate(g.text), fallback.model or model
                 except Exception as exc:   # one language failing must not stop the rest
                     log(f'  Warning: translating {language} failed ({exc}); '
                         f'{len(glosses) - i:,} gloss(es) left for a later run')
                     report.pending += len(glosses) - i
                     report.failed += len(glosses) - i
                     break
-                done[g.key] = Translation(text, model, g.truncated)
+                if not text:
+                    log(f'  Warning: no translation of {language} gloss {g.text!r} '
+                        f'({g.concept}); left for a later run')
+                    report.pending += 1
+                    report.failed += 1
+                    continue
+                done[g.key] = Translation(text, used, g.truncated)
                 report.translated += 1
+                if used != model:
+                    report.fallback += 1
+                    log(f'    {g.text!r} ({g.concept}): {model} gave nothing; '
+                        f'{used} gave {text!r}')
                 if out is not None:
-                    out.write(_journal_record(g, text, model))
+                    out.write(_journal_record(g, text, used))
                     out.flush()
                 if (i + 1) % 1000 == 0:
                     log(f'    {i + 1:,}/{len(glosses):,}')
@@ -541,6 +604,42 @@ def _translate(todo: dict[str, list[SourceGloss]], translator: Translator,
             out.close()
     if report.out_of_time:
         log(f'  Time budget used up: {report.pending:,} gloss(es) left for the next run')
+
+
+class _Fallback:
+    """The fallback model of one language, loaded when first needed."""
+
+    def __init__(self, translator: Translator, language: str, model: str | None,
+                 log: Callable[[str], None]) -> None:
+        self.translator, self.language, self.model, self.log = translator, language, model, log
+        self._translate: TranslateOne | None = None
+        self._tried = False
+
+    def translate(self, text: str) -> str:
+        """The fallback's translation of *text*: '' if there is no fallback,
+        or it cannot be had (it is not tried again this run), or it fails
+        (the gloss is then left for a later run, like one it translates as
+        nothing)."""
+        if self.model is None:
+            return ''
+        if not self._tried:
+            self._tried = True
+            try:
+                self._translate = self.translator.fallback_for(self.language)
+            except Exception as exc:   # a model that could not be had this time
+                self.log(f'  Warning: no {self.language} fallback model {self.model} ({exc})')
+            else:
+                if self._translate is None:
+                    self.log(f'  Note: the {self.language} fallback model {self.model} '
+                             'is not available')
+        if self._translate is None:
+            return ''
+        try:
+            return collapse_whitespace(self._translate(text))
+        except Exception as exc:
+            self.log(f'  Warning: the {self.language} fallback model {self.model} '
+                     f'failed ({exc})')
+            return ''
 
 
 def _differs(path: Path, old: Mapping[Key, Translation], done: Mapping[Key, Translation],
@@ -572,9 +671,10 @@ def write_status(path: Path, report: Report, model: str = MT_MODEL) -> None:
               'out_of_time': report.out_of_time,
               **{k: getattr(report, k) for k in (
                   'glosses', 'written', 'reused', 'translated', 'pending', 'no_model',
-                  'failed', 'outdated', 'dropped', 'concepts')},
+                  'failed', 'fallback', 'outdated', 'dropped', 'concepts')},
               'no_model_languages': report.no_model_languages,
               'without_english': report.without_english,
+              'left_out': report.left_out,
               'wordnets': report.wordnets}
     Path(path).write_text(json.dumps(status, indent=1, ensure_ascii=False) + '\n',
                           encoding='utf-8')

@@ -6,6 +6,10 @@ language it has a model for.  The languages it has none for are listed in
 Helsinki-NLP MarianMT model on Hugging Face) pinned to a commit; they are
 translated with Hugging Face transformers on the CPU (:class:`OpusMtTranslator`).
 
+An entry marked ``fallback = true`` is for a language Argos does
+translate: its OPUS-MT model is tried only for a gloss Argos translates as
+nothing (an empty string), and that gloss records the OPUS-MT model.
+
 Each translation records the model that made it: ``argos-1``
 (``mtg.MT_MODEL``) for Argos, :attr:`MtModel.name` for OPUS-MT, e.g.
 ``opus-mt-af-en@53646a6a13``.  As the name holds the revision, pinning a
@@ -41,6 +45,7 @@ class MtModel:
     revision: str       # its commit
     licence: str
     note: str = ''
+    fallback: bool = False   # only for the glosses Argos translates as nothing
 
     @property
     def name(self) -> str:
@@ -53,7 +58,7 @@ def load_models(path: Path | str = MODELS_FILE) -> dict[str, MtModel]:
 
     Raises:
         ValueError: For an entry without a model, a full commit revision or
-            a licence.
+            a licence, or with a fallback that is not true or false.
     """
     data = tomllib.loads(Path(path).read_text(encoding='utf-8'))
     models = {}
@@ -64,13 +69,28 @@ def load_models(path: Path | str = MODELS_FILE) -> dict[str, MtModel]:
         if not (isinstance(revision, str) and len(revision) == 40
                 and all(c in '0123456789abcdef' for c in revision)):
             raise ValueError(f'{path}: {language}: revision must be a full commit hash')
-        models[language] = MtModel(language, model, revision, licence, entry.get('note', ''))
+        fallback = entry.get('fallback', False)
+        if not isinstance(fallback, bool):
+            raise ValueError(f'{path}: {language}: fallback must be true or false')
+        models[language] = MtModel(language, model, revision, licence, entry.get('note', ''),
+                                   fallback)
     return models
 
 
+def primary(models: Mapping[str, MtModel]) -> dict[str, MtModel]:
+    """The models of the languages Argos has none for (no fallbacks)."""
+    return {language: m for language, m in models.items() if not m.fallback}
+
+
 def model_names(models: Mapping[str, MtModel]) -> dict[str, str]:
-    """Each language's model name (MtModel.name), for mtg.update_translations()."""
-    return {language: m.name for language, m in models.items()}
+    """Each language's model name (MtModel.name), of the languages OPUS-MT
+    translates instead of Argos, for mtg.update_translations()."""
+    return {language: m.name for language, m in primary(models).items()}
+
+
+def fallback_names(models: Mapping[str, MtModel]) -> dict[str, str]:
+    """Each language's fallback model name, for mtg.update_translations()."""
+    return {language: m.name for language, m in models.items() if m.fallback}
 
 
 def citation(models: Mapping[str, MtModel]) -> str:
@@ -79,8 +99,11 @@ def citation(models: Mapping[str, MtModel]) -> str:
     if not models:
         return f'Machine-translated with {ARGOS_CITATION}.'
     listed = '; '.join(f'{lang}: {m.model} ({m.licence})' for lang, m in sorted(models.items()))
-    return (f'Machine-translated with {ARGOS_CITATION}; and, for the languages Argos has no '
-            f'model for, with OPUS-MT ({listed}): {OPUS_MT_CITATION}.')
+    when = 'for the languages Argos has no model for'
+    if any(m.fallback for m in models.values()):
+        when += ', and for the glosses Argos translates as nothing,'
+    return (f'Machine-translated with {ARGOS_CITATION}; and, {when} with OPUS-MT '
+            f'({listed}): {OPUS_MT_CITATION}.')
 
 
 TranslateOne = Callable[[str], str]
@@ -102,7 +125,8 @@ class OpusMtTranslator:
 
     def for_language(self, language: str) -> TranslateOne | None:
         """A function translating *language* into English, or None if no
-        model is listed for it.  Raises if the model cannot be loaded."""
+        model is listed for it (a fallback model included: see
+        mtg.Translator.fallback_for()).  Raises if the model cannot be loaded."""
         m = self.models.get(language)
         if m is None:
             return None

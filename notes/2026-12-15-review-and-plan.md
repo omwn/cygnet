@@ -1138,3 +1138,21 @@ toggle too.  The paper's text has no relation table, so `relations.toml`
   (the paper's) have.
 - **Resource pages at `#/resource/<code>` only** (done 2026-12-18): every
   resource, wordnets included; `#/wordnet/<code>` no longer opens anything.
+- **English-gap report counts only concepts the merge keeps** (done
+  2026-12-18): Step 4's "Concepts without an English gloss" counted the
+  461,792 non-CILI concepts with no gloss at all, which `cascade_delete()`
+  leaves out of the DB; it now counts the concepts with a gloss
+  (`merge.kept_concepts()`, the cascade's rule): 2 of 407,731 on the real
+  build, as in cygnet.db.  The left-out ones are a separate line ("Concepts
+  the merge leaves out (no gloss in any language; not English gaps)", by
+  wordnet: norwegian-nb 301,768, plwn 67,335, ...), `left_out` in
+  `translations-status.json`, `english_glosses.left_out_no_gloss` in the
+  paper facts; the `no_gloss` reason is gone.
+- **Empty translations fall back to OPUS-MT** (done 2026-12-18): an entry of
+  `mt_models.toml` with `fallback = true` (ja: `Helsinki-NLP/opus-mt-ja-en`
+  @0770961a39, Apache-2.0) is tried only for a gloss Argos translates as
+  nothing, and the gloss records that model (journal, Provenance).  A
+  translation with empty text is never reused (old empty journal records
+  are retried); a gloss no engine translates counts as failed.  The two
+  wnja glosses: 極限に至る -> "To the limit.", 無理矢理起こす -> "I'll force
+  you to do it." (the second is wrong: "wake forcibly").

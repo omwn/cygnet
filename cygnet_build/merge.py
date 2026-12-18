@@ -622,6 +622,19 @@ def concept_of(concept: 'cyg.Concept', shared: Mapping[str, str]) -> str:
     return concept.id
 
 
+def kept_concepts(concepts: Iterable[str], glossed: Iterable[str]) -> set[str]:
+    """The concepts the merge keeps: those with a gloss in some language
+    (a source's, CILI's, GlossTag's or a machine translation).
+    MergeBuilder.cascade_delete() leaves out the rest, with what depends
+    on them; this is its rule, for counting before the merge (Step 4).
+
+    Args:
+        concepts: Concept ids (merged ids: concept_of()).
+        glossed: The ids of the concepts that have a gloss.
+    """
+    return set(concepts) & set(glossed)
+
+
 def cleaning_losses(record: Mapping) -> dict:
     """What the cleaner left out of a lexicon, as a wordnet summary says it.
 
@@ -2138,7 +2151,8 @@ class MergeBuilder:
         return len(gone)
 
     def cascade_delete(self) -> dict[str, int]:
-        """Remove concepts with no gloss and cascade to dependent rows.
+        """Remove concepts with no gloss and cascade to dependent rows
+        (the rule of kept_concepts()).
 
         Returns:
             The number of rows removed, by table.  The rowids of the
