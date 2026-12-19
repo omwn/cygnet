@@ -835,6 +835,7 @@ class MergeBuilder:
             'reversed_relations': [],
             'cycles': [],
             'transitive': [],
+            'subsumed': [],
         }
         # What remove_cross_class_hyponymy() did, by resource
         self.class_report: dict[str, dict[str, list]] = {}
@@ -2711,6 +2712,91 @@ class MergeBuilder:
         self.n_concept_rels -= len(removed)
         self._report_transitive(removed, edges)
         return len(removed)
+
+    def remove_subsumed_relations(self) -> dict[str, int]:
+        """Remove a relation that a subtype of it repeats on the same pair.
+
+        A pair joined by a relation and by one of its subtypes (relations.toml:
+        ``parent``) in the same direction states the general relation twice,
+        once with less detail: bulgur meronym_of tabbouleh (from a wordnet
+        that does not say which kind) beside bulgur part_meronym_of tabbouleh.
+        The general row goes; the subtype's row stays.  Two different
+        subtypes of a pair (part_meronym_of and substance_meronym_of from
+        two wordnets) both stay: they disagree, and each has its source.
+
+        Covers every relation with subtypes, of concepts and of senses
+        (hyponym_of, meronym_of, opposite, antonym, derivation, ...).  A
+        symmetric general relation is matched by a subtype in either
+        direction.  Run in the merged database only, after
+        remove_transitive_hyponymy(); each removal is logged and recorded in
+        the conflicts (``subsumed``) under the resource that stated it.
+
+        Returns:
+            The number of rows removed, by kind ('concept', 'sense').
+        """
+        self._flush_all()
+        parents = dict(self.cur.execute(
+            'SELECT rowid, parent_rowid FROM relation_types WHERE parent_rowid IS NOT NULL'))
+        names = {rowid: name for name, rowid in self._rel_type_cache.items()}
+
+        def ancestors(type_rowid: int) -> list[int]:
+            found = []
+            while type_rowid in parents:
+                type_rowid = parents[type_rowid]
+                found.append(type_rowid)
+            return found
+
+        counts = {}
+        for kind in ('concept', 'sense'):
+            table = f'{kind}_relations'
+            pairs: dict[tuple[int, int], dict[int, int]] = defaultdict(dict)
+            for rowid, src, tgt, type_rowid in self.cur.execute(
+                    f'SELECT rowid, source_rowid, target_rowid, type_rowid FROM {table}'):
+                pairs[(src, tgt)][type_rowid] = rowid
+            removed: dict[int, tuple[int, int, int, int]] = {}
+            for (src, tgt), types in pairs.items():
+                for type_rowid in types:
+                    for general in ancestors(type_rowid):
+                        if general in self._symmetric:
+                            # Stored lower rowid first: either direction.
+                            key = (min(src, tgt), max(src, tgt))
+                            candidates = [(key, pairs.get(key, {}).get(general))]
+                        else:
+                            candidates = [((src, tgt), types.get(general))]
+                        for (a, b), rowid in candidates:
+                            if rowid is not None and rowid not in removed:
+                                removed[rowid] = (a, b, general, type_rowid)
+            if removed:
+                self.cur.executemany(f'DELETE FROM {table} WHERE rowid = ?',
+                                     [(rowid,) for rowid in removed])
+            keys = self._concept_rel_keys if kind == 'concept' else self._sense_rel_keys
+            for rowid, (src, tgt, general, _subtype) in removed.items():
+                keys.pop((src, tgt, general), None)
+                if kind == 'concept':
+                    rows = self._hyp_pair_rows.get((src, tgt), [])
+                    if (rowid, general) in rows:
+                        rows.remove((rowid, general))
+                        if not rows:
+                            del self._hyp_pair_rows[(src, tgt)]
+                            self._hyp_children[src].remove(tgt)
+            if kind == 'concept':
+                self.n_concept_rels -= len(removed)
+            else:
+                self.n_sense_rels -= len(removed)
+            stated = self._resources_of(table, list(removed))
+            ids = self._concept_rowid_to_id if kind == 'concept' else self._sense_rowid_to_id
+            for rowid, (src, tgt, general, subtype) in removed.items():
+                for code in stated.get(rowid) or ['']:
+                    self._conflicts['subsumed'].append({
+                        'resource_id': code, 'kind': kind,
+                        'src': ids.get(src, f'#{src}'), 'rel': names[general],
+                        'tgt': ids.get(tgt, f'#{tgt}'), 'by': names[subtype],
+                    })
+                    logger.info('Subsumed %s relation removed [%s]: %s %s %s (by %s)',
+                                kind, code, ids.get(src, f'#{src}'), names[general],
+                                ids.get(tgt, f'#{tgt}'), names[subtype])
+            counts[kind] = len(removed)
+        return counts
 
     def _report_transitive(self, removed: list[tuple[int, int, int, int, list[int]]],
                            edges: list[tuple[int, int, int, int]]) -> None:

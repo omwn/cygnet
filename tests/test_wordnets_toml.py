@@ -33,6 +33,17 @@ gloss_language = "cmn-Hans"
     ]
 
 
+def test_drop_relations():
+    text = '[[wordnet]]\nurl = "u"\ngloss_language = "pl"\ndrop_relations = ["attribute"]\n'
+    (source,) = parse_wordnets(text)
+    assert source.drop_relations == frozenset({'attribute'})
+
+
+def test_the_repos_plwordnet_drops_its_attribute_links():
+    plwn = [s for s in load_wordnets(_REPO_TOML) if 'plwordnet' in s.url]
+    assert [s.drop_relations for s in plwn] == [frozenset({'attribute'})]
+
+
 def test_old_format_is_read_with_a_warning(capsys):
     text = 'en = ["https://example.org/a.xml"]\nmul = ["https://example.org/kin.tar.xz"]\n'
     with pytest.warns(DeprecationWarning, match='old by-language format'):
@@ -48,6 +59,8 @@ def test_old_format_is_read_with_a_warning(capsys):
     ('[[wordnet]]\nurl = "u"\ngloss_language = "en"\ntruncated_suffixes = "..."\n',
      'list of strings'),
     ('x = 1\n[[wordnet]]\nurl = "u"\ngloss_language = "en"\n', 'unexpected keys'),
+    ('[[wordnet]]\nurl = "u"\ngloss_language = "en"\ndrop_relations = "attribute"\n',
+     'drop_relations must be a list of strings'),
 ])
 def test_bad_entries_are_refused(text, message):
     with pytest.raises(ValueError, match=message):

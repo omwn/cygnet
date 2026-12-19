@@ -43,6 +43,13 @@ Keys of a table:
 ``truncated_suffixes``
     Endings that mark a gloss the source cut short; such glosses are
     written with ``truncated="true"``.  Optional.
+``drop_relations``
+    Relation types to leave out of the source, as it writes them (the
+    WN-LMF ``relType``, or the ``dc:type`` of an ``other``): for a source
+    that uses a relation for something else than its name means
+    (plWordNet's ``attribute`` joins nouns to adjectives that describe
+    them, not adjectives to the property they are a value of).  The
+    cleaning log counts what was left out.  Optional.
 
 Languages are read from the files themselves, and a multi-lexicon release
 (one concepts lexicon with language ``mul`` and one lexicon per language)
@@ -69,7 +76,7 @@ from cygnet_build.languages import LanguageCodeError, normalise_language
 OLD_MUL_KEY = 'mul'
 # gloss_language for a source that labels the language of every gloss itself.
 LABELLED = 'labelled'
-_KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes'}
+_KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes', 'drop_relations'}
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,7 @@ class WordnetSource:
             lexicon's.
         language: A language code overriding the source's, or None.
         truncated_suffixes: Endings of glosses the source cut short.
+        drop_relations: Relation types of the source to leave out.
         old_key: The language key an entry of the older format is listed
             under ('mul' for a multi-lexicon release); None in the new one.
     """
@@ -92,6 +100,7 @@ class WordnetSource:
     gloss_language: str | None = None
     language: str | None = None
     truncated_suffixes: tuple[str, ...] = ()
+    drop_relations: frozenset[str] = frozenset()
     old_key: str | None = None
 
 
@@ -124,8 +133,11 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
             suffixes = entry.get('truncated_suffixes', [])
             if isinstance(suffixes, str) or not all(isinstance(s, str) and s for s in suffixes):
                 raise ValueError(f'{name}: wordnet {i}: truncated_suffixes must be a list of strings')
+            dropped = entry.get('drop_relations', [])
+            if isinstance(dropped, str) or not all(isinstance(r, str) and r for r in dropped):
+                raise ValueError(f'{name}: wordnet {i}: drop_relations must be a list of strings')
             sources.append(WordnetSource(url, gloss_language, entry.get('language'),
-                                         tuple(suffixes)))
+                                         tuple(suffixes), frozenset(dropped)))
         others = set(data) - {'wordnet'}
         if others:
             raise ValueError(f'{name}: unexpected keys beside [[wordnet]]: {sorted(others)}')

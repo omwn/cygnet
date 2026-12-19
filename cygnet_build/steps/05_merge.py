@@ -248,6 +248,11 @@ def main() -> None:
           f'{within:,} of {len(records):,} redundant within the wordnet that stated them, '
           f'{len(records) - within:,} only with other wordnets\' relations')
 
+    print('\nPhase 3c: Removing relations a subtype repeats...')
+    subsumed = builder.remove_subsumed_relations()
+    print(f'  {subsumed["concept"]:,} concept and {subsumed["sense"]:,} sense relation(s) removed '
+          f'that a subtype of them states for the same pair (e.g. meronym_of beside part_meronym_of)')
+
     print(f'\nWriting conflict log to {conflicts_path}...')
     builder.write_conflicts_json(conflicts_path)
 

@@ -4286,7 +4286,7 @@ class TestMorphologicalRelations:
 
     def test_a_pertainym_reads_both_ways(self, page: Page, http_server_with_parallel):
         """smoky: pertainym of smoke; smoke: has pertainym smoky."""
-        page.add_init_script("localStorage.setItem('relationsView', 'text')")
+        page.add_init_script("localStorage.setItem('conceptRelationsView', 'text')")
         relations = self._open_sense(page, http_server_with_parallel, 'smoky', 'full of')
         row = relations.locator('[data-relation="pertainym_of"]')
         expect(row).to_have_attribute('data-dir', 'out')
@@ -4401,7 +4401,7 @@ class TestSenseRelationGraph:
         expect(relations.locator(_GRAPH)).to_have_count(1)
         expect(page_ready.locator('.sr-details')).to_be_visible()        # the card stayed open
         assert page_ready.evaluate("localStorage.getItem('senseRelationsView')") == 'graph'
-        assert page_ready.evaluate("localStorage.getItem('relationsView')") is None
+        assert page_ready.evaluate("localStorage.getItem('conceptRelationsView')") is None
         toggle.filter(has_text='Text').click()
         expect(relations.locator(_GRAPH)).to_have_count(0)
 
@@ -4427,7 +4427,7 @@ class TestRelationViews:
     def test_only_graph_and_text(self, page_ready: Page):
         """No "None"/"Hidden" view, in Settings or by the relations; an old
         stored choice of it shows the graph."""
-        page_ready.evaluate("localStorage.setItem('relationsView', 'none')")
+        page_ready.evaluate("localStorage.setItem('conceptRelationsView', 'none')")
         page_ready.reload()
         page_ready.wait_for_selector('input[placeholder*="word"]', timeout=_DB_LOAD_TIMEOUT)
         _open_concept_graph(page_ready, 'dog')
@@ -4437,6 +4437,15 @@ class TestRelationViews:
         expect(selects).to_have_count(2)            # related concepts, sense relations
         for i in range(2):
             assert selects.nth(i).locator('option').evaluate_all('os => os.map(o => o.value)') == ['graph', 'text']
+
+    def test_an_old_stored_choice_is_not_read(self, page: Page, http_server):
+        """A browser that chose Text before the two kinds had their own
+        choice still gets the concept graph."""
+        page.add_init_script("localStorage.setItem('relationsView', 'text')")
+        _open(page, http_server)
+        _open_concept_graph(page, 'dog')
+        expect(page.locator('[aria-label="Show related concepts as"] button[aria-pressed="true"]')
+               ).to_have_text('Graph')
 
     def test_concepts_default_to_the_graph_and_senses_to_text(self, page_ready: Page):
         page_ready.locator('button[title="Settings"]').click()

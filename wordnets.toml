@@ -240,6 +240,11 @@ gloss_language = "nn"
 [[wordnet]]
 url = "https://clarin-pl.eu/server/api/core/bitstreams/handle/11321/1019/plwordnet-5.0-wn-lmf-1.4.1-2026-10-28.xml.gz"
 gloss_language = "pl"
+# plWordNet's "attribute" (46,506 links) joins nouns to adjectives that
+# describe them (bulgur: turecki, bliskowschodni), not an adjective to the
+# property it is a value of (heavy: weight), which is what Cygnet's
+# value_of means; so they are left out.
+drop_relations = ["attribute"]
 
 # Portuguese — OpenWordNet-PT
 [[wordnet]]

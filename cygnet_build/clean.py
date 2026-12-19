@@ -213,6 +213,10 @@ class CleanOptions:
         swap_stats: The measurements behind *direction_swaps*, for the log.
         truncated_suffixes: Endings of glosses the source cut short
             (wordnets.toml); such glosses are marked truncated in the .cyg.
+        drop_relations: Relation types of the source, as it writes them
+            (relType, or dc:type for "other"), that are left out
+            (wordnets.toml): the source uses them for something else than
+            the relation of that name means.
         built_by: What to name as the writer of the .cyg file.
     """
 
@@ -223,6 +227,7 @@ class CleanOptions:
     direction_swaps: frozenset[str] = frozenset()
     swap_stats: dict[str, dict] = field(default_factory=dict)
     truncated_suffixes: tuple[str, ...] = ()
+    drop_relations: frozenset[str] = frozenset()
     built_by: str | None = None
 
 
@@ -365,6 +370,9 @@ class LmfCleaner:
                                              'concept_relations': {'count': 0}},
                 'direction_swapped': {'sense_relations': {'count': 0},
                                       'concept_relations': {'count': 0}},
+                # wordnets.toml drop_relations: by kind, then by type
+                'dropped_by_config': {'sense_relations': {'count': 0, 'by_type': {}},
+                                      'concept_relations': {'count': 0, 'by_type': {}}},
             },
             'missing_cili_concepts': {'count': 0},
             # ili values that are not an ILI, '' or 'in' (cleared): count,
@@ -945,6 +953,12 @@ class LmfCleaner:
                 resolved = rel.rel_type
                 if resolved == 'other' and rel.dc_type:
                     resolved = shorten_uri(rel.dc_type)
+                if resolved in self.options.drop_relations:
+                    dropped = rp['dropped_by_config'][key]
+                    dropped['count'] += 1
+                    dropped['by_type'][resolved] = dropped['by_type'].get(resolved, 0) + 1
+                    self._changed('relations.dropped')
+                    continue
                 if resolved not in reverse and resolved not in forward_of:
                     rp['unknown_relation_types'][key]['count'] += 1
                 src, tgt = source, target

@@ -443,6 +443,21 @@ class TestRelations:
                 for s in tree.iter('Synset') for r in s.iter('SynsetRelation')]
         assert rels == [('y2', 'mero_part', 'y1')]
 
+    def test_drop_relations_leaves_a_type_out(self, tmp_path):
+        """wordnets.toml drop_relations (plWordNet's "attribute"): the
+        type goes, the others stay, and the log counts it."""
+        text = _lexicon(
+            _entry('e1', 'a', _sense('s1', 'y1')) + _entry('e2', 'b', _sense('s2', 'y2'))
+            + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'
+                                  '    <SynsetRelation relType="attribute" target="y2"/>\n'
+                                  '    <SynsetRelation relType="hypernym" target="y2"/>\n')
+            + _synset('y2', 'i2', '    <Definition language="tt">d</Definition>\n'))
+        options = CleanOptions(drop_relations=frozenset({'attribute'}))
+        _r, tree, log = _clean(tmp_path, text, options=options)
+        assert [r.get('relType') for r in tree.iter('SynsetRelation')] == ['hypernym']
+        assert log['relation_processing']['dropped_by_config']['concept_relations'] == {
+            'count': 1, 'by_type': {'attribute': 1}}
+
     def test_self_loop_removed_unknown_type_kept(self, tmp_path):
         text = _lexicon(
             _entry('e1', 'a', _sense('s1', 'y1')) + _entry('e2', 'b', _sense('s2', 'y2'))

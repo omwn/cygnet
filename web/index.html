@@ -3270,8 +3270,10 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             const [helpOpen, setHelpOpen] = useState(false);
             // How relations are shown, one choice for each kind: concept
             // relations as a graph, sense relations as text, by default.
+            // (The old one-for-both 'relationsView' choice is not read, so
+            // these defaults hold until the reader picks again.)
             const [relationsView, setRelationsView] = useState(() =>
-                localStorage.getItem('relationsView') === 'text' ? 'text' : 'graph'
+                localStorage.getItem('conceptRelationsView') === 'text' ? 'text' : 'graph'
             );
             const [senseRelationsView, setSenseRelationsView] = useState(() =>
                 localStorage.getItem('senseRelationsView') === 'graph' ? 'graph' : 'text'
@@ -4326,7 +4328,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             // by every list of relations: one choice for each kind).
             const chooseRelationsView = (mode, kind = 'concept') => {
                 if (kind === 'sense') { setSenseRelationsView(mode); localStorage.setItem('senseRelationsView', mode); }
-                else { setRelationsView(mode); localStorage.setItem('relationsView', mode); }
+                else { setRelationsView(mode); localStorage.setItem('conceptRelationsView', mode); }
             };
             const relationsToggle = (label, kind = 'concept') => {
                 const current = kind === 'sense' ? senseRelationsView : relationsView;
@@ -4749,7 +4751,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                         <div className="flex items-center gap-2">
                                                             <label className="text-sm text-slate-600 whitespace-nowrap">Related concepts</label>
                                                             <select value={relationsView}
-                                                                onChange={e => { setRelationsView(e.target.value); localStorage.setItem('relationsView', e.target.value); }}
+                                                                onChange={e => { setRelationsView(e.target.value); localStorage.setItem('conceptRelationsView', e.target.value); }}
                                                                 className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
                                                                 <option value="graph">Graph</option>
                                                                 <option value="text">Text</option>

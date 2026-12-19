@@ -487,6 +487,7 @@ def clean_all(
             swap_stats=swap_stats.get(lexicon_id, {}),
             gloss_language=entry.gloss_language if entry else None,
             truncated_suffixes=entry.truncated_suffixes if entry else (),
+            drop_relations=entry.drop_relations if entry else frozenset(),
             built_by=built_by,
         )
         if options.requires and options.requires[0] in concept_versions:
