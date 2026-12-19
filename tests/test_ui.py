@@ -4825,6 +4825,8 @@ class TestOpenInANewTab:
         with page.context.expect_page(timeout=10_000) as info:
             target.click(modifiers=['ControlOrMeta'])
         new = info.value
+        # A new tab starts at about:blank: wait until it has its address.
+        new.wait_for_url(lambda url: url != 'about:blank', timeout=10_000)
         new.wait_for_load_state()
         return new
 
