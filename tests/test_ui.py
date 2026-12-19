@@ -1685,7 +1685,8 @@ class TestWhatCountsAsAWordnet:
     def test_the_translations_are_not_a_wordnet(self, page: Page, http_server):
         def with_translations(route):
             manifest = route.fetch().json()
-            manifest['resources'].append({'code': 'mtg', 'version': 'argos-1', 'label': 'Machine-translated glosses',
+            manifest['resources'].append({'code': 'mtg', 'version': '2026.12.19',
+                                          'label': 'Cygnet Machine-Translated English Glosses',
                                           'language': None, 'conceptCount': None, 'senseCount': None})
             route.fulfill(json=manifest)
         page.route('**/data/manifest.json', with_translations)
@@ -1698,7 +1699,7 @@ class TestWhatCountsAsAWordnet:
         expect(item).to_contain_text('machine-translated')
         item.locator('a').first.click()
         expect(page.locator('[data-testid="resource-summary"] h2')).to_have_text(
-            'Machine-translated glosses')
+            'Cygnet Machine-Translated English Glosses')
         assert page.url.endswith('#/resource/mtg')
 
     def test_the_glosstag_layer_is_not_a_wordnet(self, page_ready: Page):

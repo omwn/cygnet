@@ -706,8 +706,9 @@ an ordinary `.cyg` file with a `GlossLayer` only:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<CygnetResource id="mtg" label="Machine-translated glosses" version="argos-1"
-                language="en" url="https://github.com/omwn/cygnet/releases/tag/translated-glosses"
+<CygnetResource id="mtg" label="Cygnet Machine-Translated English Glosses" version="2026.12.19"
+                language="en" licence="CC BY-SA 4.0" licence_url="https://creativecommons.org/licenses/by-sa/4.0/"
+                url="https://github.com/omwn/cygnet/releases/tag/translated-glosses"
                 citation="Machine-translated with Argos Translate …; and … with OPUS-MT …"
                 built_by="cygnet-mt argostranslate 1.11.0, transformers 5.27.1">
   <GlossLayer>
@@ -723,7 +724,9 @@ How it differs from a source file:
 | | Translation file |
 |---|---|
 | root `id` | `mtg` |
-| root `version` | the Argos MT model of the run that last wrote it (`mtg.MT_MODEL`, now `argos-1`) |
+| root `label` | `Cygnet Machine-Translated English Glosses` (`mtg.MT_LABEL`) |
+| root `version` | the date (UTC, `YYYY.MM.DD`, as the database releases) of the run that last changed the translations (`mtg.version_today()`) |
+| root `licence` | `CC BY-SA 4.0` (`mtg.MT_LICENCE`), with its URL |
 | root `citation` | the MT engines: Argos Translate, and OPUS-MT with each model and its licence (`mt_engines.citation()`) |
 | `Provenance@version` of a gloss | the model that made it: `argos-1`, or for a language of `cygnet_build/data/mt_models.toml` its OPUS-MT model and pinned revision (`opus-mt-af-en@53646a6a13`) |
 | root `language` | `en` |

@@ -2,7 +2,9 @@
 translation .cyg file for the whole build, compared with the source glosses
 gloss by gloss."""
 
+import gzip
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -208,7 +210,11 @@ class TestUpdate:
         assert cyg.validate(path) == []
         header = cyg.read_header(path)
         assert (header.id, header.version, header.language, header.built_by) == (
-            'mtg', mtg.MT_MODEL, 'en', 'stub')
+            'mtg', mtg.version_today(), 'en', 'stub')
+        assert re.fullmatch(r'\d{4}\.\d{2}\.\d{2}', header.version)
+        assert (header.label, header.licence, header.licence_url) == (
+            'Cygnet Machine-Translated English Glosses', 'CC BY-SA 4.0',
+            'https://creativecommons.org/licenses/by-sa/4.0/')
         prov = [cyg.Provenance('mtg', mtg.MT_MODEL)]
         assert _glosses(path) == [
             cyg.Gloss('dn.s1', 'en', 'EN HUND', translated_from='da', provenance=prov,
@@ -216,6 +222,32 @@ class TestUpdate:
             cyg.Gloss('dn.s2', 'en', 'EN KAT DER…', translated_from='da', truncated=True,
                       provenance=prov, source_text='en kat der…')]
         assert report.wordnets == {'dn': {'glosses': 2, 'translated': 2}}
+
+    def test_the_version_is_the_date_of_the_run(self):
+        assert mtg.version_today(0) == '1970.01.01'
+        assert mtg.version_today(1797699228) == '2026.12.19'
+
+    def test_a_file_from_before_the_licence_is_written_again(self, cyg_dir):
+        """An older file (no licence, the model as its version): its
+        translations are kept, and it is written again with the licence
+        and a date."""
+        update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        path = _path(cyg_dir)
+        mtg.write_translations(path, mtg.source_glosses(cyg_dir), mtg.read_translations(path),
+                               'argos-1', 'stub')
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            text = f.read()
+        text = re.sub(r' licen[cs]e(_url)?="[^"]*"', '', text)
+        text = text.replace('label="Cygnet Machine-Translated English Glosses"',
+                            'label="Machine-translated glosses"')
+        with gzip.open(path, 'wt', encoding='utf-8') as f:
+            f.write(text)
+        assert cyg.read_header(path).licence is None
+        report = update_translations(cyg_dir, translator=StubTranslator(), log=_quiet)
+        assert report.changed and (report.translated, report.reused) == (0, 2)
+        header = cyg.read_header(path)
+        assert (header.label, header.licence, header.version) == (
+            mtg.MT_LABEL, mtg.MT_LICENCE, mtg.version_today())
 
     def test_one_file_for_every_wordnet(self, cyg_dir):
         write_source(cyg_dir, [('sw.s1', 'sv', 'en hund')], 'swn', 'sv')
@@ -272,7 +304,7 @@ class TestUpdate:
         stub = StubTranslator()
         report = update_translations(cyg_dir, translator=stub, model='argos-2', log=_quiet)
         assert (report.translated, report.reused) == (2, 0)
-        assert cyg.read_header(_path(cyg_dir)).version == 'argos-2'
+        assert cyg.read_header(_path(cyg_dir)).version == mtg.version_today()
         assert {g.provenance[0].version for g in _glosses(_path(cyg_dir))} == {'argos-2'}
 
     def test_until_then_an_older_models_translation_is_kept(self, cyg_dir):
@@ -282,7 +314,7 @@ class TestUpdate:
         assert (report.translated, report.pending, report.outdated) == (0, 2, 2)
         assert report.out_of_time
         header = cyg.read_header(_path(cyg_dir))
-        assert header.version == 'argos-2'
+        assert header.version == mtg.version_today()
         assert {g.provenance[0].version for g in _glosses(_path(cyg_dir))} == {mtg.MT_MODEL}
         stub = StubTranslator()
         update_translations(cyg_dir, translator=stub, model='argos-2', log=_quiet)

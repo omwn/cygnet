@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from test_mtg import write_source
 
+from cygnet_build import mtg
 from cygnet_build.format import cyg
 from cygnet_build.mtg import read_translations, update_translations
 
@@ -198,7 +199,7 @@ class TestOpusMt:
         assert glosses['af'].provenance[0].version == 'opus-mt-af-en@53646a6a13'
         assert glosses['da'].provenance[0].version == 'argos-1'
         header = cyg.read_header(d / 'translations.cyg.gz')
-        assert header.version == 'argos-1'
+        assert header.version == mtg.version_today() and header.licence == 'CC BY-SA 4.0'
         assert 'Argos Translate' in header.citation and 'OPUS-MT' in header.citation
         assert 'Helsinki-NLP/opus-mt-af-en (Apache-2.0)' in header.citation
         # a second run reuses both (each is current for its language)

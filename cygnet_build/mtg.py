@@ -14,7 +14,8 @@ a gloss as nothing (an empty string), the language's fallback OPUS-MT
 model is tried, if mt_models.toml lists one (``fallback = true``), and
 the gloss records that model; a gloss no engine translates is counted as
 failed, and tried again by the next run.  The root's ``version`` is
-:data:`MT_MODEL`, its ``citation`` credits both engines.
+the date of the run that last changed the translations (YYYY.MM.DD), its
+licence CC BY-SA 4.0, its ``citation`` credits both engines.
 
 Which glosses need translating (the build's **source glosses**): the
 wordnets' non-English glosses, not themselves translations, of concepts
@@ -61,10 +62,15 @@ from cygnet_build.lmf import collapse_whitespace
 from cygnet_build.merge import concept_of, is_english, kept_concepts, shared_concept_ids
 from cygnet_build.presynth import read_manifest
 
-# The resource the translations are attributed to.
+# The resource the translations are attributed to.  Its version is the
+# date (UTC, YYYY.MM.DD, as the database releases) of the run that last
+# changed the translations (version_today()); each gloss's Provenance
+# names the MT model that made it.
 MT_RESOURCE = 'mtg'
-MT_LABEL = 'Machine-translated glosses'
+MT_LABEL = 'Cygnet Machine-Translated English Glosses'
 MT_URL = 'https://github.com/omwn/cygnet/releases/tag/translated-glosses'
+MT_LICENCE = 'CC BY-SA 4.0'
+MT_LICENCE_URL = 'https://creativecommons.org/licenses/by-sa/4.0/'
 # The MT model.  Change it to have every gloss translated again.
 MT_MODEL = 'argos-1'
 # Journal records written before they named their model.
@@ -214,20 +220,25 @@ class Translation:
 
 def read_translations(path: Path) -> dict[Key, Translation]:
     """A translation file's translations by source gloss.  A gloss's model
-    is its mtg Provenance's version (else the root's)."""
-    header = cyg.read_header(path)
+    is its mtg Provenance's version (else argos-1, the only model before
+    glosses named theirs)."""
     found: dict[Key, Translation] = {}
     for rec in cyg.iter_records(path):
         if isinstance(rec, cyg.Gloss) and rec.translated_from and rec.source_text is not None:
             model = next((p.version for p in rec.provenance
-                          if p.resource == MT_RESOURCE and p.version), header.version)
+                          if p.resource == MT_RESOURCE and p.version), _LEGACY_MODEL)
             found[(rec.translated_from, rec.definiendum, rec.source_text)] = Translation(
                 rec.text, model, rec.truncated)
     return found
 
 
+def version_today(now: float | None = None) -> str:
+    """The translations' version made now: the date, UTC, as YYYY.MM.DD."""
+    return time.strftime('%Y.%m.%d', time.gmtime(now))
+
+
 def write_translations(path: Path, glosses: Iterable[SourceGloss],
-                       translations: Mapping[Key, Translation], model: str = MT_MODEL,
+                       translations: Mapping[Key, Translation], version: str | None = None,
                        built_by: str | None = None, citation: str | None = None) -> int:
     """Write the translation file.
 
@@ -236,8 +247,8 @@ def write_translations(path: Path, glosses: Iterable[SourceGloss],
         glosses: The source glosses; those that have a translation with
             text are written, in this order, each once.
         translations: Translations by source gloss.
-        model: The current MT model, the root's version.  Each gloss's
-            Provenance names the model that made it.
+        version: The root's version (default: today's, version_today()).
+            Each gloss's Provenance names the model that made it.
         built_by: What made the translations.
         citation: What the resource cites (default: the MT engines,
             mt_engines.citation()).
@@ -247,7 +258,8 @@ def write_translations(path: Path, glosses: Iterable[SourceGloss],
     """
     if citation is None:
         citation = mt_engines.citation(mt_engines.load_models())
-    header = cyg.Header(id=MT_RESOURCE, label=MT_LABEL, version=model, language='en',
+    header = cyg.Header(id=MT_RESOURCE, label=MT_LABEL, version=version or version_today(),
+                        language='en', licence=MT_LICENCE, licence_url=MT_LICENCE_URL,
                         url=MT_URL, citation=citation, built_by=built_by)
     n = 0
     seen: set[Key] = set()
@@ -472,8 +484,8 @@ def update_translations(cyg_dir: Path, path: Path | None = None,
                 done[g.key] = Translation(collapse_whitespace(t.text), t.model, g.truncated)
                 report.outdated += 1
         report.written = sum(1 for g in glosses if g.key in done and done[g.key].text)
-        if _differs(path, old, done, model):
-            write_translations(path, glosses, done, model, translator.name)
+        if _differs(path, old, done):
+            write_translations(path, glosses, done, built_by=translator.name)
             report.changed = True
     else:
         report.written = sum(1 for g in glosses if old.get(g.key) and old[g.key].text)
@@ -642,15 +654,15 @@ class _Fallback:
             return ''
 
 
-def _differs(path: Path, old: Mapping[Key, Translation], done: Mapping[Key, Translation],
-             model: str) -> bool:
+def _differs(path: Path, old: Mapping[Key, Translation], done: Mapping[Key, Translation]) -> bool:
     """Whether the file needs writing: it is missing (and there is
-    something to write), has another model as its version, or its
-    translations are not those of *done*."""
+    something to write), its root is not as write_translations() writes it
+    now (label, licence), or its translations are not those of *done*."""
     now = {k: t for k, t in done.items() if t.text}
     if not path.exists():
         return bool(now)
-    return cyg.read_header(path).version != model or now != old
+    header = cyg.read_header(path)
+    return header.label != MT_LABEL or header.licence != MT_LICENCE or now != old
 
 
 def _per_wordnet(cyg_dir: Path, glosses: list[SourceGloss],

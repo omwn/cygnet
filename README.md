@@ -528,7 +528,8 @@ About tab) and in `wordnets.toml`.  Besides the wordnets:
   modification and distribution, keeping Princeton's copyright notice:
   "WordNet Gloss Disambiguation Project Copyright 2008 by Princeton
   University").
-* **Machine-translated glosses** (resource `mtg`): the English glosses of
+* **Cygnet Machine-Translated English Glosses** (resource `mtg`, CC BY-SA
+  4.0, versioned by the date of the run that last changed them): the English glosses of
   concepts that no source glosses in English are machine-translated with
   [Argos Translate](https://github.com/argosopentech/argos-translate)
   (MIT licence) and, for the languages it has no model for (Afrikaans,
