@@ -216,6 +216,8 @@
         const isWordnet = (code) => !NOT_WORDNETS.includes(code);
         const resourcesThatAreWordnets = (resources) => resources.filter(r => isWordnet(r.code));
         const resourceHash = (code) => `#/resource/${code}`;
+        // A click that should open its link in a new tab or window.
+        const isNewTabClick = (e) => e.ctrlKey || e.metaKey || e.shiftKey || (e.button ?? 0) !== 0;
         // What each of the other resources is, in a line.
         const RESOURCE_ROLES = {
             cili: 'The concepts the wordnets share (their ILIs), with English glosses from Princeton WordNet 3.0.',
@@ -2386,10 +2388,11 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             });
         }
 
-        // A box of text (a BibTeX entry, a snippet of code) that copies it
-        // when clicked, and says so ("Copied") for two seconds.  Lines are
-        // not wrapped: a long one scrolls sideways, in the box.  `text` is
-        // copied exactly; the box shows it without trailing blank lines.
+        // A box of text (a BibTeX entry, a snippet of code), selectable as
+        // text, with a Copy button at its top right that copies it and says
+        // so ("Copied") for two seconds.  Lines are not wrapped: a long one
+        // scrolls sideways, in the box.  `text` is copied exactly; the box
+        // shows it without trailing blank lines.
         function CopyBox({ text, label, testid }) {
             const [state, setState] = useState(null);   // null | 'copied' | 'failed'
             const timer = useRef(null);
@@ -2401,16 +2404,14 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             };
             const badge = state === 'copied' ? 'Copied ✓' : state === 'failed' ? 'Copy failed' : 'Copy';
             return (
-                <div className="relative">
-                    <button type="button" onClick={copy} data-testid={testid} data-copy-state={state || 'idle'}
+                <div className="copy-box relative rounded-lg border border-slate-200 bg-slate-50" data-testid={testid}>
+                    <pre className="p-3 pr-20 text-xs leading-5 text-slate-800 font-mono whitespace-pre overflow-x-auto">{text.replace(/\s+$/, '')}</pre>
+                    <button type="button" onClick={copy} data-copy-state={state || 'idle'}
                         title={label} aria-label={label}
-                        className="copy-box group block w-full text-left rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 cursor-copy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-colors">
-                        <pre className="p-3 pr-20 text-xs leading-5 text-slate-800 font-mono whitespace-pre overflow-x-auto">{text.replace(/\s+$/, '')}</pre>
-                        <span aria-hidden="true" className={`copy-badge absolute top-2 right-2 rounded-md px-2 py-0.5 text-xs font-medium border ${
+                        className={`copy-button absolute top-2 right-2 rounded-md px-2 py-0.5 text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                             state === 'copied' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                             : state === 'failed' ? 'bg-red-50 text-red-800 border-red-200'
-                            : 'bg-white text-slate-600 border-slate-200 group-hover:text-slate-900'}`}>{badge}</span>
-                    </button>
+                            : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300'}`}>{badge}</button>
                     <span className="sr-only" aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : ''}</span>
                 </div>
             );
@@ -3718,8 +3719,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             // Renders a comma-separated list of clickable wordforms.
             const renderWordformList = (items, onClick) => items.map((item, i) => (
                 <span key={i}>{i > 0 && ', '}
-                    <span onClick={(e) => { e.stopPropagation(); onClick(item); }}
-                        className="text-indigo-600 hover:underline cursor-pointer">{item}</span>
+                    <a href={searchUrl(item)} onClick={linkClick(() => onClick(item))}
+                        className="text-indigo-600 hover:underline cursor-pointer">{item}</a>
                 </span>
             ));
 
@@ -4248,13 +4249,34 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             // Navigation handlers
             const conceptHref = (id) => `#/search?concept=${id}`;
             const senseHref = (id) => `#/search?sense=${id}`;
+            // Every link that navigates has an address, so Cmd/Ctrl-click
+            // (or a middle click) opens it in a new tab; a plain click
+            // stays on the page and changes the view.
+            const searchUrl = (form, senseId) => {
+                const params = new URLSearchParams();
+                params.set('q', form);
+                if (senseId) params.set('s', senseId);
+                if (glossLanguage !== 'en') params.set('display_lang', glossLanguage);
+                return '#/search?' + params.toString();
+            };
+            const linkClick = (go) => (e) => {
+                e.stopPropagation();
+                if (isNewTabClick(e)) return;
+                e.preventDefault();
+                go();
+            };
+            // For a button, not a link (the tabs, a wordnet's table row).
+            const buttonClick = (href, go) => (e) => {
+                if (isNewTabClick(e)) { e.stopPropagation(); window.open(href, '_blank', 'noopener'); return; }
+                go(e);
+            };
             const onConceptLinkClick = (e, id) => {
-                if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+                if (isNewTabClick(e)) return;
                 e.preventDefault();
                 handleConceptClick(id);
             };
             const onSenseLinkClick = (e, id) => {
-                if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+                if (isNewTabClick(e)) return;
                 e.preventDefault();
                 handleSenseClick(id);
             };
@@ -4496,10 +4518,11 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     const linkedSense = loadedSenses[ann.s.toString()];
                     if (linkedSense?.l || !_db) {
                         parts.push(
-                            <button key={`link-${idx}`}
-                                onClick={(e) => followLink(e, ann.s.toString())}
+                            <a key={`link-${idx}`}
+                                href={linkedSense?.l ? searchUrl(linkedSense.l, ann.s.toString()) : senseHref(ann.s)}
+                                onClick={e => { if (isNewTabClick(e)) { e.stopPropagation(); return; } e.preventDefault(); followLink(e, ann.s.toString()); }}
                                 className="text-indigo-600 hover:underline cursor-pointer"
-                            >{text}</button>
+                            >{text}</a>
                         );
                     } else {
                         parts.push(<span key={`link-${idx}`} className="text-indigo-600">{text}</span>);
@@ -4528,10 +4551,10 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                         ({rows.map((s, i) => (
                             <span key={s.code + (s.version || '')}>
                                 {i > 0 && ', '}
-                                <button
-                                    onClick={() => { setSelectedWordnet(s.code); setActiveTab('about'); }}
+                                <a href={resourceHash(s.code)}
+                                    onClick={linkClick(() => { setSelectedWordnet(s.code); setActiveTab('about'); })}
                                     className="hover:text-indigo-500 hover:underline"
-                                >{s.code}{s.version ? `:${shownVersion(s.version)}` : ''}</button>
+                                >{s.code}{s.version ? `:${shownVersion(s.version)}` : ''}</a>
                             </span>
                         ))})
                     </span>
@@ -4546,17 +4569,17 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 const rest = rows.slice(1);
                 return (
                     <span className="relative inline-block group text-xs text-slate-500 ml-1 cursor-default">
-                        (<button onClick={() => { setSelectedWordnet(first.code); setActiveTab('about'); }}
+                        (<a href={resourceHash(first.code)} onClick={linkClick(() => { setSelectedWordnet(first.code); setActiveTab('about'); })}
                             className="hover:text-indigo-500 hover:underline">
                             {first.code}{first.version ? `:${shownVersion(first.version)}` : ''}
-                        </button>{rest.length > 0 && <>{' '}<Tip text={'Sources: ' + rows.map(s => s.code + (s.version ? `:${shownVersion(s.version)}` : '')).join(', ')}>+{rest.length}</Tip></>})
+                        </a>{rest.length > 0 && <>{' '}<Tip text={'Sources: ' + rows.map(s => s.code + (s.version ? `:${shownVersion(s.version)}` : '')).join(', ')}>+{rest.length}</Tip></>})
                         {rest.length > 0 && (
                             <span className="hover-preview absolute bottom-full left-0 hidden group-hover:flex flex-col bg-white border border-slate-200 rounded shadow-lg text-xs p-1.5 z-10 whitespace-nowrap gap-0.5">
                                 {rows.map((s, i) => (
-                                    <button key={i} onClick={() => { setSelectedWordnet(s.code); setActiveTab('about'); }}
+                                    <a key={i} href={resourceHash(s.code)} onClick={linkClick(() => { setSelectedWordnet(s.code); setActiveTab('about'); })}
                                         className="text-left hover:text-indigo-500 hover:underline">
                                         {s.code}{s.version ? `:${shownVersion(s.version)}` : ''}
-                                    </button>
+                                    </a>
                                 ))}
                             </span>
                         )}
@@ -4623,7 +4646,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                           {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
                                           {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
                                       </a>
-                                    : <button onClick={handleLogoClick} className="text-left hover:opacity-80 flex items-center gap-1.5">
+                                    : <button onClick={buttonClick('#/search', handleLogoClick)} onAuxClick={buttonClick('#/search', () => {})} className="text-left hover:opacity-80 flex items-center gap-1.5">
                                           {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
                                           {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
                                       </button>
@@ -4652,7 +4675,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                 <div className="flex flex-1 sm:flex-none flex-nowrap overflow-x-auto sm:overflow-visible gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
                                     {[['browser','Browse'],['about','About'],['data','Data']].map(([tab, label]) => (
                                         <button key={tab}
-                                            onClick={() => { setActiveTab(tab); if (tab === 'about') setSelectedWordnet(null); }}
+                                            onClick={buttonClick(tab === 'browser' ? '#/search' : `#/${tab}`, () => { setActiveTab(tab); if (tab === 'about') setSelectedWordnet(null); })}
+                                            onAuxClick={buttonClick(tab === 'browser' ? '#/search' : `#/${tab}`, () => {})}
                                             className={`tap justify-center flex-auto sm:flex-none px-2 sm:px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                                                 activeTab === tab
                                                     ? 'bg-white text-slate-900 shadow-sm'
@@ -5109,11 +5133,11 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                                                                                         const toSense = loadedSenses[toId] || (_db ? querySense(parseInt(toId)) : null);
                                                                                                                                         const targetLabel = toSense?.l || rel.toForm || '…';
                                                                                                                                         return (
-                                                                                                                                            <button key={i}
-                                                                                                                                                onClick={(e) => { e.stopPropagation(); if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); }}
+                                                                                                                                            <a key={i} href={targetLabel !== '…' ? searchUrl(targetLabel, toId) : senseHref(toId)}
+                                                                                                                                                onClick={linkClick(() => { if (targetLabel !== '…') handleWordformClickWithSense(targetLabel, toId); })}
                                                                                                                                                 className="text-indigo-600 hover:underline">
                                                                                                                                                 {targetLabel}
-                                                                                                                                            </button>
+                                                                                                                                            </a>
                                                                                                                                         );
                                                                                                                                     })}
                                                                                                                                 </div>
@@ -5477,8 +5501,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                     <span className="font-semibold text-slate-700" title={getLangFullName(lang)}>{getLangName(lang)}:</span>{' '}
                                                                     {lemmas.map((item, idx) => (
                                                                         <span key={item.senseId}>{idx > 0 && ', '}
-                                                                            <button onClick={() => handleWordformClickWithSense(item.lemma, item.senseId)}
-                                                                                className="text-indigo-600 hover:underline">{item.lemma}<sub className="text-slate-500">{item.ind}</sub></button>
+                                                                            <a href={searchUrl(item.lemma, item.senseId)} onClick={linkClick(() => handleWordformClickWithSense(item.lemma, item.senseId))}
+                                                                                className="text-indigo-600 hover:underline">{item.lemma}<sub className="text-slate-500">{item.ind}</sub></a>
                                                                             {renderProvenance('senses', parseInt(item.senseId))}
                                                                         </span>
                                                                     ))}
@@ -5532,7 +5556,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                     <h3 className="font-semibold mb-2">Variants:</h3>
                                                     <div className="ml-2 space-y-1">
                                                         {sense.v.map((v, i) => (
-                                                            <div key={i}><button onClick={() => handleWordformClick(v)} className="text-indigo-600 hover:underline">{v}</button></div>
+                                                            <div key={i}><a href={searchUrl(v)} onClick={linkClick(() => handleWordformClick(v))} className="text-indigo-600 hover:underline">{v}</a></div>
                                                         ))}
                                                     </div>
                                                 </div>
@@ -5643,10 +5667,10 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                 });
                                 return (
                                 <div data-testid={wordnet ? 'wordnet-summary' : 'resource-summary'} data-resource={r.code}>
-                                    <button onClick={() => { setSelectedWordnet(null); setScrollTarget('wordnets'); }}
+                                    <a href="#/about" onClick={linkClick(() => { setSelectedWordnet(null); setScrollTarget('wordnets'); })}
                                             className="tap text-sm text-indigo-600 hover:underline mb-4 sm:block">
                                         ← Back to About
-                                    </button>
+                                    </a>
                                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-1">{r.label || r.code}</h2>
                                     {r.language && <p className="text-sm text-slate-500 mb-4">{getLangFullName(r.language)} ({r.language})</p>}
                                     {!wordnet && (
@@ -5767,7 +5791,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                                     {(byClass[row.class] || []).map((item, j) => (
                                                                         <a key={j}
                                                                             href={conceptHref(item.concept)}
-                                                                            onClick={e => { onConceptLinkClick(e, item.concept); setActiveTab('browser'); }}
+                                                                            onClick={e => { if (!isNewTabClick(e)) setActiveTab('browser'); onConceptLinkClick(e, item.concept); }}
                                                                             onMouseEnter={e => showTooltip(item.concept, e)}
                                                                             onMouseLeave={hideTooltip}
                                                                             className="text-indigo-600 hover:underline">
@@ -5808,9 +5832,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                             <td className="px-3 py-2 text-xs" data-label="Example">
                                                                 {srcLabel && tgtLabel ? (
                                                                     <>
-                                                                        <a href={conceptHref(row.source)} onClick={e => { onConceptLinkClick(e, row.source); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.source, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{srcLabel}</a>
+                                                                        <a href={conceptHref(row.source)} onClick={e => { if (!isNewTabClick(e)) setActiveTab('browser'); onConceptLinkClick(e, row.source); }} onMouseEnter={e => showTooltip(row.source, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{srcLabel}</a>
                                                                         {' → '}
-                                                                        <a href={conceptHref(row.target)} onClick={e => { onConceptLinkClick(e, row.target); setActiveTab('browser'); }} onMouseEnter={e => showTooltip(row.target, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{tgtLabel}</a>
+                                                                        <a href={conceptHref(row.target)} onClick={e => { if (!isNewTabClick(e)) setActiveTab('browser'); onConceptLinkClick(e, row.target); }} onMouseEnter={e => showTooltip(row.target, e)} onMouseLeave={hideTooltip} className="text-indigo-600 hover:underline">{tgtLabel}</a>
                                                                     </>
                                                                 ) : <span className="text-slate-500">—</span>}
                                                             </td>
@@ -5843,9 +5867,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                             <td className="px-3 py-2 text-xs" data-label="Example">
                                                                 {row.sourceForm && row.targetForm ? (
                                                                     <>
-                                                                        <a href={senseHref(row.source)} onClick={e => { onSenseLinkClick(e, row.source); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.sourceForm}</a>
+                                                                        <a href={senseHref(row.source)} onClick={e => { if (!isNewTabClick(e)) setActiveTab('browser'); onSenseLinkClick(e, row.source); }} className="text-indigo-600 hover:underline">{row.sourceForm}</a>
                                                                         {' → '}
-                                                                        <a href={senseHref(row.target)} onClick={e => { onSenseLinkClick(e, row.target); setActiveTab('browser'); }} className="text-indigo-600 hover:underline">{row.targetForm}</a>
+                                                                        <a href={senseHref(row.target)} onClick={e => { if (!isNewTabClick(e)) setActiveTab('browser'); onSenseLinkClick(e, row.target); }} className="text-indigo-600 hover:underline">{row.targetForm}</a>
                                                                     </>
                                                                 ) : <span className="text-slate-500">—</span>}
                                                             </td>
@@ -5915,7 +5939,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                             <div>
                                 <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">About</h2>
                                 {siteConfig.about?.intro &&
-                                    <div className="text-slate-700 mb-6 max-w-prose"
+                                    <div className="about-intro text-slate-700 mb-6 space-y-2" data-testid="about-intro"
                                          dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.intro) }} />
                                 }
                                 <div className="space-y-6">
@@ -6052,7 +6076,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                 // wordnet's name links to its website, and the
                                                 // other links and the citation work as themselves.
                                                 <tr key={r.code + '|' + i} data-wordnet={r.code}
-                                                    onClick={e => { if (!e.target.closest('a, details')) openWordnet(r.code); }}
+                                                    onClick={e => { if (e.target.closest('a, details')) return; buttonClick(resourceHash(r.code), () => openWordnet(r.code))(e); }}
+                                                    onAuxClick={e => { if (!e.target.closest('a, details')) buttonClick(resourceHash(r.code), () => {})(e); }}
                                                     className={`border-b border-slate-100 last:border-b-0 hover:bg-indigo-50/40 cursor-pointer ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
                                                     <td className="px-3 py-2 whitespace-nowrap" data-label="Language">
                                                         {r.language
@@ -6105,7 +6130,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                         ? <a href={r.url} target="_blank" rel="noopener noreferrer"
                                                             className="text-indigo-600 hover:underline font-medium">{r.label}</a>
                                                         : <a href={resourceHash(r.code)}
-                                                            onClick={e => { e.preventDefault(); openWordnet(r.code); }}
+                                                            onClick={linkClick(() => openWordnet(r.code))}
                                                             className="text-indigo-600 hover:underline font-medium">{r.label || r.code}</a>}
                                                     {RESOURCE_ROLES[r.code] && <span className="text-slate-600">: {RESOURCE_ROLES[r.code]}</span>}
                                                     {licence && <span className="text-slate-500" data-licence>{' '}Licence:{' '}
@@ -6224,7 +6249,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                 })}
                                             </ul>
                                             <p className="text-sm text-slate-600">
-                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see <a href="#/about" onClick={e => { e.preventDefault(); setSelectedWordnet(null); setActiveTab('about'); setScrollTarget('wordnets'); }} className="text-indigo-600 hover:underline">the list of wordnets</a> on the About tab, with links. Each wordnet's page also links to its original release, for download.
+                                                The individual wordnets that make up{siteName ? ` ${siteName}` : ' this resource'} are each available from their respective projects — see <a href="#/about" onClick={linkClick(() => { setSelectedWordnet(null); setActiveTab('about'); setScrollTarget('wordnets'); })} className="text-indigo-600 hover:underline">the list of wordnets</a> on the About tab, with links. Each wordnet's page also links to its original release, for download.
                                             </p>
                                         </>);
                                     })()}
