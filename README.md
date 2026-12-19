@@ -1,5 +1,12 @@
 # Cygnet
 
+[![Tests](https://github.com/omwn/cygnet/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/omwn/cygnet/actions/workflows/tests.yml)
+[![cyg library tests](https://github.com/omwn/cygnet/actions/workflows/lib-tests.yml/badge.svg?branch=main)](https://github.com/omwn/cygnet/actions/workflows/lib-tests.yml)
+[![Site](https://github.com/omwn/cygnet/actions/workflows/pages.yml/badge.svg)](https://cygnet.maudslay.eu/)
+[![Database release](https://img.shields.io/github/v/release/omwn/cygnet?label=database)](https://github.com/omwn/cygnet/releases/latest)
+[![PyPI](https://img.shields.io/pypi/v/cyg?label=cyg)](https://pypi.org/project/cyg/)
+[![Licence: MIT](https://img.shields.io/github/license/omwn/cygnet)](LICENSE)
+
 Cygnet is a merged multilingual wordnet covering 40+ languages.  It combines [Open English WordNet](https://en-word.net/),
 [OMW Data](https://github.com/omwn/omw-data), [TUFS](https://github.com/omwn/tufs),
 [OdeNet](https://github.com/hdaSprachtechnologie/odenet),

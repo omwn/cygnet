@@ -1,5 +1,10 @@
 # cyg
 
+[![PyPI](https://img.shields.io/pypi/v/cyg)](https://pypi.org/project/cyg/)
+[![Python versions](https://img.shields.io/pypi/pyversions/cyg)](https://pypi.org/project/cyg/)
+[![Tests](https://github.com/omwn/cygnet/actions/workflows/lib-tests.yml/badge.svg?branch=main)](https://github.com/omwn/cygnet/actions/workflows/lib-tests.yml)
+[![Licence: MIT](https://img.shields.io/pypi/l/cyg)](https://github.com/omwn/cygnet/blob/main/lib/LICENSE)
+
 A small, dependency-free Python library to query the [Cygnet](https://github.com/omwn/cygnet) multilingual wordnet database.
 
 Cygnet merges Open English WordNet, the Open Multilingual Wordnet, DanNet, OdeNet and some 200 other wordnets into one SQLite database, linked through the Collaborative Interlingual Index (CILI).
