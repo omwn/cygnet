@@ -1117,6 +1117,16 @@ class TestCitations:
         expect(see_also.first).to_contain_text('Bond & Ryan Foster (2013)')
         expect(see_also.nth(1)).to_contain_text('Kyonghee Paik (2012)')
 
+    def test_the_citation_text_names_bond_and_foster_for_omw(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/about')
+        citation = page.locator('[data-testid="about-citation"]')
+        expect(citation).to_contain_text('For the Open Multilingual Wordnet, cite Bond & Foster (2013)',
+                                         timeout=_DB_LOAD_TIMEOUT)
+        expect(citation).not_to_contain_text('Copy button copies')
+        language = page.locator('[data-testid="language-data"]')
+        expect(language).to_contain_text('freely share these resources.')
+        expect(language).not_to_contain_text('machine translation')
+
     def test_the_intro_is_as_wide_as_the_cards_and_its_paragraphs_spaced(
             self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/about')
@@ -3759,7 +3769,7 @@ class TestClasses:
 # pans and goes full screen.  A node is "word · class · gloss", as a search
 # result's concept box; an edge is coloured, labelled with an "X of" phrase
 # and drawn so that it reads along the arrow; + (green) adds a node's
-# neighbours, − (red) removes it unless that would cut another off.
+# neighbours, − (red) removes it, with the nodes only it joins to the rest.
 # ---------------------------------------------------------------------------
 
 _GRAPH = '.relation-graph'
@@ -4019,15 +4029,37 @@ class TestRelationGraph:
         expect(parts_page.locator(f'{_GRAPH} [data-rg-add="{_id(parts_page, "animal")}"]')).to_have_count(0)
         expect(parts_page.locator(f'{_GRAPH} .rg-note')).to_have_count(0)      # no "Added" popup
 
-    def test_minus_that_would_cut_a_node_off_is_faded_and_says_why(self, parts_page: Page):
+    def test_minus_also_removes_what_only_that_node_joins_on(self, parts_page: Page):
+        """dog (the start) — animal — entity: removing animal takes entity,
+        cut off without it, too; the start node's side stays."""
         _open_concept_graph(parts_page, 'dog')
-        dog = _controls(parts_page, 'dog')['remove']
-        assert dog['faded'] and dog['opacity'] < 0.5
-        assert re.fullmatch(r'Removing it would cut (animal|tail) off from the rest of the graph', dog['title'])
-        assert not _controls(parts_page, 'animal')['remove']['faded']
-        parts_page.locator(f'{_GRAPH} [data-rg-remove="{_id(parts_page, "dog")}"]').click(force=True)
-        expect(parts_page.locator(f'{_GRAPH} .rg-note')).to_have_text(re.compile(r'^Removing it would cut (animal|tail) off'))
-        assert _words(parts_page) == ['animal', 'dog', 'tail']
+        _add(parts_page, 'animal')
+        expect(_node(parts_page, 'entity')).to_have_count(1, timeout=10_000)
+        animal = _controls(parts_page, 'animal')['remove']
+        assert not animal['faded'] and animal['opacity'] == 1
+        assert animal['title'] == 'Also removes entity, which only animal joins to the rest of the graph'
+        remove = parts_page.locator(f'{_GRAPH} [data-rg-remove="{_id(parts_page, "animal")}"]')
+        assert remove.get_attribute('aria-label') == (
+            'Remove animal from the graph. Also removes entity, which only animal joins to the rest of the graph')
+        assert _controls(parts_page, 'entity')['remove']['title'] == 'Remove from the graph'
+        remove.click()
+        expect(_node(parts_page, 'entity')).to_have_count(0)
+        assert _words(parts_page) == ['dog', 'tail']
+        # + on dog brings animal back, then + on animal entity.
+        _add(parts_page, 'dog')
+        expect(_node(parts_page, 'animal')).to_have_count(1, timeout=10_000)
+
+    def test_removing_the_start_node_between_two_keeps_one_side(self, parts_page: Page):
+        """dog joins animal and tail, which are not related: without dog,
+        one of them is cut off, and goes too."""
+        _open_concept_graph(parts_page, 'dog')
+        assert _controls(parts_page, 'dog')['remove']['title'] in (
+            'Also removes animal, which only dog joins to the rest of the graph',
+            'Also removes tail, which only dog joins to the rest of the graph')
+        _remove(parts_page, 'dog')
+        expect(parts_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(1)
+        assert _words(parts_page) in (['animal'], ['tail'])
+        expect(parts_page.locator(f'{_GRAPH} [data-rg-remove]')).to_have_count(0)
 
     def test_the_start_node_can_be_removed_and_the_last_has_no_minus(self, parts_page: Page):
         _open_concept_graph(parts_page, 'dog')
@@ -4355,8 +4387,16 @@ class TestRelationGraphOfManyNeighbours:
         phone = hub_page.evaluate('window._graphTestHook.simulate(4000, 343)')
         assert phone['nodes'] == _MAX_NODES_PHONE and phone['overlaps'] == 0, phone
 
-    def test_the_hub_holds_the_graph_together(self, hub_page: Page):
-        assert _controls(hub_page, 'hub')['remove']['faded']
+    def test_removing_the_hub_leaves_the_node_added_first(self, hub_page: Page):
+        """The hub (the start) alone joins its neighbours: without it, the
+        one added first, its hypernym, is kept, and the tooltip names two
+        of the rest and counts the others."""
+        title = _controls(hub_page, 'hub')['remove']['title']
+        assert re.fullmatch(rf'Also removes breed \d{{3}}, breed \d{{3}} and {_MAX_NODES - 4} more, '
+                            r'which only hub joins to the rest of the graph', title), title
+        _remove(hub_page, 'hub')
+        expect(hub_page.locator(f'{_GRAPH} [data-rg-node]')).to_have_count(1)
+        assert _words(hub_page) == ['animal']
 
     def test_plus_at_the_limit_is_faded_and_says_so(self, hub_page: Page):
         add = _controls(hub_page, 'hub')['add']

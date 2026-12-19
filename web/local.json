@@ -26,8 +26,8 @@
 
   "about": {
     "intro": "<p>OMW Cygnet is an experimental reformulation of Wordnet that is designed to eliminate conflicting records and improve modularity. It extends the idea of the <a href='https://omwn.org/' style='text-decoration:underline'>Open Multilingual Wordnet</a> and puts concepts at the core of the structure.</p><p>Developed by Rowan Hall Maudslay and Francis Bond.</p>",
-    "citation": "If you use Cygnet, please cite Maudslay &amp; Bond (2026), as well as the individual wordnets whose data you use: each wordnet's page, from the list below, gives its citation.  The Copy button copies the BibTeX.",
-    "languageData": "The lexical data in Cygnet is drawn from a collection of open wordnets covering many languages — listed below with their licences; each has a page of its own. We are deeply grateful to every team that has worked to build and freely share these resources. Where a concept has no English gloss in any source wordnet, we add one via machine translation from another language; such glosses are marked with a small \"(from &lt;language&gt;)\" note."
+    "citation": "If you use Cygnet, please cite Maudslay &amp; Bond (2026). For the Open Multilingual Wordnet, cite Bond &amp; Foster (2013), under See also. Please also cite the individual wordnets whose data you use: each wordnet's page, from the list below, gives its citation.",
+    "languageData": "The lexical data in Cygnet is drawn from a collection of open wordnets covering many languages — listed below with their licences; each has a page of its own. We are deeply grateful to every team that has worked to build and freely share these resources."
   },
 
   "footer": "<em><a href='https://omwn.org/'>An Open Multilingual Wordnet project</a></em>",

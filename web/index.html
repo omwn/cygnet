@@ -1462,39 +1462,50 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 this.rebuild();
             }
 
-            // Why a node may not be removed: null if it may, else the node
-            // that would be cut off from the rest of the graph without it
-            // (or the node itself, the only one).
-            blocker(id) {
-                if (this.nodes.size <= 1) return this.nodes.get(id) || null;
+            // The nodes that go with a node when it is removed: those it
+            // alone joins to the rest of the graph.  The part kept is the one
+            // with the start node; without it (the start node removed, now or
+            // before), the largest, or of equal ones the one with the node
+            // added first.
+            cutOff(id) {
+                if (!this.nodes.has(id) || this.nodes.size <= 1) return [];
                 const around = new Map([...this.nodes.keys()].map(k => [k, []]));
                 for (const e of this.edges) {
                     around.get(e.source.id).push(e.target.id);
                     around.get(e.target.id).push(e.source.id);
                 }
-                const rest = [...this.nodes.keys()].filter(k => k !== id);
-                const seen = new Set([rest[0]]), queue = [rest[0]];
-                while (queue.length) {
-                    for (const next of around.get(queue.shift())) {
-                        if (next !== id && !seen.has(next)) { seen.add(next); queue.push(next); }
+                const parts = [], seen = new Set([id]);
+                for (const k of this.nodes.keys()) {
+                    if (seen.has(k)) continue;
+                    const part = [k], queue = [k];
+                    seen.add(k);
+                    while (queue.length) {
+                        for (const next of around.get(queue.shift())) {
+                            if (!seen.has(next)) { seen.add(next); part.push(next); queue.push(next); }
+                        }
                     }
+                    parts.push(part);
                 }
-                if (seen.size === rest.length) return null;
-                // One cut off: a neighbour of id on the smaller side.
-                const cutOff = rest.filter(k => !seen.has(k));
-                const side = cutOff.length <= rest.length - cutOff.length ? new Set(cutOff) : seen;
-                const pick = around.get(id).find(k => side.has(k)) || [...side][0];
-                return this.nodes.get(pick);
+                if (parts.length <= 1) return [];
+                const first = part => Math.min(...part.map(k => this.nodes.get(k).order));
+                const kept = parts.find(part => part.includes(this.startId))
+                    || parts.reduce((a, b) => b.length > a.length || (b.length === a.length && first(b) < first(a)) ? b : a);
+                return parts.filter(part => part !== kept).flat()
+                    .map(k => this.nodes.get(k)).sort((a, b) => a.order - b.order);
             }
 
-            // Removes a node, unless that would cut another one off; true if removed.
+            // Removes a node and those it alone joins to the rest (cutOff());
+            // the nodes removed, none if it is the last one.
             remove(id) {
-                if (!this.nodes.has(id) || this.blocker(id)) return false;
-                this.nodes.delete(id);
-                this.known.delete(id);
-                this.dismissed.add(id);
+                if (!this.nodes.has(id) || this.nodes.size <= 1) return [];
+                const gone = [this.nodes.get(id), ...this.cutOff(id)];
+                for (const n of gone) {
+                    this.nodes.delete(n.id);
+                    this.known.delete(n.id);
+                    this.dismissed.add(n.id);
+                }
                 this.rebuild();
-                return true;
+                return gone;
             }
 
             // Whether a node has neighbours not on screen (true until its
@@ -2156,14 +2167,21 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 if (added) kick(RG.restartAlpha);
             };
             addRef.current = add;
-            const cutOffText = (blocker) => `Removing it would cut ${blocker.vis?.word ?? 'a node'} off from the rest of the graph`;
+            // What − says: the node, and the nodes that go with it.
+            const alsoText = (n) => {
+                const also = simRef.current.cutOff(n.id).map(o => o.vis?.word ?? '');
+                if (!also.length) return null;
+                const list = also.length === 1 ? also[0]
+                    : also.length <= 3 ? `${also.slice(0, -1).join(', ')} and ${also[also.length - 1]}`
+                    : `${also.slice(0, 2).join(', ')} and ${also.length - 2} more`;
+                return `Also removes ${list}, which only ${n.vis.word} joins to the rest of the graph`;
+            };
             const remove = (id) => {
                 const s = simRef.current;
                 if (!s) return;
-                const blocker = s.blocker(id);
-                if (blocker) { if (s.nodes.size > 1) say(id, cutOffText(blocker)); return; }
-                if (!s.remove(id)) return;
-                setSaid('Removed');
+                const gone = s.remove(id);
+                if (!gone.length) return;
+                setSaid(gone.length > 1 ? `Removed ${gone.length}` : 'Removed');
                 redraw();
                 kick(RG.removeAlpha);
             };
@@ -2181,16 +2199,15 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
 
             // + (green) and − (red), side by side in a node's top right
             // corner.  + is gone once all its neighbours are on screen, and
-            // faded while the graph is full; − is gone from the last node,
-            // and faded where removing the node would cut another off.
+            // faded while the graph is full; − is gone from the last node, and
+            // takes with it the nodes only that node joins to the rest.
             const controls = (n) => {
                 const out = [];
                 const full = sim.nodes.size >= sim.limit;
                 if (sim.nodes.size > 1) {
-                    const blocker = sim.blocker(n.id);
-                    out.push({ which: 'remove', faded: !!blocker,
-                               why: blocker ? cutOffText(blocker) : null,
-                               label: blocker ? `${n.vis.word} cannot be removed: ${cutOffText(blocker)}` : `Remove ${n.vis.word} from the graph` });
+                    const also = alsoText(n);
+                    out.push({ which: 'remove', faded: false, why: also,
+                               label: `Remove ${n.vis.word} from the graph${also ? `. ${also}` : ''}` });
                 }
                 if (sim.hasMore(n.id)) {
                     out.push({ which: 'add', faded: full, why: full ? fullText() : null,
