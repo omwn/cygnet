@@ -7,24 +7,25 @@
 [![PyPI](https://img.shields.io/pypi/v/cyg?label=cyg)](https://pypi.org/project/cyg/)
 [![Licence: MIT](https://img.shields.io/github/license/omwn/cygnet)](LICENSE)
 
-Cygnet is a merged multilingual wordnet covering 40+ languages.  It combines [Open English WordNet](https://en-word.net/),
+Cygnet is a merged multilingual wordnet covering 67 languages.  It combines [Open English WordNet](https://en-word.net/),
 [OMW Data](https://github.com/omwn/omw-data), [TUFS](https://github.com/omwn/tufs),
 [OdeNet](https://github.com/hdaSprachtechnologie/odenet),
-[DanNet](https://github.com/kuhumcst/DanNet), and several other wordnets into a
-single SQLite database, indexed by the
+[DanNet](https://github.com/kuhumcst/DanNet), [plWordNet](https://plwordnet.pwr.wroc.pl/),
+and some 200 other wordnets into a single SQLite database, indexed by the
 [Collaborative Interlingual Index (CILI)](https://github.com/globalwordnet/cili).
 
 | Metric | Count |
 |---|---|
-| Concepts | ~180,000 |
-| Lexemes | ~1,400,000 |
-| Senses | ~2,100,000 |
-| Languages | 40+ |
+| Concepts | ~408,000 |
+| Lexemes | ~2,320,000 |
+| Senses | ~3,770,000 |
+| Wordnets | 204 |
+| Languages | 67 |
 
-(Approximate counts of the last full build; each release's summaries give
-the exact ones.)
+(Counts of release 2026.12.19, rounded; each release's summaries give the
+exact ones.)
 
-The database is browsable at  **[cygnet.maudslay.eu](http://cygnet.maudslay.eu)** or **[fcbond.github.io/cygnet](https://fcbond.github.io/cygnet)**
+The database is browsable at **[cygnet.maudslay.eu](https://cygnet.maudslay.eu)**
 and queryable directly as a SQLite file, or from Python with the
 [`cyg`](lib/README.md) library (`pip install cyg`).
 
@@ -34,14 +35,17 @@ It is made and maintained by Rowan Hall Maudslay and Francis Bond.
 
 ## Languages
 
-Wordnet sources are configured in `wordnets.toml`.  Current coverage includes:
-Arabic, Assamese, Basque, Bulgarian, Burmese, Cantonese, Catalan, Chinese
-(Mandarin), Croatian, Danish, Dutch, Finnish, Filipino, French, Galician,
-German, Greek, Hebrew, Icelandic, Indonesian, Italian, Japanese, Khmer, Korean,
-Kurdish (Kurmanji), Lao, Latvian, Lithuanian, Malay, Mongolian, Norwegian
-(Bokmål & Nynorsk), Polish, Portuguese, Romanian, Russian, Slovak, Slovenian,
-Albanian, Spanish, Swedish, Thai, Turkish, Urdu, Vietnamese, and
-[Abui](https://en.wikipedia.org/wiki/Abui_language).
+Wordnet sources are configured in `wordnets.toml`.  Release 2026.12.19 covers:
+[Abui](https://en.wikipedia.org/wiki/Abui_language), Afrikaans, Albanian,
+Ancient Greek, Arabic, Basque, Bulgarian, Burmese, Cantonese, Catalan,
+Central Kurdish, Chinese, Coptic, Croatian, Danish, Dutch, English,
+Estonian, Filipino, Finnish, French, Galician, German, Greek, Hebrew, Hmong
+Daw, Hungarian, Icelandic, Indonesian, Irish, Italian, Japanese, Kawi (Old
+Javanese), Khmer, Korean, Lao, Latin, Latvian, Lithuanian, Malay, Mongolian,
+North Levantine Arabic, Northern Sotho, Norwegian Bokmål, Norwegian Nynorsk,
+Old Irish, Polish, Portuguese, Romanian, Russian, Scottish Gaelic, Slovak,
+Slovenian, Spanish, Swedish, Tatar, Thai, Tswana, Turkish, Ukrainian, Urdu,
+Uzbek, Venda, Vietnamese, Welsh, Xhosa, and Zulu.
 
 To add a wordnet, append a `[[wordnet]]` entry with its `url` and its
 `gloss_language` (the language of the glosses it does not label itself,

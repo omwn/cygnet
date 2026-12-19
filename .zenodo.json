@@ -1,6 +1,6 @@
 {
   "title": "Cygnet: A Merged Multilingual Wordnet",
-  "description": "Cygnet is a merged multilingual wordnet covering 40+ languages and ~180,000 concepts. It combines Open English WordNet, OMW Data, TUFS, OdeNet, DanNet, and several other wordnets into a single SQLite database, indexed by the Collaborative Interlingual Index (CILI).",
+  "description": "Cygnet is a merged multilingual wordnet covering 67 languages and ~408,000 concepts. It combines Open English WordNet, OMW Data, TUFS, OdeNet, DanNet, plWordNet and some 200 other wordnets into a single SQLite database, indexed by the Collaborative Interlingual Index (CILI).",
   "creators": [
     {
       "name": "Hall Maudslay, Rowan",

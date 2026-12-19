@@ -389,7 +389,7 @@ Confirm all code blocks still produce the same output.
 
 ## Web UI
 
-The same data is browsable via the web interface at [cygnet.fcbond.com](https://cygnet.fcbond.com). The search bar accepts exact words, glob patterns (`dog*`, `*ness`), ILI identifiers (`i46360`), and definition queries (`def:animal`).
+The same data is browsable via the web interface at [cygnet.maudslay.eu](https://cygnet.maudslay.eu). The search bar accepts exact words, glob patterns (`dog*`, `*ness`), ILI identifiers (`i46360`), and definition queries (`def:animal`).
 
 ```bash {image}
 ![Search results for 'dog'](notes/ui-dog-results.png)
