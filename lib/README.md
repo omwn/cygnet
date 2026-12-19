@@ -16,7 +16,7 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 | **example** | a sentence illustrating a sense |
 | **concept relation**, **sense relation** | typed links between concepts, or between senses |
 
-> **cyg is a beta.**  Its API may change between minor versions (0.1 → 0.2 → ...) without a deprecation period; the [changelog](CHANGELOG.md) lists every breaking change.  Pin a minor version (`cyg~=0.2.0`) if you need stability.
+> **cyg is a beta.**  Its API may change between minor versions (0.1 → 0.2 → ...) without a deprecation period; the [changelog](CHANGELOG.md) lists every breaking change.  Pin a minor version (`cyg~=0.1.0`) if you need stability.
 
 ## Installation
 
@@ -24,7 +24,7 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 pip install cyg
 ```
 
-Requires Python 3.9+.  cyg 0.2 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
+Requires Python 3.9+.  cyg 0.1 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
 
 ## Quick start
 

@@ -50,8 +50,8 @@ The main suite (`pytest tests/` at the top) does not collect `lib/tests`
 4. Commit, push to `main`, and wait for `lib-tests.yml` to pass.
 5. Tag the commit and push the tag:
    ```bash
-   git tag -a cyg-v0.2.0 -m "cyg 0.2.0"
-   git push origin cyg-v0.2.0
+   git tag -a cyg-v0.1.0 -m "cyg 0.1.0"
+   git push origin cyg-v0.1.0
    ```
 6. Approve the `publish` job if the `pypi` environment has required
    reviewers (Actions → the run → Review deployments).
@@ -111,5 +111,5 @@ wordnet database, now lives in the Cygnet repository:
 Its issues, releases and history are there; it is still published on
 PyPI as [`cyg`](https://pypi.org/project/cyg/) (`pip install cyg`).
 This repository is archived and read-only.  Versions 0.0.x here read the
-schema-1 Cygnet databases; cyg 0.2.0 and later read schema 2.
+schema-1 Cygnet databases; cyg 0.1.0 and later read schema 2.
 ```

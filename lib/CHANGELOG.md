@@ -3,10 +3,19 @@
 cyg is a beta: its API may change between minor versions, without a
 deprecation period.  Every breaking change is listed here.
 
-## 0.2.0 (unreleased)
+## 0.1.0 (unreleased)
 
-A breaking release: one rule now decides whether a member is a property
-or a method (README, "API conventions").  **Properties** are single values
+The first release since the 0.0.1 betas, and the first that reads
+Cygnet databases of **schema version 2**.  It breaks code written for
+0.0.1b1.  The changes were made in two rounds, both listed here: the
+second comes first, and changes some of what the first introduced (it
+makes several of the first round's methods properties, and renames
+`class_` back to `pos`).  Coming from 0.0.1b1, read both.
+
+### Second round: properties and methods, lookups and searches
+
+One rule now decides whether a member is a property or a
+method (README, "API conventions").  **Properties** are single values
 about the item that take no arguments; **methods** return other items or
 collections, or take arguments.  There are no compatibility aliases.
 
@@ -98,13 +107,9 @@ collections, or take arguments.  There are no compatibility aliases.
   number is read from `senses.sense_number`.
 - The package ships a `py.typed` marker, so type checkers use its annotations.
 
-0.1.0 was never published to PyPI, so 0.2.0 is the first release on PyPI
-that reads schema-2 databases: coming from 0.0.1b1, see also the changes
-of 0.1.0 below.
+### First round: schema 2 and the Cygnet paper's vocabulary
 
-## 0.1.0 (not released)
-
-A breaking release: cyg now reads Cygnet databases of **schema version 2**
+cyg now reads Cygnet databases of **schema version 2**
 only (releases from December 2026 on), and uses the Cygnet paper's
 vocabulary throughout.
 
