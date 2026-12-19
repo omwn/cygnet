@@ -3,7 +3,7 @@
 cyg is a beta: its API may change between minor versions, without a
 deprecation period.  Every breaking change is listed here.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-19)
 
 The first release since the 0.0.1 betas, and the first that reads
 Cygnet databases of **schema version 2**.  It breaks code written for
