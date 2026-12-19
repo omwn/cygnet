@@ -453,9 +453,12 @@ default 240) and `retranslate_all` (translate every gloss again), e.g.
 6. Builds `web/cygnet.db` and `web/provenance.db` from scratch
    (`build.sh --build-only --skip-tests`), with the translations of the
    glosses as they are now.
-7. Creates a GitHub release named `Cygnet <tag>`, attaching:
-   - `cygnet.db.gz` (~89 MB)
-   - `provenance.db.gz` (~70 MB)
+7. Creates a GitHub release named `Cygnet <tag>`, its notes written by
+   `scripts/release_notes.py`: the pull requests merged since the last
+   release (GitHub's notes), then every commit since it, so work pushed
+   straight to `main` is listed too.  It attaches:
+   - `cygnet.db.gz` (~430 MB)
+   - `provenance.db.gz` (~210 MB)
    - `summaries.tar.gz`, the wordnets' summary pages;
    - `data.tar`, the static data the page reads.
 8. Starts the GitHub Pages deployment of that release (`pages.yml`).
