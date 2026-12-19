@@ -355,7 +355,11 @@ def make_db(
         for name in concepts:
             key = (code, forms[0], CONCEPTS[name][1])
             index[key] = index.get(key, 0) + 1
-            row = {"lexeme_rowid": lexeme, "concept_rowid": concept[name], "sense_number": index[key]}
+            row = {
+                "lexeme_rowid": lexeme,
+                "concept_rowid": concept[name],
+                "sense_number": index[key],
+            }
             if sense_ids:
                 ili = CONCEPTS[name][0]
                 concept_id = f"cili.{ili}" if ili else f"test.{name}"
