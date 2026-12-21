@@ -558,7 +558,7 @@ language of the gloss it translates.
 | `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `scripts/report.py` and `scripts/log_summary.py` |
 | `<lexicon id>-<version>.xml` | Step 1, only with `--with-lmf` | The cleaned WN-LMF file (below) |
 | `manifest.txt` | Step 1 | As in `bin/cyg/`, for the cleaned WN-LMF files |
-| `sources.json` | Step 1 | Where each cleaned file came from, by lexicon id: the wordnets.toml URL, the stem of its supporting files in `bin/raw_wns/extras/`, and the concepts lexicon a release member Requires; Step 6 packages from it and Step 5 puts the URL in the summaries |
+| `sources.json` | Step 1 | Where each cleaned file came from, by lexicon id: the wordnets.toml URL, the stem of its supporting files in `bin/raw_wns/extras/`, the concepts lexicon a release member Requires, and the `publications` wordnets.toml gives; Step 6 packages from it, and Step 5 puts the URL and the publications in the summaries and the manifest (not in the databases) |
 | `relation_direction_swaps.json` | Step 0 | Relation types whose direction a source has systematically reversed, by lexicon id; the cleaner swaps them |
 | `cross_class_hyponymy.json` | Step 5 | The relabellings and removals of "No cross-class hyponymy", by resource; Step 6 reads the removals |
 

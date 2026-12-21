@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from cygnet_build.wordnets import (LABELLED, WordnetSource, load_wordnets, parse_wordnets,
-                                   wordnet_urls)
+                                   resource_publications, wordnet_urls)
 
 _REPO_TOML = Path(__file__).parent.parent / 'wordnets.toml'
 
@@ -134,3 +134,35 @@ def test_repository_file_is_in_the_new_format(recwarn):
     for name, lang in (('cow-1.1.tar.xz', 'zh'), ('wnb-id-1.5.tar.xz', 'id'),
                        ('wnb-zsm-1.5.tar.xz', 'ms')):
         assert gloss[name] == lang, name
+
+
+def test_publications():
+    text = ('[[wordnet]]\nurl = "https://example.org/a.xml"\ngloss_language = "en"\n'
+            'publications = ["bond2013linking", "bond2012survey"]\n'
+            '[[resource]]\ncode = "cili"\npublications = ["bond2016cili"]\n')
+    [source] = parse_wordnets(text)
+    assert source.publications == ('bond2013linking', 'bond2012survey')
+    assert resource_publications(text) == {'cili': ('bond2016cili',)}
+
+
+def test_publications_must_be_a_list():
+    with pytest.raises(ValueError, match='list of keys'):
+        parse_wordnets('[[wordnet]]\nurl = "u"\ngloss_language = "en"\n'
+                       'publications = "bond2013linking"\n')
+
+
+@pytest.mark.parametrize('text, problem', [
+    ('[[resource]]\npublications = ["bond2016cili"]\n', 'no code'),
+    ('[[resource]]\ncode = "cili"\nurl = "u"\n', 'unknown keys'),
+    ('[[resource]]\ncode = "cili"\n[[resource]]\ncode = "cili"\n', 'twice'),
+])
+def test_bad_resources(text, problem):
+    with pytest.raises(ValueError, match=problem):
+        resource_publications(text)
+
+
+def test_only_known_wordnets_have_no_publication():
+    """These have none that could be found; any other new entry needs one."""
+    without = {s.url.split('/')[-1] for s in load_wordnets(_REPO_TOML) if not s.publications}
+    assert without == {'OAfrikaansNet.xml', 'wnmow-0.1.3.tar.xz', 'WelshWordNet.xml.xz',
+                       'sga-wordnet-0.1.xml.gz'}

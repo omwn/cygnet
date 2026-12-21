@@ -159,8 +159,7 @@ Include:
 ### Use a package
 
 A **package** (a directory or tar archive) is preferred over a bare XML file
-because it can include a `citation.bib` file alongside the data, which Cygnet
-uses to populate the publications page.
+because it can include a `citation.bib` file alongside the data.
 
 A minimal package layout:
 
@@ -190,7 +189,8 @@ Open an issue or pull request on
 2. The BCP 47 language code for the wordnet, and the language its
    definitions are written in, if they do not say (often English).
 3. A brief note on what it covers and where it came from.
+4. The BibTeX of its publications, if it has any.
 
-We will add a `[[wordnet]]` entry with the URL to `wordnets.toml` and
-include it in the next build.  You can see what the cleaner would change
+We will add a `[[wordnet]]` entry with the URL to `wordnets.toml`, and its
+publications to `publications.bib`, and include it in the next build.  You can see what the cleaner would change
 or drop in your file with `scripts/report.py` ([`docs/REPORT.md`](docs/REPORT.md)).

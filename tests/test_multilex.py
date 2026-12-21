@@ -397,6 +397,36 @@ def test_batch_records_where_each_file_came_from(tmp_path, monkeypatch):
     assert "kin-xx" not in sources   # skipped: no other wordnet for the language
 
 
+def test_a_file_belongs_to_the_url_with_the_longest_matching_name(tmp_path):
+    """LatinWordNet_revised.xml begins as LatinWordNet.xml.xz does, but is
+    the other URL's, in whichever order the two are listed."""
+    for name in ("LatinWordNet.xml", "LatinWordNet_revised.xml"):
+        _write(tmp_path / name, "<x/>")
+    entries = [f'[[wordnet]]\nurl = "https://x/{stem}.xml.xz"\ngloss_language = "en"\n'
+               f'publications = ["{key}"]\n'
+               for stem, key in (("LatinWordNet", "a2004plain"), ("LatinWordNet_revised", "b2020revised"))]
+    for text in ("".join(entries), "".join(reversed(entries))):
+        found = batch.sources_by_file(_write(tmp_path / "w.toml", text), tmp_path)
+        assert {path.name: source.publications for path, source in found.items()} == {
+            "LatinWordNet.xml": ("a2004plain",), "LatinWordNet_revised.xml": ("b2020revised",)}
+
+
+def test_batch_records_the_publications(tmp_path, monkeypatch):
+    """Every lexicon of a source gets the source's publications."""
+    raw, _ = _raw_release(tmp_path)
+    toml = _write(tmp_path / "new.toml",
+                  '[[wordnet]]\nurl = "https://example.org/omw-arb-2.0.tar.xz"\ngloss_language = "en"\n'
+                  '[[wordnet]]\nurl = "file:///somewhere/kin-0.1.tar.xz"\ngloss_language = "en"\n'
+                  'publications = ["a2020kin"]\n')
+    cili = _write(tmp_path / "cili.tsv", "ili_id\tstatus\tsuperseded_by\torigin\tdefinition\n")
+    monkeypatch.setattr(batch.clean, "LmfCleaner", _FakeCleaner)
+    batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw,
+                    output_dir=tmp_path / "presynth", with_lmf=True)
+    sources = json.loads((tmp_path / "presynth" / SOURCES_NAME).read_text(encoding="utf-8"))
+    assert sources["kin"]["publications"] == sources["kin-ar"]["publications"] == ["a2020kin"]
+    assert "publications" not in sources["omw-arb"]
+
+
 def test_batch_writes_manifest(tmp_path, monkeypatch):
     """Step 1 lists both cleaned and reused outputs in the manifest."""
     manifest = f"# converter {_current_converter()}\nkin-ar-0.1.xml\n"

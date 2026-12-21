@@ -175,6 +175,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 | Path | What it is |
 |---|---|
 | `build.sh`, `run.sh`, `wordnets.toml`, `sites.toml` | The build, the local server, the wordnets built (a flat list of `[[wordnet]]` tables), the sites that deploy the page |
+| `publications.bib` | The publications of the wordnets, by the keys `wordnets.toml` gives them; the site's BibTeX comes from it (`uv run python -m cygnet_build.publications`) |
 | `cygnet_build/` | The build package: cleaning into `.cyg`, the relation registry (`relations.toml`), merging, the translation files, the static data packs, the exports |
 | `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
 | `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |
@@ -352,8 +353,8 @@ file alongside it.  All fields are optional — omit any you don't need:
 | `footer` | HTML replacing the footer |
 | `about.intro` | HTML replacing the About tab intro paragraphs |
 | `about.citation` | HTML replacing the citation guidance in About |
-| `publications` | HTML strings listed as "See also" under the About tab's citations |
-| `citations` | Papers to cite, in the About tab: `[{key, text, bibtex}]`, `text` HTML, `bibtex` the entry, copied exactly when its box is clicked |
+| `publications` | Listed as "See also" under the About tab's citations: keys of `publications.json`, or HTML strings |
+| `citations` | Papers to cite, in the About tab: keys of `publications.json`, or `{key, text, bibtex}`, `text` HTML, `bibtex` the entry, copied exactly |
 | `python` | `{package, url, docs}`: the Data tab's Python section, with its quickstart for the `cyg` library; omit to leave it out |
 
 Fields marked as "HTML" (`header`, `footer`, `about.*`, `publications`, `citations[].text`) are injected as raw HTML — treat them as trusted configuration, equivalent to editing the HTML file directly. Do not populate them from untrusted user input.
@@ -515,8 +516,9 @@ gh workflow run pages.yml
 
 ## Sources and acknowledgements
 
-Each wordnet's citation and licence are on its page (from the site's
-About tab) and in `wordnets.toml`.  Besides the wordnets:
+Each wordnet's publications and licence are on its page (from the site's
+About tab); the BibTeX is in `publications.bib`, by the keys that
+`wordnets.toml` gives.  Besides the wordnets:
 
 * **CILI**, the concepts and their English glosses: Francis Bond, Piek
   Vossen, John McCrae and Christiane Fellbaum. 2016. CILI: the

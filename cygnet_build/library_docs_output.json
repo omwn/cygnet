@@ -1,0 +1,102 @@
+{
+ "Concept": {
+  "Identity": [
+   "cili.i46360 i46360 noun True"
+  ],
+  "Glosses and pictograms": [
+   "a member of the genus Canis (probably descended from the common wolf) that has been domesticated by ...",
+   "ja 有史以前から人間に家畜化されて来た（おそらく普通のオオカミを先祖とする）イヌ属の動物; 多数の品種がある",
+   "[7202]"
+  ],
+  "Words for it": [
+   "zh 犬 1",
+   "zh 狗 1",
+   "fr chien 1",
+   "fr canis familiaris 1",
+   "['chien', 'canis familiaris']"
+  ],
+  "Hypernyms and hyponyms": [
+   "i42290 an animal that produces gametes (spermatozoa) that can fertilize female gametes (ova)",
+   "i42313 any animal that feeds on flesh",
+   "i46355 dogs; wolves; jackals; foxes",
+   "i46356 any of various fissiped mammals with nonretractile claws and typically long muzzles",
+   "i46807 an animal especially a mammal having four limbs specialized for walking",
+   "..."
+  ],
+  "Parts and wholes": [
+   "['accelerator', 'accelerator pedal', 'gas pedal', 'throttle', 'gas', 'gun']",
+   "['air bag']",
+   "['auto accessory']"
+  ],
+  "Opposites": [
+   "['impalpable', 'intangible']"
+  ],
+  "Similarity": [
+   "['accelerated']",
+   "['alacritous']",
+   "['blistering', 'red-hot', 'hot']"
+  ],
+  "Attributes, values and states": [
+   "['hot']",
+   "['cold']",
+   "['warm']",
+   "['cool']"
+  ],
+  "Events": [
+   "be asleep"
+  ],
+  "Any relation": [
+   "60",
+   "part_meronym_of i46819 True",
+   "part_meronym_of None True",
+   "part_meronym_of None True"
+  ]
+ },
+ "Lexeme": {
+  "Identity": [
+   "en:run~2e8f4f5f run en"
+  ],
+  "Wordforms": [
+   "['run', 'ran', 'running']",
+   "run True ['ɹʌn']",
+   "ran False []",
+   "running False []"
+  ],
+  "Meanings": [
+   "[<Class.NOUN: 'noun'>]",
+   "noun 1 a member of the genus Canis (probably descended from the common wolf) that has been domestica ...",
+   "noun 2 informal terms for dogs",
+   "noun 3 any of several breeds of dog used for hunting typically having large drooping ears"
+  ]
+ },
+ "Sense": {
+  "Identity": [
+   "bank 1 noun en:bank::cili.i85041",
+   "bank 2 noun en:bank::cili.i81364"
+  ],
+  "Its two halves": [
+   "sloping land (especially the slope beside a body of water)",
+   "['bank']"
+  ],
+  "Examples": [
+   "they pulled the canoe up on the bank",
+   "bank en:bank::cili.i85041",
+   "he sat on the bank of the river and watched the currents",
+   "bank en:bank::cili.i85041"
+  ],
+  "Antonyms": [
+   "['cold']"
+  ],
+  "Similarity": [
+   "['act on', 'act up', 'act upon']"
+  ],
+  "Derivations": [
+   "[('delivery', 'noun')]"
+  ],
+  "Any relation": [
+   "['cold']",
+   "antonym cold False",
+   "morphological_derivation hotness False"
+  ]
+ }
+}

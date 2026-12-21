@@ -109,7 +109,7 @@ url = "https://github.com/omwn/omw-pronoun/releases/download/v0.2.1/omw-pronoun-
 gloss_language = "labelled"
 ```
 
-Each table has two required keys and two optional ones:
+Each table has two required keys; the others are optional:
 
 | Key | Meaning |
 |---|---|
@@ -118,11 +118,35 @@ Each table has two required keys and two optional ones:
 | `language` | A language code to use instead of the one the source gives, for a source whose code is wrong |
 | `truncated_suffixes` | Endings that mark a gloss the source cut short, e.g. `["...", "…"]`; such glosses are marked `truncated="true"` in the `.cyg` file, and so are their machine translations |
 | `drop_relations` | Relation types to leave out of the source, as it writes them (the WN-LMF `relType`, or the `dc:type` of an `other`), e.g. `["attribute"]`, for a source that uses a relation for something else than its name means; the cleaning log counts what was left out |
+| `publications` | What to cite for the wordnet: a list of keys of `publications.bib`, the main one first (see below).  Without it the site shows the citation the source gives |
 
 Files may be `.xml`, `.xml.gz` or `.xml.xz`, and archives `.tar.gz` or
 `.tar.xz`; cygnet's downloader handles them all.  A `.cyg`, `.cyg.gz` or
 `.cyg.xz` file is downloaded, validated against `docs/cygnet.xsd` and used
 as it is.
+
+**Publications.**  `publications.bib` (beside `wordnets.toml`) has the BibTeX
+entries, with keys of the form `surnameYEARkeyword` (`bond2013linking`).  A
+resource that is not downloaded from `wordnets.toml` names its own in a
+`[[resource]]` table, by the id the site lists it under:
+
+```toml
+[[resource]]
+code = "cili"
+publications = ["bond2016cili"]
+```
+
+After a change, write `publications.json`, which goes beside `index.html`
+(from a clone of Cygnet; the paths are your project's):
+
+```bash
+uv run python -m cygnet_build.publications --bib ../etc/publications.bib \
+    --wordnets-toml ../etc/wordnets.toml --local ../etc/local.json \
+    --output ../docs/publications.json
+```
+
+The build records which wordnet has which keys, so those show after the next
+build.  The file is optional: without it the page has the sources' citations.
 
 The older format, one key per language with a list of URLs
 (`en = ["https://..."]`, with `mul = [...]` for the multi-lexicon
@@ -314,8 +338,8 @@ then the tabs, then the search box.
 | `about.intro` | — | HTML replacing the About intro paragraphs |
 | `about.citation` | — | HTML replacing the citation guidance |
 | `about.languageData` | — | HTML introducing the About tab's list of contributing wordnets |
-| `publications` | — | HTML strings listed as "See also" under the About tab's citations |
-| `citations` | — | Papers to cite, in the About tab's Citation section: `[{key, text, bibtex}]`; `text` is HTML, `bibtex` the BibTeX entry, which a click on its box copies exactly (take it from the ACL Anthology's `.bib`) |
+| `publications` | — | Listed as "See also" under the About tab's citations: keys of `publications.json` (Step 2), or HTML strings |
+| `citations` | — | Papers to cite, in the About tab's Citation section: keys of `publications.json` (Step 2), or `{key, text, bibtex}`; `text` is HTML, `bibtex` the BibTeX entry, which its Copy button copies exactly |
 | `python` | — | `{package, url, docs}`: the Data tab's Python section (a link to PyPI, `url` defaulting to `https://pypi.org/project/<package>/`, and a quickstart for the `cyg` library). Omit to leave it out |
 | `searchLanguage` | — | Language code (or array of codes) to pre-select in the search language filter on load; URL params override this. Use the code the lexicon itself gives (see below) |
 | `displayLanguage` | `"en"` | Language code for the default display language (glosses and concept labels); overridden by `localStorage` if the user has previously changed it manually. Use the code the lexicon itself gives (see below) |

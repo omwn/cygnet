@@ -1,0 +1,1079 @@
+{
+ "setup": "from cyg import Cygnet\n\ndb = Cygnet()",
+ "classes": [
+  {
+   "name": "Concept",
+   "slug": "concept",
+   "brief": "A meaning, shared by every language: its glosses, its words and its relations.",
+   "summary": "A <strong>concept</strong> is a meaning, shared by every language: “a member of the genus Canis” is one concept, whether the word for it is <em>dog</em>, <em>chien</em> or <em>犬</em>.  It has one class (noun, verb, …), usually an ILI (its number in the Collaborative Interlingual Index), glosses, and relations to other concepts.  Each word for it is a <em>sense</em> of it.",
+   "get": "dog = db.concepts(form=\"dog\", langs=\"en\", pos=\"noun\")[0]   # by a word\ndog = db.concept(\"i46360\")                                 # by its ILI\ndog = db.concept(\"cili.i46360\")                            # by its index\n# also from sense.concept(), lexeme.concepts() and gloss.concept()",
+   "sections": [
+    {
+     "title": "Identity",
+     "members": [
+      {
+       "name": "index",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The concept's Cygnet index, stable across builds: <code>\"cili.i46360\"</code> for a concept with an ILI, else its id in its wordnet's .cyg file (<code>\"&lt;wordnet&gt;.&lt;synset id&gt;\"</code>, or the shared concept of a multi-lexicon release)."
+       ]
+      },
+      {
+       "name": "ili",
+       "kind": "property",
+       "type": "str | None",
+       "text": [
+        "The concept's ILI (<code>\"i46360\"</code>), or <code>None</code> for a concept of one wordnet."
+       ]
+      },
+      {
+       "name": "pos",
+       "kind": "property",
+       "type": "Class",
+       "text": [
+        "The concept's class (<code>Class.NOUN</code>, ...)."
+       ]
+      },
+      {
+       "name": "is_core",
+       "kind": "property",
+       "type": "bool",
+       "text": [
+        "Whether this is one of the ~5,000 core concepts."
+       ]
+      },
+      {
+       "name": "id",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "The rowid in the database (stable within one release only)."
+       ]
+      }
+     ],
+     "example": "dog = db.concept(\"i46360\")\nprint(dog.index, dog.ili, dog.pos, dog.is_core)\n# cili.i46360 i46360 noun True"
+    },
+    {
+     "title": "Glosses and pictograms",
+     "members": [
+      {
+       "name": "gloss",
+       "kind": "method",
+       "type": "Gloss | None",
+       "text": [
+        "The gloss of this concept in <code>lang</code>, or <code>None</code> if it has none."
+       ],
+       "params": [
+        "lang: str = \"en\""
+       ]
+      },
+      {
+       "name": "glosses",
+       "kind": "method",
+       "type": "list[Gloss]",
+       "text": [
+        "The glosses of this concept, by language code (at most one per language)."
+       ],
+       "params": [
+        "langs: str | Iterable[str] | None = None"
+       ]
+      },
+      {
+       "name": "pictograms",
+       "kind": "method",
+       "type": "list[int]",
+       "text": [
+        "The ARASAAC pictogram ids of this concept (<a href=\"https://arasaac.org\">https://arasaac.org</a>): none, or the one the build gave it."
+       ],
+       "params": []
+      }
+     ],
+     "note": "A gloss is a definition in one language.  It is a Gloss: its text is gloss.text (and what print() shows), and gloss.lang, gloss.truncated and gloss.translated_from say where it is from.",
+     "example": "print(dog.gloss(\"en\"))\nfor gloss in dog.glosses([\"fr\", \"ja\"]):\n    print(gloss.lang, gloss.text)\nprint(dog.pictograms())\n# a member of the genus Canis (probably descended from the common wolf) that has been domesticated by ...\n# ja 有史以前から人間に家畜化されて来た（おそらく普通のオオカミを先祖とする）イヌ属の動物; 多数の品種がある\n# [7202]"
+    },
+    {
+     "title": "Words for it",
+     "members": [
+      {
+       "name": "senses",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses of this concept, optionally only in the given language(s)."
+       ],
+       "params": [
+        "langs: str | Iterable[str] | None = None"
+       ]
+      },
+      {
+       "name": "lexemes",
+       "kind": "method",
+       "type": "list[Lexeme]",
+       "text": [
+        "The lexemes with a sense of this concept, optionally only in the given language(s)."
+       ],
+       "params": [
+        "langs: str | Iterable[str] | None = None"
+       ]
+      }
+     ],
+     "example": "for sense in dog.senses([\"fr\", \"zh\"]):\n    print(sense.lang, sense.lemma, sense.sense_number)\nprint([lexeme.lemma for lexeme in dog.lexemes(\"fr\")])\n# zh 犬 1\n# zh 狗 1\n# fr chien 1\n# fr canis familiaris 1\n# ['chien', 'canis familiaris']"
+    },
+    {
+     "title": "Hypernyms and hyponyms",
+     "members": [
+      {
+       "name": "hypernyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one is a hyponym of: <code>hyponym_of</code>, with its subtypes."
+       ],
+       "params": []
+      },
+      {
+       "name": "hyponyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The hyponyms of this concept: <code>hyponym_of</code>, with its subtypes, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "class_hypernyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one is a class hyponym of: <code>class_hyponym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "class_hyponyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The class hyponyms of this concept: <code>class_hyponym_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "instance_hypernyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one is an instance of: <code>instance_hyponym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "instance_hyponyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The instances of this concept: <code>instance_hyponym_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "note": "What it is a kind of, and what is a kind of it.  A class hyponym is a kind (a poodle is a kind of dog), an instance hyponym an individual (the Thames is an instance of a river).",
+     "example": "for hypernym in dog.hypernyms():\n    print(hypernym.ili, hypernym.gloss(\"en\"))\nprint(len(dog.hyponyms()))\n# i42290 an animal that produces gametes (spermatozoa) that can fertilize female gametes (ova)\n# i42313 any animal that feeds on flesh\n# i46355 dogs; wolves; jackals; foxes\n# i46356 any of various fissiped mammals with nonretractile claws and typically long muzzles\n# i46807 an animal especially a mammal having four limbs specialized for walking\n# ..."
+    },
+    {
+     "title": "Parts and wholes",
+     "members": [
+      {
+       "name": "holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The wholes this concept is a part, member, ... of: <code>meronym_of</code>, with its subtypes."
+       ],
+       "params": []
+      },
+      {
+       "name": "meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The parts, members, ... of this concept: <code>meronym_of</code>, with its subtypes, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "part_holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The wholes this concept is a part of: <code>part_meronym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "part_meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The parts of this concept: <code>part_meronym_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "member_holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The groups this concept is a member of: <code>member_meronym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "member_meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The members of this concept: <code>member_meronym_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "substance_holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What this concept is a substance of: <code>substance_meronym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "substance_meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The substances this concept is made of: <code>substance_meronym_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "location_holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The places this concept is a location in: <code>location_meronym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "location_meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The locations in this concept: <code>location_meronym_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "portion_holonyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What this concept is a portion of: <code>portion_meronym_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "portion_meronyms",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The portions of this concept: <code>portion_meronym_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Holonyms are the wholes it belongs to, meronyms the parts that belong to it, of every kind or of one.",
+     "example": "car = db.concept(\"i51496\")   # the motor vehicle\nfor part in car.part_meronyms()[:3]:\n    print([sense.lemma for sense in part.senses(\"en\")])\n# ['accelerator', 'accelerator pedal', 'gas pedal', 'throttle', 'gas', 'gun']\n# ['air bag']\n# ['auto accessory']"
+    },
+    {
+     "title": "Opposites",
+     "members": [
+      {
+       "name": "opposites",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The opposites of this concept: <code>opposite</code>, with its subtypes (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "gradable_opposites",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The gradable opposites of this concept: <code>gradable_opposite</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "complementary_opposites",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The complementary opposites of this concept: <code>complementary_opposite</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "converse_opposites",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The converse opposites of this concept: <code>converse_opposite</code> (symmetric)."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Between concepts; the opposites of a word (hot and cold) are the antonyms of its senses.",
+     "example": "tangible = db.concept(\"i3230\")\nfor concept in tangible.opposites():\n    print([sense.lemma for sense in concept.senses(\"en\")])\n# ['impalpable', 'intangible']"
+    },
+    {
+     "title": "Similarity",
+     "members": [
+      {
+       "name": "similar",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts similar to this one: <code>similar</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "see_also",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts to see also: <code>see_also</code> (symmetric)."
+       ],
+       "params": []
+      }
+     ],
+     "example": "fast = db.concept(\"i5342\")\nfor concept in fast.similar()[:3]:\n    print([sense.lemma for sense in concept.senses(\"en\")])\n# ['accelerated']\n# ['alacritous']\n# ['blistering', 'red-hot', 'hot']"
+    },
+    {
+     "title": "Attributes, values and states",
+     "members": [
+      {
+       "name": "value_of",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The attributes this concept is a value of: <code>value_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "values",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The values of this attribute: <code>value_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "state_of",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one is a state of: <code>state_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "states",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The states of this concept: <code>state_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "distinguished_by",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts that distinguish this one: <code>distinguished_by</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "distinguishes",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one distinguishes: <code>distinguished_by</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "example": "temperature = db.concept(\"i63340\")\nfor value in temperature.values()[:4]:\n    print([sense.lemma for sense in value.senses(\"en\")])\n# ['hot']\n# ['cold']\n# ['warm']\n# ['cool']"
+    },
+    {
+     "title": "Events",
+     "members": [
+      {
+       "name": "causes",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What this concept causes: <code>causes</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "caused_by",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What causes this concept: <code>causes</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "entails",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What this concept entails: <code>entails</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "entailed_by",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "What entails this concept: <code>entails</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "subevent_of",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The events this concept is a subevent of: <code>subevent_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "subevents",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The subevents of this concept: <code>subevent_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "example": "snore = db.concepts(form=\"snore\", langs=\"en\", pos=\"verb\")[0]\nfor concept in snore.entails():\n    print(concept.gloss(\"en\"))\n# be asleep"
+    },
+    {
+     "title": "Classifiers and restrictors",
+     "members": [
+      {
+       "name": "classifier_of",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this classifier classifies: <code>classifier_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "classified_by",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The classifiers of this concept: <code>classifier_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "restrictor_of",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts this one restricts: <code>restrictor_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "restricted_by",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The restrictors of this concept: <code>restrictor_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ]
+    },
+    {
+     "title": "Any relation",
+     "members": [
+      {
+       "name": "related",
+       "kind": "method",
+       "type": "list",
+       "text": [
+        "The concepts (or senses) related to this one by <code>type</code>.",
+        "<code>type</code> is any name of the relation registry (<code>relation_types()</code>). A type covers its subtypes: <code>\"meronym_of\"</code> includes <code>\"part_meronym_of\"</code>, <code>\"member_meronym_of\"</code>, ... and the untyped <code>\"meronym_of\"</code> relations, while <code>\"part_meronym_of\"</code> is only itself."
+       ],
+       "args": [
+        [
+         "type",
+         "A relation type, read as \"self type result\": <code>dog.related(\"class_hyponym_of\")</code> gives <code>[animal]</code>."
+        ],
+        [
+         "inverse",
+         "Read the relation the other way round (\"result type self\"): <code>animal.related(\"class_hyponym_of\", inverse=True)</code> gives <code>[dog, ...]</code>. A symmetric relation is the same either way."
+        ]
+       ],
+       "raises": [
+        [
+         "ValueError",
+         "If <code>type</code> is not a relation type."
+        ]
+       ],
+       "params": [
+        "type: str",
+        "inverse: bool = False"
+       ]
+      },
+      {
+       "name": "relations",
+       "kind": "method",
+       "type": "list[Relation]",
+       "text": [
+        "All relations of this concept (or sense), in both directions."
+       ],
+       "args": [
+        [
+         "type",
+         "Only relations of this type and its subtypes."
+        ]
+       ],
+       "returns": "One <code>Relation</code> per stored relation, as seen from here.",
+       "params": [
+        "type: str | None = None"
+       ]
+      }
+     ],
+     "note": "Every relation of the registry, by name.  The methods above are shortcuts for related(); db.relation_types() lists the names.",
+     "example": "print(len(dog.related(\"hyponym_of\", inverse=True)))   # as dog.hyponyms()\nfor relation in dog.relations(\"part_meronym_of\"):\n    print(relation.type, relation.target.ili, relation.inverse)\n# 60\n# part_meronym_of i46819 True\n# part_meronym_of None True\n# part_meronym_of None True"
+    }
+   ]
+  },
+  {
+   "name": "Lexeme",
+   "slug": "lexeme",
+   "brief": "A word of one language: its wordforms and its senses.",
+   "summary": "A <strong>lexeme</strong> is a word of one language, with all its written forms: English <em>run</em>, <em>ran</em>, <em>running</em>.  It has no meaning or class of its own: those are its <em>senses</em>’, one for each concept it can express, and they may be of several classes.  Two lexemes of a language may share a lemma, if their other forms differ.",
+   "get": "cat = db.lexemes(form=\"cat\", langs=\"en\")[0]   # by a wordform (any, not only the lemma)\ncat = db.lexeme(\"en:cat\")                     # by its index\n# also from sense.lexeme() and concept.lexemes()",
+   "sections": [
+    {
+     "title": "Identity",
+     "members": [
+      {
+       "name": "index",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The lexeme's Cygnet index, made from its data: <code>\"en:dog\"</code>, with <code>~</code> and a hash of its variants if it has any (<code>\"en:colour~1a2b3c4d\"</code>)."
+       ]
+      },
+      {
+       "name": "lemma",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The citation form of this lexeme."
+       ]
+      },
+      {
+       "name": "lang",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The language code of this lexeme."
+       ]
+      },
+      {
+       "name": "id",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "The rowid in the database (stable within one release only)."
+       ]
+      }
+     ],
+     "example": "for lexeme in db.lexemes(form=\"ran\", langs=\"en\"):\n    print(lexeme.index, lexeme.lemma, lexeme.lang)\n# en:run~2e8f4f5f run en"
+    },
+    {
+     "title": "Wordforms",
+     "members": [
+      {
+       "name": "all_forms",
+       "kind": "method",
+       "type": "list[str]",
+       "text": [
+        "The written forms of this lexeme, lemma first."
+       ],
+       "params": []
+      },
+      {
+       "name": "wordforms",
+       "kind": "method",
+       "type": "list[Wordform]",
+       "text": [
+        "The wordforms of this lexeme, lemma first."
+       ],
+       "params": []
+      }
+     ],
+     "note": "all_forms() gives them as strings; wordforms() as Wordform objects, with form, rank (0 for the lemma), is_lemma, normalized_form and pronunciations().",
+     "example": "run = db.lexemes(form=\"ran\", langs=\"en\")[0]\nprint(run.all_forms())\nfor wordform in run.wordforms():\n    print(wordform.form, wordform.is_lemma,\n          [p.pronunciation for p in wordform.pronunciations()])\n# ['run', 'ran', 'running']\n# run True ['ɹʌn']\n# ran False []\n# running False []"
+    },
+    {
+     "title": "Meanings",
+     "members": [
+      {
+       "name": "senses",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses of this lexeme, in sense-number order."
+       ],
+       "params": []
+      },
+      {
+       "name": "concepts",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "The concepts of this lexeme's senses, in sense-number order."
+       ],
+       "params": []
+      },
+      {
+       "name": "poses",
+       "kind": "method",
+       "type": "list[Class]",
+       "text": [
+        "The classes of this lexeme's senses, each once, in sense order (<code>[]</code> if it has no senses)."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Its senses, or their concepts directly.  poses() gives the classes among them.",
+     "example": "chien = db.lexemes(form=\"chien\", langs=\"fr\")[0]\nprint(chien.poses())\nfor sense in chien.senses()[:3]:\n    print(sense.pos, sense.sense_number, sense.concept().gloss(\"en\"))\n# [<Class.NOUN: 'noun'>]\n# noun 1 a member of the genus Canis (probably descended from the common wolf) that has been domestica ...\n# noun 2 informal terms for dogs\n# noun 3 any of several breeds of dog used for hunting typically having large drooping ears"
+    }
+   ]
+  },
+  {
+   "name": "Sense",
+   "slug": "sense",
+   "brief": "A word in one of its meanings: its examples, antonyms and derivations.",
+   "summary": "A <strong>sense</strong> is a word in one of its meanings: the pairing of one <em>lexeme</em> with one <em>concept</em>.  <em>Bank</em>₁ (of a river) and <em>bank</em>₂ (with your money) are two senses of a lexeme.  What belongs to a word in a meaning, and not to the meaning itself, is here: its examples, antonyms and derivations.",
+   "get": "bank = db.senses(form=\"bank\", langs=\"en\", pos=\"noun\")[0]   # by a wordform\ndog = db.sense(\"en:dog::cili.i46360\")                      # by its index\n# also from concept.senses() and lexeme.senses()",
+   "sections": [
+    {
+     "title": "Identity",
+     "members": [
+      {
+       "name": "index",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The sense's index, stable across builds: its lexeme's index and its concept's, joined by <code>::</code> (<code>\"en:dog::cili.i46360\"</code>): <code>senses.id</code> where the database stores it, else computed from the two."
+       ]
+      },
+      {
+       "name": "lemma",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The lemma of the sense's lexeme."
+       ]
+      },
+      {
+       "name": "lang",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The language code of the sense's lexeme."
+       ]
+      },
+      {
+       "name": "pos",
+       "kind": "property",
+       "type": "Class",
+       "text": [
+        "The class of the sense's concept."
+       ]
+      },
+      {
+       "name": "sense_number",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "The sense's number among the senses of its lemma, language and class (bank₁, bank₂, ...)."
+       ]
+      },
+      {
+       "name": "id",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "The rowid in the database (stable within one release only)."
+       ]
+      }
+     ],
+     "example": "for sense in db.senses(form=\"bank\", langs=\"en\", pos=\"noun\")[:2]:\n    print(sense.lemma, sense.sense_number, sense.pos, sense.index)\n# bank 1 noun en:bank::cili.i85041\n# bank 2 noun en:bank::cili.i81364"
+    },
+    {
+     "title": "Its two halves",
+     "members": [
+      {
+       "name": "concept",
+       "kind": "method",
+       "type": "Concept",
+       "text": [
+        "The concept of this sense (the signified)."
+       ],
+       "params": []
+      },
+      {
+       "name": "lexeme",
+       "kind": "method",
+       "type": "Lexeme",
+       "text": [
+        "The lexeme of this sense (the signifier)."
+       ],
+       "params": []
+      }
+     ],
+     "example": "bank = db.senses(form=\"bank\", langs=\"en\", pos=\"noun\")[0]\nprint(bank.concept().gloss(\"en\"))\nprint(bank.lexeme().all_forms())\n# sloping land (especially the slope beside a body of water)\n# ['bank']"
+    },
+    {
+     "title": "Examples",
+     "members": [
+      {
+       "name": "examples",
+       "kind": "method",
+       "type": "list[AnnotatedString]",
+       "text": [
+        "Example sentences of this sense: those with an annotation of it, each with all its sense annotations."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Each is an AnnotatedString: its text, its lang, and with sense_offsets() the words of it that are tagged with a sense.",
+     "example": "for example in bank.examples():\n    print(example.text)\n    for sense, start, end in example.sense_offsets():\n        print(example.text[start:end], sense.index)\n# they pulled the canoe up on the bank\n# bank en:bank::cili.i85041\n# he sat on the bank of the river and watched the currents\n# bank en:bank::cili.i85041"
+    },
+    {
+     "title": "Antonyms",
+     "members": [
+      {
+       "name": "antonyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The antonyms of this sense: <code>antonym</code>, with its subtypes (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "gradable_antonyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The gradable antonyms of this sense: <code>gradable_antonym</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "complementary_antonyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The complementary antonyms of this sense: <code>complementary_antonym</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "converse_antonyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The converse antonyms of this sense: <code>converse_antonym</code> (symmetric)."
+       ],
+       "params": []
+      }
+     ],
+     "example": "hot = db.senses(form=\"hot\", langs=\"en\", pos=\"adj\")[0]\nprint([sense.lemma for sense in hot.antonyms()])\n# ['cold']"
+    },
+    {
+     "title": "Similarity",
+     "members": [
+      {
+       "name": "similar",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses similar to this one: <code>similar</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "see_also",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses to see also: <code>see_also</code> (symmetric)."
+       ],
+       "params": []
+      }
+     ],
+     "example": "act = db.sense(\"en:act::cili.i33603\")\nprint([sense.lemma for sense in act.see_also()])\n# ['act on', 'act up', 'act upon']"
+    },
+    {
+     "title": "Extended meanings",
+     "members": [
+      {
+       "name": "extension_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is an extension of: <code>extension_of</code>, with its subtypes."
+       ],
+       "params": []
+      },
+      {
+       "name": "extensions",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The extensions of this sense: <code>extension_of</code>, with its subtypes, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "metaphor_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is a metaphor of: <code>metaphor_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "metaphors",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The metaphors of this sense: <code>metaphor_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "metonym_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is a metonym of: <code>metonym_of</code>, with its subtype <code>synecdoche_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "metonyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The metonyms of this sense: <code>metonym_of</code>, with its subtype, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "synecdoche_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is a synecdoche of: <code>synecdoche_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "synecdoches",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The synecdoches of this sense: <code>synecdoche_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "generalization_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is a generalization of: <code>generalization_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "generalizations",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The generalizations of this sense: <code>generalization_of</code>, inverted."
+       ],
+       "params": []
+      },
+      {
+       "name": "specialization_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is a specialization of: <code>specialization_of</code>."
+       ],
+       "params": []
+      },
+      {
+       "name": "specializations",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The specializations of this sense: <code>specialization_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "note": "How one sense of a word comes from another: by metaphor, by metonymy, or by becoming more general or more specific."
+    },
+    {
+     "title": "Derivations",
+     "members": [
+      {
+       "name": "derivations",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one is derivationally related to: <code>derivation</code>, with its subtypes (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "zero_derivations",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "Derivations with the same lemma (fish n / fish v): <code>zero_derivation</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "morphological_derivations",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "Derivations with another lemma (deliver / delivery): <code>morphological_derivation</code> (symmetric)."
+       ],
+       "params": []
+      },
+      {
+       "name": "pertainym_of",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The senses this one (an adjective or adverb) pertains to: <code>pertainym_of</code> (atomic pertainym_of atom)."
+       ],
+       "params": []
+      },
+      {
+       "name": "pertainyms",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "The adjectives and adverbs that pertain to this sense: <code>pertainym_of</code>, inverted."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Words formed from one another, in the meanings they share.",
+     "example": "deliver = db.senses(form=\"deliver\", langs=\"en\", pos=\"verb\")[0]\nprint([(sense.lemma, sense.pos.value) for sense in deliver.derivations()])\n# [('delivery', 'noun')]"
+    },
+    {
+     "title": "Any relation",
+     "members": [
+      {
+       "name": "related",
+       "kind": "method",
+       "type": "list",
+       "text": [
+        "The concepts (or senses) related to this one by <code>type</code>.",
+        "<code>type</code> is any name of the relation registry (<code>relation_types()</code>). A type covers its subtypes: <code>\"meronym_of\"</code> includes <code>\"part_meronym_of\"</code>, <code>\"member_meronym_of\"</code>, ... and the untyped <code>\"meronym_of\"</code> relations, while <code>\"part_meronym_of\"</code> is only itself."
+       ],
+       "args": [
+        [
+         "type",
+         "A relation type, read as \"self type result\": <code>dog.related(\"class_hyponym_of\")</code> gives <code>[animal]</code>."
+        ],
+        [
+         "inverse",
+         "Read the relation the other way round (\"result type self\"): <code>animal.related(\"class_hyponym_of\", inverse=True)</code> gives <code>[dog, ...]</code>. A symmetric relation is the same either way."
+        ]
+       ],
+       "raises": [
+        [
+         "ValueError",
+         "If <code>type</code> is not a relation type."
+        ]
+       ],
+       "params": [
+        "type: str",
+        "inverse: bool = False"
+       ]
+      },
+      {
+       "name": "relations",
+       "kind": "method",
+       "type": "list[Relation]",
+       "text": [
+        "All relations of this concept (or sense), in both directions."
+       ],
+       "args": [
+        [
+         "type",
+         "Only relations of this type and its subtypes."
+        ]
+       ],
+       "returns": "One <code>Relation</code> per stored relation, as seen from here.",
+       "params": [
+        "type: str | None = None"
+       ]
+      }
+     ],
+     "note": "Every relation of the registry, by name.  The methods above are shortcuts for related(); db.relation_types() lists the names.",
+     "example": "print([sense.lemma for sense in hot.related(\"antonym\")])   # as hot.antonyms()\nfor relation in hot.relations():\n    print(relation.type, relation.target.lemma, relation.inverse)\n# ['cold']\n# antonym cold False\n# morphological_derivation hotness False"
+    }
+   ]
+  }
+ ]
+}

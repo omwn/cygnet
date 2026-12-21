@@ -237,6 +237,33 @@ class TestWriteWordnetSummaries:
         plain = _write_and_load(builder_summaries, tmp_path / 'plain')
         assert 'sourceUrl' not in plain and 'lmfFile' not in plain
 
+    def test_publications_go_to_the_summary_and_the_manifest(self, builder_summaries, tmp_path):
+        sources = tmp_path / 'sources.json'
+        sources.write_text(json.dumps({'wn-a': {
+            'file': 'wn-a-1.0.xml', 'url': 'https://x/wn-a-1.0.tar.xz', 'extras': 'wn-a',
+            'requires': None, 'publications': ['bond2013linking', 'bond2012survey']}}))
+        builder_summaries.write_resource_summaries(tmp_path / 'summaries', sources_path=sources)
+        summary = json.loads((tmp_path / 'summaries' / 'wn-a.json').read_text())
+        assert summary['publications'] == ['bond2013linking', 'bond2012survey']
+
+        builder_summaries.write_manifest(tmp_path / 'data', '1', sources_path=sources)
+        manifest = json.loads((tmp_path / 'data' / 'manifest.json').read_text())
+        by_code = {r['code']: r for r in manifest['resources']}
+        assert by_code['wn-a']['publications'] == ['bond2013linking', 'bond2012survey']
+        assert 'publications' not in by_code['cili']
+
+    def test_a_resource_with_no_senses_still_names_its_source(self, builder_summaries, tmp_path):
+        """A wordnet that gave the merge no sense of its own (a few of the
+        kinship wordnets) keeps its download link and publications."""
+        sources = tmp_path / 'sources.json'
+        sources.write_text(json.dumps({'cili': {
+            'file': 'c-1.xml', 'url': 'https://x/c-1.tar.xz', 'extras': 'c', 'requires': None,
+            'publications': ['bond2016cili']}}))
+        builder_summaries.write_resource_summaries(tmp_path / 'summaries', sources_path=sources)
+        summary = json.loads((tmp_path / 'summaries' / 'cili.json').read_text())
+        assert summary['sourceUrl'] == 'https://x/c-1.tar.xz'
+        assert summary['publications'] == ['bond2016cili']
+
     def test_no_archive_name_unless_the_build_packages_the_cleaned_files(
             self, builder_summaries, tmp_path):
         """Without build.sh --with-lmf no archive is made (Step 6 does not

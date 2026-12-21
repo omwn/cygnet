@@ -146,12 +146,16 @@ def sources_by_file(toml_path: Path, raw_wns_dir: Path) -> dict[Path, WordnetSou
         raw_wns_dir: Directory containing downloaded wordnet XML files.
 
     Returns:
-        {raw XML path: entry}; a file matched by two URLs keeps the first.
+        {raw XML path: entry}.  Files are matched by the beginning of
+        their name, so one can match two URLs (LatinWordNet_revised.xml
+        matches LatinWordNet.xml.xz too): it is the longer name's, and the
+        first's of two as long.
     """
     found: dict[Path, WordnetSource] = {}
     for source in _xml_sources(Path(toml_path)):
         for m in _match_url(source.url, Path(raw_wns_dir), source.old_key):
-            found.setdefault(m, source)
+            if m not in found or len(url_stem(source.url)) > len(url_stem(found[m].url)):
+                found[m] = source
     return found
 
 
@@ -163,7 +167,7 @@ def source_urls(toml_path: Path, raw_wns_dir: Path) -> dict[Path, str]:
         raw_wns_dir: Directory containing downloaded wordnet XML files.
 
     Returns:
-        {raw XML path: URL}; a file matched by two URLs keeps the first.
+        {raw XML path: URL} (see sources_by_file()).
     """
     return {path: source.url for path, source in sources_by_file(toml_path, raw_wns_dir).items()}
 
@@ -460,6 +464,8 @@ def clean_all(
                               "extras": url_stem(url) if url else None,
                               "requires": requires[0] if requires else None}
         entry = by_file.get(xml_file)
+        if entry and entry.publications:
+            sources[header.id]["publications"] = list(entry.publications)
         reused_languages = _cyg_languages_of(
             output_path / output_name, entry.gloss_language if entry else None)
         if not with_lmf:

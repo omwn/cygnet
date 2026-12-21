@@ -55,7 +55,7 @@ from cygnet_build.multilex import ili_or_none, open_xml
 from cygnet_build.pack import FORMAT as PACK_FORMAT
 from cygnet_build.pack import PackLayout, PackWriter, gzip_member
 from cygnet_build.package import package_name
-from cygnet_build.presynth import read_left_out
+from cygnet_build.presynth import read_left_out, read_sources
 from cygnet_build.relations import KINDS, registry
 
 logger = logging.getLogger(__name__)
@@ -3162,7 +3162,8 @@ class MergeBuilder:
             sources_path: Optional sources.json written by Step 1 (see
                 cygnet_build.presynth.SOURCES_NAME).  When given, a resource's
                 summary gets ``sourceUrl``, the release its project
-                published, for the download links.
+                published, for the download links, and ``publications``,
+                the keys (publications.bib) of what to cite for it.
             with_lmf: The build packages the cleaned files (``build.sh
                 --with-lmf``, Step 6).  Only then does a resource's
                 summary (with *sources_path*) get ``lmfFile``, the archive
@@ -3426,6 +3427,8 @@ class MergeBuilder:
                 summary['sourceUrl'] = sources[code].get('url')
                 if with_lmf:
                     summary['lmfFile'] = package_name(sources[code]['file'])
+                if sources[code].get('publications'):
+                    summary['publications'] = sources[code]['publications']
             (out_dir / f'{code}.json').write_text(
                 json.dumps(summary, ensure_ascii=False, separators=(',', ':')),
                 encoding='utf-8',
@@ -3439,8 +3442,16 @@ class MergeBuilder:
         for (code,) in self.cur.execute('SELECT code FROM resources').fetchall():
             if code in resource_senses:
                 continue
+            summary = dict(contributions.get(code, {}))
+            # A wordnet with no senses left after the merge comes here too:
+            # it is still a release to download and to cite.
+            source = sources.get(code, {})
+            if source.get('url'):
+                summary['sourceUrl'] = source['url']
+            if source.get('publications'):
+                summary['publications'] = source['publications']
             (out_dir / f'{code}.json').write_text(
-                json.dumps(contributions.get(code, {}), ensure_ascii=False,
+                json.dumps(summary, ensure_ascii=False,
                            separators=(',', ':')),
                 encoding='utf-8',
             )
@@ -4222,7 +4233,8 @@ class MergeBuilder:
 
     def write_manifest(self, out_dir: Path, version: str,
                        packs: dict[str, dict] | None = None,
-                       files: dict[str, object] | None = None) -> None:
+                       files: dict[str, object] | None = None,
+                       sources_path: Path | None = None) -> None:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the web-data ``format`` (WEB_DATA_FORMAT), the build
         ``version`` (also written to ``build_info`` in both databases by
@@ -4231,7 +4243,8 @@ class MergeBuilder:
 
         A resource is ``{code, version, label, language, url, citation,
         licence (its name), licenceUrl, email, conceptCount,
-        senseCount}``; ``stats`` has ``concepts``, ``lexemes``,
+        senseCount}``, and ``publications``, the keys (publications.bib)
+        of what to cite for it, where wordnets.toml gives any; ``stats`` has ``concepts``, ``lexemes``,
         ``senses``, ``glosses``, ``languages`` and ``wordnets``.
 
         ``packs`` lists the packed data files (see ``cygnet_build.pack``).
@@ -4250,6 +4263,8 @@ class MergeBuilder:
                 ``graph`` (``write_relation_graph()``), ``forms``
                 (``write_forms_list()``) and ``glosses``
                 (``write_glosses()``).
+            sources_path: The sources.json of Step 1, which has each
+                resource's ``publications``.
         """
         languages = [
             {'code': code, 'name': name, 'rowid': rowid}
@@ -4272,6 +4287,10 @@ class MergeBuilder:
                 ORDER BY r.label
             """)
         ]
+        sources = read_sources(sources_path.parent) if sources_path is not None else {}
+        for resource in resources:
+            if keys := sources.get(resource['code'], {}).get('publications'):
+                resource['publications'] = keys
 
         def count(sql: str) -> int:
             return self.cur.execute(sql).fetchone()[0]

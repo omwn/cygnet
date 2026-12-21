@@ -58,6 +58,12 @@ def page_ready(page: Page, http_server):
     return page
 
 
+def _publication(key: str) -> dict:
+    """An entry of web/publications.json: label, html and bibtex."""
+    path = Path(__file__).parent.parent / 'web' / 'publications.json'
+    return json.loads(path.read_text(encoding='utf-8'))['publications'][key]
+
+
 def _open_resource(page: Page, code: str) -> None:
     """Open a resource's page from its link in the About tab's lists."""
     page.locator('[data-testid="tabs"] button', has_text='About').click()
@@ -1010,7 +1016,7 @@ class TestArasaac:
         licence, like the rest: no section of its own."""
         page_ready.locator('button', has_text='About').click()
         item = page_ready.locator('[data-testid="other-resources"] li[data-resource="arasaac"]')
-        expect(item.locator('a[href="https://arasaac.org/"]')).to_have_text('ARASAAC', timeout=5_000)
+        expect(item.locator('a[href="#/resource/arasaac"]')).to_have_text('ARASAAC', timeout=5_000)
         expect(item).to_contain_text('Sergio Palao')
         expect(item).to_contain_text('Government of Aragon')
         expect(item.locator('[data-licence] a')).to_have_attribute(
@@ -1019,6 +1025,17 @@ class TestArasaac:
         expect(page_ready.locator('h3', has_text='Images')).to_have_count(0)
         # not a wordnet: not in the table, not counted
         expect(page_ready.locator('tr[data-wordnet="arasaac"]')).to_have_count(0)
+
+    def test_arasaac_has_a_resource_page(self, page_ready: Page):
+        """The name opens a page here, which links to ARASAAC's site."""
+        _open_resource(page_ready, 'arasaac')
+        assert page_ready.url.endswith('#/resource/arasaac')
+        shown = page_ready.locator('[data-testid="resource-summary"][data-resource="arasaac"]')
+        expect(shown.locator('h2')).to_have_text('ARASAAC')
+        expect(shown.locator('a[href="https://arasaac.org/"]')).to_be_visible()
+        expect(shown.locator('a[href="https://creativecommons.org/licenses/by-nc-sa/4.0/"]')).to_be_visible()
+        expect(shown.locator('[data-testid="resource-contribution"]')).to_contain_text('Sergio Palao')
+        expect(shown.locator('[data-testid="wordnet-coverage"]')).to_have_count(0)
 
     def test_about_tab_links_to_the_repository(self, page_ready: Page):
         """local.json's `repository` gives the About tab a link to the
@@ -1093,12 +1110,11 @@ class TestCitations:
         byte for byte), copied by the Copy button at the box's top right,
         which says so.  The box itself is text, not a button."""
         context.grant_permissions(['clipboard-read', 'clipboard-write'])
-        own = json.loads((Path(__file__).parent.parent / 'web' / 'local.json').read_text(encoding='utf-8'))
         page.goto(http_server_with_site_config + '#/about')
-        box = page.locator('[data-testid="about-citation"] [data-testid="bibtex"]')
+        box = page.locator('[data-testid="citations"] [data-testid="bibtex"]')
         expect(box).to_have_count(1, timeout=_DB_LOAD_TIMEOUT)
         assert box.evaluate('el => el.tagName') == 'DIV'
-        expect(box.locator('pre')).to_contain_text('@inproceedings{maudslay-bond-2026-cygnet,')
+        expect(box.locator('pre')).to_contain_text('@inproceedings{maudslay2026cygnet,')
         button = box.locator('button.copy-button')
         b, k = box.bounding_box(), button.bounding_box()
         assert k['y'] - b['y'] < 12 and (b['x'] + b['width']) - (k['x'] + k['width']) < 12
@@ -1107,15 +1123,17 @@ class TestCitations:
         button.click()
         expect(button).to_have_attribute('data-copy-state', 'copied')
         expect(button).to_have_text('Copied ✓')
-        assert page.evaluate('navigator.clipboard.readText()') == own['citations'][0]['bibtex']
+        assert page.evaluate('navigator.clipboard.readText()') == _publication('maudslay2026cygnet')['bibtex']
         expect(button).to_have_attribute('data-copy-state', 'idle', timeout=5_000)
 
     def test_bond_and_foster_is_under_see_also(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/about')
         see_also = page.locator('[data-testid="about-citation"] [data-testid="publications"] li')
         expect(see_also).to_have_count(2, timeout=_DB_LOAD_TIMEOUT)
-        expect(see_also.first).to_contain_text('Bond & Ryan Foster (2013)')
+        expect(see_also.first).to_contain_text('Linking and Extending an Open Multilingual Wordnet')
         expect(see_also.nth(1)).to_contain_text('Kyonghee Paik (2012)')
+        # References only: the BibTeX box is for what to cite
+        expect(see_also.locator('[data-testid="bibtex"]')).to_have_count(0)
 
     def test_the_citation_text_names_bond_and_foster_for_omw(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/about')
@@ -1141,12 +1159,11 @@ class TestCitations:
         """The paper's BibTeX entry as the ACL Anthology gives it
         (aclanthology.org/<id>.bib), not retyped."""
         own = json.loads((Path(__file__).parent.parent / 'web' / 'local.json').read_text(encoding='utf-8'))
-        keys = [re.match(r'@inproceedings\{([^,]+),', c['bibtex']).group(1) for c in own['citations']]
-        assert keys == ['maudslay-bond-2026-cygnet']
-        cygnet = own['citations'][0]['bibtex']
+        assert own['citations'] == ['maudslay2026cygnet']
+        cygnet = _publication('maudslay2026cygnet')['bibtex']
         assert 'url = "https://aclanthology.org/2026.lrec-1.628/",\n' in cygnet
         assert 'doi = "10.63317/2v96snyewr2h",\n' in cygnet
-        assert cygnet.endswith('}\n\n')
+        assert cygnet.endswith('}\n')
 
 
 class TestDataTab:
@@ -1182,6 +1199,110 @@ class TestDataTab:
         page_ready.locator('[data-testid="tabs"] button', has_text='Data').click()
         page_ready.locator('[data-testid="data-download"] a', has_text='the list of wordnets').click()
         expect(page_ready.locator('[data-testid="about-wordnets"]')).to_be_in_viewport(timeout=5_000)
+
+
+class TestPublications:
+    """A resource's publications (wordnets.toml's keys of publications.bib),
+    each with its BibTeX in a box that copies it."""
+
+    KEYS = ('mccrae2019english', 'fellbaum1998wordnet')
+
+    def _expect_boxes(self, publications) -> None:
+        boxes = publications.locator('[data-testid="bibtex"]')
+        expect(boxes).to_have_count(len(self.KEYS))
+        for i, key in enumerate(self.KEYS):
+            expect(boxes.nth(i).locator('pre')).to_contain_text('{' + key + ',')
+
+    def test_one_box_for_each_publication(self, page: Page, context, http_server_with_site_config):
+        context.grant_permissions(['clipboard-read', 'clipboard-write'])
+        page.goto(http_server_with_site_config + '#/resource/wn-en')
+        publications = page.locator('[data-testid="resource-publications"]')
+        publications.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        self._expect_boxes(publications)
+        # They replace the citation the source gives
+        expect(page.locator('[data-testid="resource-citation"]')).not_to_contain_text('Bond, F. 2025.')
+        button = publications.locator('button.copy-button').nth(1)
+        button.click()
+        expect(button).to_have_attribute('data-copy-state', 'copied')
+        assert page.evaluate('navigator.clipboard.readText()') == _publication(self.KEYS[1])['bibtex']
+
+    def test_the_wordnets_table_has_them(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/about')
+        row = page.locator('tr[data-wordnet="wn-en"]')
+        row.locator('summary', has_text='cite').click(timeout=_DB_LOAD_TIMEOUT)
+        self._expect_boxes(row.locator('[data-testid="cite-publications"]'))
+
+    def test_a_resource_that_is_no_wordnet_has_them(self, page: Page, http_server_with_site_config):
+        """CILI's come from its [[resource]] table, by way of publications.json."""
+        page.goto(http_server_with_site_config + '#/resource/cili')
+        box = page.locator('[data-testid="resource-publications"] [data-testid="bibtex"]')
+        expect(box).to_have_count(1, timeout=_DB_LOAD_TIMEOUT)
+        expect(box.locator('pre')).to_contain_text('{bond2016cili,')
+
+    def test_without_any_the_source_is_cited(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/resource/wn-parts')
+        page.locator('[data-resource="wn-parts"][data-testid$="-summary"]').wait_for(timeout=_DB_LOAD_TIMEOUT)
+        expect(page.locator('[data-testid="resource-publications"]')).to_have_count(0)
+
+    def test_they_fit_a_phone(self, page: Page, http_server_with_site_config):
+        page.set_viewport_size({'width': 375, 'height': 812})
+        page.goto(http_server_with_site_config + '#/resource/wn-en')
+        page.locator('[data-testid="resource-publications"]').wait_for(timeout=_DB_LOAD_TIMEOUT)
+        assert page.evaluate('document.documentElement.scrollWidth') <= 375
+
+
+class TestPythonClassPages:
+    """#/python/<class>: the pages on the library's main classes."""
+
+    DOCS = json.loads((Path(__file__).parent.parent / 'web' / 'python-docs.json').read_text(encoding='utf-8'))
+
+    def test_the_data_tab_links_to_them(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/data')
+        links = page.locator('[data-testid="data-python"] [data-testid="python-class-links"] a')
+        expect(links).to_have_count(3, timeout=_DB_LOAD_TIMEOUT)
+        for i, name in enumerate(('Concept', 'Lexeme', 'Sense')):
+            expect(links.nth(i)).to_have_attribute('href', f'#/python/{name.lower()}')
+        links.nth(1).click()
+        expect(page.locator('[data-testid="python-class"]')).to_have_attribute('data-class', 'Lexeme')
+        assert page.evaluate('location.hash') == '#/python/lexeme'
+        page.go_back()
+        expect(page.locator('[data-testid="data-tab"]')).to_be_visible()
+
+    @pytest.mark.parametrize('name', ['Concept', 'Lexeme', 'Sense'])
+    def test_a_page_has_every_member_and_example(self, page: Page, http_server_with_site_config, name):
+        docs = next(c for c in self.DOCS['classes'] if c['name'] == name)
+        page.goto(http_server_with_site_config + f'#/python/{docs["slug"]}')
+        shown = page.locator('[data-testid="python-class"]')
+        expect(shown).to_have_attribute('data-class', name, timeout=_DB_LOAD_TIMEOUT)
+        members = shown.locator('[data-member]').evaluate_all('els => els.map(e => e.dataset.member)')
+        assert members == [m['name'] for s in docs['sections'] for m in s['members']]
+        expect(shown.locator('[data-testid="python-example"]')).to_have_count(
+            sum('example' in s for s in docs['sections']))
+        expect(shown.locator('[data-testid="python-get"] pre')).to_contain_text('db = Cygnet()')
+
+    def test_the_pages_link_to_each_other_and_back(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/python/sense')
+        shown = page.locator('[data-testid="python-class"]')
+        expect(shown).to_have_attribute('data-class', 'Sense', timeout=_DB_LOAD_TIMEOUT)
+        shown.locator('[data-member="concept"] dt a', has_text='Concept').click()
+        expect(shown).to_have_attribute('data-class', 'Concept')
+        page.get_by_role('button', name='Back to Data').click()
+        expect(page.locator('[data-testid="data-tab"]')).to_be_visible()
+
+    def test_an_unknown_page_says_so(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/python/nothing')
+        expect(page.get_by_text('There is no such page.')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+
+    def test_no_links_without_the_file(self, page_ready: Page):
+        page_ready.locator('[data-testid="tabs"] button', has_text='Data').click()
+        expect(page_ready.locator('[data-testid="data-python"]')).to_be_visible()
+        expect(page_ready.locator('[data-testid="python-class-links"]')).to_have_count(0)
+
+    def test_they_fit_a_phone(self, page: Page, http_server_with_site_config):
+        page.set_viewport_size({'width': 375, 'height': 812})
+        page.goto(http_server_with_site_config + '#/python/concept')
+        page.locator('[data-testid="python-class"]').wait_for(timeout=_DB_LOAD_TIMEOUT)
+        assert page.evaluate('document.documentElement.scrollWidth') <= 375
 
 
 class TestAboutDatabases:
@@ -1687,6 +1808,7 @@ class TestWhatCountsAsAWordnet:
             manifest = route.fetch().json()
             manifest['resources'].append({'code': 'mtg', 'version': '2026.12.19',
                                           'label': 'Cygnet Machine-Translated English Glosses',
+                                          'citation': 'Machine-translated with Argos Translate',
                                           'language': None, 'conceptCount': None, 'senseCount': None})
             route.fulfill(json=manifest)
         page.route('**/data/manifest.json', with_translations)
@@ -1701,6 +1823,9 @@ class TestWhatCountsAsAWordnet:
         expect(page.locator('[data-testid="resource-summary"] h2')).to_have_text(
             'Cygnet Machine-Translated English Glosses')
         assert page.url.endswith('#/resource/mtg')
+        # They are Cygnet's own, so there is nothing to cite
+        expect(page.locator('[data-testid="resource-contribution"]')).to_be_visible()
+        expect(page.locator('[data-testid="resource-citation"]')).to_have_count(0)
 
     def test_the_glosstag_layer_is_not_a_wordnet(self, page_ready: Page):
         """The test build has a GlossTag layer (glosstag.cyg): it is not
@@ -1747,9 +1872,9 @@ class TestResourcePages:
     def test_glosstag_has_a_resource_page(self, page: Page, http_server):
         summary = self._resource_page(page, http_server, 'glosstag')
         expect(summary.locator('h2')).to_have_text('GlossTag: the sense-tagged glosses of WordNet 3.0')
-        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text(
-            'tagged with their senses')
-        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text('not a wordnet')
+        # Nothing between the name and the metadata
+        expect(summary).not_to_contain_text('tagged with their senses')
+        expect(summary).not_to_contain_text('not a wordnet')
         expect(summary).to_contain_text('2023-02-10')                 # its version
         expect(summary.locator('a', has_text='WordNet Licence')).to_be_visible()
         # What it contributes: gleaming's gloss, with one tagged word
@@ -1763,7 +1888,6 @@ class TestResourcePages:
     def test_cili_has_a_resource_page(self, page: Page, http_server):
         summary = self._resource_page(page, http_server, 'cili')
         expect(summary.locator('h2')).to_have_text('Collaborative Interlingual Index (CILI)')
-        expect(summary.locator('[data-testid="resource-role"]')).to_contain_text('ILIs')
         expect(summary.locator('a', has_text='CC BY 4.0')).to_be_visible()
         concepts = self._tile(summary.locator('[data-testid="resource-contribution"]'), 'Concepts')
         expect(concepts).to_have_text(re.compile(r'^[1-9]'))
@@ -1813,7 +1937,8 @@ class TestResourcePages:
         expect(summary.locator('[data-testid="wordnet-coverage"] table')).to_be_visible(timeout=10_000)
         expect(summary.locator('[data-testid="wordnet-downloads"]')).to_be_visible()
         expect(summary.locator('h3', has_text='Concept relations')).to_be_visible()
-        expect(summary.locator('[data-testid="resource-role"]')).to_have_count(0)
+        # No line with the language under the name
+        expect(summary).not_to_contain_text('English (en)')
         expect(summary.locator('[data-testid="resource-contribution"]')).to_have_count(0)
 
     def test_there_is_no_wordnet_url(self, page: Page, http_server):
@@ -4885,3 +5010,100 @@ class TestOpenInANewTab:
         page_ready.locator('.sr-details a', has_text='glowing').first.click()
         expect(page_ready.locator('input[placeholder*="word"]').first).to_have_value('glowing', timeout=10_000)
         assert len(page_ready.context.pages) == 1
+
+
+class TestResourcePageDisplay:
+    def test_a_page_opened_from_far_down_the_list_starts_at_its_top(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 900, 'height': 400})
+        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
+        row = page_ready.locator('tr[data-wordnet="wn-en"]')
+        row.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        row.scroll_into_view_if_needed()
+        assert page_ready.evaluate('window.scrollY') > 100
+        row.locator('td').nth(2).click()
+        page_ready.locator('[data-testid="wordnet-coverage"] table').wait_for(timeout=5_000)
+        assert page_ready.evaluate('window.scrollY') == 0
+
+    def test_only_clickable_rows_change_colour_under_the_mouse(self, page_ready: Page):
+        def colours(row):
+            page_ready.mouse.move(0, 0)
+            before = row.evaluate('r => getComputedStyle(r).backgroundColor')
+            row.hover()
+            return before, row.evaluate('r => getComputedStyle(r).backgroundColor')
+
+        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
+        row = page_ready.locator('tr[data-wordnet="wn-en"]')
+        row.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        before, after = colours(row)
+        assert before != after
+        _open_resource(page_ready, 'wn-en')
+        rows = page_ready.locator('[data-testid="wordnet-summary"] tbody tr')
+        rows.first.wait_for(timeout=5_000)
+        assert rows.count() > 1
+        for i in range(rows.count()):
+            before, after = colours(rows.nth(i))
+            assert before == after
+
+
+class TestScrollPositionOnBack:
+    """Back returns to where the page was scrolled to; what is newly opened
+    starts at its top."""
+
+    @staticmethod
+    def _scrolled_to(page: Page, y: int) -> None:
+        page.wait_for_function('y => Math.abs(window.scrollY - y) < 3', arg=y, timeout=5_000)
+        # and it stays there once the content has settled
+        page.wait_for_timeout(1_000)
+        assert abs(page.evaluate('window.scrollY') - y) < 3
+
+    def test_from_a_wordnets_page_to_the_table(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 900, 'height': 400})
+        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
+        row = page_ready.locator('tr[data-wordnet="wn-en"]')
+        row.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        row.scroll_into_view_if_needed()
+        y = page_ready.evaluate('window.scrollY')
+        assert y > 100
+        row.locator('td').nth(2).click()
+        page_ready.locator('[data-testid="wordnet-coverage"] table').wait_for(timeout=5_000)
+        page_ready.mouse.wheel(0, 250)
+        page_ready.wait_for_function('window.scrollY === 250')
+        page_ready.wait_for_timeout(300)
+        page_ready.go_back()
+        self._scrolled_to(page_ready, y)
+        page_ready.go_forward()
+        page_ready.locator('[data-testid="wordnet-coverage"] table').wait_for(timeout=5_000)
+        self._scrolled_to(page_ready, 250)
+
+    def test_from_a_concept_to_the_search_results(self, page_ready: Page):
+        """The results are searched for again, so the page is short at first."""
+        page_ready.set_viewport_size({'width': 900, 'height': 250})
+        _search(page_ready, 'dog')
+        box = page_ready.locator('.concept-inner').first
+        box.wait_for(timeout=_SEARCH_TIMEOUT)
+        page_ready.mouse.move(450, 200)
+        page_ready.mouse.wheel(0, 60)
+        page_ready.wait_for_function('window.scrollY > 20')
+        page_ready.wait_for_timeout(300)
+        y = page_ready.evaluate('window.scrollY')
+        box.evaluate('el => el.click()')
+        page_ready.wait_for_selector(_CONCEPT_LOADED, timeout=_SEARCH_TIMEOUT)
+        assert page_ready.evaluate('window.scrollY') == 0
+        page_ready.go_back()
+        box.wait_for(timeout=_SEARCH_TIMEOUT)
+        self._scrolled_to(page_ready, y)
+
+    def test_the_reader_is_not_held(self, page_ready: Page):
+        """Scrolling just after Back is not undone."""
+        page_ready.set_viewport_size({'width': 900, 'height': 400})
+        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
+        row = page_ready.locator('tr[data-wordnet="wn-en"]')
+        row.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        row.scroll_into_view_if_needed()
+        row.locator('td').nth(2).click()
+        page_ready.locator('[data-testid="wordnet-coverage"] table').wait_for(timeout=5_000)
+        page_ready.go_back()
+        row.wait_for(timeout=5_000)
+        page_ready.mouse.move(450, 200)
+        page_ready.mouse.wheel(0, -5_000)
+        self._scrolled_to(page_ready, 0)

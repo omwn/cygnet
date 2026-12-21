@@ -21,8 +21,9 @@ MANIFEST_NAME = "manifest.txt"
 # Where each cleaned file came from, by lexicon id: {"file", "url", "extras",
 # "requires"} -- the output name, the wordnets.toml URL, the stem of the
 # supporting files kept in bin/raw_wns/extras/, and the id of the concepts
-# lexicon a member of a multi-lexicon release depends on.  Step 6 packages
-# from it and Step 5 puts the URL in the wordnet summaries.
+# lexicon a member of a multi-lexicon release depends on; and, if
+# wordnets.toml gives any, "publications", the keys of what to cite.  Step 6
+# packages from it, and Step 5 puts the URL and the keys in the site's data.
 SOURCES_NAME = "sources.json"
 # What the merge's "no cross-class hyponymy" did (Step 5's
 # MergeBuilder.write_class_report()), by resource; Step 6 leaves the

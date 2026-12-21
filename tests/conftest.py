@@ -229,7 +229,9 @@ def build_test_db(db_path: Path, prov_path: Path,
     sources = db_path.parent / 'sources.json'
     sources.write_text(json.dumps({'wn-en': {
         'file': 'wn-en-1.0.xml', 'url': 'https://example.org/releases/wn-en-1.0.tar.xz',
-        'extras': 'wn-en', 'requires': None}}))
+        'extras': 'wn-en', 'requires': None,
+        # What to cite for it; shown only by a site with publications.json.
+        'publications': ['mccrae2019english', 'fellbaum1998wordnet']}}))
     b.write_resource_summaries(db_path.parent / 'summaries', sources_path=sources,
                               with_lmf=True)
 
@@ -251,7 +253,7 @@ def build_test_db(db_path: Path, prov_path: Path,
         'glosses': b.write_glosses(data_dir / 'glosses'),
     }
     b.write_ili_index(data_dir)
-    b.write_manifest(data_dir, build_version, packs, files)
+    b.write_manifest(data_dir, build_version, packs, files, sources)
 
     b.finalize(db_path, prov_path, build_version)
     for path in (db_path, prov_path):
@@ -451,11 +453,13 @@ def http_server_with_parts(parts_db_dir):
 @pytest.fixture(scope='session')
 def http_server_with_site_config(parts_db_dir, tmp_path_factory):
     """The wn-parts build served with Cygnet's own local.json (web/local.json:
-    its logo, footer, about texts) and web/img, as the site has them."""
+    its logo, footer, about texts), publications.json, python-docs.json and
+    web/img, as the site has them."""
     own_dir = tmp_path_factory.mktemp('serve_site_config')
     _copy_serve_dir(parts_db_dir, own_dir, skip={'local.json'})
     web_dir = Path(__file__).parent.parent / 'web'
-    shutil.copy(web_dir / 'local.json', own_dir / 'local.json')
+    for name in ('local.json', 'publications.json', 'python-docs.json'):
+        shutil.copy(web_dir / name, own_dir / name)
     shutil.copytree(web_dir / 'img', own_dir / 'img')
     server, url = _start_server(str(own_dir))
     yield url

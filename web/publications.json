@@ -1,0 +1,413 @@
+{
+ "publications": {
+  "abouenour2013evaluation": {
+   "label": "Abouenour et al. (2013)",
+   "html": "Lahsen Abouenour, Karim Bouzoubaa &amp; Paolo Rosso (2013). <a href=\"https://doi.org/10.1007/s10579-013-9237-0\">On the evaluation and improvement of Arabic WordNet coverage and usability</a>. <em>Language Resources and Evaluation</em> 47(3): 891–917.",
+   "bibtex": "@article{abouenour2013evaluation,\n    title = {On the evaluation and improvement of {A}rabic {W}ord{N}et coverage and usability},\n    author = {Abouenour, Lahsen and Bouzoubaa, Karim and Rosso, Paolo},\n    journal = {Language Resources and Evaluation},\n    volume = {47},\n    number = {3},\n    pages = {891--917},\n    year = {2013},\n    doi = {10.1007/s10579-013-9237-0}\n}\n"
+  },
+  "agostini2021uzwordnet": {
+   "label": "Agostini et al. (2021)",
+   "html": "Alessandro Agostini, Timur Usmanov, Ulugbek Khamdamov, Nilufar Abdurakhmonova &amp; Mukhammadsaid Mamasaidov (2021). <a href=\"https://aclanthology.org/2021.gwc-1.2/\">UZWORDNET: A Lexical-Semantic Database for the Uzbek Language</a>. In <em>Proceedings of the 11th Global Wordnet Conference</em>. University of South Africa (UNISA). pp. 8–19.",
+   "bibtex": "@inproceedings{agostini2021uzwordnet,\n    title = \"{UZWORDNET}: A Lexical-Semantic Database for the {U}zbek Language\",\n    author = \"Agostini, Alessandro  and\n      Usmanov, Timur  and\n      Khamdamov, Ulugbek  and\n      Abdurakhmonova, Nilufar  and\n      Mamasaidov, Mukhammadsaid\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 11th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2021\",\n    address = \"University of South Africa (UNISA)\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2021.gwc-1.2/\",\n    doi = \"10.18653/v1/2021.gwc-1.2\",\n    pages = \"8--19\"\n}\n"
+  },
+  "aliabadi2014towards": {
+   "label": "Aliabadi et al. (2014)",
+   "html": "Purya Aliabadi, Mohammad Sina Ahmadi, Shahin Salavati &amp; Kyumars Sheykh Esmaili (2014). <a href=\"https://aclanthology.org/W14-0101/\">Towards Building KurdNet, the Kurdish WordNet</a>. In <em>Proceedings of the Seventh Global Wordnet Conference</em>. Tartu, Estonia. pp. 1–6.",
+   "bibtex": "@inproceedings{aliabadi2014towards,\n    title = \"Towards Building {K}urd{N}et, the {K}urdish {W}ord{N}et\",\n    author = \"Aliabadi, Purya  and\n      Ahmadi, Mohammad Sina  and\n      Salavati, Shahin  and\n      Esmaili, Kyumars Sheykh\",\n    editor = \"Orav, Heili  and\n      Fellbaum, Christiane  and\n      Vossen, Piek\",\n    booktitle = \"Proceedings of the Seventh Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2014\",\n    address = \"Tartu, Estonia\",\n    publisher = \"University of Tartu Press\",\n    url = \"https://aclanthology.org/W14-0101/\",\n    doi = \"10.18653/v1/W14-0101\",\n    pages = \"1--6\"\n}\n"
+  },
+  "bakay2021turkish": {
+   "label": "Bakay et al. (2021)",
+   "html": "Özge Bakay, Özlem Ergelen, Elif Sarmış et al. (2021). <a href=\"https://aclanthology.org/2021.gwc-1.19/\">Turkish WordNet KeNet</a>. In <em>Proceedings of the 11th Global Wordnet Conference</em>. University of South Africa (UNISA). pp. 166–174.",
+   "bibtex": "@inproceedings{bakay2021turkish,\n    title = \"{T}urkish {W}ord{N}et {K}e{N}et\",\n    author = {Bakay, {\\\"O}zge  and\n      Ergelen, {\\\"O}zlem  and\n      Sarm{\\i}{\\c{s}}, Elif  and\n      Y{\\i}ld{\\i}r{\\i}m, Selin  and\n      Ar{\\i}can, Bilge Nas  and\n      Kocabalc{\\i}o{\\u{g}}lu, Atilla  and\n      {\\\"O}z{\\c{c}}elik, Merve  and\n      San{\\i}yar, Ezgi  and\n      Kuyruk{\\c{c}}u, O{\\u{g}}uzhan  and\n      Avar, Beg{\\\"u}m  and\n      Y{\\i}ld{\\i}z, Olcay Taner},\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 11th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2021\",\n    address = \"University of South Africa (UNISA)\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2021.gwc-1.19/\",\n    doi = \"10.18653/v1/2021.gwc-1.19\",\n    pages = \"166--174\"\n}\n"
+  },
+  "batsuren2019building": {
+   "label": "Batsuren et al. (2019)",
+   "html": "Khuyagbaatar Batsuren, Amarsanaa Ganbold, Altangerel Chagnaa &amp; Fausto Giunchiglia (2019). <a href=\"https://aclanthology.org/2019.gwc-1.30/\">Building the Mongolian WordNet</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 238–244.",
+   "bibtex": "@inproceedings{batsuren2019building,\n    title = \"Building the {M}ongolian {W}ord{N}et\",\n    author = \"Batsuren, Khuyagbaatar  and\n      Ganbold, Amarsanaa  and\n      Chagnaa, Altangerel  and\n      Giunchiglia, Fausto\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.30/\",\n    doi = \"10.18653/v1/2019.gwc-1.30\",\n    pages = \"238--244\"\n}\n"
+  },
+  "bella2020major": {
+   "label": "Bella et al. (2020)",
+   "html": "Gábor Bella, Fiona McNeill, Rody Gorman, Caoimhin O Donnaile, Kirsty MacDonald, Yamini Chandrashekar, Abed Alhakim Freihat &amp; Fausto Giunchiglia (2020). <a href=\"https://aclanthology.org/2020.lrec-1.342/\">A Major Wordnet for a Minority Language: Scottish Gaelic</a>. In <em>Proceedings of the Twelfth Language Resources and Evaluation Conference</em>. Marseille, France. pp. 2812–2818.",
+   "bibtex": "@inproceedings{bella2020major,\n    title = \"A Major {W}ordnet for a Minority Language: {S}cottish {G}aelic\",\n    author = \"Bella, G{\\'a}bor  and\n      McNeill, Fiona  and\n      Gorman, Rody  and\n      O Donnaile, Caoimhin  and\n      MacDonald, Kirsty  and\n      Chandrashekar, Yamini  and\n      Freihat, Abed Alhakim  and\n      Giunchiglia, Fausto\",\n    editor = \"Calzolari, Nicoletta  and\n      B{\\'e}chet, Fr{\\'e}d{\\'e}ric  and\n      Blache, Philippe  and\n      Choukri, Khalid  and\n      Cieri, Christopher  and\n      Declerck, Thierry  and\n      Goggi, Sara  and\n      Isahara, Hitoshi  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Mazo, H{\\'e}l{\\`e}ne  and\n      Moreno, Asuncion  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Twelfth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2020\",\n    address = \"Marseille, France\",\n    publisher = \"European Language Resources Association\",\n    url = \"https://aclanthology.org/2020.lrec-1.342/\",\n    pages = \"2812--2818\"\n}\n"
+  },
+  "biagetti2021toward": {
+   "label": "Biagetti et al. (2021)",
+   "html": "Erica Biagetti, Chiara Zanchi &amp; William Michael Short (2021). <a href=\"https://aclanthology.org/2021.gwc-1.30/\">Toward the creation of WordNets for ancient Indo-European languages</a>. In <em>Proceedings of the 11th Global Wordnet Conference</em>. University of South Africa (UNISA). pp. 258–266.",
+   "bibtex": "@inproceedings{biagetti2021toward,\n    title = \"Toward the creation of {W}ord{N}ets for ancient {I}ndo-{E}uropean languages\",\n    author = \"Biagetti, Erica  and\n      Zanchi, Chiara  and\n      Short, William Michael\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 11th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2021\",\n    address = \"University of South Africa (UNISA)\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2021.gwc-1.30/\",\n    doi = \"10.18653/v1/2021.gwc-1.30\",\n    pages = \"258--266\"\n}\n"
+  },
+  "bisang1993classifiers": {
+   "label": "Bisang (1993)",
+   "html": "Walter Bisang (1993). <a href=\"https://doi.org/10.1075/sl.17.1.02bis\">Classifiers, Quantifiers and Class Nouns in Hmong</a>. <em>Studies in Language</em> 17(1): 1–51.",
+   "bibtex": "@article{bisang1993classifiers,\n    title = {Classifiers, Quantifiers and Class Nouns in {H}mong},\n    author = {Bisang, Walter},\n    journal = {Studies in Language},\n    volume = {17},\n    number = {1},\n    pages = {1--51},\n    year = {1993},\n    doi = {10.1075/sl.17.1.02bis}\n}\n"
+  },
+  "bizzoni2014making": {
+   "label": "Bizzoni et al. (2014)",
+   "html": "Yuri Bizzoni, Federico Boschetti, Harry Diakoff, Riccardo Del Gratta, Monica Monachini &amp; Gregory Crane (2014). <a href=\"https://aclanthology.org/L14-1054/\">The Making of Ancient Greek WordNet</a>. In <em>Proceedings of the Ninth International Conference on Language Resources and Evaluation (LREC'14)</em>. Reykjavik, Iceland. pp. 1140–1147.",
+   "bibtex": "@inproceedings{bizzoni2014making,\n    title = \"The Making of {A}ncient {G}reek {W}ord{N}et\",\n    author = \"Bizzoni, Yuri  and\n      Boschetti, Federico  and\n      Diakoff, Harry  and\n      Del Gratta, Riccardo  and\n      Monachini, Monica  and\n      Crane, Gregory\",\n    editor = \"Calzolari, Nicoletta  and\n      Choukri, Khalid  and\n      Declerck, Thierry  and\n      Loftsson, Hrafn  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Moreno, Asuncion  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Ninth International Conference on Language Resources and Evaluation ({LREC}'14)\",\n    month = may,\n    year = \"2014\",\n    address = \"Reykjavik, Iceland\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L14-1054/\",\n    pages = \"1140--1147\"\n}\n"
+  },
+  "black2006introducing": {
+   "label": "Black et al. (2006)",
+   "html": "William Black, Sabri Elkateb, Horacio Rodriguez, Musa Alkhalifa, Piek Vossen, Adam Pease &amp; Christiane Fellbaum (2006). Introducing the Arabic WordNet Project. In <em>Proceedings of the Third International WordNet Conference (GWC 2006)</em>. Jeju Island, Korea.",
+   "bibtex": "@inproceedings{black2006introducing,\n    title = {Introducing the {A}rabic {W}ord{N}et Project},\n    author = {Black, William and Elkateb, Sabri and Rodriguez, Horacio and Alkhalifa, Musa and Vossen, Piek and Pease, Adam and Fellbaum, Christiane},\n    editor = {Sojka, Petr and Choi, Key-Sun and Fellbaum, Christiane and Vossen, Piek},\n    booktitle = {Proceedings of the Third International {W}ord{N}et Conference ({GWC} 2006)},\n    month = jan,\n    year = {2006},\n    address = {Jeju Island, Korea}\n}\n"
+  },
+  "blitsas2011greek": {
+   "label": "Blitsas & Grigoriadou (2011)",
+   "html": "Panagiotis Blitsas &amp; Maria Grigoriadou (2011). <a href=\"https://doi.org/10.1007/978-3-642-21657-2_3\">Greek WordNet and Its Extension with Terms of the Computer Science Domain</a>. In <em>Universal Access in Human-Computer Interaction. Applications and Services (UAHCI 2011)</em>. Berlin, Heidelberg. pp. 22–31.",
+   "bibtex": "@inproceedings{blitsas2011greek,\n    title = {{G}reek {W}ord{N}et and Its Extension with Terms of the Computer Science Domain},\n    author = {Blitsas, Panagiotis and Grigoriadou, Maria},\n    editor = {Stephanidis, Constantine},\n    booktitle = {Universal Access in Human-Computer Interaction. Applications and Services ({UAHCI} 2011)},\n    series = {Lecture Notes in Computer Science},\n    volume = {6768},\n    pages = {22--31},\n    year = {2011},\n    publisher = {Springer},\n    address = {Berlin, Heidelberg},\n    doi = {10.1007/978-3-642-21657-2_3}\n}\n"
+  },
+  "bond2012survey": {
+   "label": "Bond & Paik (2012)",
+   "html": "Francis Bond &amp; Kyonghee Paik (2012). A Survey of WordNets and their Licenses. In <em>Proceedings of the 6th Global WordNet Conference (GWC 2012)</em>. Matsue, Japan. pp. 64–71.",
+   "bibtex": "@inproceedings{bond2012survey,\n    title = {A Survey of {W}ord{N}ets and their Licenses},\n    author = {Bond, Francis and Paik, Kyonghee},\n    booktitle = {Proceedings of the 6th Global {W}ord{N}et Conference ({GWC} 2012)},\n    year = {2012},\n    address = {Matsue, Japan},\n    pages = {64--71}\n}\n"
+  },
+  "bond2013linking": {
+   "label": "Bond & Foster (2013)",
+   "html": "Francis Bond &amp; Ryan Foster (2013). <a href=\"https://aclanthology.org/P13-1133/\">Linking and Extending an Open Multilingual Wordnet</a>. In <em>Proceedings of the 51st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)</em>. Sofia, Bulgaria. pp. 1352–1362.",
+   "bibtex": "@inproceedings{bond2013linking,\n    title = \"Linking and Extending an Open Multilingual {W}ordnet\",\n    author = \"Bond, Francis  and\n      Foster, Ryan\",\n    editor = \"Schuetze, Hinrich  and\n      Fung, Pascale  and\n      Poesio, Massimo\",\n    booktitle = \"Proceedings of the 51st Annual Meeting of the {A}ssociation for {C}omputational {L}inguistics (Volume 1: Long Papers)\",\n    month = aug,\n    year = \"2013\",\n    address = \"Sofia, Bulgaria\",\n    publisher = \"Association for Computational Linguistics\",\n    url = \"https://aclanthology.org/P13-1133/\",\n    pages = \"1352--1362\"\n}\n"
+  },
+  "bond2016cili": {
+   "label": "Bond et al. (2016)",
+   "html": "Francis Bond, Piek Vossen, John P. McCrae &amp; Christiane Fellbaum (2016). <a href=\"https://aclanthology.org/2016.gwc-1.9/\">CILI: the Collaborative Interlingual Index</a>. In <em>Proceedings of the 8th Global WordNet Conference (GWC)</em>. Bucharest, Romania. pp. 50–57.",
+   "bibtex": "@inproceedings{bond2016cili,\n    title = \"{CILI}: the Collaborative Interlingual Index\",\n    author = \"Bond, Francis  and\n      Vossen, Piek  and\n      McCrae, John P.  and\n      Fellbaum, Christiane\",\n    editor = \"Fellbaum, Christiane  and\n      Vossen, Piek  and\n      Mititelu, Verginica Barbu  and\n      Forascu, Corina\",\n    booktitle = \"Proceedings of the 8th Global {W}ord{N}et Conference ({GWC})\",\n    month = jan,\n    year = \"2016\",\n    address = \"Bucharest, Romania\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2016.gwc-1.9/\",\n    doi = \"10.18653/v1/2016.gwc-1.9\",\n    pages = \"50--57\"\n}\n"
+  },
+  "bond2020linking": {
+   "label": "Bond et al. (2020)",
+   "html": "Francis Bond, Hiroki Nomoto, Luís Morgado da Costa &amp; Arthur Bond (2020). <a href=\"https://aclanthology.org/2020.lrec-1.389/\">Linking the TUFS Basic Vocabulary to the Open Multilingual Wordnet</a>. In <em>Proceedings of the Twelfth Language Resources and Evaluation Conference</em>. Marseille, France. pp. 3181–3188.",
+   "bibtex": "@inproceedings{bond2020linking,\n    title = \"Linking the {TUFS} Basic Vocabulary to the Open Multilingual {W}ordnet\",\n    author = \"Bond, Francis  and\n      Nomoto, Hiroki  and\n      Morgado da Costa, Lu{\\'i}s  and\n      Bond, Arthur\",\n    editor = \"Calzolari, Nicoletta  and\n      B{\\'e}chet, Fr{\\'e}d{\\'e}ric  and\n      Blache, Philippe  and\n      Choukri, Khalid  and\n      Cieri, Christopher  and\n      Declerck, Thierry  and\n      Goggi, Sara  and\n      Isahara, Hitoshi  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Mazo, H{\\'e}l{\\`e}ne  and\n      Moreno, Asuncion  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Twelfth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2020\",\n    address = \"Marseille, France\",\n    publisher = \"European Language Resources Association\",\n    url = \"https://aclanthology.org/2020.lrec-1.389/\",\n    pages = \"3181--3188\"\n}\n"
+  },
+  "bond2023japanese": {
+   "label": "Bond & Kuribayashi (2023)",
+   "html": "Francis Bond &amp; Takayuki Kuribayashi (2023). <a href=\"https://aclanthology.org/2023.gwc-1.22/\">The Japanese Wordnet 2.0</a>. In <em>Proceedings of the 12th Global Wordnet Conference</em>. University of the Basque Country, Donostia - San Sebastian, Basque Country. pp. 179–186.",
+   "bibtex": "@inproceedings{bond2023japanese,\n    title = \"The {J}apanese {W}ordnet 2.0\",\n    author = \"Bond, Francis  and\n      Kuribayashi, Takayuki\",\n    editor = \"Rigau, German  and\n      Bond, Francis  and\n      Rademaker, Alexandre\",\n    booktitle = \"Proceedings of the 12th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2023\",\n    address = \"University of the Basque Country, Donostia - San Sebastian, Basque Country\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2023.gwc-1.22/\",\n    doi = \"10.18653/v1/2023.gwc-1.22\",\n    pages = \"179--186\"\n}\n"
+  },
+  "borin2013saldo": {
+   "label": "Borin et al. (2013)",
+   "html": "Lars Borin, Markus Forsberg &amp; Lennart Lönngren (2013). <a href=\"https://doi.org/10.1007/s10579-013-9233-4\">SALDO: a touch of yin to WordNet's yang</a>. <em>Language Resources and Evaluation</em> 47(4): 1191–1211.",
+   "bibtex": "@article{borin2013saldo,\n    title = {{SALDO}: a touch of yin to {W}ord{N}et's yang},\n    author = {Borin, Lars and Forsberg, Markus and L{\\\"o}nngren, Lennart},\n    journal = {Language Resources and Evaluation},\n    volume = {47},\n    number = {4},\n    pages = {1191--1211},\n    year = {2013},\n    doi = {10.1007/s10579-013-9233-4}\n}\n"
+  },
+  "bosch2017strategies": {
+   "label": "Bosch & Griesel (2017)",
+   "html": "Sonja E. Bosch &amp; Marissa Griesel (2017). <a href=\"https://doi.org/10.4102/lit.v38i1.1351\">Strategies for building wordnets for under-resourced languages: The case of African languages</a>. <em>Literator</em> 38(1).",
+   "bibtex": "@article{bosch2017strategies,\n    title = {Strategies for building wordnets for under-resourced languages: The case of {A}frican languages},\n    author = {Bosch, Sonja E. and Griesel, Marissa},\n    journal = {Literator},\n    volume = {38},\n    number = {1},\n    year = {2017},\n    doi = {10.4102/lit.v38i1.1351}\n}\n"
+  },
+  "cibej2023open": {
+   "label": "Čibej et al. (2023)",
+   "html": "Jaka Čibej, Luka Terčon, Simon Krek et al. (2023). <a href=\"http://hdl.handle.net/11356/1888\">Open Slovene WordNet OSWN 1.0</a>. Jožef Stefan Institute. Slovenian language resource repository CLARIN.SI.",
+   "bibtex": "@misc{cibej2023open,\n    title = {Open {S}lovene {W}ord{N}et {OSWN} 1.0},\n    author = {{\\v C}ibej, Jaka and Ter{\\v c}on, Luka and Krek, Simon and Repar, Andra{\\v z} and Novak, Erik and Gantar, Polona and Kosem, Iztok and Arhar Holdt, {\\v S}pela and Dobrovoljc, Kaja and Berginc, Amadea and Hvala, Irena and Klement, Damijan and Kolenc, Manja and Mo{\\v c}nik, Ana and Munda, Tina and Pavlas, David and Pe{\\v c}an, Anamari and Poljak, Aleksandra and Se{\\v c}nik, Davorin and {\\v S}e{\\v s}et, Jure and {\\v S}tumberger, Jan and Toli{\\v c}i{\\v c}, Tina and Trpin, Laura},\n    year = {2023},\n    publisher = {Jo{\\v z}ef Stefan Institute},\n    note = {Slovenian language resource repository {CLARIN.SI}},\n    url = {http://hdl.handle.net/11356/1888}\n}\n"
+  },
+  "depaiva2012openwordnet": {
+   "label": "de Paiva et al. (2012)",
+   "html": "Valeria de Paiva, Alexandre Rademaker &amp; Gerard de Melo (2012). <a href=\"https://aclanthology.org/C12-3044/\">OpenWordNet-PT: An Open Brazilian Wordnet for Reasoning</a>. In <em>Proceedings of COLING 2012: Demonstration Papers</em>. Mumbai, India. pp. 353–360.",
+   "bibtex": "@inproceedings{depaiva2012openwordnet,\n    title = \"{O}pen{W}ord{N}et-{PT}: An Open {B}razilian {W}ordnet for Reasoning\",\n    author = \"de Paiva, Valeria  and\n      Rademaker, Alexandre  and\n      de Melo, Gerard\",\n    editor = \"Kay, Martin  and\n      Boitet, Christian\",\n    booktitle = \"Proceedings of {COLING} 2012: Demonstration Papers\",\n    month = dec,\n    year = \"2012\",\n    address = \"Mumbai, India\",\n    publisher = \"The COLING 2012 Organizing Committee\",\n    url = \"https://aclanthology.org/C12-3044/\",\n    pages = \"353--360\"\n}\n"
+  },
+  "dumitrescu2018rowordnet": {
+   "label": "Dumitrescu et al. (2018)",
+   "html": "Stefan Daniel Dumitrescu, Andrei Marius Avram, Luciana Morogan &amp; Stefan-Adrian Toma (2018). <a href=\"https://doi.org/10.1109/ECAI.2018.8679089\">RoWordNet – A Python API for the Romanian WordNet</a>. In <em>2018 10th International Conference on Electronics, Computers and Artificial Intelligence (ECAI)</em>. pp. 1–6.",
+   "bibtex": "@inproceedings{dumitrescu2018rowordnet,\n    title = {{R}o{W}ord{N}et -- A {P}ython {API} for the {R}omanian {W}ord{N}et},\n    author = {Dumitrescu, Stefan Daniel and Avram, Andrei Marius and Morogan, Luciana and Toma, Stefan-Adrian},\n    booktitle = {2018 10th International Conference on Electronics, Computers and Artificial Intelligence ({ECAI})},\n    year = {2018},\n    publisher = {IEEE},\n    pages = {1--6},\n    doi = {10.1109/ECAI.2018.8679089}\n}\n"
+  },
+  "dzurjuv2011generating": {
+   "label": "Dzurjuv et al. (2011)",
+   "html": "Ondrej Dzurjuv, Ján Genči &amp; Radovan Garabík (2011). <a href=\"https://korpus.sk/wp-content/uploads/uploaded/documents/publications/Proceedings_Slovko_2011.pdf\">Generating Sets of Synonyms between Languages</a>. In <em>Natural Language Processing, Multilinguality: Sixth International Conference (SLOVKO 2011)</em>. Modra, Slovakia. pp. 56–64.",
+   "bibtex": "@inproceedings{dzurjuv2011generating,\n    title = {Generating Sets of Synonyms between Languages},\n    author = {Dzurjuv, Ondrej and Gen{\\v c}i, J{\\'a}n and Garab{\\'\\i}k, Radovan},\n    editor = {Majchr{\\'a}kov{\\'a}, Daniela and Garab{\\'\\i}k, Radovan},\n    booktitle = {Natural Language Processing, Multilinguality: Sixth International Conference ({SLOVKO} 2011)},\n    month = oct,\n    year = {2011},\n    address = {Modra, Slovakia},\n    publisher = {Tribun EU},\n    pages = {56--64},\n    url = {https://korpus.sk/wp-content/uploads/uploaded/documents/publications/Proceedings_Slovko_2011.pdf}\n}\n"
+  },
+  "elkateb2006building": {
+   "label": "Elkateb et al. (2006)",
+   "html": "Sabri Elkateb, William Black, Horacio Rodríguez, Musa Alkhalifa, Piek Vossen, Adam Pease &amp; Christiane Fellbaum (2006). <a href=\"https://aclanthology.org/L06-1504/\">Building a WordNet for Arabic</a>. In <em>Proceedings of the Fifth International Conference on Language Resources and Evaluation (LREC'06)</em>. Genoa, Italy.",
+   "bibtex": "@inproceedings{elkateb2006building,\n    title = \"Building a {W}ord{N}et for {A}rabic\",\n    author = \"Elkateb, Sabri  and\n      Black, William  and\n      Rodr{\\'i}guez, Horacio  and\n      Alkhalifa, Musa  and\n      Vossen, Piek  and\n      Pease, Adam  and\n      Fellbaum, Christiane\",\n    editor = \"Calzolari, Nicoletta  and\n      Choukri, Khalid  and\n      Gangemi, Aldo  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Odijk, Jan  and\n      Tapias, Daniel\",\n    booktitle = \"Proceedings of the Fifth International Conference on Language Resources and Evaluation ({LREC}{'}06)\",\n    month = may,\n    year = \"2006\",\n    address = \"Genoa, Italy\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L06-1504/\"\n}\n"
+  },
+  "fellbaum1998wordnet": {
+   "label": "Fellbaum (1998)",
+   "html": "Christiane Fellbaum (ed.) (1998). <a href=\"https://doi.org/10.7551/mitpress/7287.001.0001\"><em>WordNet: An Electronic Lexical Database</em></a>. The MIT Press. Cambridge, MA.",
+   "bibtex": "@book{fellbaum1998wordnet,\n    title = {{W}ord{N}et: An Electronic Lexical Database},\n    editor = {Fellbaum, Christiane},\n    year = {1998},\n    publisher = {The MIT Press},\n    address = {Cambridge, MA},\n    doi = {10.7551/mitpress/7287.001.0001}\n}\n"
+  },
+  "fiser2012slownet": {
+   "label": "Fišer et al. (2012)",
+   "html": "Darja Fišer, Jernej Novak &amp; Tomaž Erjavec (2012). sloWNet 3.0: development, extension and cleaning. In <em>Proceedings of the 6th Global WordNet Conference (GWC 2012)</em>. Matsue, Japan. pp. 113–117.",
+   "bibtex": "@inproceedings{fiser2012slownet,\n    title = {slo{WN}et 3.0: development, extension and cleaning},\n    author = {Fi{\\v s}er, Darja and Novak, Jernej and Erjavec, Toma{\\v z}},\n    booktitle = {Proceedings of the 6th Global {W}ord{N}et Conference ({GWC} 2012)},\n    year = {2012},\n    address = {Matsue, Japan},\n    pages = {113--117}\n}\n"
+  },
+  "fjeld2009nornet": {
+   "label": "Fjeld & Nygaard (2009)",
+   "html": "Ruth Vatvedt Fjeld &amp; Lars Nygaard (2009). <a href=\"http://hdl.handle.net/10062/9837\">NorNet – a monolingual wordnet of modern Norwegian</a>. In <em>Proceedings of the NODALIDA 2009 workshop WordNets and other Lexical Semantic Resources – between Lexical Semantics, Lexicography, Terminology and Formal Ontologies</em>. Odense, Denmark. pp. 13–16.",
+   "bibtex": "@inproceedings{fjeld2009nornet,\n    title = {{N}or{N}et -- a monolingual wordnet of modern {N}orwegian},\n    author = {Fjeld, Ruth Vatvedt and Nygaard, Lars},\n    editor = {Pedersen, Bolette Sandford and Braasch, Anna and Nimb, Sanni and Fjeld, Ruth Vatvedt},\n    booktitle = {Proceedings of the {NODALIDA} 2009 workshop {W}ord{N}ets and other Lexical Semantic Resources -- between Lexical Semantics, Lexicography, Terminology and Formal Ontologies},\n    series = {NEALT Proceedings Series},\n    volume = {7},\n    year = {2009},\n    address = {Odense, Denmark},\n    pages = {13--16},\n    url = {http://hdl.handle.net/10062/9837}\n}\n"
+  },
+  "franzini2019nunc": {
+   "label": "Franzini et al. (2019)",
+   "html": "Greta Franzini, Andrea Peverelli, Paolo Ruffolo, Marco Passarotti, Helena Sanna, Edoardo Signoroni, Viviana Ventura &amp; Federica Zampedri (2019). <a href=\"https://aclanthology.org/2019.clicit-1.28/\">Nunc Est Aestimandum: Towards an Evaluation of the Latin WordNet</a>. In <em>Proceedings of the Sixth Italian Conference on Computational Linguistics (CLiC-it 2019)</em>. Bari, Italy. pp. 179–186.",
+   "bibtex": "@inproceedings{franzini2019nunc,\n    title = \"Nunc Est Aestimandum: Towards an Evaluation of the {L}atin {W}ord{N}et\",\n    author = \"Franzini, Greta  and\n      Peverelli, Andrea  and\n      Ruffolo, Paolo  and\n      Passarotti, Marco  and\n      Sanna, Helena  and\n      Signoroni, Edoardo  and\n      Ventura, Viviana  and\n      Zampedri, Federica\",\n    editor = \"Bernardi, Raffaella  and\n      Navigli, Roberto  and\n      Semeraro, Giovanni\",\n    booktitle = \"Proceedings of the Sixth {I}talian Conference on Computational Linguistics ({CL}i{C}-it 2019)\",\n    month = nov,\n    year = \"2019\",\n    address = \"Bari, Italy\",\n    publisher = \"CEUR Workshop Proceedings\",\n    url = \"https://aclanthology.org/2019.clicit-1.28/\",\n    pages = \"179--186\"\n}\n"
+  },
+  "garabik2013multilingual": {
+   "label": "Garabík & Pileckytė (2013)",
+   "html": "Radovan Garabík &amp; Indrė Pileckytė (2013). <a href=\"https://korpus.juls.savba.sk/attachments/publications/lithuanian_wordnet_2013.pdf\">From Multilingual Dictionary to Lithuanian WordNet</a>. In <em>Natural Language Processing, Corpus Linguistics, E-learning (SLOVKO 2013)</em>. Lüdenscheid. pp. 74–80.",
+   "bibtex": "@inproceedings{garabik2013multilingual,\n    title = {From Multilingual Dictionary to {L}ithuanian {W}ord{N}et},\n    author = {Garab{\\'\\i}k, Radovan and Pileckyt{\\.e}, Indr{\\.e}},\n    editor = {Gajdo{\\v s}ov{\\'a}, Katar{\\'\\i}na and {\\v Z}{\\'a}kov{\\'a}, Adri{\\'a}na},\n    booktitle = {Natural Language Processing, Corpus Linguistics, E-learning ({SLOVKO} 2013)},\n    year = {2013},\n    publisher = {RAM-Verlag},\n    address = {L{\\\"u}denscheid},\n    pages = {74--80},\n    url = {https://korpus.juls.savba.sk/attachments/publications/lithuanian_wordnet_2013.pdf}\n}\n"
+  },
+  "gomezguinovart2018building": {
+   "label": "Gómez Guinovart & Solla Portela (2018)",
+   "html": "Xavier Gómez Guinovart &amp; Miguel Anxo Solla Portela (2018). <a href=\"https://doi.org/10.1007/s10579-017-9408-5\">Building the Galician wordnet: methods and applications</a>. <em>Language Resources and Evaluation</em> 52(1): 317–339.",
+   "bibtex": "@article{gomezguinovart2018building,\n    title = {Building the {G}alician wordnet: methods and applications},\n    author = {G{\\'o}mez Guinovart, Xavier and Solla Portela, Miguel Anxo},\n    journal = {Language Resources and Evaluation},\n    volume = {52},\n    number = {1},\n    pages = {317--339},\n    year = {2018},\n    doi = {10.1007/s10579-017-9408-5}\n}\n"
+  },
+  "gonzalezagirre2012multilingual": {
+   "label": "Gonzalez-Agirre et al. (2012)",
+   "html": "Aitor Gonzalez-Agirre, Egoitz Laparra &amp; German Rigau (2012). <a href=\"https://aclanthology.org/L12-1128/\">Multilingual Central Repository version 3.0</a>. In <em>Proceedings of the Eighth International Conference on Language Resources and Evaluation (LREC'12)</em>. Istanbul, Turkey. pp. 2525–2529.",
+   "bibtex": "@inproceedings{gonzalezagirre2012multilingual,\n    title = \"Multilingual Central Repository version 3.0\",\n    author = \"Gonzalez-Agirre, Aitor  and\n      Laparra, Egoitz  and\n      Rigau, German\",\n    editor = \"Calzolari, Nicoletta  and\n      Choukri, Khalid  and\n      Declerck, Thierry  and\n      Do{\\u{g}}an, Mehmet U{\\u{g}}ur  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Moreno, Asuncion  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Eighth International Conference on Language Resources and Evaluation ({LREC}'12)\",\n    month = may,\n    year = \"2012\",\n    address = \"Istanbul, Turkey\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L12-1128/\",\n    pages = \"2525--2529\"\n}\n"
+  },
+  "gonzalezagirre2012upgrading": {
+   "label": "Gonzalez-Agirre et al. (2012)",
+   "html": "Aitor Gonzalez-Agirre, Egoitz Laparra &amp; German Rigau (2012). <a href=\"https://adimen.ehu.eus/~rigau/publications/gwc12-glr.pdf\">Multilingual Central Repository version 3.0: upgrading a very large lexical knowledge base</a>. In <em>Proceedings of the 6th Global WordNet Conference (GWC 2012)</em>. Matsue, Japan.",
+   "bibtex": "@inproceedings{gonzalezagirre2012upgrading,\n    title = {Multilingual Central Repository version 3.0: upgrading a very large lexical knowledge base},\n    author = {Gonzalez-Agirre, Aitor and Laparra, Egoitz and Rigau, German},\n    booktitle = {Proceedings of the 6th Global {W}ord{N}et Conference ({GWC} 2012)},\n    month = jan,\n    year = {2012},\n    address = {Matsue, Japan},\n    url = {https://adimen.ehu.eus/~rigau/publications/gwc12-glr.pdf}\n}\n"
+  },
+  "greenhill2026parabank": {
+   "label": "Greenhill et al. (2026)",
+   "html": "Simon J. Greenhill, Wolfgang Barth, Kyla Quinn, Nicholas Evans et al. (2026). <a href=\"https://github.com/SimonGreenhill/pronouns\">Parabank Pronoun Dataset</a>. Version 1.0a.",
+   "bibtex": "@misc{greenhill2026parabank,\n    title = {Parabank Pronoun Dataset},\n    author = {Greenhill, Simon J. and Barth, Wolfgang and Quinn, Kyla and Evans, Nicholas and others},\n    year = {2026},\n    note = {Version 1.0a},\n    url = {https://github.com/SimonGreenhill/pronouns}\n}\n"
+  },
+  "isahara2008development": {
+   "label": "Isahara et al. (2008)",
+   "html": "Hitoshi Isahara, Francis Bond, Kiyotaka Uchimoto, Masao Utiyama &amp; Kyoko Kanzaki (2008). <a href=\"https://aclanthology.org/L08-1269/\">Development of the Japanese WordNet</a>. In <em>Proceedings of the Sixth International Conference on Language Resources and Evaluation (LREC'08)</em>. Marrakech, Morocco.",
+   "bibtex": "@inproceedings{isahara2008development,\n    title = \"Development of the {J}apanese {W}ord{N}et\",\n    author = \"Isahara, Hitoshi  and\n      Bond, Francis  and\n      Uchimoto, Kiyotaka  and\n      Utiyama, Masao  and\n      Kanzaki, Kyoko\",\n    editor = \"Calzolari, Nicoletta  and\n      Choukri, Khalid  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Odijk, Jan  and\n      Piperidis, Stelios  and\n      Tapias, Daniel\",\n    booktitle = \"Proceedings of the Sixth International Conference on Language Resources and Evaluation ({LREC}'08)\",\n    month = may,\n    year = \"2008\",\n    address = \"Marrakech, Morocco\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L08-1269/\"\n}\n"
+  },
+  "khishigsuren2022using": {
+   "label": "Khishigsuren et al. (2022)",
+   "html": "Temuulen Khishigsuren, Gábor Bella, Khuyagbaatar Batsuren et al. (2022). <a href=\"https://aclanthology.org/2022.lrec-1.299/\">Using Linguistic Typology to Enrich Multilingual Lexicons: the Case of Lexical Gaps in Kinship</a>. In <em>Proceedings of the Thirteenth Language Resources and Evaluation Conference</em>. Marseille, France. pp. 2798–2807.",
+   "bibtex": "@inproceedings{khishigsuren2022using,\n    title = \"Using Linguistic Typology to Enrich Multilingual Lexicons: the Case of Lexical Gaps in Kinship\",\n    author = \"Khishigsuren, Temuulen  and\n      Bella, G{\\'a}bor  and\n      Batsuren, Khuyagbaatar  and\n      Freihat, Abed Alhakim  and\n      Chandran Nair, Nandu  and\n      Ganbold, Amarsanaa  and\n      Khalilia, Hadi  and\n      Chandrashekar, Yamini  and\n      Giunchiglia, Fausto\",\n    editor = \"Calzolari, Nicoletta  and\n      B{\\'e}chet, Fr{\\'e}d{\\'e}ric  and\n      Blache, Philippe  and\n      Choukri, Khalid  and\n      Cieri, Christopher  and\n      Declerck, Thierry  and\n      Goggi, Sara  and\n      Isahara, Hitoshi  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Mazo, H{\\'e}l{\\`e}ne  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Thirteenth Language Resources and Evaluation Conference\",\n    month = jun,\n    year = \"2022\",\n    address = \"Marseille, France\",\n    publisher = \"European Language Resources Association\",\n    url = \"https://aclanthology.org/2022.lrec-1.299/\",\n    pages = \"2798--2807\"\n}\n"
+  },
+  "kirillovich2021tatwordnet": {
+   "label": "Kirillovich et al. (2021)",
+   "html": "Alexander Kirillovich, Marat Shaekhov, Alfiya Galieva, Olga Nevzorova, Dmitry Ilvovsky &amp; Natalia Loukachevitch (2021). <a href=\"https://doi.org/10.4230/OASIcs.LDK.2021.16\">TatWordNet: A Linguistic Linked Open Data-Integrated WordNet Resource for Tatar</a>. In <em>3rd Conference on Language, Data and Knowledge (LDK 2021)</em>. pp. 16:1–16:12.",
+   "bibtex": "@inproceedings{kirillovich2021tatwordnet,\n    title = {{T}at{W}ord{N}et: A Linguistic Linked Open Data-Integrated {W}ord{N}et Resource for {T}atar},\n    author = {Kirillovich, Alexander and Shaekhov, Marat and Galieva, Alfiya and Nevzorova, Olga and Ilvovsky, Dmitry and Loukachevitch, Natalia},\n    booktitle = {3rd Conference on Language, Data and Knowledge ({LDK} 2021)},\n    series = {Open Access Series in Informatics (OASIcs)},\n    volume = {93},\n    pages = {16:1--16:12},\n    year = {2021},\n    publisher = {Schloss Dagstuhl -- Leibniz-Zentrum f{\\\"u}r Informatik},\n    doi = {10.4230/OASIcs.LDK.2021.16}\n}\n"
+  },
+  "kratochvil2022abui": {
+   "label": "Kratochvil & Morgado da Costa (2022)",
+   "html": "Frantisek Kratochvil &amp; Luís Morgado da Costa (2022). <a href=\"https://aclanthology.org/2022.fieldmatters-1.7/\">Abui Wordnet: Using a Toolbox Dictionary to develop a wordnet for a low-resource language</a>. In <em>Proceedings of the First Workshop on NLP applications to field linguistics</em>. Gyeongju, Republic of Korea. pp. 54–63.",
+   "bibtex": "@inproceedings{kratochvil2022abui,\n    title = \"{A}bui {W}ordnet: Using a Toolbox Dictionary to develop a wordnet for a low-resource language\",\n    author = \"Kratochvil, Frantisek  and\n      Morgado da Costa, Lu{\\'i}s\",\n    editor = \"Serikov, Oleg  and\n      Voloshina, Ekaterina  and\n      Postnikova, Anna  and\n      Klyachko, Elena  and\n      Neminova, Ekaterina  and\n      Vylomova, Ekaterina  and\n      Shavrina, Tatiana  and\n      Ferrand, Eric Le  and\n      Malykh, Valentin  and\n      Tyers, Francis  and\n      Arkhangelskiy, Timofey  and\n      Mikhailov, Vladislav  and\n      Fenogenova, Alena\",\n    booktitle = \"Proceedings of the First Workshop on {NLP} applications to field linguistics\",\n    month = oct,\n    year = \"2022\",\n    address = \"Gyeongju, Republic of Korea\",\n    publisher = \"International Conference on Computational Linguistics\",\n    url = \"https://aclanthology.org/2022.fieldmatters-1.7/\",\n    pages = \"54--63\"\n}\n"
+  },
+  "linden2010finnwordnet": {
+   "label": "Lindén & Carlson (2010)",
+   "html": "Krister Lindén &amp; Lauri Carlson (2010). <a href=\"https://doi.org/10.7146/ln.v0i17.18627\">FinnWordNet – WordNet på finska via översättning</a>. <em>LexicoNordica</em> 17: 119–140.",
+   "bibtex": "@article{linden2010finnwordnet,\n    title = {{F}inn{W}ord{N}et -- {W}ord{N}et p{\\aa} finska via {\\\"o}vers{\\\"a}ttning},\n    author = {Lind{\\'e}n, Krister and Carlson, Lauri},\n    journal = {LexicoNordica},\n    volume = {17},\n    pages = {119--140},\n    year = {2010},\n    doi = {10.7146/ln.v0i17.18627}\n}\n"
+  },
+  "loukachevitch2016creating": {
+   "label": "Loukachevitch et al. (2016)",
+   "html": "Natalia V. Loukachevitch, German Lashevich, Anastasia A. Gerasimova, Vladimir V. Ivanov &amp; Boris V. Dobrov (2016). Creating Russian WordNet by Conversion. In <em>Computational Linguistics and Intellectual Technologies: Proceedings of the International Conference “Dialogue 2016”</em>. Moscow, Russia. pp. 405–415.",
+   "bibtex": "@inproceedings{loukachevitch2016creating,\n    title = {Creating {R}ussian {W}ord{N}et by Conversion},\n    author = {Loukachevitch, Natalia V. and Lashevich, German and Gerasimova, Anastasia A. and Ivanov, Vladimir V. and Dobrov, Boris V.},\n    booktitle = {Computational Linguistics and Intellectual Technologies: Proceedings of the International Conference ``Dialogue 2016''},\n    year = {2016},\n    address = {Moscow, Russia},\n    pages = {405--415}\n}\n"
+  },
+  "loukachevitch2019linking": {
+   "label": "Loukachevitch & Gerasimova (2019)",
+   "html": "Natalia Loukachevitch &amp; Anastasia Gerasimova (2019). <a href=\"https://aclanthology.org/2019.gwc-1.9/\">Linking Russian Wordnet RuWordNet to WordNet</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 64–71.",
+   "bibtex": "@inproceedings{loukachevitch2019linking,\n    title = \"Linking {R}ussian {W}ordnet {R}u{W}ord{N}et to {W}ord{N}et\",\n    author = \"Loukachevitch, Natalia  and\n      Gerasimova, Anastasia\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.9/\",\n    doi = \"10.18653/v1/2019.gwc-1.9\",\n    pages = \"64--71\"\n}\n"
+  },
+  "mambrini2021interlinking": {
+   "label": "Mambrini et al. (2021)",
+   "html": "Francesco Mambrini, Marco Passarotti, Eleonora Litta &amp; Giovanni Moretti (2021). <a href=\"https://doi.org/10.3233/SSW210032\">Interlinking Valency Frames and WordNet Synsets in the LiLa Knowledge Base of Linguistic Resources for Latin</a>. In <em>Further with Knowledge Graphs</em>.",
+   "bibtex": "@incollection{mambrini2021interlinking,\n    title = {Interlinking Valency Frames and {W}ord{N}et Synsets in the {L}i{L}a Knowledge Base of Linguistic Resources for {L}atin},\n    author = {Mambrini, Francesco and Passarotti, Marco and Litta, Eleonora and Moretti, Giovanni},\n    booktitle = {Further with Knowledge Graphs},\n    series = {Studies on the Semantic Web},\n    year = {2021},\n    publisher = {IOS Press},\n    doi = {10.3233/SSW210032}\n}\n"
+  },
+  "maudslay2026cygnet": {
+   "label": "Maudslay & Bond (2026)",
+   "html": "Rowan Hall Maudslay &amp; Francis Bond (2026). <a href=\"https://aclanthology.org/2026.lrec-1.628/\">Cygnet: Refactoring the Open Multilingual Wordnet</a>. In <em>Proceedings of the Fifteenth Language Resources and Evaluation Conference</em>. Palma de Mallorca, Spain. pp. 7905–7917.",
+   "bibtex": "@inproceedings{maudslay2026cygnet,\n    title = \"Cygnet: Refactoring the Open Multilingual {W}ordnet\",\n    author = \"Maudslay, Rowan Hall  and\n      Bond, Francis\",\n    editor = \"Piperidis, Stelios  and\n      Bel, N{\\'u}ria  and\n      van den Heuvel, Henk  and\n      Ide, Nancy  and\n      Krek, Simon  and\n      Toral, Antonio\",\n    booktitle = \"Proceedings of the Fifteenth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2026\",\n    address = \"Palma de Mallorca, Spain\",\n    publisher = \"ELRA Language Resource Association\",\n    url = \"https://aclanthology.org/2026.lrec-1.628/\",\n    doi = \"10.63317/2v96snyewr2h\",\n    pages = \"7905--7917\"\n}\n"
+  },
+  "maziarz2016plwordnet": {
+   "label": "Maziarz et al. (2016)",
+   "html": "Marek Maziarz, Maciej Piasecki, Ewa Rudnicka, Stan Szpakowicz &amp; Paweł Kędzia (2016). <a href=\"https://aclanthology.org/C16-1213/\">plWordNet 3.0 – a Comprehensive Lexical-Semantic Resource</a>. In <em>Proceedings of COLING 2016, the 26th International Conference on Computational Linguistics: Technical Papers</em>. Osaka, Japan. pp. 2259–2268.",
+   "bibtex": "@inproceedings{maziarz2016plwordnet,\n    title = \"pl{W}ord{N}et 3.0 {--} a Comprehensive Lexical-Semantic Resource\",\n    author = \"Maziarz, Marek  and\n      Piasecki, Maciej  and\n      Rudnicka, Ewa  and\n      Szpakowicz, Stan  and\n      K{\\k{e}}dzia, Pawe{\\l}\",\n    editor = \"Matsumoto, Yuji  and\n      Prasad, Rashmi\",\n    booktitle = \"Proceedings of {COLING} 2016, the 26th International Conference on Computational Linguistics: Technical Papers\",\n    month = dec,\n    year = \"2016\",\n    address = \"Osaka, Japan\",\n    publisher = \"The COLING 2016 Organizing Committee\",\n    url = \"https://aclanthology.org/C16-1213/\",\n    pages = \"2259--2268\"\n}\n"
+  },
+  "mccrae2019english": {
+   "label": "McCrae et al. (2019)",
+   "html": "John P. McCrae, Alexandre Rademaker, Francis Bond, Ewa Rudnicka &amp; Christiane Fellbaum (2019). <a href=\"https://aclanthology.org/2019.gwc-1.31/\">English WordNet 2019 – An Open-Source WordNet for English</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 245–252.",
+   "bibtex": "@inproceedings{mccrae2019english,\n    title = \"{E}nglish {W}ord{N}et 2019 {--} An Open-Source {W}ord{N}et for {E}nglish\",\n    author = \"McCrae, John P.  and\n      Rademaker, Alexandre  and\n      Bond, Francis  and\n      Rudnicka, Ewa  and\n      Fellbaum, Christiane\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.31/\",\n    doi = \"10.18653/v1/2019.gwc-1.31\",\n    pages = \"245--252\"\n}\n"
+  },
+  "mccrae2020english": {
+   "label": "McCrae et al. (2020)",
+   "html": "John P. McCrae, Alexandre Rademaker, Ewa Rudnicka &amp; Francis Bond (2020). <a href=\"https://aclanthology.org/2020.mmw-1.3/\">English WordNet 2020: Improving and Extending a WordNet for English using an Open-Source Methodology</a>. In <em>Proceedings of the LREC 2020 Workshop on Multimodal Wordnets (MMW2020)</em>. Marseille, France. pp. 14–19.",
+   "bibtex": "@inproceedings{mccrae2020english,\n    title = \"{E}nglish {W}ord{N}et 2020: Improving and Extending a {W}ord{N}et for {E}nglish using an Open-Source Methodology\",\n    author = \"McCrae, John P.  and\n      Rademaker, Alexandre  and\n      Rudnicka, Ewa  and\n      Bond, Francis\",\n    editor = \"Declerk, Thierry  and\n      Gonzalez-Dios, Itziar  and\n      Rigau, German\",\n    booktitle = \"Proceedings of the {LREC} 2020 Workshop on Multimodal Wordnets ({MMW}2020)\",\n    month = may,\n    year = \"2020\",\n    address = \"Marseille, France\",\n    publisher = \"The European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/2020.mmw-1.3/\",\n    pages = \"14--19\"\n}\n"
+  },
+  "mihaltz2008methods": {
+   "label": "Miháltz et al. (2008)",
+   "html": "Márton Miháltz, Csaba Hatvani, Judit Kuti, György Szarvas, János Csirik, Gábor Prószéky &amp; Tamás Váradi (2008). Methods and Results of the Hungarian WordNet Project. In <em>Proceedings of the Fourth Global WordNet Conference (GWC 2008)</em>. Szeged, Hungary. pp. 311–321.",
+   "bibtex": "@inproceedings{mihaltz2008methods,\n    title = {Methods and Results of the {H}ungarian {W}ord{N}et Project},\n    author = {Mih{\\'a}ltz, M{\\'a}rton and Hatvani, Csaba and Kuti, Judit and Szarvas, Gy{\\\"o}rgy and Csirik, J{\\'a}nos and Pr{\\'o}sz{\\'e}ky, G{\\'a}bor and V{\\'a}radi, Tam{\\'a}s},\n    pages = {311--321},\n    booktitle = {Proceedings of the Fourth Global {W}ord{N}et Conference ({GWC} 2008)},\n    editor = {Tan{\\'a}cs, Attila and Csendes, D{\\'o}ra and Vincze, Veronika and Fellbaum, Christiane and Vossen, Piek},\n    month = jan,\n    year = {2008},\n    address = {Szeged, Hungary},\n    publisher = {University of Szeged, Department of Informatics}\n}\n"
+  },
+  "minozzi2017latin": {
+   "label": "Minozzi (2017)",
+   "html": "Stefano Minozzi (2017). <a href=\"https://doi.org/10.14277/6969-182-9/ANT-14-10\">Latin WordNet, una rete di conoscenza semantica per il latino e alcune ipotesi di utilizzo nel campo dell'information retrieval</a>. In <em>Strumenti digitali e collaborativi per le Scienze dell'Antichità</em>. Venezia. pp. 123–134.",
+   "bibtex": "@incollection{minozzi2017latin,\n    title = {{L}atin {W}ord{N}et, una rete di conoscenza semantica per il latino e alcune ipotesi di utilizzo nel campo dell'information retrieval},\n    author = {Minozzi, Stefano},\n    editor = {Mastandrea, Paolo},\n    booktitle = {Strumenti digitali e collaborativi per le Scienze dell'Antichit{\\`a}},\n    series = {Antichistica},\n    volume = {14},\n    year = {2017},\n    publisher = {Edizioni Ca' Foscari},\n    address = {Venezia},\n    pages = {123--134},\n    doi = {10.14277/6969-182-9/ANT-14-10}\n}\n"
+  },
+  "moeljadi2020building": {
+   "label": "Moeljadi & Aminullah (2020)",
+   "html": "David Moeljadi &amp; Zakariya Pamuji Aminullah (2020). <a href=\"https://aclanthology.org/2020.lrec-1.359/\">Building the Old Javanese Wordnet</a>. In <em>Proceedings of the Twelfth Language Resources and Evaluation Conference</em>. Marseille, France. pp. 2940–2946.",
+   "bibtex": "@inproceedings{moeljadi2020building,\n    title = \"Building the Old {J}avanese {W}ordnet\",\n    author = \"Moeljadi, David  and\n      Aminullah, Zakariya Pamuji\",\n    editor = \"Calzolari, Nicoletta  and\n      B{\\'e}chet, Fr{\\'e}d{\\'e}ric  and\n      Blache, Philippe  and\n      Choukri, Khalid  and\n      Cieri, Christopher  and\n      Declerck, Thierry  and\n      Goggi, Sara  and\n      Isahara, Hitoshi  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Mazo, H{\\'e}l{\\`e}ne  and\n      Moreno, Asuncion  and\n      Odijk, Jan  and\n      Piperidis, Stelios\",\n    booktitle = \"Proceedings of the Twelfth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2020\",\n    address = \"Marseille, France\",\n    publisher = \"European Language Resources Association\",\n    url = \"https://aclanthology.org/2020.lrec-1.359/\",\n    pages = \"2940--2946\"\n}\n"
+  },
+  "noor2011creating": {
+   "label": "Noor et al. (2011)",
+   "html": "Nurril Hirfana Bte Mohamed Noor, Suerya Sapuan &amp; Francis Bond (2011). <a href=\"https://aclanthology.org/Y11-1027/\">Creating the Open Wordnet Bahasa</a>. In <em>Proceedings of the 25th Pacific Asia Conference on Language, Information and Computation</em>. Singapore. pp. 255–264.",
+   "bibtex": "@inproceedings{noor2011creating,\n    title = \"Creating the Open {W}ordnet {B}ahasa\",\n    author = \"Noor, Nurril Hirfana Bte Mohamed  and\n      Sapuan, Suerya  and\n      Bond, Francis\",\n    editor = \"Gao, Helena Hong  and\n      Dong, Minghui\",\n    booktitle = \"Proceedings of the 25th Pacific {A}sia Conference on Language, Information and Computation\",\n    month = dec,\n    year = \"2011\",\n    address = \"Singapore\",\n    publisher = \"Institute of Digital Enhancement of Cognitive Processing, Waseda University\",\n    url = \"https://aclanthology.org/Y11-1027/\",\n    pages = \"255--264\"\n}\n"
+  },
+  "oliver2015automatic": {
+   "label": "Oliver et al. (2015)",
+   "html": "Antoni Oliver, Krešimir Šojat &amp; Matea Srebačić (2015). Automatic Expansion of Croatian Wordnet. In <em>Proceedings of the 29th CALS International Conference “Applied Linguistic Research and Methodology”</em>. Zadar, Croatia.",
+   "bibtex": "@inproceedings{oliver2015automatic,\n    title = {Automatic Expansion of {C}roatian {W}ordnet},\n    author = {Oliver, Antoni and {\\v S}ojat, Kre{\\v s}imir and Sreba{\\v c}i{\\'c}, Matea},\n    booktitle = {Proceedings of the 29th {CALS} International Conference ``Applied Linguistic Research and Methodology''},\n    year = {2015},\n    address = {Zadar, Croatia}\n}\n"
+  },
+  "oliver2015enlarging": {
+   "label": "Oliver et al. (2015)",
+   "html": "Antoni Oliver, Krešimir Šojat &amp; Matea Srebačić (2015). <a href=\"https://aclanthology.org/R15-1063/\">Enlarging the Croatian WordNet with WN-Toolkit and Cro-Deriv</a>. In <em>Proceedings of the International Conference Recent Advances in Natural Language Processing</em>. Hissar, Bulgaria. pp. 480–487.",
+   "bibtex": "@inproceedings{oliver2015enlarging,\n    title = \"Enlarging the {C}roatian {W}ord{N}et with {WN}-Toolkit and Cro-Deriv\",\n    author = \"Oliver, Antoni  and\n      {\\v{S}}ojat, Kre{\\v{s}}imir  and\n      Sreba{\\v{c}}i{\\'c}, Matea\",\n    editor = \"Mitkov, Ruslan  and\n      Angelova, Galia  and\n      Bontcheva, Kalina\",\n    booktitle = \"Proceedings of the International Conference Recent Advances in Natural Language Processing\",\n    month = sep,\n    year = \"2015\",\n    address = \"Hissar, Bulgaria\",\n    publisher = \"INCOMA Ltd. Shoumen, BULGARIA\",\n    url = \"https://aclanthology.org/R15-1063/\",\n    pages = \"480--487\"\n}\n"
+  },
+  "orav2018estonian": {
+   "label": "Orav et al. (2018)",
+   "html": "Heili Orav, Kadri Vare &amp; Sirli Zupping (2018). <a href=\"https://aclanthology.org/2018.gwc-1.42/\">Estonian Wordnet: Current State and Future Prospects</a>. In <em>Proceedings of the 9th Global Wordnet Conference</em>. Nanyang Technological University (NTU), Singapore. pp. 347–351.",
+   "bibtex": "@inproceedings{orav2018estonian,\n    title = \"{E}stonian {W}ordnet: Current State and Future Prospects\",\n    author = \"Orav, Heili  and\n      Vare, Kadri  and\n      Zupping, Sirli\",\n    editor = \"Bond, Francis  and\n      Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 9th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2018\",\n    address = \"Nanyang Technological University (NTU), Singapore\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2018.gwc-1.42/\",\n    doi = \"10.18653/v1/2018.gwc-1.42\",\n    pages = \"347--351\"\n}\n"
+  },
+  "ordan2007hebrew": {
+   "label": "Ordan & Wintner (2007)",
+   "html": "Noam Ordan &amp; Shuly Wintner (2007). Hebrew WordNet: a test case of aligning lexical databases across languages. <em>International Journal of Translation</em> 19(1): 39–58.",
+   "bibtex": "@article{ordan2007hebrew,\n    title = {{H}ebrew {W}ord{N}et: a test case of aligning lexical databases across languages},\n    author = {Ordan, Noam and Wintner, Shuly},\n    journal = {International Journal of Translation},\n    volume = {19},\n    number = {1},\n    pages = {39--58},\n    year = {2007}\n}\n"
+  },
+  "oregan2016lemongawn": {
+   "label": "O'Regan et al. (2016)",
+   "html": "Jim O'Regan, Kevin Scannell &amp; Elaine Uí Dhonnchadha (2016). <a href=\"http://www.lrec-conf.org/proceedings/lrec2016/workshops/LREC2016Workshop-LDL2016_Proceedings.pdf\">lemonGAWN: WordNet Gaeilge as Linked Data</a>. In <em>Proceedings of the LREC 2016 Workshop LDL 2016 – 5th Workshop on Linked Data in Linguistics</em>. Portorož, Slovenia. pp. 36–40.",
+   "bibtex": "@inproceedings{oregan2016lemongawn,\n    title = {lemon{GAWN}: {W}ord{N}et {G}aeilge as Linked Data},\n    author = {O'Regan, Jim and Scannell, Kevin and U{\\'\\i} Dhonnchadha, Elaine},\n    booktitle = {Proceedings of the {LREC} 2016 Workshop {LDL} 2016 -- 5th Workshop on Linked Data in Linguistics},\n    month = may,\n    year = {2016},\n    address = {Portoro{\\v z}, Slovenia},\n    pages = {36--40},\n    url = {http://www.lrec-conf.org/proceedings/lrec2016/workshops/LREC2016Workshop-LDL2016_Proceedings.pdf}\n}\n"
+  },
+  "paikens2023latvian": {
+   "label": "Paikens et al. (2023)",
+   "html": "Peteris Paikens, Agute Klints, Ilze Lokmane, Lauma Pretkalniņa, Laura Rituma, Madara Stāde &amp; Laine Strankale (2023). <a href=\"https://aclanthology.org/2023.gwc-1.23/\">Latvian WordNet</a>. In <em>Proceedings of the 12th Global Wordnet Conference</em>. University of the Basque Country, Donostia - San Sebastian, Basque Country. pp. 187–196.",
+   "bibtex": "@inproceedings{paikens2023latvian,\n    title = \"{L}atvian {W}ord{N}et\",\n    author = \"Paikens, Peteris  and\n      Klints, Agute  and\n      Lokmane, Ilze  and\n      Pretkalni{\\c{n}}a, Lauma  and\n      Rituma, Laura  and\n      St{\\={a}}de, Madara  and\n      Strankale, Laine\",\n    editor = \"Rigau, German  and\n      Bond, Francis  and\n      Rademaker, Alexandre\",\n    booktitle = \"Proceedings of the 12th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2023\",\n    address = \"University of the Basque Country, Donostia - San Sebastian, Basque Country\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2023.gwc-1.23/\",\n    doi = \"10.18653/v1/2023.gwc-1.23\",\n    pages = \"187--196\"\n}\n"
+  },
+  "passmore2023kinbank": {
+   "label": "Passmore et al. (2023)",
+   "html": "Sam Passmore, Wolfgang Barth, Simon J. Greenhill et al. (2023). <a href=\"https://doi.org/10.1371/journal.pone.0283218\">Kinbank: A global database of kinship terminology</a>. <em>PLOS ONE</em> 18(5): e0283218.",
+   "bibtex": "@article{passmore2023kinbank,\n    title = {Kinbank: A global database of kinship terminology},\n    author = {Passmore, Sam and Barth, Wolfgang and Greenhill, Simon J. and Quinn, Kyla and Sheard, Catherine and Argyriou, Paraskevi and Birchall, Joshua and Bowern, Claire and Calladine, Jasmine and Deb, Angarika and Diederen, Anouk and Mets{\\\"a}ranta, Niklas P. and Araujo, Luis Henrique and Schembri, Rhiannon and Hickey-Hall, Jo and Honkola, Terhi and Mitchell, Alice and Poole, Lucy and R{\\'a}cz, P{\\'e}ter M. and Roberts, Sean G. and Ross, Robert M. and Thomas-Colquhoun, Ewan and Evans, Nicholas and Jordan, Fiona M.},\n    journal = {PLOS ONE},\n    volume = {18},\n    number = {5},\n    pages = {e0283218},\n    year = {2023},\n    doi = {10.1371/journal.pone.0283218}\n}\n"
+  },
+  "pedersen2009dannet": {
+   "label": "Pedersen et al. (2009)",
+   "html": "Bolette Sandford Pedersen, Sanni Nimb, Jørg Asmussen, Nicolai Hartvig Sørensen, Lars Trap-Jensen &amp; Henrik Lorentzen (2009). <a href=\"https://doi.org/10.1007/s10579-009-9092-1\">DanNet: the challenge of compiling a wordnet for Danish by reusing a monolingual dictionary</a>. <em>Language Resources and Evaluation</em> 43(3): 269–299.",
+   "bibtex": "@article{pedersen2009dannet,\n    title = {{D}an{N}et: the challenge of compiling a wordnet for {D}anish by reusing a monolingual dictionary},\n    author = {Pedersen, Bolette Sandford and Nimb, Sanni and Asmussen, J{\\o}rg and S{\\o}rensen, Nicolai Hartvig and Trap-Jensen, Lars and Lorentzen, Henrik},\n    journal = {Language Resources and Evaluation},\n    volume = {43},\n    number = {3},\n    pages = {269--299},\n    year = {2009},\n    doi = {10.1007/s10579-009-9092-1}\n}\n"
+  },
+  "pianta2002multiwordnet": {
+   "label": "Pianta et al. (2002)",
+   "html": "Emanuele Pianta, Luisa Bentivogli &amp; Christian Girardi (2002). MultiWordNet: Developing an Aligned Multilingual Database. In <em>Proceedings of the First International Conference on Global WordNet</em>. Mysore, India. pp. 293–302.",
+   "bibtex": "@inproceedings{pianta2002multiwordnet,\n    title = {{M}ulti{W}ord{N}et: Developing an Aligned Multilingual Database},\n    author = {Pianta, Emanuele and Bentivogli, Luisa and Girardi, Christian},\n    booktitle = {Proceedings of the First International Conference on Global {W}ord{N}et},\n    month = jan,\n    year = {2002},\n    address = {Mysore, India},\n    pages = {293--302}\n}\n"
+  },
+  "piasecki2009wordnet": {
+   "label": "Piasecki et al. (2009)",
+   "html": "Maciej Piasecki, Stanisław Szpakowicz &amp; Bartosz Broda (2009). <em>A Wordnet from the Ground Up</em>. Oficyna Wydawnicza Politechniki Wrocławskiej. Wrocław.",
+   "bibtex": "@book{piasecki2009wordnet,\n    title = {A {W}ordnet from the Ground Up},\n    author = {Piasecki, Maciej and Szpakowicz, Stanis{\\l}aw and Broda, Bartosz},\n    year = {2009},\n    publisher = {Oficyna Wydawnicza Politechniki Wroc{\\l}awskiej},\n    address = {Wroc{\\l}aw}\n}\n"
+  },
+  "pociello2011methodology": {
+   "label": "Pociello et al. (2011)",
+   "html": "Elisabete Pociello, Eneko Agirre &amp; Izaskun Aldezabal (2011). <a href=\"https://doi.org/10.1007/s10579-010-9131-y\">Methodology and construction of the Basque WordNet</a>. <em>Language Resources and Evaluation</em> 45(2): 121–142.",
+   "bibtex": "@article{pociello2011methodology,\n    title = {Methodology and construction of the {B}asque {W}ord{N}et},\n    author = {Pociello, Elisabete and Agirre, Eneko and Aldezabal, Izaskun},\n    journal = {Language Resources and Evaluation},\n    volume = {45},\n    number = {2},\n    pages = {121--142},\n    year = {2011},\n    doi = {10.1007/s10579-010-9131-y}\n}\n"
+  },
+  "postma2016open": {
+   "label": "Postma et al. (2016)",
+   "html": "Marten Postma, Emiel van Miltenburg, Roxane Segers, Anneleen Schoen &amp; Piek Vossen (2016). <a href=\"https://aclanthology.org/2016.gwc-1.43/\">Open Dutch WordNet</a>. In <em>Proceedings of the 8th Global WordNet Conference (GWC)</em>. Bucharest, Romania. pp. 302–310.",
+   "bibtex": "@inproceedings{postma2016open,\n    title = \"Open {D}utch {W}ord{N}et\",\n    author = \"Postma, Marten  and\n      van Miltenburg, Emiel  and\n      Segers, Roxane  and\n      Schoen, Anneleen  and\n      Vossen, Piek\",\n    editor = \"Fellbaum, Christiane  and\n      Vossen, Piek  and\n      Mititelu, Verginica Barbu  and\n      Forascu, Corina\",\n    booktitle = \"Proceedings of the 8th Global {W}ord{N}et Conference ({GWC})\",\n    month = jan,\n    year = \"2016\",\n    address = \"Bucharest, Romania\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2016.gwc-1.43/\",\n    doi = \"10.18653/v1/2016.gwc-1.43\",\n    pages = \"302--310\"\n}\n"
+  },
+  "rademaker2019completing": {
+   "label": "Rademaker et al. (2019)",
+   "html": "Alexandre Rademaker, Bruno Cuconato, Alessandra Cid, Alexandre Tessarollo &amp; Henrique Andrade (2019). <a href=\"https://aclanthology.org/2019.gwc-1.48/\">Completing the Princeton Annotated Gloss Corpus Project</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 378–386.",
+   "bibtex": "@inproceedings{rademaker2019completing,\n    title = \"Completing the {P}rinceton Annotated Gloss Corpus Project\",\n    author = \"Rademaker, Alexandre  and\n      Cuconato, Bruno  and\n      Cid, Alessandra  and\n      Tessarollo, Alexandre  and\n      Andrade, Henrique\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.48/\",\n    doi = \"10.18653/v1/2019.gwc-1.48\",\n    pages = \"378--386\"\n}\n"
+  },
+  "rademaker2023semantic": {
+   "label": "Rademaker et al. (2023)",
+   "html": "Alexandre Rademaker, Abhishek Basu &amp; Rajkiran Veluri (2023). <a href=\"https://aclanthology.org/2023.gwc-1.30/\">Semantic Parsing and Sense Tagging the Princeton WordNet Gloss Corpus</a>. In <em>Proceedings of the 12th Global Wordnet Conference</em>. University of the Basque Country, Donostia - San Sebastian, Basque Country. pp. 243–253.",
+   "bibtex": "@inproceedings{rademaker2023semantic,\n    title = \"Semantic Parsing and Sense Tagging the {P}rinceton {W}ord{N}et Gloss Corpus\",\n    author = \"Rademaker, Alexandre  and\n      Basu, Abhishek  and\n      Veluri, Rajkiran\",\n    editor = \"Rigau, German  and\n      Bond, Francis  and\n      Rademaker, Alexandre\",\n    booktitle = \"Proceedings of the 12th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2023\",\n    address = \"University of the Basque Country, Donostia - San Sebastian, Basque Country\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2023.gwc-1.30/\",\n    doi = \"10.18653/v1/2023.gwc-1.30\",\n    pages = \"243--253\"\n}\n"
+  },
+  "raffaelli2008building": {
+   "label": "Raffaelli et al. (2008)",
+   "html": "Ida Raffaelli, Marko Tadić, Božo Bekavac &amp; Željko Agić (2008). Building Croatian WordNet. In <em>Proceedings of the Fourth Global WordNet Conference (GWC 2008)</em>. Szeged, Hungary. pp. 349–359.",
+   "bibtex": "@inproceedings{raffaelli2008building,\n    title = {Building {C}roatian {W}ord{N}et},\n    author = {Raffaelli, Ida and Tadi{\\'c}, Marko and Bekavac, Bo{\\v z}o and Agi{\\'c}, {\\v Z}eljko},\n    pages = {349--359},\n    booktitle = {Proceedings of the Fourth Global {W}ord{N}et Conference ({GWC} 2008)},\n    editor = {Tan{\\'a}cs, Attila and Csendes, D{\\'o}ra and Vincze, Veronika and Fellbaum, Christiane and Vossen, Piek},\n    month = jan,\n    year = {2008},\n    address = {Szeged, Hungary},\n    publisher = {University of Szeged, Department of Informatics}\n}\n"
+  },
+  "roventini2000italwordnet": {
+   "label": "Roventini et al. (2000)",
+   "html": "Adriana Roventini, Antonietta Alonge, Nicoletta Calzolari, Bernardo Magnini &amp; Francesca Bertagna (2000). <a href=\"https://aclanthology.org/L00-1093/\">ItalWordNet: a Large Semantic Database for Italian</a>. In <em>Proceedings of the Second International Conference on Language Resources and Evaluation (LREC'00)</em>. Athens, Greece.",
+   "bibtex": "@inproceedings{roventini2000italwordnet,\n    title = \"{I}tal{W}ord{N}et: a Large Semantic Database for {I}talian\",\n    author = \"Roventini, Adriana  and\n      Alonge, Antonietta  and\n      Calzolari, Nicoletta  and\n      Magnini, Bernardo  and\n      Bertagna, Francesca\",\n    editor = \"Gavrilidou, M.  and\n      Carayannis, G.  and\n      Markantonatou, S.  and\n      Piperidis, S.  and\n      Stainhauer, G.\",\n    booktitle = \"Proceedings of the Second International Conference on Language Resources and Evaluation ({LREC}{'}00)\",\n    month = may,\n    year = \"2000\",\n    address = \"Athens, Greece\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L00-1093/\"\n}\n"
+  },
+  "ruci2008current": {
+   "label": "Ruci (2008)",
+   "html": "Ervin Ruci (2008). <a href=\"http://fjalnet.com/technicalreportalbanet.pdf\">On the current state of Albanet and related applications</a>. Technical report, University of Vlora.",
+   "bibtex": "@techreport{ruci2008current,\n    title = {On the current state of {A}lbanet and related applications},\n    author = {Ruci, Ervin},\n    institution = {University of Vlora},\n    year = {2008},\n    url = {http://fjalnet.com/technicalreportalbanet.pdf}\n}\n"
+  },
+  "sagot2008building": {
+   "label": "Sagot & Fišer (2008)",
+   "html": "Benoît Sagot &amp; Darja Fišer (2008). <a href=\"https://hal.archives-ouvertes.fr/inria-00614708\">Building a free French wordnet from multilingual resources</a>. In <em>Proceedings of the OntoLex 2008 Workshop</em>. Marrakech, Morocco.",
+   "bibtex": "@inproceedings{sagot2008building,\n    title = {Building a free {F}rench wordnet from multilingual resources},\n    author = {Sagot, Beno{\\^\\i}t and Fi{\\v s}er, Darja},\n    booktitle = {Proceedings of the {O}nto{L}ex 2008 Workshop},\n    month = may,\n    year = {2008},\n    address = {Marrakech, Morocco},\n    url = {https://hal.archives-ouvertes.fr/inria-00614708}\n}\n"
+  },
+  "seah2014annotation": {
+   "label": "Seah & Bond (2014)",
+   "html": "Yu Jie Seah &amp; Francis Bond (2014). Annotation of Pronouns in a Multilingual Corpus of Mandarin Chinese, English and Japanese. In <em>Proceedings of the 10th Joint ISO-ACL SIGSEM Workshop on Interoperable Semantic Annotation (ISA-10)</em>. Reykjavik, Iceland. pp. 82–87.",
+   "bibtex": "@inproceedings{seah2014annotation,\n    title = {Annotation of Pronouns in a Multilingual Corpus of {M}andarin {C}hinese, {E}nglish and {J}apanese},\n    author = {Seah, Yu Jie and Bond, Francis},\n    booktitle = {Proceedings of the 10th Joint {ISO}-{ACL} {SIGSEM} Workshop on Interoperable Semantic Annotation ({ISA}-10)},\n    month = may,\n    year = {2014},\n    address = {Reykjavik, Iceland},\n    pages = {82--87}\n}\n"
+  },
+  "siegel2021odenet": {
+   "label": "Siegel & Bond (2021)",
+   "html": "Melanie Siegel &amp; Francis Bond (2021). <a href=\"https://aclanthology.org/2021.gwc-1.22/\">OdeNet: Compiling a GermanWordNet from other Resources</a>. In <em>Proceedings of the 11th Global Wordnet Conference</em>. University of South Africa (UNISA). pp. 192–198.",
+   "bibtex": "@inproceedings{siegel2021odenet,\n    title = \"{O}de{N}et: Compiling a {G}erman{W}ord{N}et from other Resources\",\n    author = \"Siegel, Melanie  and\n      Bond, Francis\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 11th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2021\",\n    address = \"University of South Africa (UNISA)\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2021.gwc-1.22/\",\n    doi = \"10.18653/v1/2021.gwc-1.22\",\n    pages = \"192--198\"\n}\n"
+  },
+  "siegel2023ukrainian": {
+   "label": "Siegel et al. (2023)",
+   "html": "Melanie Siegel, Maksym Vakulenko &amp; Jonathan Baum (2023). <a href=\"https://aclanthology.org/2023.konvens-main.12/\">Towards UkrainianWordNet: Incorporation of an Existing Thesaurus in the Domain of Physics</a>. In <em>Proceedings of the 19th Conference on Natural Language Processing (KONVENS 2023)</em>. Ingolstadt, Germany. pp. 121–126.",
+   "bibtex": "@inproceedings{siegel2023ukrainian,\n    title = \"Towards {U}krainian{W}ord{N}et: Incorporation of an Existing Thesaurus in the Domain of Physics\",\n    author = \"Siegel, Melanie  and\n      Vakulenko, Maksym  and\n      Baum, Jonathan\",\n    editor = \"Georges, Munir  and\n      Herygers, Aaricia  and\n      Friedrich, Annemarie  and\n      Roth, Benjamin\",\n    booktitle = \"Proceedings of the 19th Conference on Natural Language Processing ({KONVENS} 2023)\",\n    month = sep,\n    year = \"2023\",\n    address = \"Ingolstadt, Germany\",\n    publisher = \"Association for Computational Lingustics\",\n    url = \"https://aclanthology.org/2023.konvens-main.12/\",\n    pages = \"121--126\"\n}\n"
+  },
+  "sigmundsson1985islensk": {
+   "label": "Sigmundsson (1985)",
+   "html": "Svavar Sigmundsson (ed.) (1985). <em>Íslensk samheitaorðabók</em>. Styrktarsjóður Þórbergs Þórðarsonar og Margrétar Jónsdóttur, Háskóli Íslands. Reykjavík.",
+   "bibtex": "@book{sigmundsson1985islensk,\n    title = {{\\'I}slensk samheitaor{\\dh}ab{\\'o}k},\n    editor = {Sigmundsson, Svavar},\n    year = {1985},\n    publisher = {Styrktarsj{\\'o}{\\dh}ur {\\TH}{\\'o}rbergs {\\TH}{\\'o}r{\\dh}arsonar og Margr{\\'e}tar J{\\'o}nsd{\\'o}ttur, H{\\'a}sk{\\'o}li {\\'I}slands},\n    address = {Reykjav{\\'\\i}k}\n}\n"
+  },
+  "simov2010constructing": {
+   "label": "Simov & Osenova (2010)",
+   "html": "Kiril Simov &amp; Petya Osenova (2010). <a href=\"https://aclanthology.org/L10-1586/\">Constructing of an Ontology-based Lexicon for Bulgarian</a>. In <em>Proceedings of the Seventh International Conference on Language Resources and Evaluation (LREC'10)</em>. Valletta, Malta.",
+   "bibtex": "@inproceedings{simov2010constructing,\n    title = \"Constructing of an Ontology-based Lexicon for {B}ulgarian\",\n    author = \"Simov, Kiril  and\n      Osenova, Petya\",\n    editor = \"Calzolari, Nicoletta  and\n      Choukri, Khalid  and\n      Maegaard, Bente  and\n      Mariani, Joseph  and\n      Odijk, Jan  and\n      Piperidis, Stelios  and\n      Rosner, Mike  and\n      Tapias, Daniel\",\n    booktitle = \"Proceedings of the Seventh International Conference on Language Resources and Evaluation ({LREC}'10)\",\n    month = may,\n    year = \"2010\",\n    address = \"Valletta, Malta\",\n    publisher = \"European Language Resources Association (ELRA)\",\n    url = \"https://aclanthology.org/L10-1586/\"\n}\n"
+  },
+  "simov2023recent": {
+   "label": "Simov & Osenova (2023)",
+   "html": "Kiril Simov &amp; Petya Osenova (2023). <a href=\"https://aclanthology.org/2023.gwc-1.27/\">Recent Developments in BTB-WordNet</a>. In <em>Proceedings of the 12th Global Wordnet Conference</em>. University of the Basque Country, Donostia - San Sebastian, Basque Country. pp. 220–227.",
+   "bibtex": "@inproceedings{simov2023recent,\n    title = \"Recent Developments in {BTB}-{W}ord{N}et\",\n    author = \"Simov, Kiril  and\n      Osenova, Petya\",\n    editor = \"Rigau, German  and\n      Bond, Francis  and\n      Rademaker, Alexandre\",\n    booktitle = \"Proceedings of the 12th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2023\",\n    address = \"University of the Basque Country, Donostia - San Sebastian, Basque Country\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2023.gwc-1.27/\",\n    doi = \"10.18653/v1/2023.gwc-1.27\",\n    pages = \"220--227\"\n}\n"
+  },
+  "sio2019building": {
+   "label": "Sio & Morgado Da Costa (2019)",
+   "html": "Joanna Ut-Seong Sio &amp; Luis Morgado Da Costa (2019). <a href=\"https://aclanthology.org/2019.gwc-1.26/\">Building the Cantonese Wordnet</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 206–215.",
+   "bibtex": "@inproceedings{sio2019building,\n    title = \"Building the {C}antonese {W}ordnet\",\n    author = \"Sio, Joanna Ut-Seong  and\n      Morgado Da Costa, Luis\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.26/\",\n    doi = \"10.18653/v1/2019.gwc-1.26\",\n    pages = \"206--215\"\n}\n"
+  },
+  "slaughter2019making": {
+   "label": "Slaughter et al. (2019)",
+   "html": "Laura Slaughter, Luis Morgado Da Costa, So Miyagawa, Marco Büchler, Amir Zeldes &amp; Heike Behlmer (2019). <a href=\"https://aclanthology.org/2019.gwc-1.21/\">The Making of Coptic Wordnet</a>. In <em>Proceedings of the 10th Global Wordnet Conference</em>. Wroclaw, Poland. pp. 166–175.",
+   "bibtex": "@inproceedings{slaughter2019making,\n    title = \"The Making of {C}optic {W}ordnet\",\n    author = {Slaughter, Laura  and\n      Morgado Da Costa, Luis  and\n      Miyagawa, So  and\n      B{\\\"u}chler, Marco  and\n      Zeldes, Amir  and\n      Behlmer, Heike},\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 10th Global {W}ordnet Conference\",\n    month = jul,\n    year = \"2019\",\n    address = \"Wroclaw, Poland\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2019.gwc-1.21/\",\n    doi = \"10.18653/v1/2019.gwc-1.21\",\n    pages = \"166--175\"\n}\n"
+  },
+  "thoongsup2009thai": {
+   "label": "Thoongsup et al. (2009)",
+   "html": "Sareewan Thoongsup, Thatsanee Charoenporn, Kergrit Robkop, Tan Sinthurahat, Chumpol Mokarat, Virach Sornlertlamvanich &amp; Hitoshi Isahara (2009). <a href=\"https://aclanthology.org/W09-3420/\">Thai WordNet Construction</a>. In <em>Proceedings of the 7th Workshop on Asian Language Resources (ALR7)</em>. Suntec, Singapore. pp. 139–144.",
+   "bibtex": "@inproceedings{thoongsup2009thai,\n    title = \"{T}hai {W}ord{N}et Construction\",\n    author = \"Thoongsup, Sareewan  and\n      Charoenporn, Thatsanee  and\n      Robkop, Kergrit  and\n      Sinthurahat, Tan  and\n      Mokarat, Chumpol  and\n      Sornlertlamvanich, Virach  and\n      Isahara, Hitoshi\",\n    editor = \"Riza, Hammam  and\n      Sornlertlamvanich, Virach\",\n    booktitle = \"Proceedings of the 7th Workshop on {A}sian Language Resources ({ALR}7)\",\n    month = aug,\n    year = \"2009\",\n    address = \"Suntec, Singapore\",\n    publisher = \"Association for Computational Linguistics\",\n    url = \"https://aclanthology.org/W09-3420/\",\n    pages = \"139--144\"\n}\n"
+  },
+  "toral2010rejuvenating": {
+   "label": "Toral et al. (2010)",
+   "html": "Antonio Toral, Stefania Bracale, Monica Monachini &amp; Claudia Soria (2010). Rejuvenating the Italian WordNet: upgrading, standardising, extending. In <em>Proceedings of the 5th Global WordNet Conference (GWC 2010)</em>. Mumbai, India.",
+   "bibtex": "@inproceedings{toral2010rejuvenating,\n    title = {Rejuvenating the {I}talian {W}ord{N}et: upgrading, standardising, extending},\n    author = {Toral, Antonio and Bracale, Stefania and Monachini, Monica and Soria, Claudia},\n    editor = {Bhattacharyya, Pushpak and Fellbaum, Christiane and Vossen, Piek},\n    booktitle = {Proceedings of the 5th Global {W}ord{N}et Conference ({GWC} 2010)},\n    year = {2010},\n    address = {Mumbai, India}\n}\n"
+  },
+  "tufis2008romanian": {
+   "label": "Tufiş et al. (2008)",
+   "html": "Dan Tufiş, Radu Ion, Luigi Bozianu, Alexandru Ceauşu &amp; Dan Ştefănescu (2008). Romanian WordNet: Current State, New Applications and Prospects. In <em>Proceedings of the Fourth Global WordNet Conference (GWC 2008)</em>. Szeged, Hungary. pp. 441–452.",
+   "bibtex": "@inproceedings{tufis2008romanian,\n    title = {{R}omanian {W}ord{N}et: Current State, New Applications and Prospects},\n    author = {Tufi{\\c s}, Dan and Ion, Radu and Bozianu, Luigi and Ceau{\\c s}u, Alexandru and {\\c S}tef{\\u a}nescu, Dan},\n    pages = {441--452},\n    booktitle = {Proceedings of the Fourth Global {W}ord{N}et Conference ({GWC} 2008)},\n    editor = {Tan{\\'a}cs, Attila and Csendes, D{\\'o}ra and Vincze, Veronika and Fellbaum, Christiane and Vossen, Piek},\n    month = jan,\n    year = {2008},\n    address = {Szeged, Hungary},\n    publisher = {University of Szeged, Department of Informatics}\n}\n"
+  },
+  "tufis2015lexical": {
+   "label": "Tufiş & Barbu Mititelu (2015)",
+   "html": "Dan Tufiş &amp; Verginica Barbu Mititelu (2015). <a href=\"https://doi.org/10.1007/978-3-319-08043-7_27\">The Lexical Ontology for Romanian</a>. In <em>Language Production, Cognition, and the Lexicon</em>. pp. 491–504.",
+   "bibtex": "@incollection{tufis2015lexical,\n    title = {The Lexical Ontology for {R}omanian},\n    author = {Tufi{\\c s}, Dan and Barbu Mititelu, Verginica},\n    editor = {Gala, N{\\'u}ria and Rapp, Reinhard and Bel-Enguix, Gemma},\n    booktitle = {Language Production, Cognition, and the Lexicon},\n    series = {Text, Speech and Language Technology},\n    volume = {48},\n    year = {2015},\n    publisher = {Springer},\n    pages = {491--504},\n    doi = {10.1007/978-3-319-08043-7_27}\n}\n"
+  },
+  "wang2013building": {
+   "label": "Wang & Bond (2013)",
+   "html": "Shan Wang &amp; Francis Bond (2013). <a href=\"https://aclanthology.org/W13-4302/\">Building the Chinese Open Wordnet (COW): Starting from Core Synsets</a>. In <em>Proceedings of the 11th Workshop on Asian Language Resources</em>. Nagoya, Japan. pp. 10–18.",
+   "bibtex": "@inproceedings{wang2013building,\n    title = \"Building the {C}hinese Open {W}ordnet ({COW}): Starting from Core Synsets\",\n    author = \"Wang, Shan  and\n      Bond, Francis\",\n    editor = \"Bhattacharyya, Pushpak  and\n      Choi, Key-Sun\",\n    booktitle = \"Proceedings of the 11th Workshop on {A}sian Language Resources\",\n    month = oct,\n    year = \"2013\",\n    address = \"Nagoya, Japan\",\n    publisher = \"Asian Federation of Natural Language Processing\",\n    url = \"https://aclanthology.org/W13-4302/\",\n    pages = \"10--18\"\n}\n"
+  },
+  "white2021hmong": {
+   "label": "White (2021)",
+   "html": "Nathan M. White (2021). <a href=\"https://doi.org/10.25903/f5rd-s089\"><em>The Hmong Language of North Queensland</em></a>. PhD thesis, James Cook University.",
+   "bibtex": "@phdthesis{white2021hmong,\n    title = {The {H}mong Language of {N}orth {Q}ueensland},\n    author = {White, Nathan M.},\n    school = {James Cook University},\n    year = {2021},\n    doi = {10.25903/f5rd-s089}\n}\n"
+  }
+ },
+ "resources": {
+  "cili": [
+   "bond2016cili"
+  ],
+  "glosstag": [
+   "rademaker2019completing",
+   "rademaker2023semantic"
+  ]
+ }
+}

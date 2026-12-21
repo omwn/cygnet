@@ -32,18 +32,9 @@
 
   "footer": "<em><a href='https://omwn.org/'>An Open Multilingual Wordnet project</a></em>",
 
-  "citations": [
-    {
-      "key": "Maudslay & Bond (2026)",
-      "text": "Rowan Hall Maudslay &amp; Francis Bond (2026). <a href='https://aclanthology.org/2026.lrec-1.628/'>Cygnet: Refactoring the Open Multilingual Wordnet</a>. In <em>Proceedings of the Fifteenth Language Resources and Evaluation Conference (LREC 2026)</em>. Palma de Mallorca. pp. 7905–7917.",
-      "bibtex": "@inproceedings{maudslay-bond-2026-cygnet,\n    title = \"Cygnet: Refactoring the Open Multilingual {W}ordnet\",\n    author = \"Maudslay, Rowan Hall  and\n      Bond, Francis\",\n    editor = \"Piperidis, Stelios  and\n      Bel, N{\\'u}ria  and\n      van den Heuvel, Henk  and\n      Ide, Nancy  and\n      Krek, Simon  and\n      Toral, Antonio\",\n    booktitle = \"Proceedings of the Fifteenth Language Resources and Evaluation Conference\",\n    month = may,\n    year = \"2026\",\n    address = \"Palma de Mallorca, Spain\",\n    publisher = \"ELRA Language Resource Association\",\n    url = \"https://aclanthology.org/2026.lrec-1.628/\",\n    doi = \"10.63317/2v96snyewr2h\",\n    pages = \"7905--7917\"\n}\n\n"
-    }
-  ],
+  "citations": ["maudslay2026cygnet"],
 
-  "publications": [
-    "Francis Bond &amp; Ryan Foster (2013). <a href='https://aclanthology.org/P13-1133/'>Linking and extending an open multilingual wordnet</a>. In <em>Proceedings of the 51st Annual Meeting of the Association for Computational Linguistics (ACL 2013)</em>. Sofia. pp. 1352–1362.",
-    "Francis Bond &amp; Kyonghee Paik (2012). A survey of wordnets and their licenses. In <em>Proceedings of the 6th Global WordNet Conference (GWC 2012)</em>. Matsue. pp. 64–71."
-  ],
+  "publications": ["bond2013linking", "bond2012survey"],
 
   "python": {
     "package": "cyg",

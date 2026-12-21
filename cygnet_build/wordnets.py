@@ -50,6 +50,15 @@ Keys of a table:
     (plWordNet's ``attribute`` joins nouns to adjectives that describe
     them, not adjectives to the property they are a value of).  The
     cleaning log counts what was left out.  Optional.
+``publications``
+    The keys (in ``publications.bib``) of what to cite for the source, the
+    main one first.  Optional.  Step 1 records them with the lexicons it
+    finds in the source (``sources.json``), and Step 5 gives them to those
+    resources in the site's data; the databases do not have them.
+
+A ``[[resource]]`` table gives the ``publications`` of a resource that is not
+downloaded from here (CILI, GlossTag), by its
+``code``, the id the site lists it under.
 
 Languages are read from the files themselves, and a multi-lexicon release
 (one concepts lexicon with language ``mul`` and one lexicon per language)
@@ -76,7 +85,9 @@ from cygnet_build.languages import LanguageCodeError, normalise_language
 OLD_MUL_KEY = 'mul'
 # gloss_language for a source that labels the language of every gloss itself.
 LABELLED = 'labelled'
-_KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes', 'drop_relations'}
+_KEYS = {'url', 'gloss_language', 'language', 'truncated_suffixes', 'drop_relations',
+         'publications'}
+_RESOURCE_KEYS = {'code', 'publications'}
 
 
 @dataclass(frozen=True)
@@ -94,6 +105,7 @@ class WordnetSource:
         drop_relations: Relation types of the source to leave out.
         old_key: The language key an entry of the older format is listed
             under ('mul' for a multi-lexicon release); None in the new one.
+        publications: Keys of publications.bib to cite for it.
     """
 
     url: str
@@ -102,6 +114,7 @@ class WordnetSource:
     truncated_suffixes: tuple[str, ...] = ()
     drop_relations: frozenset[str] = frozenset()
     old_key: str | None = None
+    publications: tuple[str, ...] = ()
 
 
 def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource]:
@@ -137,8 +150,10 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
             if isinstance(dropped, str) or not all(isinstance(r, str) and r for r in dropped):
                 raise ValueError(f'{name}: wordnet {i}: drop_relations must be a list of strings')
             sources.append(WordnetSource(url, gloss_language, entry.get('language'),
-                                         tuple(suffixes), frozenset(dropped)))
-        others = set(data) - {'wordnet'}
+                                         tuple(suffixes), frozenset(dropped),
+                                         publications=_publications(
+                                             entry, f'{name}: wordnet {i} ({url})')))
+        others = set(data) - {'wordnet', 'resource'}
         if others:
             raise ValueError(f'{name}: unexpected keys beside [[wordnet]]: {sorted(others)}')
         return sources
@@ -155,6 +170,41 @@ def parse_wordnets(text: str, name: str = 'wordnets.toml') -> list[WordnetSource
         for url in urls:
             sources.append(WordnetSource(url, old_key=key))
     return sources
+
+
+def _publications(entry: dict, where: str) -> tuple[str, ...]:
+    """The publications of a [[wordnet]] or [[resource]] table.
+
+    Raises:
+        ValueError: If they are not a list of keys.
+    """
+    keys = entry.get('publications', [])
+    if not isinstance(keys, list) or not all(isinstance(k, str) and k for k in keys):
+        raise ValueError(f'{where}: publications must be a list of keys of publications.bib')
+    return tuple(keys)
+
+
+def resource_publications(text: str, name: str = 'wordnets.toml') -> dict[str, tuple[str, ...]]:
+    """The publications of the [[resource]] tables of a wordnets.toml text,
+    by code.
+
+    Raises:
+        ValueError: For a table with an unknown key or no code, or a code
+            given twice.
+    """
+    found: dict[str, tuple[str, ...]] = {}
+    for i, entry in enumerate(tomllib.loads(text).get('resource', []), 1):
+        where = f'{name}: resource {i}'
+        unknown = set(entry) - _RESOURCE_KEYS
+        if unknown:
+            raise ValueError(f'{where} has unknown keys {sorted(unknown)}')
+        code = entry.get('code')
+        if not isinstance(code, str) or not code:
+            raise ValueError(f'{where} has no code')
+        if code in found:
+            raise ValueError(f'{name}: resource {code!r} is given twice')
+        found[code] = _publications(entry, where)
+    return found
 
 
 def _gloss_language(code: object, where: str) -> str:

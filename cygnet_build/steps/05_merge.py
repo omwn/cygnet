@@ -333,7 +333,7 @@ def main() -> None:
           f'{packs["ids"]["records"]:,} key(s), {packs["ids"]["bytes"] / 1e6:.1f} MB')
 
     print('\nPhase 12: Writing build manifest and relations.json...')
-    builder.write_manifest(data_dir, build_version, packs, files)
+    builder.write_manifest(data_dir, build_version, packs, files, input_dir / SOURCES_NAME)
     write_web_relations(args.web_dir / 'relations.json')
     print(f'  build version {build_version}')
 
