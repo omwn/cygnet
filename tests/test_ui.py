@@ -4764,6 +4764,35 @@ class TestPhone:
         content = phone.locator('meta[name="viewport"]').get_attribute('content')
         assert 'width=device-width' in content and 'initial-scale=1' in content
 
+    def test_the_results_count_is_close_under_the_header(self, phone: Page):
+        _search(phone, 'dog')
+        expect(phone.locator('.sense-box').first).to_be_visible(timeout=_SEARCH_TIMEOUT)
+        header = _box(phone, 'header')
+        count = _box(phone, '[data-testid="results-count"]')
+        results = _box(phone, '.sr-results')
+        gap_above = count['y'] - (header['y'] + header['height'])
+        gap_below = results['y'] - (count['y'] + count['height'])
+        assert 8 <= gap_above <= 24, (gap_above, gap_below)
+        assert gap_below <= gap_above
+
+    def test_the_header_stays_at_the_top(self, phone: Page):
+        _phone_tab(phone, 'About')
+        expect(phone.locator('[data-testid="about-wordnets"]')).to_be_attached(timeout=10_000)
+        phone.evaluate('window.scrollTo(0, 400)')
+        phone.wait_for_function('window.scrollY > 0')
+        assert _box(phone, 'header')['y'] == 0
+        expect(phone.locator('input[placeholder*="word"]')).to_be_in_viewport()
+
+    def test_a_section_scrolled_to_is_below_the_header(self, phone: Page):
+        _phone_tab(phone, 'Data')
+        phone.locator('[data-testid="data-download"] a', has_text='the list of wordnets').tap()
+        expect(phone.locator('[data-testid="about-wordnets"]')).to_be_in_viewport(timeout=5_000)
+        header = _box(phone, 'header')
+        assert _box(phone, '[data-testid="about-wordnets"]')['y'] >= header['y'] + header['height']
+        phone.evaluate("document.getElementById('wordnets').scrollIntoView()")
+        header = _box(phone, 'header')
+        assert _box(phone, '[data-testid="about-wordnets"]')['y'] >= header['y'] + header['height']
+
     def test_the_menu_opens_a_tab_and_closes(self, phone: Page):
         _phone_tab(phone, 'About')
         expect(phone.locator('h2', has_text='About')).to_be_visible()

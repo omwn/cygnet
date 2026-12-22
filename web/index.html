@@ -56,6 +56,9 @@
 
         /* Phones (narrower than Tailwind's sm, 640px). */
         @media (max-width: 639px) {
+            /* The header (one line, 61px) stays at the top: what is scrolled
+               to stops below it. */
+            html { scroll-padding-top: 61px; }
             /* 16px text in fields: iOS zooms into anything smaller. */
             input, select, textarea { font-size: 16px !important; }
             /* Primary controls are at least 44px square to tap. */
@@ -4920,7 +4923,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
 
             return (
                 <div className="min-h-screen bg-slate-50 flex flex-col">
-                    <header className="bg-white border-b border-slate-200 relative sm:sticky top-0 z-10">
+                    <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
                         {/* One row on a wide screen: the title, the tabs, the search box (with
                             Help inside it) and Settings, then the logo on the right.  Narrower,
                             it wraps: the title and the logo, then the tabs, then the search box.
@@ -5291,7 +5294,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                         )}
 
                                         {!loadingResults && currentSearch && !searchFailed && searchNote && (
-                                            <div id="search-note" className="mt-4 text-sm text-slate-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <div id="search-note" className="mb-3 text-sm text-slate-700 bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
                                                 {searchNote.kind === 'forms' && <span>
                                                     {searchNote.total.toLocaleString()} forms match; showing the first {searchNote.shown.toLocaleString()}.
                                                     Narrow the pattern, or filter by language in ⚙ Settings.
@@ -5324,7 +5327,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                             const nLangs = Object.keys(groupedByLanguageAndPos).length;
                                             const showHint = filteredResults.length > 100 && (languageFilter.size === 0 || classFilter.size === 0);
                                             return (<>
-                                            <div className="mt-4 mb-1 flex items-center gap-3 flex-wrap">
+                                            <div className="mb-1 flex items-center gap-3 flex-wrap" data-testid="results-count">
                                                 <span className="text-sm text-slate-500">
                                                     {filteredResults.length.toLocaleString()} {filteredResults.length === 1 ? 'result' : 'results'}
                                                     {' across '}{nLangs} {nLangs === 1 ? 'language' : 'languages'}
