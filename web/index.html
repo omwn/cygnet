@@ -2564,17 +2564,31 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 onClick={e => { if (isNewTabClick(e)) return; e.preventDefault(); onOpen(page.slug); }}>{children || page.name}</a>;
         }
 
-        // One class of the library: what it is, how to get one, and every
-        // property and method of it, in sections, with examples.
+        // The badge of a member that is not a method: what kind of thing it is.
+        const MEMBER_BADGES = { property: 'property', field: 'field', value: 'member', constant: 'constant', error: 'exception' };
+
+        // One class of the library (or the module, "cyg"): what it is, how to
+        // get one, and every member of it, in sections, with examples.  The
+        // name of a class that has a page links to it, wherever it is: in a
+        // type, a note, or <code> in a description.
         function PythonClassPage({ docs, slug, docsUrl, onOpen, onBack }) {
             const page = docs?.classes.find(c => c.slug === slug);
             const back = <button onClick={onBack} className="text-sm text-indigo-600 hover:underline mb-4">← Back to Data</button>;
             if (docs === undefined) return <p className="text-slate-600">Loading…</p>;
             if (!page) return <div>{back}<p className="text-slate-600">There is no such page.</p></div>;
-            // A type, with the classes that have pages linked to them.
+            const pageOf = (name) => { const target = docs.classes.find(c => c.name === name); return target !== page ? target : undefined; };
+            // Plain text (a type, a note), with the classes that have pages linked.
             const typeOf = (type) => type.split(/\b(\w+)\b/).map((part, i) => {
-                const target = docs.classes.find(c => c.name === part);
-                return target && target !== page ? <ClassLink key={i} page={target} onOpen={onOpen} /> : part;
+                const target = pageOf(part);
+                return target ? <ClassLink key={i} page={target} onOpen={onOpen} /> : part;
+            });
+            // Sanitised HTML, with <code>Name</code> (or Name.member, cyg.Name) of a
+            // class that has a page linked to the page.
+            const linked = (text, className) => sanitiseHtml(text).split(/<code>([\w.]+(?:\(\))?)<\/code>/).map((part, i) => {
+                if (i % 2 === 0) return part && <span key={i} className={className} dangerouslySetInnerHTML={{ __html: part }} />;
+                const names = part.replace(/\(\)$/, '').split('.');
+                const target = pageOf(names.find(n => n !== 'cyg' && pageOf(n)) ?? names[0]);
+                return target ? <ClassLink key={i} page={target} onOpen={onOpen}><code>{part}</code></ClassLink> : <code key={i}>{part}</code>;
             });
             const html = (text) => ({ __html: sanitiseHtml(text) });
             const list = (title, items) => items && (
@@ -2582,7 +2596,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     <span className="text-xs font-semibold text-slate-500">{title}</span>
                     <ul className="ml-4 space-y-1">
                         {items.map(([name, text]) => (
-                            <li key={name}><code className="text-xs font-semibold text-slate-800">{name}</code>: <span dangerouslySetInnerHTML={html(text)} /></li>
+                            <li key={name}><code className="text-xs font-semibold text-slate-800">{name}</code>: {linked(text)}</li>
                         ))}
                     </ul>
                 </div>
@@ -2592,24 +2606,16 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             return (
                 <div data-testid="python-class" data-class={page.name} className="python-doc">
                     {back}
-                    <nav aria-label="Classes" className="flex flex-wrap gap-2 mb-4" data-testid="python-classes">
-                        {docs.classes.map(c => (
-                            <ClassLink key={c.slug} page={c} onOpen={onOpen} aria-current={c === page ? 'page' : undefined}
-                                className={`tap px-3 py-1.5 rounded-lg border text-sm font-medium ${c === page
-                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                                    : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:border-slate-300'}`} />
-                        ))}
-                    </nav>
                     <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">{page.name}</h2>
                     <div className="space-y-6">
                         <div className={card}>
-                            <p className="text-sm text-slate-700 mb-4" dangerouslySetInnerHTML={html(page.summary)} />
-                            <h3 className="text-base font-semibold text-slate-900 mb-2">Getting one</h3>
-                            <CopyBox text={docs.setup + '\n\n' + page.get} testid="python-get" label={`Copy: getting a ${page.name}`} />
+                            <p className="text-sm text-slate-700 mb-4">{linked(page.summary)}</p>
+                            <h3 className="text-base font-semibold text-slate-900 mb-2">{page.get_title || 'Getting one'}</h3>
+                            <CopyBox text={[page.setup ?? docs.setup, page.get].filter(Boolean).join('\n\n')} testid="python-get" label={`Copy: ${page.get_title || `getting a ${page.name}`}`} />
                         </div>
                         <div className={card} data-testid="python-contents">
                             <h3 className="text-base font-semibold text-slate-900 mb-2">Contents</h3>
-                            <p className="text-sm text-slate-600 mb-2">All {count} properties and methods.  A property has no parentheses.</p>
+                            <p className="text-sm text-slate-600 mb-2">All {count} members.  A method has parentheses; the others do not.</p>
                             <ul className="text-sm space-y-1.5">
                                 {page.sections.map((s, i) => (
                                     <li key={i} className="wrap-anywhere">
@@ -2618,7 +2624,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                             <React.Fragment key={m.name}>
                                                 {j > 0 && ', '}
                                                 <button type="button" onClick={() => document.getElementById(`member-${m.name}`)?.scrollIntoView({ block: 'start' })}
-                                                    className="font-mono text-xs text-indigo-600 hover:underline">{m.name}{m.kind === 'method' && '()'}</button>
+                                                    className="font-mono text-xs text-indigo-600 hover:underline">{m.name}{(m.kind === 'method' || m.kind === 'function') && '()'}</button>
                                             </React.Fragment>
                                         ))}
                                     </li>
@@ -2628,20 +2634,23 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                         {page.sections.map((s, i) => (
                             <section key={i} className={card} data-testid="python-section">
                                 <h3 className="text-base font-semibold text-slate-900 mb-1">{s.title}</h3>
-                                {s.note && <p className="text-sm text-slate-600 mb-2">{s.note}</p>}
+                                {s.note && <p className="text-sm text-slate-600 mb-2">{typeOf(s.note)}</p>}
                                 <dl className="divide-y divide-slate-100">
                                     {s.members.map(m => (
                                         <div key={m.name} id={`member-${m.name}`} data-member={m.name} className="py-3 scroll-mt-4">
                                             <dt className="font-mono text-sm text-slate-900 wrap-anywhere">
                                                 <span className="font-semibold">{m.name}</span>
-                                                {m.kind === 'method' && <span className="text-slate-600">({m.params.join(', ')})</span>}
-                                                <span className="text-slate-500"> → {typeOf(m.type)}</span>
-                                                {m.kind === 'property' && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-sans text-slate-600">property</span>}
+                                                {m.params && <span className="text-slate-600">({m.params.map((p, j) => <React.Fragment key={j}>{j > 0 && ', '}{typeOf(p)}</React.Fragment>)})</span>}
+                                                {m.kind === 'error' && <span className="text-slate-600">({typeOf(m.type)})</span>}
+                                                {m.value !== undefined
+                                                    ? <span className="text-slate-500"> = {m.value}</span>
+                                                    : m.kind !== 'error' && <span className="text-slate-500"> → {typeOf(m.type)}</span>}
+                                                {MEMBER_BADGES[m.kind] && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-sans text-slate-600">{MEMBER_BADGES[m.kind]}</span>}
                                             </dt>
                                             <dd className="mt-1 text-sm text-slate-700 wrap-anywhere">
-                                                {m.text.map((t, j) => <p key={j} className={j ? 'mt-1.5' : ''} dangerouslySetInnerHTML={html(t)} />)}
+                                                {m.text.map((t, j) => <p key={j} className={j ? 'mt-1.5' : ''}>{linked(t)}</p>)}
                                                 {list('Arguments', m.args)}
-                                                {m.returns && <p className="mt-1.5"><span className="text-xs font-semibold text-slate-500">Returns</span> <span dangerouslySetInnerHTML={html(m.returns)} /></p>}
+                                                {m.returns && <p className="mt-1.5"><span className="text-xs font-semibold text-slate-500">Returns</span> {linked(m.returns)}</p>}
                                                 {list('Raises', m.raises)}
                                             </dd>
                                         </div>
@@ -2652,7 +2661,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                         ))}
                         {docsUrl && (
                             <p className="text-sm text-slate-600">
-                                The <a href={docsUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">library's documentation</a> has the rest: searching with Cygnet, and the smaller classes (Gloss, Wordform, Relation and others).
+                                The <a href={docsUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">library's documentation</a> has more: how the database is found, downloaded and kept up to date.
                             </p>
                         )}
                     </div>
@@ -6472,22 +6481,34 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                             <div className="mt-5" data-testid="python-class-links">
                                                 <h4 className="text-sm font-semibold text-slate-900 mb-1">The main classes</h4>
                                                 <p className="text-sm text-slate-600 mb-2">Every property and method of each, with examples:</p>
-                                                <ul className="grid gap-3 sm:grid-cols-3">
-                                                    {pythonDocs.classes.map(c => (
+                                                <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-group="main">
+                                                    {pythonDocs.classes.filter(c => c.group === 'main').map(c => (
                                                         <li key={c.slug}>
                                                             <ClassLink page={c} onOpen={setPythonDoc}
-                                                                className="block rounded-lg border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40">
+                                                                className="block h-full rounded-lg border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50/40">
                                                                 <span className="font-mono text-sm font-semibold text-indigo-700">{c.name}</span>
                                                                 <span className="block text-xs text-slate-600 mt-0.5">{c.brief}</span>
                                                             </ClassLink>
                                                         </li>
                                                     ))}
                                                 </ul>
+                                                {pythonDocs.classes.some(c => c.group !== 'main') && (<>
+                                                    <h4 className="text-sm font-semibold text-slate-900 mt-4 mb-1">The others</h4>
+                                                    <p className="text-sm text-slate-600 mb-2">What the main classes give, and the module itself:</p>
+                                                    <ul className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 text-sm" data-group="other">
+                                                        {pythonDocs.classes.filter(c => c.group !== 'main').map(c => (
+                                                            <li key={c.slug}>
+                                                                <ClassLink page={c} onOpen={setPythonDoc} className="font-mono font-semibold text-indigo-700 hover:underline" />
+                                                                <span className="text-slate-600">: {c.brief}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                </>)}
                                             </div>
                                         )}
                                         {py.docs && (
                                             <p className="text-sm text-slate-600 mt-4">
-                                                The <a href={py.docs} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">library's documentation</a> has the rest: every relation, lexemes and wordforms, examples, pronunciations and pictograms, and how the database is found and updated.
+                                                The <a href={py.docs} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">library's documentation</a> has more: how the database is found, downloaded and kept up to date.
                                             </p>
                                         )}
                                     </div>

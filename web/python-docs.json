@@ -2,8 +2,306 @@
  "setup": "from cyg import Cygnet\n\ndb = Cygnet()",
  "classes": [
   {
+   "name": "Cygnet",
+   "slug": "cygnet",
+   "group": "main",
+   "brief": "The database: searches, lookups by index, and what is in it.",
+   "summary": "A <strong>Cygnet</strong> is the database, open: every concept, lexeme and sense comes from it.  <code>Cygnet()</code> downloads the newest release the first time, keeps it in your cache directory, and checks for a newer one at most once a day.",
+   "get": "db = Cygnet()                        # the newest release (downloaded the first time)\ndb = Cygnet(version=\"2026.12.22\")    # one release\ndb = Cygnet(\"my/cygnet.db\")          # a file of your own (or set CYG_DB)",
+   "sections": [
+    {
+     "title": "Searches",
+     "members": [
+      {
+       "name": "concepts",
+       "kind": "method",
+       "type": "list[Concept]",
+       "text": [
+        "Find concepts, by their lexemes' forms and languages, by class and by being core."
+       ],
+       "args": [
+        [
+         "form",
+         "A written form (exact, case-sensitive match) of one of the concept's lexemes."
+        ],
+        [
+         "langs",
+         "A language code or codes the lexeme must be in."
+        ],
+        [
+         "pos",
+         "The concept's class (<code>\"noun\"</code> or <code>Class.NOUN</code>, ...)."
+        ],
+        [
+         "startswith",
+         "A prefix of a written form."
+        ],
+        [
+         "contains",
+         "A substring of a written form."
+        ],
+        [
+         "pattern",
+         "A written form with wildcards: <code>*</code> for any characters, <code>?</code> for one (<code>\"hot*\"</code>, <code>\"*ness\"</code>, <code>\"c?t\"</code>)."
+        ],
+        [
+         "normalised",
+         "Match <code>form</code>, <code>startswith</code>, <code>contains</code> and <code>pattern</code> as Cygnet's search does, ignoring case and accents (against <code>Wordform.normalised_form</code>)."
+        ],
+        [
+         "core",
+         "<code>True</code> for the core concepts only, <code>False</code> for the others."
+        ]
+       ],
+       "raises": [
+        [
+         "ValueError",
+         "For an unknown language code or class."
+        ]
+       ],
+       "params": [
+        "form: str | None = None",
+        "langs: str | Iterable[str] | None = None",
+        "pos: Class | str | None = None",
+        "startswith: str | None = None",
+        "contains: str | None = None",
+        "*",
+        "pattern: str | None = None",
+        "normalised: bool = False",
+        "core: bool | None = None"
+       ]
+      },
+      {
+       "name": "lexemes",
+       "kind": "method",
+       "type": "list[Lexeme]",
+       "text": [
+        "Find lexemes, by their forms, language and the classes of their senses (arguments as for <code>concepts</code>)."
+       ],
+       "params": [
+        "form: str | None = None",
+        "langs: str | Iterable[str] | None = None",
+        "pos: Class | str | None = None",
+        "startswith: str | None = None",
+        "contains: str | None = None",
+        "*",
+        "pattern: str | None = None",
+        "normalised: bool = False"
+       ]
+      },
+      {
+       "name": "senses",
+       "kind": "method",
+       "type": "list[Sense]",
+       "text": [
+        "Find senses, by their lexemes' forms and languages and by class (arguments as for <code>concepts</code>)."
+       ],
+       "params": [
+        "form: str | None = None",
+        "langs: str | Iterable[str] | None = None",
+        "pos: Class | str | None = None",
+        "startswith: str | None = None",
+        "contains: str | None = None",
+        "*",
+        "pattern: str | None = None",
+        "normalised: bool = False"
+       ]
+      },
+      {
+       "name": "glosses",
+       "kind": "method",
+       "type": "list[Gloss]",
+       "text": [
+        "Find glosses by their text, as the site's <code>def:</code> search does."
+       ],
+       "args": [
+        [
+         "contains",
+         "A substring of the gloss, matched ignoring the case of ASCII letters (SQLite's <code>LIKE</code>)."
+        ],
+        [
+         "langs",
+         "A language code or codes of the gloss."
+        ]
+       ],
+       "returns": "The glosses, by concept and language; <code>gloss.concept()</code> is the concept each defines.",
+       "params": [
+        "contains: str",
+        "langs: str | Iterable[str] | None = None"
+       ]
+      },
+      {
+       "name": "examples",
+       "kind": "method",
+       "type": "list[AnnotatedString]",
+       "text": [
+        "Find examples by their text."
+       ],
+       "args": [
+        [
+         "contains",
+         "A substring of the example, matched ignoring the case of ASCII letters (SQLite's <code>LIKE</code>)."
+        ],
+        [
+         "langs",
+         "A language code or codes: only examples with a sense of a lexeme in one of them."
+        ]
+       ],
+       "returns": "The examples, each with all its sense annotations (<code>sense_offsets()</code>: the senses it is an example of).",
+       "params": [
+        "contains: str",
+        "langs: str | Iterable[str] | None = None"
+       ]
+      }
+     ],
+     "note": "By a wordform of a lexeme: form matches it exactly, startswith, contains and pattern (with * and ?) a part of it.  With normalised=True they ignore case and accents, as the site's search does.  glosses() and examples() search the text.",
+     "example": "print(db.concepts(form=\"dog\", langs=\"en\", pos=\"noun\"))\nprint(db.lexemes(form=\"cafe\", normalised=True)[:3])\nfor gloss in db.glosses(\"domesticated\", langs=\"en\")[:2]:\n    print(gloss.concept().index, gloss.text)\n# [Concept('cili.i46360', pos='noun'), Concept('cili.i50007', pos='noun'), Concept('cili.i57068', pos= ...\n# [Lexeme('en:cafe'), Lexeme('da:café'), Lexeme('gl:café')]\n# cili.i13221 brought from wildness into a domesticated state\n# cili.i13227 in a natural state; not tamed or domesticated or cultivated"
+    },
+    {
+     "title": "Lookups",
+     "members": [
+      {
+       "name": "concept",
+       "kind": "method",
+       "type": "Concept | None",
+       "text": [
+        "The concept with the Cygnet index <code>index</code> (<code>\"cili.i46360\"</code>, <code>\"&lt;wordnet&gt;.&lt;synset id&gt;\"</code>) or the ILI <code>index</code> (<code>\"i46360\"</code>), or <code>None</code>."
+       ],
+       "params": [
+        "index: str"
+       ]
+      },
+      {
+       "name": "lexeme",
+       "kind": "method",
+       "type": "Lexeme | None",
+       "text": [
+        "The lexeme with the Cygnet index <code>index</code> (<code>\"en:dog\"</code>, <code>\"en:colour~1a2b3c4d\"</code>), or <code>None</code>."
+       ],
+       "params": [
+        "index: str"
+       ]
+      },
+      {
+       "name": "sense",
+       "kind": "method",
+       "type": "Sense | None",
+       "text": [
+        "The sense with the index <code>index</code>, <code>\"&lt;lexeme index&gt;::&lt;concept index&gt;\"</code> (<code>Sense.index</code>: <code>\"en:dog::cili.i46360\"</code>), or <code>None</code>."
+       ],
+       "params": [
+        "index: str"
+       ]
+      }
+     ],
+     "note": "By index, as Concept.index, Lexeme.index and Sense.index give it.",
+     "example": "print(db.concept(\"i46360\"), db.concept(\"cili.i46360\"))\nprint(db.lexeme(\"en:dog\"))\nprint(db.sense(\"en:dog::cili.i46360\"))\n# Concept('cili.i46360', pos='noun') Concept('cili.i46360', pos='noun')\n# Lexeme('en:dog')\n# Sense('en:dog::cili.i46360')"
+    },
+    {
+     "title": "What is in it",
+     "members": [
+      {
+       "name": "langs",
+       "kind": "method",
+       "type": "dict[str, str | None]",
+       "text": [
+        "The languages of the database: a dict from language code to name."
+       ],
+       "params": []
+      },
+      {
+       "name": "relation_types",
+       "kind": "method",
+       "type": "list[RelationType]",
+       "text": [
+        "The relation types, parents before their subtypes."
+       ],
+       "params": []
+      },
+      {
+       "name": "resources",
+       "kind": "method",
+       "type": "list[Resource]",
+       "text": [
+        "The resources merged into this database, with their licences."
+       ],
+       "params": []
+      }
+     ],
+     "example": "print(len(db.langs()), db.langs()[\"fr\"])\nprint([t.name for t in db.relation_types()][:4])\nfor resource in db.resources()[:2]:\n    print(resource.code, resource.version, resource.licence)\n# 68 French\n# ['hyponym_of', 'class_hyponym_of', 'instance_hyponym_of', 'meronym_of']\n# cili 1.0 CC BY 4.0\n# glosstag 2023-02-10 WordNet Licence"
+    },
+    {
+     "title": "The release",
+     "members": [
+      {
+       "name": "release",
+       "kind": "property",
+       "type": "str | None",
+       "text": [
+        "The release tag of the database, if it was downloaded."
+       ]
+      },
+      {
+       "name": "build_version",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The build of the database (<code>build_info.version</code>, e.g. <code>\"20261215093000\"</code>)."
+       ]
+      },
+      {
+       "name": "schema_version",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "The database schema version (always 3 for this version of cyg)."
+       ]
+      },
+      {
+       "name": "db_path",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The path of the local database file."
+       ]
+      },
+      {
+       "name": "upgrade",
+       "kind": "method",
+       "type": "str",
+       "text": [
+        "Install the newest release (or <code>version</code>) and switch to it."
+       ],
+       "returns": "The release tag now in use.",
+       "params": [
+        "version: str | None = None"
+       ]
+      }
+     ],
+     "example": "print(db.release, db.schema_version)\n# 2026.12.22 3"
+    },
+    {
+     "title": "Closing",
+     "members": [
+      {
+       "name": "close",
+       "kind": "method",
+       "type": "None",
+       "text": [
+        "Close the underlying SQLite connection."
+       ],
+       "params": []
+      }
+     ],
+     "note": "A Cygnet is also a context manager: \"with Cygnet() as db:\" closes it at the end."
+    }
+   ],
+   "setup": "from cyg import Cygnet"
+  },
+  {
    "name": "Concept",
    "slug": "concept",
+   "group": "main",
    "brief": "A meaning, shared by every language: its glosses, its words and its relations.",
    "summary": "A <strong>concept</strong> is a meaning, shared by every language: “a member of the genus Canis” is one concept, whether the word for it is <em>dog</em>, <em>chien</em> or <em>犬</em>.  It has one class (noun, verb, …), usually an ILI (its number in the Collaborative Interlingual Index), glosses, and relations to other concepts.  Each word for it is a <em>sense</em> of it.",
    "get": "dog = db.concepts(form=\"dog\", langs=\"en\", pos=\"noun\")[0]   # by a word\ndog = db.concept(\"i46360\")                                 # by its ILI\ndog = db.concept(\"cili.i46360\")                            # by its index\n# also from sense.concept(), lexeme.concepts() and gloss.concept()",
@@ -575,6 +873,7 @@
   {
    "name": "Lexeme",
    "slug": "lexeme",
+   "group": "main",
    "brief": "A word of one language: its wordforms and its senses.",
    "summary": "A <strong>lexeme</strong> is a word of one language, with all its written forms: English <em>run</em>, <em>ran</em>, <em>running</em>.  It has no meaning or class of its own: those are its <em>senses</em>’, one for each concept it can express, and they may be of several classes.  Two lexemes of a language may share a lemma, if their other forms differ.",
    "get": "cat = db.lexemes(form=\"cat\", langs=\"en\")[0]   # by a wordform (any, not only the lemma)\ncat = db.lexeme(\"en:cat\")                     # by its index\n# also from sense.lexeme() and concept.lexemes()",
@@ -673,6 +972,7 @@
   {
    "name": "Sense",
    "slug": "sense",
+   "group": "main",
    "brief": "A word in one of its meanings: its examples, antonyms and derivations.",
    "summary": "A <strong>sense</strong> is a word in one of its meanings: the pairing of one <em>lexeme</em> with one <em>concept</em>.  <em>Bank</em>₁ (of a river) and <em>bank</em>₂ (with your money) are two senses of a lexeme.  What belongs to a word in a meaning, and not to the meaning itself, is here: its examples, antonyms and derivations.",
    "get": "bank = db.senses(form=\"bank\", langs=\"en\", pos=\"noun\")[0]   # by a wordform\ndog = db.sense(\"en:dog::cili.i46360\")                      # by its index\n# also from concept.senses() and lexeme.senses()",
@@ -1050,6 +1350,736 @@
      "example": "print([sense.lemma for sense in hot.related(\"antonym\")])   # as hot.antonyms()\nfor relation in hot.relations():\n    print(relation.type, relation.target.lemma, relation.inverse)\n# ['cold']\n# antonym cold False\n# morphological_derivation hotness False"
     }
    ]
+  },
+  {
+   "name": "Wordform",
+   "slug": "wordform",
+   "group": "other",
+   "brief": "A written form of a lexeme: its lemma or a variant, with its pronunciations.",
+   "summary": "A <strong>wordform</strong> is one way a lexeme is written: its lemma (<em>run</em>) or a variant (<em>ran</em>, <em>runs</em>).",
+   "get": "run = db.lexemes(form=\"ran\", langs=\"en\")[0]\nwordforms = run.wordforms()   # the lemma first",
+   "sections": [
+    {
+     "title": "The form",
+     "members": [
+      {
+       "name": "form",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The written form."
+       ]
+      },
+      {
+       "name": "normalised_form",
+       "kind": "property",
+       "type": "str | None",
+       "text": [
+        "The form as Cygnet's search folds it (lower case, without accents), if stored."
+       ]
+      },
+      {
+       "name": "rank",
+       "kind": "property",
+       "type": "int",
+       "text": [
+        "0 for the lemma, higher for variants."
+       ]
+      },
+      {
+       "name": "is_lemma",
+       "kind": "property",
+       "type": "bool",
+       "text": [
+        "Whether this is the lexeme's lemma."
+       ]
+      }
+     ],
+     "example": "for wordform in wordforms:\n    print(wordform.form, wordform.rank, wordform.is_lemma, wordform.normalised_form)\n# run 0 True run\n# ran 1 False ran\n# running 2 False running"
+    },
+    {
+     "title": "Pronunciations",
+     "members": [
+      {
+       "name": "pronunciations",
+       "kind": "method",
+       "type": "list[Pronunciation]",
+       "text": [
+        "The pronunciations of this wordform."
+       ],
+       "params": []
+      }
+     ],
+     "example": "dog = db.lexeme(\"en:dog\").wordforms()[0]\nprint([p.pronunciation for p in dog.pronunciations()])\n# ['dɒɡ', 'dɔɡ']"
+    }
+   ]
+  },
+  {
+   "name": "Gloss",
+   "slug": "gloss",
+   "group": "other",
+   "brief": "The definition of a concept in one language, with the words tagged in it.",
+   "summary": "A <strong>gloss</strong> is the definition of a concept in one language: a concept has at most one in each.  Some have their words tagged with the senses they are used in, and some were machine-translated from another language.  A Gloss is an <code>AnnotatedString</code>, with more.",
+   "get": "dog = db.concept(\"i46360\")\ngloss = dog.gloss(\"en\")                # or None\nglosses = dog.glosses([\"en\", \"fr\"])    # by language\n# also from db.glosses(text)",
+   "sections": [
+    {
+     "title": "The text",
+     "members": [
+      {
+       "name": "text",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The plain text."
+       ]
+      },
+      {
+       "name": "lang",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The language code of the text."
+       ]
+      },
+      {
+       "name": "truncated",
+       "kind": "property",
+       "type": "bool",
+       "text": [
+        "Whether the source wordnet cut this gloss short."
+       ]
+      },
+      {
+       "name": "translated_from",
+       "kind": "property",
+       "type": "str | None",
+       "text": [
+        "The language code this gloss was machine-translated from, or <code>None</code>."
+       ]
+      }
+     ],
+     "note": "print(gloss) shows its text.",
+     "example": "print(gloss.lang, gloss.text)\nprint(gloss.truncated, gloss.translated_from)\n# en a member of the genus Canis (probably descended from the common wolf) that has been domesticated ...\n# False None"
+    },
+    {
+     "title": "Its concept",
+     "members": [
+      {
+       "name": "concept",
+       "kind": "method",
+       "type": "Concept",
+       "text": [
+        "The concept this gloss defines."
+       ],
+       "params": []
+      }
+     ],
+     "example": "print(gloss.concept().index)\n# cili.i46360"
+    },
+    {
+     "title": "Tagged words",
+     "members": [
+      {
+       "name": "sense_offsets",
+       "kind": "method",
+       "type": "list[tuple[Sense, int, int]]",
+       "text": [
+        "The sense-tagged spans: <code>(sense, start, end)</code>, with <code>text[start:end]</code> the tagged token."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Each is (sense, start, end), with gloss.text[start:end] the word.",
+     "example": "for sense, start, end in gloss.sense_offsets()[:4]:\n    print(gloss.text[start:end], sense.index)\n# genus Canis en:genus Canis::cili.i46359\n# domesticated en:domesticated::cili.i13225\n# man en:man~08e3c4c9::cili.i48657\n# prehistoric en:prehistoric::cili.i9496"
+    }
+   ]
+  },
+  {
+   "name": "AnnotatedString",
+   "slug": "annotatedstring",
+   "group": "other",
+   "brief": "An example sentence, with the words tagged in it.",
+   "summary": "An <strong>AnnotatedString</strong> is a text whose words may be tagged with the senses they are used in.  The examples of a sense are AnnotatedStrings; so are glosses (a <code>Gloss</code> is one, with more).",
+   "get": "bank = db.senses(form=\"bank\", langs=\"en\", pos=\"noun\")[0]\nexamples = bank.examples()\n# also from db.examples(text)",
+   "sections": [
+    {
+     "title": "The text",
+     "members": [
+      {
+       "name": "text",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The plain text."
+       ]
+      },
+      {
+       "name": "lang",
+       "kind": "property",
+       "type": "str",
+       "text": [
+        "The language code of the text."
+       ]
+      }
+     ],
+     "note": "print(example) shows its text.",
+     "example": "for example in examples[:2]:\n    print(example.lang, example.text)\n# en they pulled the canoe up on the bank\n# en he sat on the bank of the river and watched the currents"
+    },
+    {
+     "title": "Tagged words",
+     "members": [
+      {
+       "name": "sense_offsets",
+       "kind": "method",
+       "type": "list[tuple[Sense, int, int]]",
+       "text": [
+        "The sense-tagged spans: <code>(sense, start, end)</code>, with <code>text[start:end]</code> the tagged token."
+       ],
+       "params": []
+      }
+     ],
+     "note": "Each is (sense, start, end), with example.text[start:end] the word.  An example of a sense has that sense among them.",
+     "example": "example = examples[0]\nfor sense, start, end in example.sense_offsets()[:4]:\n    print(example.text[start:end], sense.index)\n# bank en:bank::cili.i85041"
+    }
+   ]
+  },
+  {
+   "name": "Relation",
+   "slug": "relation",
+   "group": "other",
+   "brief": "One relation of a concept or a sense, as seen from it.",
+   "summary": "A <strong>Relation</strong> is what <code>relations()</code> gives, on a <code>Concept</code> or a <code>Sense</code>: the relation type, the concept or sense at the other end, and whether it is the other way round.  It is a named tuple.",
+   "get": "dog = db.concept(\"i46360\")\nrelations = dog.relations()               # every relation, both ways\nhypernyms = dog.relations(\"hyponym_of\")   # of a type and its subtypes",
+   "sections": [
+    {
+     "title": "Fields",
+     "members": [
+      {
+       "name": "type",
+       "kind": "field",
+       "type": "str",
+       "text": [
+        "The relation type as stored, e.g. <code>\"class_hyponym_of\"</code>."
+       ]
+      },
+      {
+       "name": "target",
+       "kind": "field",
+       "type": "Concept | Sense",
+       "text": [
+        "The concept or sense at the other end."
+       ]
+      },
+      {
+       "name": "inverse",
+       "kind": "field",
+       "type": "bool",
+       "text": [
+        "<code>True</code> if the relation is stored the other way round (<code>target type self</code>); always <code>False</code> for a symmetric type."
+       ]
+      }
+     ],
+     "example": "for relation in relations[:3]:\n    print(relation.type, relation.target.index, relation.inverse)\n# state_of cili.i42269 True\n# class_hyponym_of cili.i42290 False\n# class_hyponym_of cili.i42313 False"
+    }
+   ]
+  },
+  {
+   "name": "RelationType",
+   "slug": "relationtype",
+   "group": "other",
+   "brief": "A relation type: its name, its parent and whether it is symmetric.",
+   "summary": "A <strong>RelationType</strong> is one of the relation types of the registry.  They form a hierarchy: <em>part_meronym_of</em> is a subtype of <em>meronym_of</em>, and a query of a type covers its subtypes.  It is a named tuple.",
+   "get": "types = db.relation_types()   # parents before their subtypes",
+   "sections": [
+    {
+     "title": "Fields",
+     "members": [
+      {
+       "name": "name",
+       "kind": "field",
+       "type": "str",
+       "text": [
+        "The type, e.g. <code>\"part_meronym_of\"</code>; \"X name Y\" reads as English."
+       ]
+      },
+      {
+       "name": "parent",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "The type it is a subtype of (<code>\"meronym_of\"</code>), or <code>None</code>."
+       ]
+      },
+      {
+       "name": "symmetric",
+       "kind": "field",
+       "type": "bool",
+       "text": [
+        "Whether X r Y implies Y r X."
+       ]
+      }
+     ],
+     "example": "for t in types[:5]:\n    print(t.name, t.parent, t.symmetric)\n# hyponym_of None False\n# class_hyponym_of hyponym_of False\n# instance_hyponym_of hyponym_of False\n# meronym_of None False\n# member_meronym_of meronym_of False"
+    }
+   ]
+  },
+  {
+   "name": "Pronunciation",
+   "slug": "pronunciation",
+   "group": "other",
+   "brief": "A pronunciation of a wordform.",
+   "summary": "A <strong>Pronunciation</strong> is how a wordform is said, as its wordnet gives it.  It is a named tuple.",
+   "get": "dog = db.lexeme(\"en:dog\").wordforms()[0]\npronunciations = dog.pronunciations()",
+   "sections": [
+    {
+     "title": "Fields",
+     "members": [
+      {
+       "name": "pronunciation",
+       "kind": "field",
+       "type": "str",
+       "text": [
+        "The pronunciation, as its wordnet writes it (often IPA)."
+       ]
+      },
+      {
+       "name": "variety",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "The variety it is of (a region or dialect, e.g. <code>\"GB\"</code>), or <code>None</code>."
+       ]
+      },
+      {
+       "name": "audio",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "The URL or file name of a recording, or <code>None</code>."
+       ]
+      }
+     ],
+     "example": "for p in pronunciations[:3]:\n    print(p.pronunciation, p.variety, p.audio)\n# dɒɡ GB None\n# dɔɡ US None"
+    }
+   ]
+  },
+  {
+   "name": "Resource",
+   "slug": "resource",
+   "group": "other",
+   "brief": "A wordnet or other resource merged into Cygnet, with its licence.",
+   "summary": "A <strong>Resource</strong> is one of the resources merged into the database: a wordnet, the Collaborative Interlingual Index, or the machine-translated glosses.  It is a named tuple.",
+   "get": "resources = db.resources()",
+   "sections": [
+    {
+     "title": "What it is",
+     "members": [
+      {
+       "name": "code",
+       "kind": "field",
+       "type": "str",
+       "text": [
+        "Its code, e.g. <code>\"oewn\"</code> or <code>\"cili\"</code>."
+       ]
+      },
+      {
+       "name": "label",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "Its name."
+       ]
+      },
+      {
+       "name": "version",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "Its version."
+       ]
+      },
+      {
+       "name": "lang",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "The language code of a wordnet of one language, else <code>None</code>."
+       ]
+      },
+      {
+       "name": "url",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "Its home page."
+       ]
+      }
+     ],
+     "example": "for r in resources[:3]:\n    print(r.code, r.version, r.lang, r.label)\n# cili 1.0 None Collaborative Interlingual Index (CILI)\n# glosstag 2023-02-10 None GlossTag: the sense-tagged glosses of WordNet 3.0\n# oewn 2025+ en Open English Wordnet"
+    },
+    {
+     "title": "Licence and citation",
+     "members": [
+      {
+       "name": "licence",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "Its licence, e.g. <code>\"CC BY 4.0\"</code>."
+       ]
+      },
+      {
+       "name": "licence_url",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "The URL of its licence."
+       ]
+      },
+      {
+       "name": "citation",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "How to cite it."
+       ]
+      },
+      {
+       "name": "email",
+       "kind": "field",
+       "type": "str | None",
+       "text": [
+        "Its contact address."
+       ]
+      }
+     ],
+     "example": "print(resources[0].licence, resources[0].licence_url)\n# CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+     "title": "Size",
+     "members": [
+      {
+       "name": "concept_count",
+       "kind": "field",
+       "type": "int | None",
+       "text": [
+        "The number of concepts it gives."
+       ]
+      },
+      {
+       "name": "sense_count",
+       "kind": "field",
+       "type": "int | None",
+       "text": [
+        "The number of senses it gives."
+       ]
+      }
+     ],
+     "example": "print([(r.code, r.concept_count) for r in resources[:3]])\n# [('cili', 117659), ('glosstag', None), ('oewn', 120564)]"
+    }
+   ]
+  },
+  {
+   "name": "Class",
+   "slug": "class",
+   "group": "other",
+   "brief": "The class of a concept: noun, verb, adjective, …",
+   "summary": "A concept has one <strong>class</strong>, its <code>pos</code>, and its senses have it too.  The members are strings, so <code>concept.pos == \"noun\"</code> holds, and an argument <code>pos=</code> takes either.",
+   "get": "from cyg import Class\n\npos = db.concept(\"i46360\").pos   # Class.NOUN",
+   "sections": [
+    {
+     "title": "Members",
+     "members": [
+      {
+       "name": "NOUN",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A noun."
+       ],
+       "value": "\"noun\""
+      },
+      {
+       "name": "VERB",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A verb."
+       ],
+       "value": "\"verb\""
+      },
+      {
+       "name": "ADJ",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "An adjective."
+       ],
+       "value": "\"adj\""
+      },
+      {
+       "name": "ADV",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "An adverb."
+       ],
+       "value": "\"adv\""
+      },
+      {
+       "name": "ADP",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "An adposition (a preposition or postposition)."
+       ],
+       "value": "\"adp\""
+      },
+      {
+       "name": "CCONJ",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A coordinating conjunction."
+       ],
+       "value": "\"cconj\""
+      },
+      {
+       "name": "SCONJ",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A subordinating conjunction."
+       ],
+       "value": "\"sconj\""
+      },
+      {
+       "name": "NREF",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A non-referential word."
+       ],
+       "value": "\"nref\""
+      },
+      {
+       "name": "NUM",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A numeral."
+       ],
+       "value": "\"num\""
+      },
+      {
+       "name": "DET",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A determiner."
+       ],
+       "value": "\"det\""
+      },
+      {
+       "name": "PROPN",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A proper noun."
+       ],
+       "value": "\"propn\""
+      },
+      {
+       "name": "AUX",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "An auxiliary."
+       ],
+       "value": "\"aux\""
+      },
+      {
+       "name": "PRON",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A pronoun."
+       ],
+       "value": "\"pron\""
+      },
+      {
+       "name": "PART",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A particle."
+       ],
+       "value": "\"part\""
+      },
+      {
+       "name": "PUNCT",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "Punctuation."
+       ],
+       "value": "\"punct\""
+      },
+      {
+       "name": "SYM",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A symbol."
+       ],
+       "value": "\"sym\""
+      },
+      {
+       "name": "PHRASE",
+       "kind": "value",
+       "type": "Class",
+       "text": [
+        "A phrase."
+       ],
+       "value": "\"phrase\""
+      }
+     ],
+     "example": "print(pos, pos is Class.NOUN, pos == \"noun\")\nprint(len(db.concepts(form=\"run\", langs=\"en\", pos=Class.VERB)))\n# noun True True\n# 41"
+    }
+   ]
+  },
+  {
+   "name": "cyg",
+   "slug": "cyg",
+   "group": "other",
+   "brief": "The module: the releases, the cache, the schema version and the errors.",
+   "summary": "Besides its classes, the <strong>cyg</strong> module has functions for the releases of the database and the cache they are kept in, and the errors it raises when there is no database to be had.",
+   "get": "import cyg",
+   "sections": [
+    {
+     "title": "Releases",
+     "members": [
+      {
+       "name": "releases",
+       "kind": "function",
+       "type": "list[str]",
+       "text": [
+        "Return the tags of the Cygnet releases available upstream, newest first.",
+        "Only releases that carry the database (<code>cygnet.db.gz</code>) are listed. Releases of another schema version are listed too, but cannot be opened by this version of <code>cyg</code>."
+       ],
+       "args": [
+        [
+         "timeout",
+         "Seconds to wait for each GitHub API request."
+        ]
+       ],
+       "returns": "The release tags, e.g. <code>[\"2026.12.20\", \"2026.05.12\", ...]</code>.",
+       "raises": [
+        [
+         "DownloadError",
+         "If the releases cannot be listed."
+        ]
+       ],
+       "params": [
+        "*",
+        "timeout: int = 300"
+       ]
+      },
+      {
+       "name": "latest_release",
+       "kind": "function",
+       "type": "str",
+       "text": [
+        "Return the tag of the newest upstream release with a database."
+       ],
+       "raises": [
+        [
+         "DownloadError",
+         "If there is none, or the releases cannot be listed."
+        ]
+       ],
+       "params": [
+        "*",
+        "timeout: int = 300"
+       ]
+      },
+      {
+       "name": "SCHEMA_VERSION",
+       "kind": "constant",
+       "type": "int",
+       "value": "3",
+       "text": [
+        "The database schema this version of <code>cyg</code> reads (<code>build_info.schema_version</code>)."
+       ]
+      }
+     ],
+     "note": "A Cygnet opens the newest release this version of cyg can read.",
+     "example": "print(cyg.SCHEMA_VERSION)\n# 3"
+    },
+    {
+     "title": "The cache",
+     "members": [
+      {
+       "name": "prune_cache",
+       "kind": "function",
+       "type": "list[Path]",
+       "text": [
+        "Remove old releases from the cache directory.",
+        "The <code>keep</code> newest release directories are kept, and so is the newest release this version of <code>cyg</code> can read (the one <code>Cygnet</code> opens), whatever <code>keep</code> is. A database given by path or <code>CYG_DB</code> is never touched. A release that cannot be removed (a file open on Windows) is left, with a warning."
+       ],
+       "args": [
+        [
+         "keep",
+         "How many of the newest releases to keep."
+        ]
+       ],
+       "returns": "The paths removed: release directories, and the database (with its tag file) of the layout before 0.0.1b1.",
+       "raises": [
+        [
+         "ValueError",
+         "If <code>keep</code> is negative."
+        ]
+       ],
+       "params": [
+        "keep: int = 1"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Errors",
+     "members": [
+      {
+       "name": "DatabaseError",
+       "kind": "error",
+       "type": "RuntimeError",
+       "text": [
+        "Base exception for all cyg storage failures."
+       ]
+      },
+      {
+       "name": "DatabaseNotFoundError",
+       "kind": "error",
+       "type": "DatabaseError",
+       "text": [
+        "The database file does not exist and could not be produced."
+       ]
+      },
+      {
+       "name": "DownloadError",
+       "kind": "error",
+       "type": "DatabaseError",
+       "text": [
+        "The database could not be downloaded or decompressed."
+       ]
+      }
+     ],
+     "note": "A DatabaseNotFoundError or a DownloadError is a DatabaseError.",
+     "example": "try:\n    cyg.Cygnet(\"no/such.db\", download=False)\nexcept cyg.DatabaseError as error:\n    print(type(error).__name__)\n# DatabaseNotFoundError"
+    }
+   ],
+   "setup": "",
+   "get_title": "Importing it"
   }
  ]
 }

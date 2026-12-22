@@ -1,4 +1,26 @@
 {
+ "Cygnet": {
+  "Searches": [
+   "[Concept('cili.i46360', pos='noun'), Concept('cili.i50007', pos='noun'), Concept('cili.i57068', pos= ...",
+   "[Lexeme('en:cafe'), Lexeme('da:café'), Lexeme('gl:café')]",
+   "cili.i13221 brought from wildness into a domesticated state",
+   "cili.i13227 in a natural state; not tamed or domesticated or cultivated"
+  ],
+  "Lookups": [
+   "Concept('cili.i46360', pos='noun') Concept('cili.i46360', pos='noun')",
+   "Lexeme('en:dog')",
+   "Sense('en:dog::cili.i46360')"
+  ],
+  "What is in it": [
+   "68 French",
+   "['hyponym_of', 'class_hyponym_of', 'instance_hyponym_of', 'meronym_of']",
+   "cili 1.0 CC BY 4.0",
+   "glosstag 2023-02-10 WordNet Licence"
+  ],
+  "The release": [
+   "2026.12.22 3"
+  ]
+ },
  "Concept": {
   "Identity": [
    "cili.i46360 i46360 noun True"
@@ -97,6 +119,89 @@
    "['cold']",
    "antonym cold False",
    "morphological_derivation hotness False"
+  ]
+ },
+ "Wordform": {
+  "The form": [
+   "run 0 True run",
+   "ran 1 False ran",
+   "running 2 False running"
+  ],
+  "Pronunciations": [
+   "['dɒɡ', 'dɔɡ']"
+  ]
+ },
+ "Gloss": {
+  "The text": [
+   "en a member of the genus Canis (probably descended from the common wolf) that has been domesticated ...",
+   "False None"
+  ],
+  "Its concept": [
+   "cili.i46360"
+  ],
+  "Tagged words": [
+   "genus Canis en:genus Canis::cili.i46359",
+   "domesticated en:domesticated::cili.i13225",
+   "man en:man~08e3c4c9::cili.i48657",
+   "prehistoric en:prehistoric::cili.i9496"
+  ]
+ },
+ "AnnotatedString": {
+  "The text": [
+   "en they pulled the canoe up on the bank",
+   "en he sat on the bank of the river and watched the currents"
+  ],
+  "Tagged words": [
+   "bank en:bank::cili.i85041"
+  ]
+ },
+ "Relation": {
+  "Fields": [
+   "state_of cili.i42269 True",
+   "class_hyponym_of cili.i42290 False",
+   "class_hyponym_of cili.i42313 False"
+  ]
+ },
+ "RelationType": {
+  "Fields": [
+   "hyponym_of None False",
+   "class_hyponym_of hyponym_of False",
+   "instance_hyponym_of hyponym_of False",
+   "meronym_of None False",
+   "member_meronym_of meronym_of False"
+  ]
+ },
+ "Pronunciation": {
+  "Fields": [
+   "dɒɡ GB None",
+   "dɔɡ US None"
+  ]
+ },
+ "Resource": {
+  "What it is": [
+   "cili 1.0 None Collaborative Interlingual Index (CILI)",
+   "glosstag 2023-02-10 None GlossTag: the sense-tagged glosses of WordNet 3.0",
+   "oewn 2025+ en Open English Wordnet"
+  ],
+  "Licence and citation": [
+   "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
+  ],
+  "Size": [
+   "[('cili', 117659), ('glosstag', None), ('oewn', 120564)]"
+  ]
+ },
+ "Class": {
+  "Members": [
+   "noun True True",
+   "41"
+  ]
+ },
+ "cyg": {
+  "Releases": [
+   "3"
+  ],
+  "Errors": [
+   "DatabaseNotFoundError"
   ]
  }
 }

@@ -27,6 +27,25 @@ class Class(str, Enum):
     WN-LMF 2026.
 
     The members are strings, so ``concept.pos == "noun"`` holds.
+
+    Attributes:
+        NOUN: A noun.
+        VERB: A verb.
+        ADJ: An adjective.
+        ADV: An adverb.
+        ADP: An adposition (a preposition or postposition).
+        CCONJ: A coordinating conjunction.
+        SCONJ: A subordinating conjunction.
+        NREF: A non-referential word.
+        NUM: A numeral.
+        DET: A determiner.
+        PROPN: A proper noun.
+        AUX: An auxiliary.
+        PRON: A pronoun.
+        PART: A particle.
+        PUNCT: Punctuation.
+        SYM: A symbol.
+        PHRASE: A phrase.
     """
 
     NOUN = "noun"
@@ -80,12 +99,18 @@ class Relation(NamedTuple):
     """
 
     type: str
-    target: Any  # Concept or Sense
+    target: Concept | Sense
     inverse: bool
 
 
 class Pronunciation(NamedTuple):
-    """A pronunciation of a wordform."""
+    """A pronunciation of a wordform.
+
+    Attributes:
+        pronunciation: The pronunciation, as its wordnet writes it (often IPA).
+        variety: The variety it is of (a region or dialect, e.g. ``"GB"``), or ``None``.
+        audio: The URL or file name of a recording, or ``None``.
+    """
 
     pronunciation: str
     variety: str | None
@@ -93,7 +118,21 @@ class Pronunciation(NamedTuple):
 
 
 class Resource(NamedTuple):
-    """A resource (wordnet, CILI, machine-translated glosses) merged into Cygnet."""
+    """A resource (wordnet, CILI, machine-translated glosses) merged into Cygnet.
+
+    Attributes:
+        code: Its code, e.g. ``"oewn"`` or ``"cili"``.
+        version: Its version.
+        label: Its name.
+        lang: The language code of a wordnet of one language, else ``None``.
+        url: Its home page.
+        citation: How to cite it.
+        licence: Its licence, e.g. ``"CC BY 4.0"``.
+        licence_url: The URL of its licence.
+        email: Its contact address.
+        concept_count: The number of concepts it gives.
+        sense_count: The number of senses it gives.
+    """
 
     code: str
     version: str | None

@@ -1258,17 +1258,23 @@ class TestPythonClassPages:
 
     def test_the_data_tab_links_to_them(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/data')
-        links = page.locator('[data-testid="data-python"] [data-testid="python-class-links"] a')
-        expect(links).to_have_count(3, timeout=_DB_LOAD_TIMEOUT)
-        for i, name in enumerate(('Concept', 'Lexeme', 'Sense')):
-            expect(links.nth(i)).to_have_attribute('href', f'#/python/{name.lower()}')
-        links.nth(1).click()
+        links = page.locator('[data-testid="data-python"] [data-testid="python-class-links"]')
+        main, other = links.locator('[data-group="main"] a'), links.locator('[data-group="other"] a')
+        expect(main).to_have_count(4, timeout=_DB_LOAD_TIMEOUT)
+        for i, name in enumerate(('Cygnet', 'Concept', 'Lexeme', 'Sense')):
+            expect(main.nth(i)).to_have_attribute('href', f'#/python/{name.lower()}')
+        others = [c['name'] for c in self.DOCS['classes'] if c['group'] == 'other']
+        assert 'Gloss' in others and 'cyg' in others
+        expect(other).to_have_text(others)
+        main.nth(2).click()
         expect(page.locator('[data-testid="python-class"]')).to_have_attribute('data-class', 'Lexeme')
         assert page.evaluate('location.hash') == '#/python/lexeme'
         page.go_back()
         expect(page.locator('[data-testid="data-tab"]')).to_be_visible()
+        other.filter(has_text='Wordform').click()
+        expect(page.locator('[data-testid="python-class"]')).to_have_attribute('data-class', 'Wordform')
 
-    @pytest.mark.parametrize('name', ['Concept', 'Lexeme', 'Sense'])
+    @pytest.mark.parametrize('name', [c['name'] for c in DOCS['classes']])
     def test_a_page_has_every_member_and_example(self, page: Page, http_server_with_site_config, name):
         docs = next(c for c in self.DOCS['classes'] if c['name'] == name)
         page.goto(http_server_with_site_config + f'#/python/{docs["slug"]}')
@@ -1278,16 +1284,56 @@ class TestPythonClassPages:
         assert members == [m['name'] for s in docs['sections'] for m in s['members']]
         expect(shown.locator('[data-testid="python-example"]')).to_have_count(
             sum('example' in s for s in docs['sections']))
-        expect(shown.locator('[data-testid="python-get"] pre')).to_contain_text('db = Cygnet()')
+        setup = docs.get('setup', self.DOCS['setup'])
+        expect(shown.locator('[data-testid="python-get"] pre')).to_have_text(
+            '\n\n'.join(part for part in (setup, docs['get']) if part))
 
     def test_the_pages_link_to_each_other_and_back(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/python/sense')
         shown = page.locator('[data-testid="python-class"]')
         expect(shown).to_have_attribute('data-class', 'Sense', timeout=_DB_LOAD_TIMEOUT)
+        expect(shown.get_by_role('navigation')).to_have_count(0)   # no tabs of the classes: links and Back
         shown.locator('[data-member="concept"] dt a', has_text='Concept').click()
         expect(shown).to_have_attribute('data-class', 'Concept')
         page.get_by_role('button', name='Back to Data').click()
         expect(page.locator('[data-testid="data-tab"]')).to_be_visible()
+
+    @pytest.mark.parametrize('start, where, name, target', [
+        # a return type, a parameter's type, a note, <code> in a description
+        ('concept', '[data-member="gloss"] dt', 'Gloss', 'Gloss'),
+        ('cygnet', '[data-member="concepts"] dt', 'Class', 'Class'),
+        ('concept', '[data-testid="python-section"]:has([data-member="gloss"]) > p', 'Gloss', 'Gloss'),
+        ('concept', '[data-member="relations"] dd', 'Relation', 'Relation'),
+        ('relation', '[data-member="target"] dt', 'Sense', 'Sense'),
+        ('cygnet', '[data-member="concepts"] dd', 'Wordform.normalised_form', 'Wordform'),
+    ])
+    def test_a_class_name_links_to_its_page(self, page: Page, http_server_with_site_config,
+                                            start, where, name, target):
+        page.goto(http_server_with_site_config + f'#/python/{start}')
+        shown = page.locator('[data-testid="python-class"]')
+        shown.wait_for(timeout=_DB_LOAD_TIMEOUT)
+        link = shown.locator(where).locator('a', has_text=name).first
+        expect(link).to_have_attribute('href', f'#/python/{target.lower()}')
+        link.click()
+        expect(shown).to_have_attribute('data-class', target)
+        assert page.evaluate('location.hash') == f'#/python/{target.lower()}'
+
+    def test_the_module_page(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/python/cyg')
+        shown = page.locator('[data-testid="python-class"]')
+        expect(shown).to_have_attribute('data-class', 'cyg', timeout=_DB_LOAD_TIMEOUT)
+        expect(shown.locator('[data-testid="python-get"] pre')).to_have_text('import cyg')
+        expect(shown.locator('[data-member="SCHEMA_VERSION"] dt')).to_contain_text('SCHEMA_VERSION = 3')
+        expect(shown.locator('[data-member="releases"] dt')).to_contain_text('releases(*, timeout: int = 300)')
+        error = shown.locator('[data-member="DownloadError"] dt')
+        expect(error).to_contain_text('DownloadError(DatabaseError)')
+        expect(error).to_contain_text('exception')
+
+    def test_a_member_of_class(self, page: Page, http_server_with_site_config):
+        page.goto(http_server_with_site_config + '#/python/class')
+        noun = page.locator('[data-testid="python-class"] [data-member="NOUN"]')
+        expect(noun.locator('dt')).to_contain_text('NOUN = "noun"', timeout=_DB_LOAD_TIMEOUT)
+        expect(noun.locator('dd')).to_have_text('A noun.')
 
     def test_an_unknown_page_says_so(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/python/nothing')
