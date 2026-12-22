@@ -1648,18 +1648,33 @@ class TestHeaderLayout:
         assert parts['logo']['x'] + parts['logo']['width'] >= row['x'] + row['width'] - 17
         assert parts['search']['width'] >= 150                         # what room is left
 
-    def test_a_phone_wraps_the_header(self, phone_page: Page, http_server_with_site_config):
-        """Title and logo on the first line, the tabs on the next, the
-        search box and Settings under them; nothing wider than the screen."""
+    def test_a_phone_has_the_icon_the_search_box_and_a_menu(self, phone_page: Page,
+                                                            http_server_with_site_config):
+        """On a phone, one line: the icon, the search box and the menu (☰);
+        no title, logo, tabs or Settings button."""
         _with_a_logo(phone_page)
         _open(phone_page, http_server_with_site_config)
-        title, logo = _box(phone_page, 'header h1'), _box(phone_page, '[data-testid="header-logo"] img')
-        tabs, search = _box(phone_page, '[data-testid="tabs"]'), _box(phone_page, 'input[placeholder*="word"]')
-        assert abs((title['y'] + title['height'] / 2) - (logo['y'] + logo['height'] / 2)) < 8
-        assert logo['x'] > title['x'] + title['width']
-        assert tabs['y'] >= max(title['y'] + title['height'], logo['y'] + logo['height']) - 1
-        assert search['y'] >= tabs['y'] + tabs['height'] - 1
+        header = phone_page.locator('header')
+        expect(header.locator('h1', has_text='🦢')).to_be_visible()
+        expect(phone_page.locator('[data-testid="header-title"]')).to_be_hidden()
+        expect(phone_page.locator('[data-testid="header-logo"]')).to_be_hidden()
+        expect(phone_page.locator('[data-testid="tabs"]')).to_be_hidden()
+        expect(phone_page.locator('button[title="Settings"]')).to_be_hidden()
+        icon = _box(phone_page, 'header h1')
+        search = _box(phone_page, 'input[placeholder*="word"]')
+        menu = _box(phone_page, '[data-testid="menu-button"]')
+        middles = [b['y'] + b['height'] / 2 for b in (icon, search, menu)]
+        assert max(middles) - min(middles) < 6                              # one line
+        assert icon['x'] + icon['width'] <= search['x'] < search['x'] + search['width'] <= menu['x']
+        assert search['width'] >= 220
         _fits_the_phone(phone_page)
+
+    def test_a_wider_screen_has_no_menu(self, page_ready: Page):
+        page_ready.set_viewport_size({'width': 800, 'height': 800})
+        expect(page_ready.locator('[data-testid="menu-button"]')).to_be_hidden()
+        expect(page_ready.locator('[data-testid="tabs"]')).to_be_visible()
+        expect(page_ready.locator('button[title="Settings"]')).to_be_visible()
+        expect(page_ready.locator('[data-testid="header-title"]')).to_be_visible()
 
 
 class TestFooter:
@@ -4722,6 +4737,13 @@ def phone(phone_page: Page, http_server_with_parts) -> Page:
     return _open(phone_page, http_server_with_parts)
 
 
+def _phone_tab(page: Page, label: str) -> None:
+    """Open a tab from the phone's menu (☰)."""
+    page.locator('[data-testid="menu-button"]').tap()
+    page.locator('[data-testid="menu"] button', has_text=label).tap()
+    expect(page.locator('[data-testid="menu"]')).to_have_count(0)
+
+
 def _site(page: Page) -> str:
     return page.url.split('#')[0].rstrip('/')
 
@@ -4733,16 +4755,25 @@ class TestPhone:
         expect(box).to_be_visible()
         assert box.bounding_box()['width'] >= 220
         assert box.evaluate('el => parseFloat(getComputedStyle(el).fontSize)') >= 16     # iOS does not zoom
-        tops = phone.evaluate("""() => [...document.querySelectorAll('[data-testid="tabs"] button')]
-                                    .map(b => Math.round(b.getBoundingClientRect().top))""")
-        assert len(tops) == 3 and len(set(tops)) == 1                                     # one line
-        _tall_enough_to_tap(phone.locator('[data-testid="tabs"] button'))
-        _tall_enough_to_tap(phone.locator('button[title="Help"], button[title="Settings"]'))
+        _tall_enough_to_tap(phone.locator('button[title="Help"], [data-testid="menu-button"]'))
+        phone.locator('[data-testid="menu-button"]').tap()
+        items = phone.locator('[data-testid="menu"] button')
+        expect(items).to_have_text(['Browse', 'About', 'Data', 'Settings'])
+        _tall_enough_to_tap(items)
+        _fits_the_phone(phone)
         content = phone.locator('meta[name="viewport"]').get_attribute('content')
         assert 'width=device-width' in content and 'initial-scale=1' in content
 
+    def test_the_menu_opens_a_tab_and_closes(self, phone: Page):
+        _phone_tab(phone, 'About')
+        expect(phone.locator('h2', has_text='About')).to_be_visible()
+        phone.locator('[data-testid="menu-button"]').tap()
+        expect(phone.locator('[data-testid="menu"] button[aria-current="page"]')).to_have_text('About')
+        phone.locator('input[placeholder*="word"]').tap()                    # a tap outside closes it
+        expect(phone.locator('[data-testid="menu"]')).to_have_count(0)
+
     def test_the_settings_fit(self, phone: Page):
-        phone.locator('button[title="Settings"]').tap()
+        _phone_tab(phone, 'Settings')
         expect(phone.locator('text=Display results in')).to_be_visible()
         _fits_the_phone(phone)
         _tall_enough_to_tap(phone.locator('button[aria-label="Close"]'))
@@ -4919,7 +4950,7 @@ class TestPhone:
             assert box['x'] <= node['x'] and node['x'] + node['width'] <= box['x'] + box['width']
 
     def test_the_wordnets_table_is_cards(self, phone: Page):
-        phone.locator('[data-testid="tabs"] button', has_text='About').tap()
+        _phone_tab(phone, 'About')
         row = phone.locator('tr[data-wordnet="wn-parts"]')
         row.wait_for(timeout=_SEARCH_TIMEOUT)
         _fits_the_phone(phone)
@@ -4953,7 +4984,7 @@ class TestPhone:
         _tall_enough_to_tap(phone.locator('a', has_text='Back to About'))
 
     def test_about(self, phone: Page):
-        phone.locator('[data-testid="tabs"] button', has_text='About').tap()
+        _phone_tab(phone, 'About')
         expect(phone.locator('h2', has_text='About')).to_be_visible()
         expect(phone.locator('h3', has_text='Database statistics')).to_be_visible(timeout=10_000)
         expect(phone.locator('text=Wordnets in this build')).to_have_count(0)
@@ -4962,13 +4993,13 @@ class TestPhone:
         _fits_the_phone(phone)
 
     def test_data(self, phone: Page):
-        phone.locator('[data-testid="tabs"] button', has_text='Data').tap()
+        _phone_tab(phone, 'Data')
         expect(phone.locator('h2', has_text='Data')).to_be_visible()
         expect(phone.locator('[data-testid="quickstart"] li')).to_have_count(8)
         _fits_the_phone(phone)
 
     def test_the_citations_fit(self, phone: Page):
-        phone.locator('[data-testid="tabs"] button', has_text='About').tap()
+        _phone_tab(phone, 'About')
         expect(phone.locator('[data-testid="about-citation"]')).to_be_visible(timeout=10_000)
         _fits_the_phone(phone)
 

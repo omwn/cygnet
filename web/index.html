@@ -3434,6 +3434,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             }, [open]);
         }
 
+        // The header's tabs: [tab, label].
+        const HEADER_TABS = [['browser', 'Browse'], ['about', 'About'], ['data', 'Data']];
+
         // ========== MAIN COMPONENT ==========
         function DictionaryBrowser() {
             const [dbReady, setDbReady] = useState(false);
@@ -3526,6 +3529,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             const [synonymsCollapsed, setSynonymsCollapsed] = useState({});
             const [settingsOpen, setSettingsOpen] = useState(false);
             const [helpOpen, setHelpOpen] = useState(false);
+            // The menu (☰) that holds the tabs and Settings on a phone.
+            const [menuOpen, setMenuOpen] = useState(false);
             // How relations are shown, one choice for each kind: concept
             // relations as a graph, sense relations as text, by default.
             // (The old one-for-both 'relationsView' choice is not read, so
@@ -3556,6 +3561,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             const initialUrlHandledRef = useRef(false);
             const settingsRef = useRef(null);
             const helpRef = useRef(null);
+            const menuRef = useRef(null);
             const tooltipTimerRef = useRef(null);
             const [conceptTooltip, setConceptTooltip] = useState(null); // { id, x, y }
             // A note opened by a click or tap on a Tip: { text, left, top, bottom }.
@@ -3577,6 +3583,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
 
             useClickOutside(settingsRef, settingsOpen, () => setSettingsOpen(false));
             useClickOutside(helpRef, helpOpen, () => setHelpOpen(false));
+            useClickOutside(menuRef, menuOpen, () => setMenuOpen(false));
 
             useEffect(() => {
                 fetch('relations.json')
@@ -4884,6 +4891,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     .sort((a, b) => getLangName(a).localeCompare(getLangName(b)))
                     .map(lang => <option key={lang} value={lang}>{getLangFullName(lang)}</option>),
             ];
+            const tabHash = tab => tab === 'browser' ? '#/search' : `#/${tab}`;
+            const openTab = tab => { setActiveTab(tab); if (tab === 'about') setSelectedWordnet(null); if (tab === 'data') setPythonDoc(null); };
             const hasActiveSettings = glossLanguage !== 'en' || showProvenance || languageFilter.size > 0 || classFilter.size > 0;
 
 
@@ -4914,22 +4923,24 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     <header className="bg-white border-b border-slate-200 relative sm:sticky top-0 z-10">
                         {/* One row on a wide screen: the title, the tabs, the search box (with
                             Help inside it) and Settings, then the logo on the right.  Narrower,
-                            it wraps: the title and the logo, then the tabs, then the search box. */}
-                        <div className="max-w-4xl mx-auto px-4 py-2 sm:py-3 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2" data-testid="header-row">
+                            it wraps: the title and the logo, then the tabs, then the search box.
+                            On a phone, one line: the icon, the search box and a menu (☰) that
+                            holds the tabs and Settings; no title, no logo. */}
+                        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-2 sm:py-3 flex flex-nowrap sm:flex-wrap lg:flex-nowrap items-center gap-x-2 sm:gap-x-3 gap-y-2" data-testid="header-row">
                             <div className="order-1 flex items-center gap-3 flex-shrink-0">
                                 {siteConfig.url
                                     ? <a href={siteConfig.url} target="_blank" rel="noopener noreferrer" className="hover:opacity-80 flex items-center gap-1.5">
                                           {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
-                                          {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
+                                          {siteConfig.title && <h1 className={`${siteConfig.icon ? 'hidden sm:block ' : ''}text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800`} data-testid="header-title"> {siteConfig.title}</h1>}
                                       </a>
                                     : <button onClick={buttonClick('#/search', handleLogoClick)} onAuxClick={buttonClick('#/search', () => {})} className="text-left hover:opacity-80 flex items-center gap-1.5">
                                           {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-10" /> : <h1 className="text-4xl -mt-0.5">{siteConfig.icon}</h1>)}
-                                          {siteConfig.title && <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800"> {siteConfig.title}</h1>}
+                                          {siteConfig.title && <h1 className={`${siteConfig.icon ? 'hidden sm:block ' : ''}text-2xl sm:text-3xl font-semibold tracking-tight text-slate-800`} data-testid="header-title"> {siteConfig.title}</h1>}
                                       </button>
                                 }
                             </div>
                             {/* The logo: on the right of the row, or of the first line when it wraps. */}
-                            {siteConfig.logo && <div className="order-2 lg:order-4 ml-auto flex-shrink-0 flex items-center" data-testid="header-logo">
+                            {siteConfig.logo && <div className="hidden sm:flex order-2 lg:order-4 ml-auto flex-shrink-0 items-center" data-testid="header-logo">
                                 {(
                                     siteConfig.logo
                                         ? (
@@ -4946,14 +4957,14 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                         : null
                                 )}
                             </div>}
-                            {/* On a phone the tabs fill one line, and scroll sideways if they must. */}
-                            <nav aria-label="Tabs" className="order-3 lg:order-2 basis-full lg:basis-auto min-w-0 flex">
-                                <div className="flex flex-1 sm:flex-none flex-nowrap overflow-x-auto sm:overflow-visible gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
-                                    {[['browser','Browse'],['about','About'],['data','Data']].map(([tab, label]) => (
+                            {/* On a phone the tabs are in the menu (☰). */}
+                            <nav aria-label="Tabs" className="hidden sm:flex order-3 lg:order-2 basis-full lg:basis-auto min-w-0">
+                                <div className="flex flex-none flex-nowrap gap-1 rounded-xl bg-slate-100 p-1" data-testid="tabs">
+                                    {HEADER_TABS.map(([tab, label]) => (
                                         <button key={tab}
-                                            onClick={buttonClick(tab === 'browser' ? '#/search' : `#/${tab}`, () => { setActiveTab(tab); if (tab === 'about') setSelectedWordnet(null); if (tab === 'data') setPythonDoc(null); })}
-                                            onAuxClick={buttonClick(tab === 'browser' ? '#/search' : `#/${tab}`, () => {})}
-                                            className={`tap justify-center flex-auto sm:flex-none px-2 sm:px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
+                                            onClick={buttonClick(tabHash(tab), () => openTab(tab))}
+                                            onAuxClick={buttonClick(tabHash(tab), () => {})}
+                                            className={`tap justify-center flex-none px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 ${
                                                 activeTab === tab
                                                     ? 'bg-white text-slate-900 shadow-sm'
                                                     : 'text-slate-600 hover:text-slate-900'
@@ -4962,7 +4973,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                     ))}
                                 </div>
                             </nav>
-                            <div className="order-4 lg:order-3 basis-full lg:basis-auto flex-grow min-w-0 flex items-center gap-2">
+                            <div className="order-4 lg:order-3 basis-auto sm:basis-full lg:basis-auto flex-grow min-w-0 flex items-center gap-0 sm:gap-2">
                                 {/* The search box, with Help (its hover summary and its panel)
                                     inside it on the right. */}
                                 <div className="relative flex-grow min-w-0" data-testid="search-box">
@@ -5017,7 +5028,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                 <div className="relative flex items-center gap-1.5" ref={settingsRef}>
                                     <button onClick={() => setSettingsOpen(o => !o)}
                                         title="Settings" aria-label="Settings"
-                                        className={`h-11 w-11 flex items-center justify-center rounded-xl border transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${settingsOpen ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
+                                        className={`hidden sm:flex h-11 w-11 items-center justify-center rounded-xl border transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${settingsOpen ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
                                             <circle cx="12" cy="12" r="3" />
                                             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -5138,6 +5149,38 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                         </div>
                                     )}
                                 </div>
+                            </div>
+                            {/* The menu (☰), on a phone only: the tabs, then Settings.  Its 44px
+                                button reaches into the gap and the page's margin, so the icon
+                                sits as close to the search box and the edge as the 🦢 does. */}
+                            <div className="sm:hidden order-5 relative flex-shrink-0 -ml-2 -mr-3" ref={menuRef}>
+                                <button onClick={() => setMenuOpen(o => !o)}
+                                    title="Menu" aria-label="Menu" aria-expanded={menuOpen} data-testid="menu-button"
+                                    className={`h-11 w-11 flex items-center justify-center rounded-xl transition-colors relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${menuOpen ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5">
+                                        {menuOpen ? <path d="M18 6 6 18M6 6l12 12" /> : <path d="M4 6h16M4 12h16M4 18h16" />}
+                                    </svg>
+                                    {hasActiveSettings && !menuOpen && <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-indigo-500 rounded-full" />}
+                                </button>
+                                {menuOpen && (
+                                    <nav aria-label="Menu" data-testid="menu"
+                                        className="fixed left-3 right-3 top-16 bg-white border border-slate-200 rounded-xl shadow-xl ring-1 ring-black/5 z-20 p-1.5">
+                                        {HEADER_TABS.map(([tab, label]) => (
+                                            <button key={tab}
+                                                onClick={buttonClick(tabHash(tab), () => { setMenuOpen(false); openTab(tab); })}
+                                                onAuxClick={buttonClick(tabHash(tab), () => {})}
+                                                aria-current={activeTab === tab ? 'page' : undefined}
+                                                className={`tap-row w-full flex items-center px-3 rounded-lg text-base font-medium ${activeTab === tab ? 'bg-slate-100 text-slate-900' : 'text-slate-700 hover:bg-slate-50'}`}
+                                            >{label}</button>
+                                        ))}
+                                        <div className="my-1 border-t border-slate-100" />
+                                        <button onClick={() => { setMenuOpen(false); setHelpOpen(false); setSettingsOpen(true); }}
+                                            className="tap-row w-full flex items-center gap-2 px-3 rounded-lg text-base font-medium text-slate-700 hover:bg-slate-50">
+                                            Settings
+                                            {hasActiveSettings && <span className="w-1.5 h-1.5 bg-indigo-500 rounded-full" />}
+                                        </button>
+                                    </nav>
+                                )}
                             </div>
                         </div>
                     </header>
