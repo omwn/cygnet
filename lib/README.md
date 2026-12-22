@@ -29,7 +29,7 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 pip install cyg
 ```
 
-Requires Python 3.9+.  cyg 0.1.1 reads Cygnet databases of **schema version 3** (Cygnet releases after 2026.12.21); cyg 0.1.0 reads schema 2.
+Requires Python 3.9+.  cyg 0.1.1 reads Cygnet databases of **schema version 3** (Cygnet release 2026.12.22 and later); cyg 0.1.0 reads schema 2.
 
 ## Quick start
 

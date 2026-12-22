@@ -5,8 +5,8 @@ deprecation period.  Every breaking change is listed here.
 
 ## 0.1.1 (2026-12-22)
 
-Reads Cygnet databases of **schema version 3** only (releases after
-2026.12.21); for schema 2, use cyg 0.1.0.  Breaking changes, without
+Reads Cygnet databases of **schema version 3** only (release
+2026.12.22 and later); for schema 2, use cyg 0.1.0.  Breaking changes, without
 aliases:
 
 - **No rowids.**  The `id` property of `Concept`, `Lexeme`, `Sense` and
