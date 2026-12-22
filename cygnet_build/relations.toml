@@ -340,19 +340,19 @@ colour = "#1ea500"
 label = "synecdoche of"
 inverse_label = "synecdoche to"
 
-[sense.generalization_of]
+[sense.generalisation_of]
 parent = "extension_of"
 symmetric = false
 colour = "#c38700"
-label = "generalization of"
-inverse_label = "generalization to"
+label = "generalisation of"
+inverse_label = "generalisation to"
 
-[sense.specialization_of]
+[sense.specialisation_of]
 parent = "extension_of"
 symmetric = false
 colour = "#0096a5"
-label = "specialization of"
-inverse_label = "specialization to"
+label = "specialisation of"
+inverse_label = "specialisation to"
 
 # Derivation: the two senses' words are related in form (WN-LMF
 # "derivation").  Undirected.  The cleaner (Step 1) gives each link one of

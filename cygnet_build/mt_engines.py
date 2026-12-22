@@ -140,15 +140,15 @@ def _load_marian(m: MtModel) -> TranslateOne:   # pragma: no cover (needs the mo
     import torch
     from transformers import MarianMTModel, MarianTokenizer
 
-    tokenizer = MarianTokenizer.from_pretrained(m.model, revision=m.revision)
+    tokeniser = MarianTokenizer.from_pretrained(m.model, revision=m.revision)
     model = MarianMTModel.from_pretrained(m.model, revision=m.revision)
     model.eval()
 
     def translate(text: str) -> str:
-        batch = tokenizer([text], return_tensors='pt', truncation=True)
+        batch = tokeniser([text], return_tensors='pt', truncation=True)
         with torch.inference_mode():
             out = model.generate(**batch)   # the model's own settings (beams, max_length)
-        return tokenizer.decode(out[0], skip_special_tokens=True)
+        return tokeniser.decode(out[0], skip_special_tokens=True)
 
     return translate
 

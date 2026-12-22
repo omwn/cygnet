@@ -54,7 +54,7 @@ dog = db.concept("i46360")                                 # by its ILI
 dog = db.concept("cili.i46360")                            # by its index
 # also from sense.concept(), lexeme.concepts() and gloss.concept()''',
         'sections': [
-            ('Identity', None, ['index', 'ili', 'pos', 'is_core', 'id'],
+            ('Identity', None, ['index', 'ili', 'pos', 'is_core'],
              '''dog = db.concept("i46360")
 print(dog.index, dog.ili, dog.pos, dog.is_core)'''),
             ('Glosses and pictograms',
@@ -128,12 +128,12 @@ for relation in dog.relations("part_meronym_of"):
 cat = db.lexeme("en:cat")                     # by its index
 # also from sense.lexeme() and concept.lexemes()''',
         'sections': [
-            ('Identity', None, ['index', 'lemma', 'lang', 'id'],
+            ('Identity', None, ['index', 'lemma', 'lang'],
              '''for lexeme in db.lexemes(form="ran", langs="en"):
     print(lexeme.index, lexeme.lemma, lexeme.lang)'''),
             ('Wordforms',
              'all_forms() gives them as strings; wordforms() as Wordform objects, with form, rank '
-             '(0 for the lemma), is_lemma, normalized_form and pronunciations().',
+             '(0 for the lemma), is_lemma, normalised_form and pronunciations().',
              ['all_forms', 'wordforms'],
              '''run = db.lexemes(form="ran", langs="en")[0]
 print(run.all_forms())
@@ -160,7 +160,7 @@ for sense in chien.senses()[:3]:
 dog = db.sense("en:dog::cili.i46360")                      # by its index
 # also from concept.senses() and lexeme.senses()''',
         'sections': [
-            ('Identity', None, ['index', 'lemma', 'lang', 'pos', 'sense_number', 'id'],
+            ('Identity', None, ['index', 'lemma', 'lang', 'pos', 'sense_number'],
              '''for sense in db.senses(form="bank", langs="en", pos="noun")[:2]:
     print(sense.lemma, sense.sense_number, sense.pos, sense.index)'''),
             ('Its two halves', None, ['concept', 'lexeme'],
@@ -186,8 +186,8 @@ print([sense.lemma for sense in act.see_also()])'''),
              'How one sense of a word comes from another: by metaphor, by metonymy, or by becoming '
              'more general or more specific.',
              ['extension_of', 'extensions', 'metaphor_of', 'metaphors', 'metonym_of', 'metonyms',
-              'synecdoche_of', 'synecdoches', 'generalization_of', 'generalizations',
-              'specialization_of', 'specializations'],
+              'synecdoche_of', 'synecdoches', 'generalisation_of', 'generalisations',
+              'specialisation_of', 'specialisations'],
              None),
             ('Derivations',
              'Words formed from one another, in the meanings they share.',

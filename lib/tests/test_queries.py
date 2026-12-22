@@ -41,7 +41,7 @@ def many(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cygnet]:
                 )
                 lexeme = cur.lastrowid
                 conn.execute(
-                    "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+                    "INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank)"
                     " VALUES (?, ?, ?, 0)",
                     (lexeme, f"thing{i}", f"thing{i}"),
                 )

@@ -1,7 +1,7 @@
 """The fixture database matches the build: its schema DDL is
 ``cygnet_build/merge.py``'s ``SCHEMA``, its indexes those a released
 database has, its relation types are ``cygnet_build/relations.toml``'s, and
-cyg normalizes forms as the build does.  Skipped outside the Cygnet
+cyg normalises forms as the build does.  Skipped outside the Cygnet
 repository.
 
 The files are read as text, so ``cygnet_build`` (and its dependencies) is
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from conftest import INDEXES, RELATION_TYPES, SCHEMA
-from cyg.core import _normalize
+from cyg.core import _normalise as cyg_normalise
 
 REPO = Path(__file__).resolve().parents[2]
 MERGE = REPO / "cygnet_build" / "merge.py"
@@ -52,7 +52,7 @@ def test_schema_is_the_merge_schema() -> None:
 @pytest.mark.skipif(not MERGE.exists(), reason="not in the Cygnet repository")
 def test_indexes_are_those_of_a_release() -> None:
     source = MERGE.read_text(encoding="utf-8")
-    # finalize() drops idx_wordforms_lower; the other two are made with the tables.
+    # finalise() drops idx_wordforms_lower; the other two are made with the tables.
     assert "DROP INDEX IF EXISTS idx_wordforms_lower" in source
     made_early = [
         stmt
@@ -70,8 +70,8 @@ def test_indexes_are_those_of_a_release() -> None:
 
 
 @pytest.mark.skipif(not MERGE.exists(), reason="not in the Cygnet repository")
-def test_normalize_is_the_builds() -> None:
-    """cyg's _normalize() is the build's remove_accents(form.lower())."""
+def test_normalise_is_the_builds() -> None:
+    """cyg's _normalise() is the build's remove_accents(form.lower())."""
     import re
     import unicodedata
 
@@ -108,7 +108,7 @@ def test_normalize_is_the_builds() -> None:
         "e\u1dc0",
     ]
     for text in samples:
-        assert _normalize(text) == remove_accents(text.lower()), text  # type: ignore[operator]
+        assert cyg_normalise(text) == remove_accents(text.lower()), text  # type: ignore[operator]
 
 
 @pytest.mark.skipif(

@@ -15,7 +15,7 @@ Test DB contents (tests/wordnets/wn-en.cyg and wn-fr.cyg):
             "<script>"/"<img onerror>" payload outside the annotated token
             (XSS-safety regression test for renderExample())
 
-Expected search results (exact/glob match on normalized_form):
+Expected search results (exact/glob match on normalised_form):
   "dog"        exact  → 1  (en:dog)                       across 1 language
   "dog*"       glob   → 2  (en:dog, en:dogfish)            across 1 language
   "*ness"      glob   → 1  (en:brightness)                 across 1 language
@@ -272,7 +272,7 @@ class TestDataOfAnotherFormat:
         raw.unlink()
         page.goto(url)
         expect(page.locator('h2', has_text='This page cannot read this data')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
-        expect(page.locator('[data-testid="db-error"]')).to_contain_text("schema 1; this page reads schema 2")
+        expect(page.locator('[data-testid="db-error"]')).to_contain_text("schema 1; this page reads schema 3")
 
 
 class TestLazyMainDbLoad:
@@ -389,7 +389,7 @@ class TestExactSearch:
 
 class TestGlobSearch:
     def test_dog_suffix_glob_returns_two(self, page_ready: Page):
-        """'dog*' matches normalized forms 'dog' and 'dogfish' (both English)."""
+        """'dog*' matches normalised forms 'dog' and 'dogfish' (both English)."""
         _search(page_ready, 'dog*')
         assert _result_count(page_ready) == 2
         assert _language_count(page_ready) == 1
@@ -902,11 +902,11 @@ class TestSecurity:
         expect(page_ready.locator('text=is dangerous')).to_be_visible()
 
 
-class TestConfigSanitization:
+class TestConfigSanitisation:
     """local.json's HTML-valued fields (header, about, publications, footer)
-    are deployment config, but still run through sanitizeHtml() as
-    defense-in-depth — a compromised or templated config file should not be
-    able to run script. See web/index.html's sanitizeHtml()/safeHref().
+    are deployment config, but still run through sanitiseHtml() as
+    defence-in-depth — a compromised or templated config file should not be
+    able to run script. See web/index.html's sanitiseHtml()/safeHref().
     """
 
     @pytest.fixture()
@@ -2313,7 +2313,7 @@ class TestLocalJsonConfig:
 # Header customisation via local.json
 # ---------------------------------------------------------------------------
 
-class TestHeaderCustomization:
+class TestHeaderCustomisation:
     @pytest.fixture()
     def page_branding(self, page: Page, http_server_with_branding):
         page.goto(http_server_with_branding)
@@ -3292,7 +3292,7 @@ def _provenance(directory: Path, tmp_path: Path):
 
 
 def _search_pack(directory: Path) -> dict:
-    """A served directory's search pack: normalized form -> its matches."""
+    """A served directory's search pack: normalised form -> its matches."""
     manifest = json.loads((directory / 'data' / 'manifest.json').read_text())
     return dict(read_pack(directory / 'data', load_index(directory / 'data', 'search', manifest['version'])))
 
@@ -4010,8 +4010,8 @@ _EDGE_LABELS = {
         'antonym': 'antonym of', 'gradable_antonym': 'gradable antonym of',
         'complementary_antonym': 'complementary antonym of', 'converse_antonym': 'converse antonym of',
         'extension_of': 'extension to', 'metaphor_of': 'metaphor to', 'metonym_of': 'metonym to',
-        'synecdoche_of': 'synecdoche to', 'generalization_of': 'generalization to',
-        'specialization_of': 'specialization to', 'similar': 'similar',
+        'synecdoche_of': 'synecdoche to', 'generalisation_of': 'generalisation to',
+        'specialisation_of': 'specialisation to', 'similar': 'similar',
         'derivation': 'derivation', 'zero_derivation': 'derivation (zero)',
         'morphological_derivation': 'derivation (morphological)', 'pertainym_of': 'pertainym of',
         'see_also': 'see also',

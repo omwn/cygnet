@@ -63,7 +63,7 @@ def iter_lmf(path: Path | str, tags: tuple[str, ...], events: tuple[str, ...] = 
                 del parent[0]
 
 
-def serialize(elem: etree._Element, indent: str = '    ') -> str:
+def serialise(elem: etree._Element, indent: str = '    ') -> str:
     """One element as a line of a file whose root already declares the dc
     namespace: the declaration lxml adds to a detached element is removed.
 
@@ -88,7 +88,7 @@ def start_tag(elem: etree._Element, indent: str = '  ') -> str:
     Returns:
         '<Lexicon ...>' and a newline.
     """
-    text = serialize(elem, indent).rstrip('\n')
+    text = serialise(elem, indent).rstrip('\n')
     return text[:-2] + '>\n'
 
 
@@ -220,7 +220,7 @@ def relation_type(rel: etree._Element) -> str:
     'other' would merge distinct relations and make inverse pairs look like
     reversed duplicates.  A source that uses its own ontology's URI instead
     of a bare word (own-pt's "https://w3id.org/own/schema/agent") is
-    shortened to its local name, so it still matches the catalog.
+    shortened to its local name, so it still matches the catalogue.
 
     Args:
         rel: A SynsetRelation or SenseRelation element.

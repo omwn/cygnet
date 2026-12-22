@@ -53,7 +53,7 @@ from cygnet_build.lmf import (
     PARSER_OPTIONS,
     XML_DECL,
     iter_lmf,
-    serialize,
+    serialise,
     shorten_uri,
     start_tag,
 )
@@ -282,7 +282,7 @@ class LmfFixer:
                         if (sid, rel.get('relType') or '', rel.get('target') or '') in self.drop:
                             elem.remove(rel)
                 etree.indent(elem, space='  ', level=2)
-                out.write(serialize(elem))
+                out.write(serialise(elem))
             out.write('</LexicalResource>\n')
         tmp.replace(output)
         return {'changed': True, **self.log}

@@ -65,7 +65,7 @@ from typing import Any, Union
 LOGGER = logging.getLogger("cyg.storage")
 
 #: The database schema this version of ``cyg`` reads (``build_info.schema_version``).
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 #: Name of the directory (under the platform cache directory) that holds the database.
 DATABASE_DIRECTORY_NAME = "cyg"
 #: File name of the local SQLite database.
@@ -97,7 +97,7 @@ RELEASES_PER_PAGE = 100
 #: SQLite file header magic bytes, used to validate downloaded databases.
 SQLITE_HEADER = b"SQLite format 3\x00"
 
-#: The tables a schema-2 database has.
+#: The tables a schema-3 database has.
 EXPECTED_TABLES = frozenset(
     {
         "build_info",
@@ -199,7 +199,7 @@ def releases(*, timeout: int = DOWNLOAD_TIMEOUT) -> list[str]:
     """Return the tags of the Cygnet releases available upstream, newest first.
 
     Only releases that carry the database (``cygnet.db.gz``) are listed.
-    Releases made before schema version 2 are listed too, but cannot be
+    Releases of another schema version are listed too, but cannot be
     opened by this version of ``cyg``.
 
     Args:
@@ -231,7 +231,7 @@ def latest_release(*, timeout: int = DOWNLOAD_TIMEOUT) -> str:
 
 
 def check_database(path: Path) -> None:
-    """Check that ``path`` is a Cygnet database of schema version 2.
+    """Check that ``path`` is a Cygnet database of schema version :data:`SCHEMA_VERSION`.
 
     Raises:
         DatabaseNotFoundError: If the file does not exist.

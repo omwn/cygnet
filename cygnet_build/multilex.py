@@ -1,7 +1,7 @@
 """Support for multi-lexicon releases linked by a shared 'mul' concept lexicon.
 
 Some releases (e.g. omw-pronoun, kindiv) bundle one concepts lexicon with
-language="mul" — unlexicalized synsets carrying the definitions and the
+language="mul" — unlexicalised synsets carrying the definitions and the
 hierarchy — and one lexicon per language.  Each synset's dc:identifier links
 it to its concept, since most concepts have no ILI yet.  They are listed in
 wordnets.toml under the key 'mul'.

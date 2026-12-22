@@ -59,7 +59,7 @@ The XML must declare **DTD version 1.1 or later**:
 | `label` | Full human-readable name, e.g. `Princeton WordNet` |
 | `language` | [BCP 47](https://tools.ietf.org/html/bcp47) language tag — two-letter if available, else three-letter (e.g. `en`, `id`, `ms`).  The cleaner normalises the code (an individual language becomes its macrolanguage where that is the usual name, so `zsm` becomes `ms`); a code it cannot make valid stops the cleaning of the file. Use [this tool](https://r12a.github.io/apps/subtags/) to look up tags. |
 | `email` | Contact email address |
-| `license` | License URL (see [Open license](#open-license)) |
+| `license` | Licence URL (see [Open licence](#open-licence)) |
 | `version` | Version string (see note below) |
 
 **Recommended:**
@@ -98,27 +98,27 @@ with the language code: e.g. `wnbahasa_zsm`, `wnbahasa_id`.
 (`major.minor`, e.g. `3.0`, `1.3`) or date versioning
 (`YYYY.MM.DD` or `YYYY.MM` or `YYYY`, e.g. `2026.05.12`).
 
-### Open license
+### Open licence
 
-The wordnet must be released under a license that is open according to the
+The wordnet must be released under a licence that is open according to the
 [Open Definition](https://opendefinition.org/licenses/) or the
 [Open Source Initiative](https://opensource.org/licenses).  The Princeton
-WordNet license is also accepted — use the value `wordnet` for the `license`
+WordNet licence is also accepted — use the value `wordnet` for the `license`
 attribute in that case.
 
-Common open licenses:
+Common open licences:
 
-| License | SPDX identifier |
+| Licence | SPDX identifier |
 |---|---|
 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | `CC0-1.0` |
 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `CC-BY-4.0` |
 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | `CC-BY-SA-4.0` |
 
-Use the full license URL as the attribute value (e.g.
+Use the full licence URL as the attribute value (e.g.
 `license="https://creativecommons.org/licenses/by/4.0/"`).
 
-Licenses with a **NonCommercial (NC)** clause do not qualify as open and will
-not be accepted.  Wordnets with no license cannot be accepted.
+Licences with a **NonCommercial (NC)** clause do not qualify as open and will
+not be accepted.  Wordnets with no licence cannot be accepted.
 
 ### Stable URL
 

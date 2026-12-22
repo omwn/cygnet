@@ -443,8 +443,8 @@ adjective (relations.toml's `source_class` and `target_class`).
 |   `metaphor_of` | | metaphor of | `metaphor`; `has_metaphor` |
 |   `metonym_of` | | metonym of | `metonym`; `has_metonym` |
 |     `synecdoche_of` | | synecdoche of | — |
-|   `generalization_of` | | generalization of | — |
-|   `specialization_of` | | specialization of | — |
+|   `generalisation_of` | | generalisation of | — |
+|   `specialisation_of` | | specialisation of | — |
 | `derivation` | sym. | derivation | `derivation`² |
 |   `zero_derivation` | sym. | derivation (zero) | — |
 |   `morphological_derivation` | sym. | derivation (morphological) | — |

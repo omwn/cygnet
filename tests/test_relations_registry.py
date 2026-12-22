@@ -33,7 +33,7 @@ TABLE5_CONCEPT = {
 TABLE5_SENSE = {
     'antonym', 'gradable_antonym', 'complementary_antonym', 'converse_antonym',
     'extension_of', 'metaphor_of', 'metonym_of', 'synecdoche_of',
-    'generalization_of', 'specialization_of', 'see_also',
+    'generalisation_of', 'specialisation_of', 'see_also',
 }
 # Kept beyond Table 5: sense similar, derivation (zero or morphological,
 # undirected) and pertainym_of.
@@ -81,7 +81,7 @@ def test_hierarchy_is_table5():
         'antonym', 'gradable_antonym', 'complementary_antonym', 'converse_antonym'}
     assert set(reg.subtree('sense', 'extension_of')) == {
         'extension_of', 'metaphor_of', 'metonym_of', 'synecdoche_of',
-        'generalization_of', 'specialization_of'}
+        'generalisation_of', 'specialisation_of'}
     assert reg.ancestors('sense', 'synecdoche_of') == ['metonym_of', 'extension_of']
     assert reg.subtree('concept', 'part_meronym_of') == ['part_meronym_of']
 
@@ -287,8 +287,8 @@ class TestWebRelations:
             'metaphor_of': ('metaphor of', 'metaphor to'),
             'metonym_of': ('metonym of', 'metonym to'),
             'synecdoche_of': ('synecdoche of', 'synecdoche to'),
-            'generalization_of': ('generalization of', 'generalization to'),
-            'specialization_of': ('specialization of', 'specialization to'),
+            'generalisation_of': ('generalisation of', 'generalisation to'),
+            'specialisation_of': ('specialisation of', 'specialisation to'),
             'derivation': ('derivation', 'derivation'),
             'zero_derivation': ('derivation (zero)', 'derivation (zero)'),
             'morphological_derivation': ('derivation (morphological)', 'derivation (morphological)'),

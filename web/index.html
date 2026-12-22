@@ -274,9 +274,9 @@
             nref: 'non-referential', phrase: 'phrase', punct: 'punctuation', sym: 'symbol',
         };
         const CLASSES = Object.keys(CLASS_NAMES);
-        const className = (cls, capitalize = false) => {
+        const className = (cls, capitalise = false) => {
             const name = CLASS_NAMES[cls] || cls || '';
-            return capitalize ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+            return capitalise ? name.charAt(0).toUpperCase() + name.slice(1) : name;
         };
         const classOrder = (cls) => { const at = CLASSES.indexOf(cls); return at < 0 ? CLASSES.length : at; };
 
@@ -359,7 +359,7 @@ print([sense.lemma for sense in hot.antonyms()])
             { title: 'Search',
               note: 'Wildcards, matching as the site does (ignoring case and accents), and words in glosses.',
               code: `db.senses(pattern="hot*", langs="en")       # hot, hot air, hot dog, ...
-db.senses(form="cafe", normalized=True)     # café, Café, cafè, ... in every language
+db.senses(form="cafe", normalised=True)     # café, Café, cafè, ... in every language
 db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             { title: 'Where the data comes from',
               note: 'Every wordnet and resource merged, with its licence and citation.',
@@ -395,7 +395,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
         const DATA_FORMAT = 2;
         // The schema of the database this page reads (build_info.schema_version;
         // merge.py's SCHEMA_VERSION).
-        const DB_SCHEMA_VERSION = 2;
+        const DB_SCHEMA_VERSION = 3;
         let DATA_BASE = 'data/';
         let _manifest = null;
         // The format of data/ when it is older than this page reads (an
@@ -737,7 +737,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             };
         }
 
-        // The search pack is keyed by normalized form; a form's record is
+        // The search pack is keyed by normalised form; a form's record is
         // the list of its matches.  Both searches reject with a PackError if
         // the data could not be read: that is not "no results".
         async function searchWordformStatic(term) {
@@ -748,7 +748,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
         // A literal prefix with exactly one trailing '*' and no other
         // wildcards (e.g. "hot*") is a run of the search pack's keys.
         // Leading wildcards, '?' and an infix '*' scan the list of forms
-        // instead (searchGlobFormsStatic()). Returns the normalized
+        // instead (searchGlobFormsStatic()). Returns the normalised
         // prefix, or null if `term` isn't this shape.
         function staticGlobPrefix(term) {
             if (!/^[^*?]+\*$/.test(term)) return null;
@@ -769,7 +769,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
         }
 
         // ---------- Searches a sorted index cannot answer ----------
-        // "*ness", "a*b" and "h?t" scan the list of every normalized form
+        // "*ness", "a*b" and "h?t" scan the list of every normalised form
         // (write_forms_list() in cygnet_build/merge.py: one line per form, with the
         // languages it is a form in), then read the matches of the forms
         // found from the search pack.  The list is fetched whole, once.
@@ -2519,7 +2519,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     {items.map((p, i) => (
                         <li key={i} data-citation={i}>
                             {p.html && <p className="text-sm text-slate-800 mb-2 wrap-anywhere"
-                                dangerouslySetInnerHTML={{ __html: sanitizeHtml(p.html) }} />}
+                                dangerouslySetInnerHTML={{ __html: sanitiseHtml(p.html) }} />}
                             {typeof p.bibtex === 'string' && p.bibtex &&
                                 <CopyBox text={p.bibtex} testid="bibtex"
                                     label={`Copy the BibTeX${p.label ? ' of ' + p.label : ''}`} />}
@@ -2576,7 +2576,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 const target = docs.classes.find(c => c.name === part);
                 return target && target !== page ? <ClassLink key={i} page={target} onOpen={onOpen} /> : part;
             });
-            const html = (text) => ({ __html: sanitizeHtml(text) });
+            const html = (text) => ({ __html: sanitiseHtml(text) });
             const list = (title, items) => items && (
                 <div className="mt-1.5">
                     <span className="text-xs font-semibold text-slate-500">{title}</span>
@@ -2660,13 +2660,13 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             );
         }
 
-        // Sanitize admin-authored HTML (local.json fields: header, about text,
+        // Sanitise admin-authored HTML (local.json fields: header, about text,
         // publications, footer) down to a small allow-list of tags/attributes.
         // Deployment-time config is a trusted-ish source, but this is cheap
-        // defense-in-depth against a compromised or templated config file.
+        // defence-in-depth against a compromised or templated config file.
         const _ALLOWED_TAGS = new Set(['A', 'EM', 'I', 'B', 'STRONG', 'BR', 'P', 'SPAN', 'UL', 'OL', 'LI', 'CODE', 'SUP', 'SUB']);
         const _ALLOWED_ATTRS = { A: new Set(['href', 'target', 'rel']) };
-        const sanitizeHtml = (html) => {
+        const sanitiseHtml = (html) => {
             const template = document.createElement('template');
             template.innerHTML = String(html ?? '');
             const walk = (node) => {
@@ -2710,7 +2710,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
         let _dbLoadPromise = null; // de-dupes concurrent loadMainDb() triggers
 
         // sql.js's WASM runtime is shared by the main and provenance
-        // databases, but only loadMainDb() used to initialize it -- so
+        // databases, but only loadMainDb() used to initialise it -- so
         // loadProvenanceDb() couldn't run standalone. Both now call this
         // first, so provenance can load independently of the main DB.
         async function ensureSqlJs() {
@@ -2776,12 +2776,12 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                 JOIN concepts c ON s.concept_rowid = c.rowid`;
 
         function searchWordform(term) {
-            const normalized = remove_accents(term.toLowerCase());
+            const normalised = remove_accents(term.toLowerCase());
             const rows = cachedExec(`
                 SELECT ${_SENSE_COLS} ${_SENSE_JOINS}
-                WHERE f.normalized_form = ?
+                WHERE f.normalised_form = ?
                 ORDER BY x.language_rowid, f.form
-            `, [normalized]);
+            `, [normalised]);
             return rows.map(r => ({ ...r, lg: _langRowidToCode[r.lang_rowid] }));
         }
 
@@ -2789,7 +2789,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
             const pattern = remove_accents(term.toLowerCase()).replace(/\*/g, '%').replace(/\?/g, '_');
             const rows = cachedExec(`
                 SELECT ${_SENSE_COLS} ${_SENSE_JOINS}
-                WHERE f.normalized_form LIKE ? LIMIT 2000
+                WHERE f.normalised_form LIKE ? LIMIT 2000
             `, [pattern]);
             return rows.map(r => ({ ...r, lg: _langRowidToCode[r.lang_rowid] }));
         }
@@ -3586,7 +3586,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     .catch(e => {
                         // Non-fatal: getRelLabel() falls back to the raw relation
                         // name when _relConfig is empty, so the app still works —
-                        // just with less friendly relation labels/colors.
+                        // just with less friendly relation labels/colours.
                         console.warn('relations.json fetch failed, using fallback relation labels:', e);
                     });
             }, []);
@@ -4988,7 +4988,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                     </button>
                                                 </div>
                                                 <div className="p-4 text-sm text-slate-700 space-y-4">
-                                                    <p>Type in the search box and press <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-xs">Enter</kbd> to search. Results are <strong>senses</strong> — a word in a specific meaning. Click a sense to open its <strong>concept view</strong>, which shows relations (hypernyms, hyponyms, …) and lexicalizations across all languages.</p>
+                                                    <p>Type in the search box and press <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-xs">Enter</kbd> to search. Results are <strong>senses</strong> — a word in a specific meaning. Click a sense to open its <strong>concept view</strong>, which shows relations (hypernyms, hyponyms, …) and lexicalisations across all languages.</p>
                                                     <div className="space-y-1">
                                                         <p className="font-semibold text-slate-500 text-xs uppercase tracking-wide">Search syntax</p>
                                                         <div><span className="font-mono font-semibold">dog</span> — exact word match</div>
@@ -5136,7 +5136,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     {siteConfig.header && (
                         <div className="w-full bg-indigo-50 border-b border-indigo-100">
                             <div className="max-w-4xl mx-auto px-4 py-3 text-sm text-slate-700"
-                                 dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.header) }} />
+                                 dangerouslySetInnerHTML={{ __html: sanitiseHtml(siteConfig.header) }} />
                         </div>
                     )}
 
@@ -5179,7 +5179,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                     <div className="flex justify-center mt-16">
                                         <div className="text-center w-72">
                                             {siteConfig.icon && (siteConfig.icon.includes('.') ? <img src={siteConfig.icon} alt="" className="h-16 mx-auto mb-2" /> : <h1 className="text-4xl mb-4">{siteConfig.icon}</h1>)}
-                                            <p className="text-slate-600 mb-3">{dbProgress || 'Initializing...'}</p>
+                                            <p className="text-slate-600 mb-3">{dbProgress || 'Initialising...'}</p>
                                             {downloadProgress && (
                                                 <div>
                                                     <div className="w-full bg-slate-200 rounded-full h-2 mb-1">
@@ -5627,7 +5627,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                              JOIN lexemes x ON x.rowid = f.lexeme_rowid
                                                              JOIN senses s ON s.lexeme_rowid = x.rowid
                                                              JOIN concepts c ON c.rowid = s.concept_rowid
-                                                             WHERE f.normalized_form = lower(?)
+                                                             WHERE f.normalised_form = lower(?)
                                                              ORDER BY c.rowid LIMIT 8`,
                                                             [lang, q]
                                                         ).sort((a, b) => classOrder(a.cls) - classOrder(b.cls) || a.rowid - b.rowid));
@@ -6205,7 +6205,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                 <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight mb-4">About</h2>
                                 {siteConfig.about?.intro &&
                                     <div className="about-intro text-slate-700 mb-6 space-y-2" data-testid="about-intro"
-                                         dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.intro) }} />
+                                         dangerouslySetInnerHTML={{ __html: sanitiseHtml(siteConfig.about.intro) }} />
                                 }
                                 <div className="space-y-6">
                                 {dbStats && (
@@ -6231,7 +6231,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                     <h3 className="text-base font-semibold text-slate-900 mb-2">Citation</h3>
                                     {siteConfig.about?.citation &&
                                         <div className="text-sm text-slate-600"
-                                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.citation) }} />
+                                             dangerouslySetInnerHTML={{ __html: sanitiseHtml(siteConfig.about.citation) }} />
                                     }
                                     {/* Each paper to cite, with its BibTeX in a box that copies
                                         it: a key of publications.json, or {key, text, bibtex}. */}
@@ -6296,7 +6296,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                 <h3 className="text-base font-semibold text-slate-900 mb-2">Contributing wordnets</h3>
                                 {siteConfig.about?.languageData &&
                                     <div className="text-sm text-slate-600 mb-4" data-testid="language-data"
-                                         dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.about.languageData) }} />
+                                         dangerouslySetInnerHTML={{ __html: sanitiseHtml(siteConfig.about.languageData) }} />
                                 }
                                 {tableResources.length === 0 ? (
                                     <p className="text-slate-600">No resource metadata available.</p>
@@ -6534,7 +6534,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     <footer className="site-footer mt-auto py-3 sm:py-4">
                         <div className="max-w-4xl mx-auto px-4 border-t border-slate-200 pt-3 sm:pt-4 text-center text-sm text-slate-500 wrap-anywhere">
                             {typeof siteConfig.footer === 'string'
-                                ? <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(siteConfig.footer) }} />
+                                ? <div dangerouslySetInnerHTML={{ __html: sanitiseHtml(siteConfig.footer) }} />
                                 : <>
                                     {siteConfig.footer.text && <div className="mb-2">{siteConfig.footer.text}</div>}
                                     {siteConfig.footer.logos?.length > 0 && (

@@ -255,7 +255,7 @@ def build_test_db(db_path: Path, prov_path: Path,
     b.write_ili_index(data_dir)
     b.write_manifest(data_dir, build_version, packs, files, sources)
 
-    b.finalize(db_path, prov_path, build_version)
+    b.finalise(db_path, prov_path, build_version)
     for path in (db_path, prov_path):
         subprocess.run(['gzip', '-k', '-9', '-f', str(path)], check=True)
 
@@ -948,7 +948,7 @@ def http_server_with_branding(test_db_dir, tmp_path_factory):
 @pytest.fixture(scope='session')
 def http_server_with_malicious_config(test_db_dir, tmp_path_factory):
     """HTTP server with a local.json whose HTML-valued fields mix a legitimate
-    tag with an XSS payload, so tests can confirm sanitizeHtml() strips the
+    tag with an XSS payload, so tests can confirm sanitiseHtml() strips the
     payload but keeps rendering the legitimate markup.
     """
     payload = '<script>window.__config_xss_fired=true;</script><img src=x onerror="window.__config_xss_fired=true;"><em>legit</em>'

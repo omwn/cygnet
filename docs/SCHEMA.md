@@ -1,4 +1,4 @@
-# Cygnet SQLite Schema (version 2)
+# Cygnet SQLite Schema (version 3)
 
 The build writes two SQLite databases:
 
@@ -6,7 +6,7 @@ The build writes two SQLite databases:
 - **`provenance.db`**: where each item came from (served as
   `provenance.db.gz`).
 
-Both have a `build_info` table whose `schema_version` is **2**; a reader
+Both have a `build_info` table whose `schema_version` is **3**; a reader
 (the `cyg` library) checks it first.  The page itself does not read the
 databases on the dictionary path: Step 5 also writes the static web data
 (`web/data/`: packs, labels, glosses, the relation graph, the summaries),
@@ -126,7 +126,7 @@ CREATE TABLE wordforms (
     rowid           INTEGER PRIMARY KEY,
     lexeme_rowid    INTEGER NOT NULL REFERENCES lexemes(rowid),
     form            TEXT NOT NULL,     -- "banks"
-    normalized_form TEXT,              -- accent-stripped lowercase: "banks"
+    normalised_form TEXT,              -- accent-stripped lowercase: "banks"
     rank            INTEGER DEFAULT 1  -- 0 = lemma
 );
 ```
@@ -335,9 +335,14 @@ CREATE TABLE resources (
 ```sql
 CREATE TABLE build_info (
     version        TEXT NOT NULL,      -- the build: "20261215093000"
-    schema_version INTEGER NOT NULL    -- 2
+    schema_version INTEGER NOT NULL    -- 3
 );
 ```
+
+Schema 3 differs from schema 2 only in spelling, which is now British:
+the column `wordforms.normalized_form` is `normalised_form` (its index
+`idx_wordforms_normalised`), and the relation types `generalization_of` and
+`specialization_of` are `generalisation_of` and `specialisation_of`.
 
 ## No cross-class hyponymy
 
@@ -398,7 +403,7 @@ lower bound.
 
 | Index | Column(s) | Purpose |
 |---|---|---|
-| `idx_wordforms_normalized` | `wordforms.normalized_form` | Word search |
+| `idx_wordforms_normalised` | `wordforms.normalised_form` | Word search |
 | `idx_wordforms_lexeme` | `wordforms.lexeme_rowid` | Wordforms of a lexeme |
 | `idx_wordforms_lower` | `LOWER(form), rank, lexeme_rowid` | Build only (case variants, sense numbers): dropped before the database is written |
 | (automatic) | `concepts.id`, `lexemes.id`, `senses.id` | The UNIQUE indexes: a concept, lexeme or sense by its Cygnet index |
@@ -421,7 +426,7 @@ JOIN lexemes x ON x.rowid = f.lexeme_rowid
 JOIN languages l ON l.rowid = x.language_rowid
 JOIN senses s ON s.lexeme_rowid = x.rowid
 JOIN concepts c ON c.rowid = s.concept_rowid
-WHERE f.normalized_form = 'bank' AND l.code = 'en';
+WHERE f.normalised_form = 'bank' AND l.code = 'en';
 
 -- A concept by its index, which is the same in every build
 SELECT rowid, ili, class FROM concepts WHERE id = 'cili.i35545';
@@ -712,7 +717,7 @@ writes the merged database back out:
   names, are made from rowids.  Each relation is written once, as
   stored, under the first of its registry `lmf` names (`class_hyponym_of`
   as `hypernym`, `part_meronym_of` as `holo_part`); one with none
-  (`hyponym_of`, `specialization_of`, ...) as `relType="other"` with its
+  (`hyponym_of`, `specialisation_of`, ...) as `relType="other"` with its
   name in `dc:type`.  A class becomes the WN-LMF 1.4 part of speech (a
   closed class without a letter of its own is `x`).  Each Lexicon is
   validated against the DTD as a document of its own, because libxml2

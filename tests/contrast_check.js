@@ -8,7 +8,7 @@ function relLum([r, g, b]) {
     const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
-function parseColor(s) {
+function parseColour(s) {
     const m = s.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
     if (!m) return null;
     return [parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]), m[4] !== undefined ? parseFloat(m[4]) : 1];
@@ -21,7 +21,7 @@ function contrastRatio(rgb1, rgb2) {
 function effectiveBackground(el) {
     let node = el;
     while (node) {
-        const bg = parseColor(getComputedStyle(node).backgroundColor);
+        const bg = parseColour(getComputedStyle(node).backgroundColor);
         if (bg && bg[3] > 0) {
             if (bg[3] === 1) return bg.slice(0, 3);
             // Non-opaque background — approximate by compositing over white.
@@ -52,7 +52,7 @@ while ((node = walker.nextNode())) {
     if (!el || seen.has(el) || !isVisible(el)) continue;
     seen.add(el);
     const cs = getComputedStyle(el);
-    const fg = parseColor(cs.color);
+    const fg = parseColour(cs.color);
     if (!fg) continue;
     const bg = effectiveBackground(el);
     const ratio = contrastRatio(fg, bg);

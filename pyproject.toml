@@ -15,13 +15,13 @@ dependencies = [
 [project.optional-dependencies]
 # Step 4's MT engines: Argos Translate, and OPUS-MT (Marian models run by
 # Hugging Face transformers, which needs sentencepiece for their
-# tokenizers) for the languages Argos has no model for
+# tokenisers) for the languages Argos has no model for
 # (cygnet_build/data/mt_models.toml).  torch comes in through argostranslate
 # (stanza) and transformers; it is named here only so that Linux (the
 # release runners, which have no GPU) takes the CPU-only build from the
 # index below instead of the CUDA one (several GB).
 translate = ["argostranslate", "torch", "transformers", "sentencepiece"]
-# Per-language spaCy tokenizer / lemmatizer dependencies.
+# Per-language spaCy tokeniser / lemmatiser dependencies.
 # Install with e.g. `uv pip install "cygnet[ja,ru]"`.
 # Korean (ko) also requires the system-level mecab binary and mecab-ko-dic;
 # install via your OS package manager before installing natto-py.

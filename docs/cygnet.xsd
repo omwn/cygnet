@@ -178,8 +178,8 @@
       <xs:enumeration value="metaphor_of"/>
       <xs:enumeration value="metonym_of"/>
       <xs:enumeration value="synecdoche_of"/>
-      <xs:enumeration value="generalization_of"/>
-      <xs:enumeration value="specialization_of"/>
+      <xs:enumeration value="generalisation_of"/>
+      <xs:enumeration value="specialisation_of"/>
       <xs:enumeration value="derivation"/>
       <xs:enumeration value="zero_derivation"/>
       <xs:enumeration value="morphological_derivation"/>

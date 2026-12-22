@@ -52,7 +52,7 @@ apart from what is listed here.
 
 - [ ] `notes/api-demo.md` and `notes/local.json.example` still use the
       schema-1 tables and wording (synsets, entries, definitions); the
-      README and `docs/CUSTOMIZE.md` no longer point to the former.
+      README and `docs/CUSTOMISE.md` no longer point to the former.
 - [ ] The page's `glossTruncation()` should check `gtf` before the gloss's
       own `truncated` flag, so a translation of a truncated gloss shows the
       "gloss this translates" note (Phases 3–4 note in the plan).

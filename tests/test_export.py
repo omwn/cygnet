@@ -103,7 +103,7 @@ class TestStructure:
         assert lmf_rel_type('concept', 'class_hyponym_of') == 'hypernym'
         assert lmf_rel_type('concept', 'part_meronym_of') == 'holo_part'
         assert lmf_rel_type('sense', 'antonym') == 'antonym'
-        assert lmf_rel_type('sense', 'specialization_of') == 'specialization_of'
+        assert lmf_rel_type('sense', 'specialisation_of') == 'specialisation_of'
         assert (lmf_pos('noun'), lmf_pos('adj'), lmf_pos('num'), lmf_pos(None)) == ('n', 'a', 'x', 'u')
 
     def test_meronymy_written_as_stored(self, exported):

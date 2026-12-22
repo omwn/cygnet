@@ -42,14 +42,6 @@
        "text": [
         "Whether this is one of the ~5,000 core concepts."
        ]
-      },
-      {
-       "name": "id",
-       "kind": "property",
-       "type": "int",
-       "text": [
-        "The rowid in the database (stable within one release only)."
-       ]
       }
      ],
      "example": "dog = db.concept(\"i46360\")\nprint(dog.index, dog.ili, dog.pos, dog.is_core)\n# cili.i46360 i46360 noun True"
@@ -613,14 +605,6 @@
        "text": [
         "The language code of this lexeme."
        ]
-      },
-      {
-       "name": "id",
-       "kind": "property",
-       "type": "int",
-       "text": [
-        "The rowid in the database (stable within one release only)."
-       ]
       }
      ],
      "example": "for lexeme in db.lexemes(form=\"ran\", langs=\"en\"):\n    print(lexeme.index, lexeme.lemma, lexeme.lang)\n# en:run~2e8f4f5f run en"
@@ -647,7 +631,7 @@
        "params": []
       }
      ],
-     "note": "all_forms() gives them as strings; wordforms() as Wordform objects, with form, rank (0 for the lemma), is_lemma, normalized_form and pronunciations().",
+     "note": "all_forms() gives them as strings; wordforms() as Wordform objects, with form, rank (0 for the lemma), is_lemma, normalised_form and pronunciations().",
      "example": "run = db.lexemes(form=\"ran\", langs=\"en\")[0]\nprint(run.all_forms())\nfor wordform in run.wordforms():\n    print(wordform.form, wordform.is_lemma,\n          [p.pronunciation for p in wordform.pronunciations()])\n# ['run', 'ran', 'running']\n# run True ['ɹʌn']\n# ran False []\n# running False []"
     },
     {
@@ -734,14 +718,6 @@
        "type": "int",
        "text": [
         "The sense's number among the senses of its lemma, language and class (bank₁, bank₂, ...)."
-       ]
-      },
-      {
-       "name": "id",
-       "kind": "property",
-       "type": "int",
-       "text": [
-        "The rowid in the database (stable within one release only)."
        ]
       }
      ],
@@ -929,38 +905,38 @@
        "params": []
       },
       {
-       "name": "generalization_of",
+       "name": "generalisation_of",
        "kind": "method",
        "type": "list[Sense]",
        "text": [
-        "The senses this one is a generalization of: <code>generalization_of</code>."
+        "The senses this one is a generalisation of: <code>generalisation_of</code>."
        ],
        "params": []
       },
       {
-       "name": "generalizations",
+       "name": "generalisations",
        "kind": "method",
        "type": "list[Sense]",
        "text": [
-        "The generalizations of this sense: <code>generalization_of</code>, inverted."
+        "The generalisations of this sense: <code>generalisation_of</code>, inverted."
        ],
        "params": []
       },
       {
-       "name": "specialization_of",
+       "name": "specialisation_of",
        "kind": "method",
        "type": "list[Sense]",
        "text": [
-        "The senses this one is a specialization of: <code>specialization_of</code>."
+        "The senses this one is a specialisation of: <code>specialisation_of</code>."
        ],
        "params": []
       },
       {
-       "name": "specializations",
+       "name": "specialisations",
        "kind": "method",
        "type": "list[Sense]",
        "text": [
-        "The specializations of this sense: <code>specialization_of</code>, inverted."
+        "The specialisations of this sense: <code>specialisation_of</code>, inverted."
        ],
        "params": []
       }

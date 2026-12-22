@@ -91,7 +91,7 @@ def spot_check_word(conn: sqlite3.Connection, form: str, lang: str) -> list:
         JOIN languages l ON e.language_rowid = l.rowid
         JOIN senses s ON s.lexeme_rowid = e.rowid
         JOIN concepts c ON s.concept_rowid = c.rowid
-        WHERE f.normalized_form = ? AND l.code = ?
+        WHERE f.normalised_form = ? AND l.code = ?
         ORDER BY c.class, s.sense_number
     """, (form, lang)).fetchall()
     return [{"ili": r["ili"], "class": r["class"], "sense_number": r["sense_number"]} for r in rows]
@@ -132,20 +132,20 @@ def spot_check_concept(conn: sqlite3.Connection, ili: str) -> dict:
 
 def case_variant_check(conn: sqlite3.Connection) -> dict:
     """Verify case-variant lexeme merging: lemmas sharing a concept after lowercasing."""
-    # Find lexemes whose lemma differs from its normalized form
+    # Find lexemes whose lemma differs from its normalised form
     rows = conn.execute("""
         SELECT COUNT(DISTINCT e.rowid) AS merged_entries
         FROM lexemes e
         JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
         WHERE LENGTH(f.form) != LENGTH(REPLACE(f.form, '-', ''))
-           OR f.form != f.normalized_form
+           OR f.form != f.normalised_form
     """).fetchone()
-    # Count senses whose lemma form differs from its normalized form
+    # Count senses whose lemma form differs from its normalised form
     variant_senses = conn.execute("""
         SELECT COUNT(*) FROM senses s
         JOIN lexemes e ON s.lexeme_rowid = e.rowid
         JOIN wordforms f ON f.lexeme_rowid = e.rowid AND f.rank = 0
-        WHERE f.form != f.normalized_form
+        WHERE f.form != f.normalised_form
     """).fetchone()[0]
     return {
         "non_lowercase_lemma_entries": rows["merged_entries"],

@@ -3,6 +3,28 @@
 cyg is a beta: its API may change between minor versions, without a
 deprecation period.  Every breaking change is listed here.
 
+## 0.1.1 (2026-12-22)
+
+Reads Cygnet databases of **schema version 3** only (releases after
+2026.12.21); for schema 2, use cyg 0.1.0.  Breaking changes, without
+aliases:
+
+- **No rowids.**  The `id` property of `Concept`, `Lexeme`, `Sense` and
+  `Wordform` is gone: it was the database rowid, which differs between
+  builds.  An item's identifier is its `index` (`db.concept(index)`,
+  `db.lexeme(index)`, `db.sense(index)`).  `repr()` shows the index:
+  `Concept('cili.i46360', pos='noun')`, `Lexeme('en:dog')`,
+  `Sense('en:dog::cili.i46360')`.
+- **British spelling** throughout:
+  - the `normalized=` argument of `concepts()`, `senses()` and
+    `lexemes()` → `normalised=`;
+  - `Wordform.normalized_form` → `Wordform.normalised_form`;
+  - `Sense.generalization_of()`, `generalizations()`,
+    `specialization_of()`, `specializations()` →
+    `generalisation_of()`, `generalisations()`, `specialisation_of()`,
+    `specialisations()`, and the relation types they read are
+    `generalisation_of` and `specialisation_of` (schema 3's names).
+
 ## 0.1.0 (2026-12-19)
 
 The first release since the 0.0.1 betas, and the first that reads

@@ -131,7 +131,7 @@ def test_overlapping_spans_are_refused(tmp_path):
 
 @pytest.mark.parametrize('text, span', [
     # what three wordnets' examples were given before the linker fix
-    # (cygnet_build.linker): offsets of a lowercased or re-tokenized text
+    # (cygnet_build.linker): offsets of a lowercased or re-tokenised text
     ('İş bulma acentesi', (10, 18)),
     ('a brusquidade dos seus antagonistas', (20, 37)),
     ('يا جدتي، احكي لي قصة جديدة.', (19, 28)),

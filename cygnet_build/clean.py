@@ -104,7 +104,7 @@ from cygnet_build.lmf import (
     parse_note,
     pos_label,
     relation_element,
-    serialize,
+    serialise,
     set_note_key,
     shorten_uri,
     start_tag,
@@ -270,7 +270,7 @@ class _Sense:
     synset: str
     survivor: str | None    # this id, the sense it collapses into, or None
     lexicon: str            # the id of the lexicon it is in
-    lexicalized: bool = True
+    lexicalised: bool = True
 
 
 @dataclass(slots=True)
@@ -1100,7 +1100,7 @@ class LmfCleaner:
                     # written at the version the cleaned concepts lexicon carries,
                     # in place of the source's own Requires for it if there is one
                     ref, version = self.options.requires
-                    out.write(serialize(etree.Element('Requires', ref=ref, version=version)))
+                    out.write(serialise(etree.Element('Requires', ref=ref, version=version)))
                     requires_due = False
                     if elem.tag == 'Requires':
                         continue
@@ -1123,9 +1123,9 @@ class LmfCleaner:
             elem.set(key, value)
         return start_tag(elem)
 
-    def _serialize(self, elem: etree._Element) -> str:
+    def _serialise(self, elem: etree._Element) -> str:
         etree.indent(elem, space='  ', level=2)
-        return serialize(elem)
+        return serialise(elem)
 
     def _rewrite(self, elem: etree._Element) -> str | None:
         """The text to write for one top-level child of a Lexicon, or None
@@ -1138,7 +1138,7 @@ class LmfCleaner:
             kept = dict.fromkeys(s for s in map(self._sense_target, elem.get('senses').split())
                                  if s and self._lmf_sense(s))
             elem.set('senses', ' '.join(kept))
-        return self._serialize(elem)
+        return self._serialise(elem)
 
     def _rewrite_entry(self, elem: etree._Element) -> str | None:
         eid = elem.get('id')
@@ -1164,7 +1164,7 @@ class LmfCleaner:
                 self._insert_sense(elem, extra)
         if elem.find('Sense') is None:
             return None   # its senses' synsets have no class
-        return self._serialize(elem)
+        return self._serialise(elem)
 
     def _merge_form_extras(self, form: etree._Element, key: tuple[str, str]) -> None:
         """Add an absorbed entry's pronunciations and tags to a form."""
@@ -1300,7 +1300,7 @@ class LmfCleaner:
                 remaining[0].addprevious(rel)
             else:
                 elem.append(rel)
-        return self._serialize(elem)
+        return self._serialise(elem)
 
     # --------------------------------------------------------------- pass C
 
@@ -1521,7 +1521,7 @@ class LmfCleaner:
         for sense in self.senses.values():
             if sense.survivor != sense.id or sense.synset not in concept_of:
                 continue
-            if sense.lexicon in mul or (gaps and not sense.lexicalized):
+            if sense.lexicon in mul or (gaps and not sense.lexicalised):
                 self._cyg_log['gaps_and_placeholders'] += 1
                 continue
             senses.add(sense.id)

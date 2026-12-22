@@ -70,7 +70,7 @@ from cygnet_build.relations import registry
 DTD_PATH = Path(__file__).with_name('WN-LMF-1.4.dtd')
 CONCEPTS_ID = 'cygnet'
 EMAIL = 'bond@ieee.org'
-LICENSE = 'https://creativecommons.org/licenses/by/4.0/'
+LICENCE_URL = 'https://creativecommons.org/licenses/by/4.0/'
 LICENCE_NAME = 'CC BY 4.0'
 URL = 'https://omwn.github.io/cygnet/'
 CITATION = ('Rowan Hall Maudslay and Francis Bond (2026). Cygnet: Refactoring the '
@@ -184,7 +184,7 @@ class LmfExporter:
                        requires: str | None = None) -> bytes:
         elem = etree.Element('Lexicon', nsmap=NSMAP)
         for key, value in (('id', lid), ('label', label), ('language', language),
-                           ('email', EMAIL), ('license', LICENSE), ('version', self.version),
+                           ('email', EMAIL), ('license', LICENCE_URL), ('version', self.version),
                            ('url', URL), ('citation', CITATION)):
             elem.set(key, value)
         text = start_tag(elem)
@@ -455,7 +455,7 @@ class CygExporter:
 
     def header(self) -> cyg.Header:
         return cyg.Header(CONCEPTS_ID, 'Cygnet', self.version, 'mul', licence=LICENCE_NAME,
-                          licence_url=LICENSE, url=URL, citation=CITATION, email=EMAIL,
+                          licence_url=LICENCE_URL, url=URL, citation=CITATION, email=EMAIL,
                           built_by='cygnet_build.export')
 
     def _prov(self, table: str) -> _ProvenanceReader:

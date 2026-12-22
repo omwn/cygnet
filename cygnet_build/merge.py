@@ -71,7 +71,7 @@ _WIDTH_RE = re.compile(r'[！-～｡-ﾟ]+')
 # ---------------------------------------------------------------------------
 
 # build_info.schema_version: what a reader (the cyg library) checks first.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE relation_types (
@@ -114,7 +114,7 @@ CREATE TABLE wordforms (
     rowid           INTEGER PRIMARY KEY,
     lexeme_rowid    INTEGER NOT NULL REFERENCES lexemes(rowid),
     form            TEXT NOT NULL,
-    normalized_form TEXT,
+    normalised_form TEXT,
     rank            INTEGER DEFAULT 1
 );
 CREATE TABLE pronunciations (
@@ -225,7 +225,7 @@ CREATE TABLE build_info (
 """
 
 INDEXES = """
-CREATE INDEX idx_wordforms_normalized  ON wordforms(normalized_form);
+CREATE INDEX idx_wordforms_normalised  ON wordforms(normalised_form);
 CREATE INDEX idx_wordforms_lower       ON wordforms(LOWER(form), rank, lexeme_rowid);
 -- A sense is one lexeme with one concept: at most one per pair.
 CREATE UNIQUE INDEX idx_senses_lexeme_concept ON senses(lexeme_rowid, concept_rowid);
@@ -448,8 +448,8 @@ def remove_accents(text: str) -> str:
     return _COMBINING_RE.sub('', unicodedata.normalize('NFD', text))
 
 
-def normalize_form(text: str) -> str:
-    """Canonicalize a wordform to NFC so byte-distinct encodings of the same
+def normalise_form(text: str) -> str:
+    """Canonicalise a wordform to NFC so byte-distinct encodings of the same
     text (e.g. precomposed vs. combining-mark diacritics from different
     source wordnets) are treated as identical for storage and deduplication.
     """
@@ -572,8 +572,8 @@ def shared_concept_ids(cyg_files: Iterable[Path]) -> dict[str, str]:
 def lexeme_forms(written: Iterable[str]) -> list[str]:
     """A lexeme's wordforms as the merge stores them: the lemma (the first
     form) and then its variants, each once, in code-point order, all
-    normalised (normalize_form()).  Empty forms are dropped."""
-    forms = [normalize_form(form) for form in written if form]
+    normalised (normalise_form()).  Empty forms are dropped."""
+    forms = [normalise_form(form) for form in written if form]
     if not forms:
         return []
     lemma = forms[0]
@@ -1024,7 +1024,7 @@ class MergeBuilder:
             existing = {form: rowid for rowid, form, _rank in existing_rows}
             new_rank = (max(r for _, _, r in existing_rows) + 1) if existing_rows else 0
             for form, prons in forms:
-                form = normalize_form(form)
+                form = normalise_form(form)
                 if form not in existing:
                     fid = self._next_wordform_id
                     self._next_wordform_id += 1
@@ -1078,7 +1078,7 @@ class MergeBuilder:
         form_rows: list[tuple] = []
         pron_rows: list[tuple] = []  # (fid, variety, text, audio)
         for form, prons in forms:
-            form = normalize_form(form)
+            form = normalise_form(form)
             if form in seen:
                 continue
             seen.add(form)
@@ -1447,7 +1447,7 @@ class MergeBuilder:
         if self._wordforms_buf:
             self.cur.executemany(
                 'INSERT INTO wordforms '
-                '(rowid, lexeme_rowid, form, normalized_form, rank) VALUES (?, ?, ?, ?, ?)',
+                '(rowid, lexeme_rowid, form, normalised_form, rank) VALUES (?, ?, ?, ?, ?)',
                 self._wordforms_buf,
             )
             self._wordforms_buf.clear()
@@ -1666,7 +1666,7 @@ class MergeBuilder:
         forms = lexeme_forms(wf.form for wf in rec.wordforms)
         prons: dict[str, list] = defaultdict(list)
         for wf in rec.wordforms:
-            prons[normalize_form(wf.form)].extend(
+            prons[normalise_form(wf.form)].extend(
                 (p.variety, p.text, p.audio) for p in wf.pronunciations if p.text or p.audio)
         # One lexeme, whatever the classes of its senses' concepts
         lid = lexeme_key(rec.language, forms)
@@ -1864,13 +1864,13 @@ class MergeBuilder:
             The next free rank of the target lexeme.
         """
         for old_form_rowid, form, norm_form in self.cur.execute(
-            'SELECT rowid, form, normalized_form FROM wordforms '
+            'SELECT rowid, form, normalised_form FROM wordforms '
             'WHERE lexeme_rowid = ? ORDER BY rank', (source_lexeme,),
         ).fetchall():
             if form in existing_forms:
                 continue
             self.cur.execute(
-                'INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) '
+                'INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank) '
                 'VALUES (?, ?, ?, ?)', (target_lexeme, form, norm_form, next_rank))
             next_rank += 1
             existing_forms.add(form)
@@ -3511,7 +3511,7 @@ class MergeBuilder:
     def write_search_index(self, data_dir: Path, version: str,
                            layout: PackLayout | None = None) -> dict:
         """Precompute the word-search index: the ``search`` pack (see
-        ``cygnet_build.pack``), keyed by ``normalized_form``.
+        ``cygnet_build.pack``), keyed by ``normalised_form``.
 
         A key's value is the list of its matches, as compact rows (see
         ``adaptStaticSearchRow()`` in web/index.html for the read-time
@@ -3540,14 +3540,14 @@ class MergeBuilder:
         # SQLite's default collation compares UTF-8 bytes, which is
         # code-point order: the order the pack's keys must be in.
         for norm_form, sid, concept, lg, cls, ind, lemma, rank in self.cur.execute("""
-            SELECT f.normalized_form, s.rowid, c.rowid, l.code, c.class,
+            SELECT f.normalised_form, s.rowid, c.rowid, l.code, c.class,
                    s.sense_number, f.form, f.rank
             FROM wordforms f
             JOIN lexemes x ON f.lexeme_rowid = x.rowid
             JOIN senses s ON s.lexeme_rowid = x.rowid
             JOIN concepts c ON s.concept_rowid = c.rowid
             JOIN languages l ON x.language_rowid = l.rowid
-            ORDER BY f.normalized_form, s.rowid, f.rank, f.rowid
+            ORDER BY f.normalised_form, s.rowid, f.rank, f.rowid
         """):
             if norm_form != form:
                 if matches:
@@ -3962,14 +3962,14 @@ class MergeBuilder:
                 'links': len(targets), 'types': types}
 
     def write_forms_list(self, data_dir: Path, version: str) -> dict:
-        """Write every normalized form with the languages it is a form
+        """Write every normalised form with the languages it is a form
         in, for the searches a sorted index cannot answer (``*ness``,
         ``a*b``, ``h?t``): ``forms-<version>.txt.gz``, read whole and
         scanned.
 
         One line per form, in the order of the search pack's keys::
 
-            <normalized form>\t<language>,<language>,...\n
+            <normalised form>\t<language>,<language>,...\n
 
         The languages let the page apply its language filter before it
         fetches any matches from the search pack.
@@ -3992,12 +3992,12 @@ class MergeBuilder:
                 lines.append(f'{form}\t{",".join(languages)}\n')
 
         for norm_form, language in self.cur.execute("""
-            SELECT DISTINCT f.normalized_form, l.code
+            SELECT DISTINCT f.normalised_form, l.code
             FROM wordforms f
             JOIN lexemes e ON f.lexeme_rowid = e.rowid
             JOIN senses s ON s.lexeme_rowid = e.rowid
             JOIN languages l ON e.language_rowid = l.rowid
-            ORDER BY f.normalized_form, l.code
+            ORDER BY f.normalised_form, l.code
         """):
             if norm_form != form:
                 flush()
@@ -4238,7 +4238,7 @@ class MergeBuilder:
         """Write the top-level ``manifest.json`` the browser fetches
         first: the web-data ``format`` (WEB_DATA_FORMAT), the build
         ``version`` (also written to ``build_info`` in both databases by
-        ``finalize()``), the languages, the resources and the counts the
+        ``finalise()``), the languages, the resources and the counts the
         About tab shows, so the page needs no database for them.
 
         A resource is ``{code, version, label, language, url, citation,
@@ -4336,7 +4336,7 @@ class MergeBuilder:
             'ON provenance(table_rowid, item_rowid)'
         )
 
-    def finalize(self, db_path: Path, prov_db_path: Path, version: str) -> None:
+    def finalise(self, db_path: Path, prov_db_path: Path, version: str) -> None:
         """Drop build-only indexes, run ANALYZE/VACUUM, and commit both databases.
 
         Args:
@@ -4350,7 +4350,7 @@ class MergeBuilder:
         """
         # idx_wordforms_lower only speeds up merge_case_variants()/compute_sense_numbers()
         # during the build itself -- the shipped web UI never queries LOWER(form)
-        # (it uses the normalized_form column instead), so keeping this index in
+        # (it uses the normalised_form column instead), so keeping this index in
         # the exported database just costs ~87MB for every visitor to download.
         print('Dropping build-only indexes...')
         self.cur.execute('DROP INDEX IF EXISTS idx_wordforms_lower')

@@ -23,7 +23,7 @@
   checks the site locally (`run.sh`), and opens a pull request naming the
   Cygnet commit it came from, e.g. `Update index.html from cygnet (148b4ffd)`.
   The site's maintainer reviews and merges it.
-* If a change needs a new `local.json` key, document it in `docs/CUSTOMIZE.md`
+* If a change needs a new `local.json` key, document it in `docs/CUSTOMISE.md`
   and give it a default in `index.html`, so sites that have not updated
   their config keep working.
 * Run `scripts/sites.py status` to see which sites are out of date.
@@ -32,11 +32,11 @@
   format 2), copying the shared files is not enough: the site must also be
   rebuilt with the same Cygnet, its `data/`, `summaries/` and databases
   replaced together, and its `local.json` language codes made canonical
-  (`cmn-Hans` becomes `zh`, `zsm` becomes `ms`: `docs/CUSTOMIZE.md`).
+  (`cmn-Hans` becomes `zh`, `zsm` becomes `ms`: `docs/CUSTOMISE.md`).
 * Since December 2026 every `[[wordnet]]` in a site's own `wordnets.toml`
   needs a `gloss_language` (the language of its glosses that do not give
   one, often `"en"`, or `"labelled"` for a source that labels every gloss:
-  `docs/CUSTOMIZE.md`, Step 2); the build stops, naming the wordnet, until
+  `docs/CUSTOMISE.md`, Step 2); the build stops, naming the wordnet, until
   it has one.
 
 Shared files: `index.html`, `relations.json`.

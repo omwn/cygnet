@@ -72,8 +72,8 @@ class TestInput:
 
 class TestSchema:
     def test_build_info_has_the_schema_version(self, dbs):
-        assert dbs.execute('SELECT schema_version FROM build_info').fetchone()[0] == 2
-        assert dbs.execute('SELECT schema_version FROM p.build_info').fetchone()[0] == 2
+        assert dbs.execute('SELECT schema_version FROM build_info').fetchone()[0] == 3
+        assert dbs.execute('SELECT schema_version FROM p.build_info').fetchone()[0] == 3
 
     def test_relation_types_carry_the_registry_hierarchy(self, dbs):
         rows = dict(dbs.execute('''
@@ -139,7 +139,7 @@ class TestLexemesAndSenses:
         assert ids[0] == 'xx-koira-n' and 'xx-koira-n-dup' in ids
         assert _prov(dbs, 'senses', sense_rowid)[0] == ('lmf-xx', '1.0', 'xx-koira-n-1')
 
-    def test_dangling_sense_skipped_unlexicalized_kept_outside_a_mul_release(self, dbs):
+    def test_dangling_sense_skipped_unlexicalised_kept_outside_a_mul_release(self, dbs):
         assert _senses_of(dbs, 'orpo') == []
         (concept_rowid, _s), = _senses_of(dbs, 'gap')
         assert concept_rowid == _concept(dbs, 'i2')
@@ -586,7 +586,7 @@ _DEPENDENT = _MUL_HEADER + """<Lexicon id="dep" label="Depends on OEWN" language
 """
 
 
-def test_unlexicalized_sense_outside_a_release_is_kept(tmp_path):
+def test_unlexicalised_sense_outside_a_release_is_kept(tmp_path):
     """A Requires of a lexicon that is not a "mul" concepts lexicon makes no
     multi-lexicon release: lexicalized="false" is left alone."""
     path = tmp_path / 'dep-1.0.xml'

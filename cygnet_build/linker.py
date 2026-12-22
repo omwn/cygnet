@@ -2,16 +2,16 @@
 
 The matcher for annotating examples: cheap string
 matching first, then spaCy (lemmas, inflections via pyinflect, NLTK's
-WordNet lemmatizer for English) for the rest, with the docs of a batch of
+WordNet lemmatiser for English) for the rest, with the docs of a batch of
 examples parsed in one nlp.pipe() call.  Used by the per-source cleaner to
 decide which Sense a synset-level Example belongs to and where its word
 sits (note="offsets=...").
 
 The pipeline is chosen by language (ExampleLinker.load()): spaCy's own
 model for the language; if it has none, a UDPipe model (Universal
-Dependencies 2.5, through spacy-udpipe), which lemmatizes many languages
+Dependencies 2.5, through spacy-udpipe), which lemmatises many languages
 spaCy does not; and if there is none of either, spaCy's multilingual
-model, which tokenizes but gives no lemmas.
+model, which tokenises but gives no lemmas.
 """
 
 from __future__ import annotations
@@ -62,8 +62,8 @@ _JAPANESE_AFFIX_MARKS = '～〜~'
 def strip_arabic_marks(text: str) -> str:
     """Remove the optional marks of Arabic script (vowels, tatweel).
 
-    A wordnet gives its lemmas fully vocalized ('بِنْتٌ') and its examples
-    are mostly unvocalized ('البنت'), so they are compared without the marks.
+    A wordnet gives its lemmas fully vocalised ('بِنْتٌ') and its examples
+    are mostly unvocalised ('البنت'), so they are compared without the marks.
 
     Args:
         text: Any text.
@@ -174,7 +174,7 @@ def find_ignoring_case(text: str, word: str) -> tuple[int, int] | None:
 
 def _is_word_char(char: str) -> bool:
     """A letter, digit or combining mark: part of a word, for widening a
-    match where no tokenization of the text is at hand."""
+    match where no tokenisation of the text is at hand."""
     return unicodedata.category(char)[0] in 'LMN'
 
 
@@ -254,7 +254,7 @@ class ExampleLinker:
         nlp: The spaCy pipeline, once load() has run.
         model: The model the pipeline runs: a spaCy model's name, or
             'udpipe:<model file>'.
-        nltk_lemmatizer: NLTK's WordNet lemmatizer (English data), or None.
+        nltk_lemmatiser: NLTK's WordNet lemmatiser (English data), or None.
     """
 
     def __init__(self, language: str) -> None:
@@ -263,7 +263,7 @@ class ExampleLinker:
         self.arabic_script = writes_arabic_script(language)
         self.nlp = None
         self.model: str | None = None
-        self.nltk_lemmatizer = None
+        self.nltk_lemmatiser = None
         # spaCy documents, most recently used last.  Bounded: a doc holds its
         # tensors, and an unbounded cache of every example text took about
         # 1 GB for plWordNet, though each text is only reused within one call.
@@ -285,7 +285,7 @@ class ExampleLinker:
             (sense id, start, end) with the span widened to whole tokens, or
             None if no candidate is found in the text.  The offsets index
             *text* itself (code points, end exclusive), whatever lowercasing
-            or the tokenizer did to find the word.
+            or the tokeniser did to find the word.
         """
         sense_id, wordform = self.find_best_match(text, candidates)
         if not sense_id:
@@ -436,15 +436,15 @@ class ExampleLinker:
         return nlp
 
     def load(self):
-        """Initialize spaCy and NLTK tools for example processing.
+        """Initialise spaCy and NLTK tools for example processing.
 
         The pipeline is spaCy's model for the language; failing that, the
         UDPipe model for it; failing that, spaCy's multilingual model.
         """
-        logger.info(f"\nInitializing NLP tools for language '{self.language}'...")
+        logger.info(f"\nInitialising NLP tools for language '{self.language}'...")
 
         # Select and load a spaCy model using the candidate priority list.
-        # Keep tok2vec so morphologizer can assign features the lemmatizer needs
+        # Keep tok2vec so morphologizer can assign features the lemmatiser needs
         # (disabling it silently breaks lemmatisation for morphologically rich
         # languages such as Russian, Slovenian, and Portuguese).
         #
@@ -459,16 +459,16 @@ class ExampleLinker:
         except RuntimeError:
             self.nlp = self._load_udpipe_model() or self._load_spacy_model(candidates[-1:], disable)
 
-        # Initialize NLTK lemmatizer
-        logger.info("  Loading NLTK WordNet lemmatizer...")
-        self.nltk_lemmatizer = WordNetLemmatizer()
+        # Initialise NLTK lemmatiser
+        logger.info("  Loading NLTK WordNet lemmatiser...")
+        self.nltk_lemmatiser = WordNetLemmatizer()
         try:
             nltk.data.find('corpora/wordnet')
         except LookupError:
             logger.info("  Downloading NLTK wordnet data...")
             nltk.download('wordnet')
 
-        logger.info("  NLP tools initialized successfully")
+        logger.info("  NLP tools initialised successfully")
 
     def get_doc(self, text: str):
         """Get spaCy doc with caching."""
@@ -514,14 +514,14 @@ class ExampleLinker:
         if len(doc) > 0:
             token = doc[0]
 
-            # 1. spaCy lemmatization.  Some models (e.g. Korean) output
+            # 1. spaCy lemmatisation.  Some models (e.g. Korean) output
             # morpheme-split lemmas like "크+다"; add the collapsed form and
             # the leading stem so that "크+다" and "크+ㄴ" can match via "크".
             # Some multilingual models return "" as the lemma — skip these.
             lemma = token.lemma_
             if lemma:
                 forms.add(lemma)
-            # The normalized form: for Japanese, Sudachi's, which is one
+            # The normalised form: for Japanese, Sudachi's, which is one
             # spelling for the kanji and kana variants of a word.
             if token.norm_:
                 forms.add(token.norm_.lower())
@@ -538,10 +538,10 @@ class ExampleLinker:
                 if inflection:
                     forms.add(inflection.lower())
 
-        # 3. NLTK WordNet lemmatization (all POS)
-        if self.nltk_lemmatizer is not None:
+        # 3. NLTK WordNet lemmatisation (all POS)
+        if self.nltk_lemmatiser is not None:
             for pos in ['n', 'v', 'a', 'r']:
-                lemma = self.nltk_lemmatizer.lemmatize(word_lower, pos=pos)
+                lemma = self.nltk_lemmatiser.lemmatize(word_lower, pos=pos)
                 forms.add(lemma)
 
         self.form_cache[word_lower] = _with_unmarked(forms, self.arabic_script)
@@ -552,7 +552,7 @@ class ExampleLinker:
 
         Handles empty lemmas (multilingual fallback model), Korean morpheme-split
         lemmas, and NLTK lemmatisation as a fallback for morphologically rich forms.
-        The token's normalized form (Sudachi's, for Japanese) is one more
+        The token's normalised form (Sudachi's, for Japanese) is one more
         form, and in Arabic script every form also counts without its vowel marks.
         """
         candidates = {token_lower}
@@ -563,10 +563,10 @@ class ExampleLinker:
             if '+' in token_lemma:
                 candidates.add(token_lemma.replace('+', ''))
                 candidates.add(token_lemma.split('+')[0])
-        if self.nltk_lemmatizer is not None:
+        if self.nltk_lemmatiser is not None:
             if token_lower not in self.nltk_cache:
                 self.nltk_cache[token_lower] = frozenset(
-                    self.nltk_lemmatizer.lemmatize(token_lower, pos=p)
+                    self.nltk_lemmatiser.lemmatize(token_lower, pos=p)
                     for p in ['n', 'v', 'a', 'r']
                 )
             candidates |= self.nltk_cache[token_lower]

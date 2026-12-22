@@ -98,7 +98,7 @@
 <text x="66.0" y="80" fill="#222">form</text>
 <rect x="1" y="86" width="214.0" height="20" fill="#ebe8fb"/>
 <text x="10" y="100" fill="#666">TEXT</text>
-<text x="66.0" y="100" fill="#222">normalized_form</text>
+<text x="66.0" y="100" fill="#222">normalised_form</text>
 <text x="10" y="120" fill="#666">INTEGER</text>
 <text x="66.0" y="120" fill="#222">rank</text>
 </g>

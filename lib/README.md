@@ -21,7 +21,7 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 | **example** | a sentence illustrating a sense |
 | **concept relation**, **sense relation** | typed links between concepts, or between senses |
 
-> **cyg is a beta.**  Its API may change between minor versions (0.1 → 0.2 → ...) without a deprecation period; the [changelog](CHANGELOG.md) lists every breaking change.  Pin a minor version (`cyg~=0.1.0`) if you need stability.
+> **cyg is a beta.**  Its API may change between versions without a deprecation period; the [changelog](CHANGELOG.md) lists every breaking change.  Pin an exact version (`cyg==0.1.1`) if you need stability.
 
 ## Installation
 
@@ -29,7 +29,7 @@ The library uses the vocabulary of the Cygnet paper (Maudslay & Bond, LREC 2026)
 pip install cyg
 ```
 
-Requires Python 3.9+.  cyg 0.1 reads Cygnet databases of **schema version 2** (Cygnet releases from December 2026 on).
+Requires Python 3.9+.  cyg 0.1.1 reads Cygnet databases of **schema version 3** (Cygnet releases after 2026.12.21); cyg 0.1.0 reads schema 2.
 
 ## Quick start
 
@@ -50,10 +50,10 @@ for sense in dog.senses(["en", "fr"]):
 
 One rule decides whether a member is a property or a method:
 
-- **Properties** are single values about the item itself, and take no arguments: `id`, `ili`, `pos`, `index`, `lemma`, `lang`, `text`, `form`, `rank`, `is_lemma`, `is_core`, `sense_number`, `truncated`, `translated_from`, and on the database `release`, `build_version`, `schema_version`, `db_path`.  They run no query: an item is read with what they need.
+- **Properties** are single values about the item itself, and take no arguments: `ili`, `pos`, `index`, `lemma`, `lang`, `text`, `form`, `rank`, `is_lemma`, `is_core`, `sense_number`, `truncated`, `translated_from`, and on the database `release`, `build_version`, `schema_version`, `db_path`.  They run no query: an item is read with what they need.
 - **Methods** are everything that returns other items or collections, or takes arguments: `concepts()`, `senses()`, `lexemes()`, `concept(index)`, `lexeme(index)`, `sense(index)`, `glosses()`, `gloss(lang)`, `examples()`, `concept()`, `lexeme()`, `poses()`, `related(type)`, `relations()`, `hypernyms()`, `wordforms()`, `all_forms()`, `pronunciations()`, `pictograms()`, `sense_offsets()`, `langs()`, `resources()`, `relation_types()`, and the actions `upgrade()` and `close()`.
 
-Every item has an `index`, stable across builds, and the database looks each up by it: `db.concept(index)`, `db.lexeme(index)`, `db.sense(index)`.  `id` is the rowid, which changes between builds.
+Every item has an `index`, stable across builds, and the database looks each up by it: `db.concept(index)`, `db.lexeme(index)`, `db.sense(index)`.  It is the only identifier: the library shows no database rowids.
 
 A relation query (`relations()`, `related()`, `hypernyms()`, ...), `Lexeme.concepts()`, `sense_offsets()` and `examples()` run one query, however many items they return.
 
@@ -69,7 +69,7 @@ db.concepts(form="bal", langs=["nl", "fr"])    # with a wordform "bal" in Dutch 
 db.concepts(startswith="ball", pos="verb")     # prefix of a wordform
 db.concepts(contains="bal")                    # substring of a wordform
 db.concepts(pattern="hot*")                    # wildcards: * any characters, ? one
-db.concepts(form="Cafe", normalized=True)      # ignoring case and accents, as the site
+db.concepts(form="Cafe", normalised=True)      # ignoring case and accents, as the site
 db.concepts(core=True)                         # the core concepts
 db.concept("cili.i46360")                      # by its index, or None
 db.concept("i46360")                           # by ILI, or None
@@ -77,9 +77,9 @@ db.concept("omw-kin.KINx003Abrother")          # a concept without an ILI, by it
 db.glosses("bright", langs="en")               # glosses containing "bright" (the site's def:)
 ```
 
-Form matches are exact and case-sensitive, against any wordform of a lexeme (lemma or variant).  With `normalized=True`, `form`, `startswith`, `contains` and `pattern` are matched as the site's search does: lower case and without accents, against `Wordform.normalized_form`.  `senses()` and `lexemes()` take the same arguments (but `core`).  An unknown language code or class raises `ValueError`.
+Form matches are exact and case-sensitive, against any wordform of a lexeme (lemma or variant).  With `normalised=True`, `form`, `startswith`, `contains` and `pattern` are matched as the site's search does: lower case and without accents, against `Wordform.normalised_form`.  `senses()` and `lexemes()` take the same arguments (but `core`).  An unknown language code or class raises `ValueError`.
 
-Exact, prefix and wildcard searches read an index (`normalized_form`'s), unless the pattern starts with a wildcard; a `contains` search, or a pattern like `"*ness"`, reads every wordform.
+Exact, prefix and wildcard searches read an index (`normalised_form`'s), unless the pattern starts with a wildcard; a `contains` search, or a pattern like `"*ness"`, reads every wordform.
 
 ```python
 c = db.concept("i46360")
@@ -87,7 +87,6 @@ c.ili              # "i46360", or None for a concept of one wordnet only
 c.pos              # Class.NOUN (a str: c.pos == "noun")
 c.index            # "cili.i46360": its Cygnet index, stable across builds
                    # (a concept without an ILI: its wordnet's id, "<wordnet>.<synset>")
-c.id               # the rowid in this database (changes between builds)
 c.gloss("en")      # a Gloss, or None
 c.glosses()        # every gloss, one per language
 c.senses("en")     # its senses, optionally by language(s)
@@ -130,7 +129,7 @@ hyponym_of      ⊃ class_hyponym_of, instance_hyponym_of
 meronym_of      ⊃ member_, part_, substance_, location_, portion_meronym_of
 opposite        ⊃ gradable_, complementary_, converse_opposite       (symmetric)
 antonym         ⊃ gradable_, complementary_, converse_antonym        (senses, symmetric)
-extension_of    ⊃ metaphor_of, metonym_of (⊃ synecdoche_of), generalization_of, specialization_of
+extension_of    ⊃ metaphor_of, metonym_of (⊃ synecdoche_of), generalisation_of, specialisation_of
 derivation      ⊃ zero_derivation, morphological_derivation          (senses, symmetric)
 ```
 
@@ -181,8 +180,8 @@ Symmetric relations (`opposite`, `similar`, `see_also`, sense `antonym`, ...) ar
 | `metaphor_of()` / `metaphors()` | `metaphor_of` |
 | `metonym_of()` / `metonyms()` | `metonym_of` (with `synecdoche_of`) |
 | `synecdoche_of()` / `synecdoches()` | `synecdoche_of` |
-| `generalization_of()` / `generalizations()` | `generalization_of` |
-| `specialization_of()` / `specializations()` | `specialization_of` |
+| `generalisation_of()` / `generalisations()` | `generalisation_of` |
+| `specialisation_of()` / `specialisations()` | `specialisation_of` |
 | `derivations()` | `derivation` and its subtypes (symmetric) |
 | `zero_derivations()`, `morphological_derivations()` | the subtypes of `derivation`: the same lemma (fish n / fish v), or another (deliver / delivery) |
 | `pertainym_of()` / `pertainyms()` | `pertainym_of` (atomic pertainym_of atom) |
@@ -275,7 +274,7 @@ cyg.prune_cache(keep=2)         #   keeping the two newest
 
 A database of another schema version raises `cyg.DatabaseError`.
 
-## License
+## Licence
 
 MIT License: see [LICENSE](LICENSE).  The data has the licences of the wordnets it merges (`db.resources()`).
 

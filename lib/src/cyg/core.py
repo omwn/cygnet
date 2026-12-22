@@ -109,7 +109,7 @@ class Resource(NamedTuple):
 
 
 # ---------------------------------------------------------------------------
-# Normalized forms
+# Normalised forms
 # ---------------------------------------------------------------------------
 
 # The combining marks the build strips (cygnet_build.merge._COMBINING_RE).
@@ -119,8 +119,8 @@ _MAX_CHAR = 0x10FFFF
 _SURROGATES = (0xD800, 0xDFFF)
 
 
-def _normalize(text: str) -> str:
-    """``text`` as the build writes ``wordforms.normalized_form``: lower case,
+def _normalise(text: str) -> str:
+    """``text`` as the build writes ``wordforms.normalised_form``: lower case,
     without accents (``cygnet_build.merge``: ``remove_accents(form.lower())``)."""
     text = text.lower()
     if text.isascii():
@@ -129,14 +129,14 @@ def _normalize(text: str) -> str:
 
 
 def _safe_prefix(prefix: str) -> str:
-    """A prefix of the normalized form of every form that starts with ``prefix``.
+    """A prefix of the normalised form of every form that starts with ``prefix``.
 
-    ``_normalize(prefix)`` is not always one: lower-casing a final capital
+    ``_normalise(prefix)`` is not always one: lower-casing a final capital
     sigma gives ``ς`` or ``σ`` by what follows it, and combining marks that
     follow may be reordered with the prefix's last ones.  So the result
     stops before the first ``ς`` and drops trailing combining marks.
     """
-    key = _normalize(prefix)
+    key = _normalise(prefix)
     sigma = key.find("ς")
     if sigma >= 0:
         key = key[:sigma]
@@ -228,7 +228,7 @@ _SQL_LEXEME_POS = """
 """
 
 _SQL_WORDFORMS = """
-    SELECT rowid, form, normalized_form, rank FROM wordforms
+    SELECT rowid, form, normalised_form, rank FROM wordforms
     WHERE lexeme_rowid = ? ORDER BY rank, rowid
 """
 
@@ -351,11 +351,11 @@ class _Filter:
         self.params.extend(params)
 
     def _prefix_range(self, alias: str, key: str) -> None:
-        """Forms whose normalized form starts with ``key``: an index range."""
-        self._add(f"{alias}.normalized_form >= ?", key)
+        """Forms whose normalised form starts with ``key``: an index range."""
+        self._add(f"{alias}.normalised_form >= ?", key)
         upper = _successor(key)
         if upper is not None:
-            self._add(f"{alias}.normalized_form < ?", upper)
+            self._add(f"{alias}.normalised_form < ?", upper)
 
     def forms(
         self,
@@ -364,37 +364,37 @@ class _Filter:
         startswith: str | None,
         contains: str | None,
         pattern: str | None,
-        normalized: bool,
+        normalised: bool,
     ) -> bool:
         """Conditions on the wordforms ``alias``; whether any was added.
 
         Exact and prefix matches (and a pattern's literal prefix) are read
-        through the index on ``normalized_form``; a match on ``form`` is
+        through the index on ``normalised_form``; a match on ``form`` is
         then checked on the form itself.
         """
         if form is not None:
-            if normalized:
-                self._add(f"{alias}.normalized_form = ?", _normalize(form))
+            if normalised:
+                self._add(f"{alias}.normalised_form = ?", _normalise(form))
             else:
                 self._add(
-                    f"{alias}.normalized_form = ? AND {alias}.form = ?", _normalize(form), form
+                    f"{alias}.normalised_form = ? AND {alias}.form = ?", _normalise(form), form
                 )
         if startswith is not None:
-            if normalized:
-                self._prefix_range(alias, _normalize(startswith))
+            if normalised:
+                self._prefix_range(alias, _normalise(startswith))
             else:
                 self._prefix_range(alias, _safe_prefix(startswith))
                 self._add(f"substr({alias}.form, 1, length(?)) = ?", startswith, startswith)
         if contains is not None:
             column, text = (
-                ("normalized_form", _normalize(contains)) if normalized else ("form", contains)
+                ("normalised_form", _normalise(contains)) if normalised else ("form", contains)
             )
             self._add(f"instr({alias}.{column}, ?) > 0", text)
         if pattern is not None:
-            if normalized:
-                folded = _normalize(pattern)
+            if normalised:
+                folded = _normalise(pattern)
                 self._prefix_range(alias, _literal_prefix(folded))
-                self._add(f"{alias}.normalized_form GLOB ?", _glob_escape(folded))
+                self._add(f"{alias}.normalised_form GLOB ?", _glob_escape(folded))
             else:
                 self._prefix_range(alias, _safe_prefix(_literal_prefix(pattern)))
                 self._add(f"{alias}.form GLOB ?", _glob_escape(pattern))
@@ -419,18 +419,14 @@ class _Filter:
 
 
 class _Item:
-    """Something with a rowid in a Cygnet database."""
+    """Something with a rowid in a Cygnet database.  The rowid is internal
+    (it differs between builds); an item's identifier is its ``index``."""
 
     __slots__ = ("_rowid", "_db")
 
     def __init__(self, rowid: int, db: Cygnet) -> None:
         self._rowid = rowid
         self._db = db
-
-    @property
-    def id(self) -> int:
-        """The rowid in the database (stable within one release only)."""
-        return self._rowid
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
@@ -495,7 +491,7 @@ class _Related(_Item):
         seen: dict[int, Any] = {}
         for other, rel, inv in self._relation_rows(type):
             if rel.symmetric or inv == inverse:
-                seen.setdefault(other.id, other)
+                seen.setdefault(other._rowid, other)
         return list(seen.values())
 
     def relations(self, type: str | None = None) -> list[Relation]:
@@ -527,7 +523,7 @@ class Concept(_Related):
         self._arasaac_id: int | None = row["arasaac_id"]
 
     def __repr__(self) -> str:
-        return f"Concept(id={self._rowid}, ili={self._ili!r}, pos={self._pos.value!r})"
+        return f"Concept({self._index!r}, pos={self._pos.value!r})"
 
     @property
     def ili(self) -> str | None:
@@ -782,7 +778,7 @@ class Sense(_Related):
         self._lemma = str(row["lemma"]) if row["lemma"] is not None else ""
 
     def __repr__(self) -> str:
-        return f"Sense(id={self._rowid})"
+        return f"Sense({self._index!r})"
 
     @property
     def index(self) -> str:
@@ -889,21 +885,21 @@ class Sense(_Related):
         """The synecdoches of this sense: ``synecdoche_of``, inverted."""
         return self.related("synecdoche_of", inverse=True)
 
-    def generalization_of(self) -> list[Sense]:
-        """The senses this one is a generalization of: ``generalization_of``."""
-        return self.related("generalization_of")
+    def generalisation_of(self) -> list[Sense]:
+        """The senses this one is a generalisation of: ``generalisation_of``."""
+        return self.related("generalisation_of")
 
-    def generalizations(self) -> list[Sense]:
-        """The generalizations of this sense: ``generalization_of``, inverted."""
-        return self.related("generalization_of", inverse=True)
+    def generalisations(self) -> list[Sense]:
+        """The generalisations of this sense: ``generalisation_of``, inverted."""
+        return self.related("generalisation_of", inverse=True)
 
-    def specialization_of(self) -> list[Sense]:
-        """The senses this one is a specialization of: ``specialization_of``."""
-        return self.related("specialization_of")
+    def specialisation_of(self) -> list[Sense]:
+        """The senses this one is a specialisation of: ``specialisation_of``."""
+        return self.related("specialisation_of")
 
-    def specializations(self) -> list[Sense]:
-        """The specializations of this sense: ``specialization_of``, inverted."""
-        return self.related("specialization_of", inverse=True)
+    def specialisations(self) -> list[Sense]:
+        """The specialisations of this sense: ``specialisation_of``, inverted."""
+        return self.related("specialisation_of", inverse=True)
 
     # morphology
     def derivations(self) -> list[Sense]:
@@ -946,7 +942,7 @@ class Lexeme(_Item):
         self._lemma = str(row["lemma"]) if row["lemma"] is not None else ""
 
     def __repr__(self) -> str:
-        return f"Lexeme(id={self._rowid}, lemma={self._lemma!r}, lang={self._lang!r})"
+        return f"Lexeme({self._index!r})"
 
     @property
     def index(self) -> str:
@@ -993,12 +989,12 @@ class Lexeme(_Item):
 class Wordform(_Item):
     """A written form of a lexeme: its lemma (rank 0) or a variant."""
 
-    __slots__ = ("_form", "_normalized_form", "_rank")
+    __slots__ = ("_form", "_normalised_form", "_rank")
 
     def __init__(self, row: sqlite3.Row, db: Cygnet) -> None:
         super().__init__(int(row["rowid"]), db)
         self._form = str(row["form"])
-        self._normalized_form: str | None = row["normalized_form"]
+        self._normalised_form: str | None = row["normalised_form"]
         self._rank = int(row["rank"] if row["rank"] is not None else 1)
 
     def __repr__(self) -> str:
@@ -1010,10 +1006,10 @@ class Wordform(_Item):
         return self._form
 
     @property
-    def normalized_form(self) -> str | None:
+    def normalised_form(self) -> str | None:
         """The form as Cygnet's search folds it (lower case, without
         accents), if stored."""
-        return self._normalized_form
+        return self._normalised_form
 
     @property
     def rank(self) -> int:
@@ -1114,7 +1110,7 @@ class Cygnet:
 
     The database is resolved from an explicit ``db_path``, the ``CYG_DB``
     environment variable or the per-user cache directory, and downloaded
-    on first use.  It must have schema version 2.
+    on first use.  It must have schema version 3.
 
     Args:
         db_path: Path to a ``cygnet.db`` file.
@@ -1132,7 +1128,7 @@ class Cygnet:
         >>> db = Cygnet()
         >>> dog = db.concepts(form="dog", langs="en", pos="noun")[0]
         >>> dog.hypernyms()
-        [Concept(id=..., ili='i46360', pos='noun')]
+        [Concept('cili.i46360', pos='noun')]
     """
 
     def __init__(
@@ -1163,7 +1159,7 @@ class Cygnet:
 
     @property
     def schema_version(self) -> int:
-        """The database schema version (always 2 for this version of cyg)."""
+        """The database schema version (always 3 for this version of cyg)."""
         return SCHEMA_VERSION
 
     @property
@@ -1228,13 +1224,13 @@ class Cygnet:
     def _concept_by_rowid(self, rowid: int) -> Concept:
         row = self._storage.execute(_SQL_CONCEPT_BY.format(column="rowid"), (rowid,)).fetchone()
         if row is None:
-            raise LookupError(f"No concept with id {rowid}")
+            raise LookupError(f"No concept with rowid {rowid}")
         return Concept(row, self)
 
     def _lexeme_by_rowid(self, rowid: int) -> Lexeme:
         row = self._storage.execute(_SQL_LEXEME_BY.format(column="rowid"), (rowid,)).fetchone()
         if row is None:
-            raise LookupError(f"No lexeme with id {rowid}")
+            raise LookupError(f"No lexeme with rowid {rowid}")
         return Lexeme(row, self)
 
     def _senses(
@@ -1315,7 +1311,7 @@ class Cygnet:
         contains: str | None = None,
         *,
         pattern: str | None = None,
-        normalized: bool = False,
+        normalised: bool = False,
         core: bool | None = None,
     ) -> list[Concept]:
         """Find concepts, by their lexemes' forms and languages, by class and
@@ -1330,9 +1326,9 @@ class Cygnet:
             contains: A substring of a written form.
             pattern: A written form with wildcards: ``*`` for any characters,
                 ``?`` for one (``"hot*"``, ``"*ness"``, ``"c?t"``).
-            normalized: Match ``form``, ``startswith``, ``contains`` and
+            normalised: Match ``form``, ``startswith``, ``contains`` and
                 ``pattern`` as Cygnet's search does, ignoring case and
-                accents (against ``Wordform.normalized_form``).
+                accents (against ``Wordform.normalised_form``).
             core: ``True`` for the core concepts only, ``False`` for the others.
 
         Raises:
@@ -1341,7 +1337,7 @@ class Cygnet:
         cls = _to_pos(pos)
         flt = _Filter()
         joins = ""
-        has_forms = flt.forms("f", form, startswith, contains, pattern, normalized)
+        has_forms = flt.forms("f", form, startswith, contains, pattern, normalised)
         codes = self._check_langs(langs)
         if has_forms or codes:
             joins = (
@@ -1396,12 +1392,12 @@ class Cygnet:
         contains: str | None = None,
         *,
         pattern: str | None = None,
-        normalized: bool = False,
+        normalised: bool = False,
     ) -> list[Sense]:
         """Find senses, by their lexemes' forms and languages and by class
         (arguments as for :meth:`concepts`)."""
         flt = _Filter()
-        flt.forms("f", form, startswith, contains, pattern, normalized)
+        flt.forms("f", form, startswith, contains, pattern, normalised)
         return self._senses(flt, langs, pos=pos)
 
     def lexemes(
@@ -1413,12 +1409,12 @@ class Cygnet:
         contains: str | None = None,
         *,
         pattern: str | None = None,
-        normalized: bool = False,
+        normalised: bool = False,
     ) -> list[Lexeme]:
         """Find lexemes, by their forms, language and the classes of their
         senses (arguments as for :meth:`concepts`)."""
         flt = _Filter()
-        flt.forms("f", form, startswith, contains, pattern, normalized)
+        flt.forms("f", form, startswith, contains, pattern, normalised)
         return self._lexemes(flt, langs, pos=pos)
 
     def glosses(self, contains: str, langs: Langs = None) -> list[Gloss]:

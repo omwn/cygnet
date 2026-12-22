@@ -1,7 +1,7 @@
 """Unit tests for utility functions in cygnet_build.merge."""
 
 
-from cygnet_build.merge import normalize_form, remove_accents
+from cygnet_build.merge import normalise_form, remove_accents
 
 
 class TestRemoveAccents:
@@ -27,25 +27,25 @@ class TestRemoveAccents:
         assert remove_accents("naïve résumé") == "naive resume"
 
 
-class TestNormalizeForm:
+class TestNormaliseForm:
     def test_plain_ascii_unchanged(self):
-        assert normalize_form("hello") == "hello"
+        assert normalise_form("hello") == "hello"
 
     def test_empty_string(self):
-        assert normalize_form("") == ""
+        assert normalise_form("") == ""
 
     def test_nfd_input_composed_to_nfc(self):
         # 'e' + combining acute accent (NFD) -> precomposed 'é' (NFC)
         nfd = "é"
-        assert normalize_form(nfd) == "é"
+        assert normalise_form(nfd) == "é"
 
     def test_nfc_input_unchanged(self):
         nfc = "é"
-        assert normalize_form(nfc) == nfc
+        assert normalise_form(nfc) == nfc
 
     def test_nfc_and_nfd_variants_become_identical(self):
         nfc = "café"
         nfd = "café"
-        assert normalize_form(nfc) == normalize_form(nfd)
+        assert normalise_form(nfc) == normalise_form(nfd)
 
 

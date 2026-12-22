@@ -287,7 +287,7 @@ def main() -> None:
 
     # One build version for everything this run produces -- generated here
     # (not from a release tag) so local/--work-dir builds get a real value
-    # too. Written into both databases' build_info table by finalize() and
+    # too. Written into both databases' build_info table by finalise() and
     # into manifest.json by write_manifest(), below; the browser compares
     # the two to validate a cached database without depending on HTTP
     # headers (which may not even be readable cross-origin).
@@ -338,7 +338,7 @@ def main() -> None:
     print(f'  build version {build_version}')
 
     print('\nFinalising...')
-    builder.finalize(db_path, prov_db_path, build_version)
+    builder.finalise(db_path, prov_db_path, build_version)
     print('\nDone.')
 
 

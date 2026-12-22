@@ -230,7 +230,7 @@ rows = con.execute('''
     JOIN senses s    ON s.lexeme_rowid = x.rowid
     LEFT JOIN glosses g ON g.concept_rowid = s.concept_rowid
         AND g.language_rowid = l.rowid
-    WHERE w.normalized_form = 'dog' AND l.code = 'en'
+    WHERE w.normalised_form = 'dog' AND l.code = 'en'
     ORDER BY s.sense_number
 ''').fetchall()
 for form, idx, gloss in rows:
@@ -302,7 +302,7 @@ See [`docs/WEB_UI.md`](docs/WEB_UI.md) for developer documentation.
 
 For a full guide to deploying Cygnet for your own project — including
 `wordnets.toml`, `local.json`, `build.sh`, releases, and GitHub Pages — see
-**[`docs/CUSTOMIZE.md`](docs/CUSTOMIZE.md)**.  The
+**[`docs/CUSTOMISE.md`](docs/CUSTOMISE.md)**.  The
 [Old Javanese Wordnet](https://github.com/davidmoeljadi/OJW) is a working
 example.
 
@@ -359,7 +359,7 @@ file alongside it.  All fields are optional — omit any you don't need:
 
 Fields marked as "HTML" (`header`, `footer`, `about.*`, `publications`, `citations[].text`) are injected as raw HTML — treat them as trusted configuration, equivalent to editing the HTML file directly. Do not populate them from untrusted user input.
 
-This table lists the most commonly used fields. For the full reference (including `name`, `databases`, `about.languageData`, `searchLanguage`, `displayLanguage`, and more) see [`docs/CUSTOMIZE.md`](docs/CUSTOMIZE.md) or the annotated template at [`notes/local.json.example`](notes/local.json.example).
+This table lists the most commonly used fields. For the full reference (including `name`, `databases`, `about.languageData`, `searchLanguage`, `displayLanguage`, and more) see [`docs/CUSTOMISE.md`](docs/CUSTOMISE.md) or the annotated template at [`notes/local.json.example`](notes/local.json.example).
 
 ---
 
@@ -563,7 +563,7 @@ About tab); the BibTeX is in `publications.bib`, by the keys that
 ## Contributing
 
 To add a wordnet, see **[`CONTRIBUTING.md`](CONTRIBUTING.md)** for the full
-guide — format requirements, license rules, validation steps, and how to
+guide — format requirements, licence rules, validation steps, and how to
 submit.
 
 Bug reports and pull requests are welcome on

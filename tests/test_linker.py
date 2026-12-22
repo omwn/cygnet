@@ -163,7 +163,7 @@ def test_expand_candidates_longest_spelling_first():
     assert expanded == [("s2", "بِنْتٌ"), ("s1", "أُمٌّ"), ("s2", "بنت"), ("s1", "أم")]
 
 
-def test_vocalized_lemma_is_found_in_unvocalized_example():
+def test_vocalised_lemma_is_found_in_unvocalised_example():
     """No model is needed: the lemma without its vowel marks is in the text."""
     linker = ExampleLinker("arb")
     assert linker.locate("هذه بنت صغيرة", [("s1", "بِنْتٌ")]) == ("s1", 4, 7)
@@ -193,7 +193,7 @@ def test_marks_are_stripped_only_in_arabic_script():
 
 
 # Spans that crashed Step 1 ('ValueError: bad span'): the offsets must index
-# the stored text, whatever lowercasing or the tokenizer did to it.
+# the stored text, whatever lowercasing or the tokeniser did to it.
 
 def _expanding_nlp(words: list[str]):
     """A stand-in for a UDPipe pipeline, which expands multi-word tokens:
@@ -221,7 +221,7 @@ def test_turkish_dotted_capital_i_does_not_shift_the_span(monkeypatch):
     assert _locate(linker, monkeypatch, "İş bulma acentesi", "İş") == "İş"
 
 
-def test_galician_contraction_expanded_by_the_tokenizer(monkeypatch):
+def test_galician_contraction_expanded_by_the_tokeniser(monkeypatch):
     """UDPipe splits 'dos' into 'de os': its token offsets index a longer
     text (Galnet, (20, 37) in a 35-character text)."""
     linker = ExampleLinker("gl")
@@ -230,7 +230,7 @@ def test_galician_contraction_expanded_by_the_tokenizer(monkeypatch):
     assert _locate(linker, monkeypatch, text, "antagonista") == "antagonistas"
 
 
-def test_arabic_clitics_expanded_by_the_tokenizer(monkeypatch):
+def test_arabic_clitics_expanded_by_the_tokeniser(monkeypatch):
     """tufs-ar, (19, 28) in 'يا جدتي، احكي لي قصة جديدة.'"""
     linker = ExampleLinker("arb")
     text = "يا جدتي، احكي لي قصة جديدة."

@@ -1,4 +1,4 @@
-"""Searches: normalized forms, prefixes and wildcards, glosses and examples;
+"""Searches: normalised forms, prefixes and wildcards, glosses and examples;
 and that the word searches read an index."""
 
 from __future__ import annotations
@@ -11,19 +11,19 @@ import pytest
 
 from conftest import make_db
 from cyg import AnnotatedString, Cygnet, Gloss
-from cyg.core import _literal_prefix, _normalize, _safe_prefix, _successor
+from cyg.core import _literal_prefix, _normalise, _safe_prefix, _successor
 
 # ---------------------------------------------------------------------------
-# Normalized forms and prefix keys
+# Normalised forms and prefix keys
 # ---------------------------------------------------------------------------
 
 
-def test_normalize() -> None:
-    assert _normalize("Dog") == "dog"
-    assert _normalize("Café") == "cafe"
-    assert _normalize("café") == "cafe"
-    assert _normalize("ΟΔΟΣ") == "οδος"  # final sigma
-    assert _normalize("한") == "한"  # NFD: Hangul as jamo
+def test_normalise() -> None:
+    assert _normalise("Dog") == "dog"
+    assert _normalise("Café") == "cafe"
+    assert _normalise("café") == "cafe"
+    assert _normalise("ΟΔΟΣ") == "οδος"  # final sigma
+    assert _normalise("한") == "한"  # NFD: Hangul as jamo
 
 
 def test_safe_prefix() -> None:
@@ -54,14 +54,14 @@ def test_literal_prefix() -> None:
 
 @pytest.fixture()
 def greek(tmp_path: Path) -> Iterator[Cygnet]:
-    """The fixture database with a lexeme "ΟΔΟΣΑ" (normalized "οδοσα")."""
+    """The fixture database with a lexeme "ΟΔΟΣΑ" (normalised "οδοσα")."""
     path = make_db(tmp_path / "cygnet.db")
     with sqlite3.connect(str(path)) as conn:
         conn.execute("INSERT INTO lexemes (id, language_rowid) VALUES ('en:ΟΔΟΣΑ', 1)")
         conn.execute(
-            "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+            "INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank)"
             " SELECT rowid, 'ΟΔΟΣΑ', ?, 0 FROM lexemes WHERE id = 'en:ΟΔΟΣΑ'",
-            (_normalize("ΟΔΟΣΑ"),),
+            (_normalise("ΟΔΟΣΑ"),),
         )
     conn.close()
     with Cygnet(db_path=str(path), download=False) as client:
@@ -71,7 +71,7 @@ def greek(tmp_path: Path) -> Iterator[Cygnet]:
 def test_prefix_across_a_final_sigma(greek: Cygnet) -> None:
     assert [lx.lemma for lx in greek.lexemes(startswith="ΟΔΟΣ")] == ["ΟΔΟΣΑ"]
     assert [lx.lemma for lx in greek.lexemes(pattern="ΟΔΟΣ*")] == ["ΟΔΟΣΑ"]
-    assert [lx.lemma for lx in greek.lexemes(startswith="οδοσ", normalized=True)] == ["ΟΔΟΣΑ"]
+    assert [lx.lemma for lx in greek.lexemes(startswith="οδοσ", normalised=True)] == ["ΟΔΟΣΑ"]
     assert greek.lexemes(startswith="ΟΔΟΣΑΣ") == []
 
 
@@ -134,7 +134,7 @@ def big(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Cygnet]:
             form = f"w{i:05d}x"
             conn.execute("INSERT INTO lexemes (id, language_rowid) VALUES (?, 1)", (f"en:{form}",))
             conn.execute(
-                "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+                "INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank)"
                 " VALUES (last_insert_rowid(), ?, ?, 0)",
                 (form, form),
             )
@@ -175,18 +175,18 @@ def plans(db: Cygnet, search: str, **kwargs: object) -> list[str]:
     "kwargs",
     [
         {"form": "w01234x"},
-        {"form": "W01234X", "normalized": True},
+        {"form": "W01234X", "normalised": True},
         {"startswith": "w0123"},
-        {"startswith": "W0123", "normalized": True},
+        {"startswith": "W0123", "normalised": True},
         {"pattern": "w0123?x"},
-        {"pattern": "W012*", "normalized": True},
+        {"pattern": "W012*", "normalised": True},
         {"form": "w01234x", "langs": "en", "pos": "noun"},
     ],
     ids=lambda kwargs: ",".join(f"{k}={v}" for k, v in kwargs.items()),
 )
 def test_word_search_uses_an_index(big: Cygnet, search: str, kwargs: dict[str, object]) -> None:
     (plan,) = plans(big, search, **kwargs)
-    assert "SEARCH f USING INDEX idx_wordforms_normalized (normalized_form" in plan, plan
+    assert "SEARCH f USING INDEX idx_wordforms_normalised (normalised_form" in plan, plan
     assert "SCAN f" not in plan, plan
 
 
@@ -199,4 +199,4 @@ def test_word_search_results(big: Cygnet) -> None:
 def test_contains_cannot_use_an_index(big: Cygnet) -> None:
     """A substring search reads every lexeme: there is no index for it."""
     (plan,) = plans(big, "lexemes", contains="1234")
-    assert plan.startswith("SCAN ") and "idx_wordforms_normalized" not in plan
+    assert plan.startswith("SCAN ") and "idx_wordforms_normalised" not in plan

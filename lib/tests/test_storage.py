@@ -102,7 +102,7 @@ def asset_url(tag: str) -> str:
 
 @pytest.fixture(scope="session")
 def asset(tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    """A gzipped schema-2 database: a valid release asset."""
+    """A gzipped schema-3 database: a valid release asset."""
     return gzipped(make_db(tmp_path_factory.mktemp("asset") / "cygnet.db"))
 
 
@@ -225,8 +225,8 @@ def test_corrupt_sqlite(tmp_path: Path) -> None:
 
 
 def test_schema_version_other(tmp_path: Path) -> None:
-    path = make_db(tmp_path / "v3.db", schema_version=3)
-    with pytest.raises(DatabaseError, match="has schema 3, but this version of cyg reads"):
+    path = make_db(tmp_path / "v4.db", schema_version=4)
+    with pytest.raises(DatabaseError, match="has schema 4, but this version of cyg reads"):
         Storage(db_path=str(path), download=False)
 
 
@@ -498,7 +498,7 @@ def test_cache_auto_upgrade_to_unreadable_schema(
 
 def test_cache_skips_unreadable_release(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     put_release(cache, "2026.05.12")
-    put_release(cache, "2027.01.01", schema_version=3)
+    put_release(cache, "2027.01.01", schema_version=4)
     web = FakeWeb(monkeypatch, {api_page(1): releases_json("2027.01.01")})
     with Storage() as store:
         assert store.release == "2026.05.12"
@@ -560,10 +560,10 @@ def test_upgrade_versioned_unreadable_keeps_old(
     cache: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     put_release(cache, "2026.05.12")
-    put_release(cache, "2027.01.01", schema_version=3)
+    put_release(cache, "2027.01.01", schema_version=4)
     FakeWeb(monkeypatch, {})
     with Storage(version="2026.05.12") as store:
-        with pytest.raises(DatabaseError, match="schema 3"):
+        with pytest.raises(DatabaseError, match="schema 4"):
             store.upgrade("2027.01.01")
         assert store.release == "2026.05.12"
         assert store.execute("SELECT 1").fetchone()[0] == 1
@@ -782,7 +782,7 @@ def test_prune_cache_keep(cache: Path) -> None:
 
 def test_prune_cache_keeps_the_release_in_use(cache: Path) -> None:
     put_release(cache, "2026.05.12")
-    put_release(cache, "2027.01.01", schema_version=3)  # newer, but not readable by this cyg
+    put_release(cache, "2027.01.01", schema_version=4)  # newer, but not readable by this cyg
     assert prune_cache(keep=1) == []  # keeps the newest and the one in use
     put_release(cache, "2026.01.01")
     assert prune_cache(keep=1) == [cache / "2026.01.01"]

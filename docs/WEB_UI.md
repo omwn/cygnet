@@ -23,13 +23,13 @@ The build also writes precomputed files to `web/data/`, and with them the page s
 | File | Contents | Read |
 |---|---|---|
 | `manifest.json` | The web-data `format` (2), the build version, languages, resources, counts, and the names of the files below (`packs`, `labels`, `graph`, `forms`, `glosses`) | first, on every visit |
-| `search-<version>-NN.gz` + `.idx.json` | The **search** pack: normalized form → its matches | one group per exact search; the run of groups a prefix crosses for `prefix*` |
+| `search-<version>-NN.gz` + `.idx.json` | The **search** pack: normalised form → its matches | one group per exact search; the run of groups a prefix crosses for `prefix*` |
 | `concepts-<version>-NN.gz` + `.idx.json` | The **concepts** pack: concept rowid → everything the concept view shows | one group per concept shown |
 | `senses-<version>-NN.gz` + `.idx.json` | The **senses** pack: sense rowid → concept rowid | only for a `#/search?sense=<id>` link |
 | `labels/<language>.json` | concept rowid → the concept's label in that language | the display language's and English's, whole, on first use (also by the relation graph, for its nodes) |
 | `labels/fallback.json` | concept rowid → `[language, label]`, for concepts with no English label | whole, the first time such a concept is named |
 | `ili-index.json` | ILI → concept rowid | whole, on the first ILI search |
-| `forms-<version>.txt.gz` | Every normalized form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
+| `forms-<version>.txt.gz` | Every normalised form, one a line, with the languages it is a form in: `form<TAB>en,fr` | whole (about 10 MB), on the first glob that is not `prefix*` (`*ness`, `a*b`, `h?t`) |
 | `glosses/<language>.json` | concept rowid → the concept's gloss in that language (several joined by a newline) | whole, for each language a `def:` search looks in |
 | `graph-<version>.bin.gz` | Every concept and its relations, as flat arrays (`cygnet_build/graph.py` describes them) | whole (about 4 MB), the first time a path is asked for |
 | `sources-<version>-NN.gz` + `.idx.json` | The **sources** pack: concept rowid → the wordnets the concept, its senses, its glosses and the other ends of its relations come from | one group per concept opened, only with *Show sources* on |
@@ -222,7 +222,7 @@ One React component, defined outside `App`, draws a concept's relations (the con
   | `derivation`, `zero_derivation`, `morphological_derivation` (sense) | derivation, derivation (zero), derivation (morphological) | none (symmetric) |
   | `pertainym_of` (sense) | pertainym of | adjective or adverb → the word it pertains to (as stored) |
   | `value_of`, `state_of`, `distinguished_by`, `causes`, `entails`, `subevent_of`, `classifier_of`, `restrictor_of` | the registry's label | source → target (as stored) |
-  | `extension_of`, `metaphor_of`, `metonym_of`, `synecdoche_of`, `generalization_of`, `specialization_of` (sense) | extension to, metaphor to, metonym to, synecdoche to, generalization to, specialization to | the extended sense's source → the extension (against the stored direction) |
+  | `extension_of`, `metaphor_of`, `metonym_of`, `synecdoche_of`, `generalisation_of`, `specialisation_of` (sense) | extension to, metaphor to, metonym to, synecdoche to, generalisation to, specialisation to | the extended sense's source → the extension (against the stored direction) |
 
   The sense extensions read the other way from the rest ("metaphor to", the inverse label), so they are drawn from the stored target to the stored source.  Instance hyponymy keeps its stored direction ("poodle instance of dog"), so its arrow points up while a class hypernym's points down.  A display language with registry labels takes its own: the `inverse_labels` where the edge is drawn against the stored direction (上位語), else `labels`.  `edgeLabel()` makes the labels and `isReversedRel()` says which relations are drawn reversed; `window._relTestHook` has both (and `textLabel()`, the text view's).  A label sits a third of the way along its edge from the end with fewer edges, or in the middle of a short edge.
 - **Parallel edges**: several edges between the same two nodes (two relations, or one each way) are quadratic curves bowed apart (`edgeGeometry()`): `rebuild()` gives each of a pair's edges a `bend` from −(n−1)/2 to (n−1)/2 in registry order (`data-bend`), which bows it `bend` × `RG.bendGap` (30 px apart at the middle) to one side of the straight line, the sides taken from the pair in id order so that edges drawn either way part; its label moves along it by `bend` × 2 × `RG.labelStep` of its length, so labels are apart on a vertical edge as well as a level one.  A lone edge is a straight line.

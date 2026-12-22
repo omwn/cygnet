@@ -28,7 +28,7 @@
 #
 # Languages are read from the files.  A multi-lexicon release (a concepts
 # lexicon with language "mul" plus one lexicon per language, such as OMW
-# Kinship) is recognised from its contents.  See docs/CUSTOMIZE.md.
+# Kinship) is recognised from its contents.  See docs/CUSTOMISE.md.
 # To add a wordnet, append a table here and re-run build.sh.
 
 # English — Open English WordNet

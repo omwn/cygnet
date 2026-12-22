@@ -239,7 +239,7 @@ class TestMergeCaseVariants:
         assert n == 2
 
     def test_nfc_and_nfd_lemma_stored_identically(self, builder_unicode_variants):
-        """_do_lexeme() normalizes wordforms to NFC, so an NFC- and an
+        """_do_lexeme() normalises wordforms to NFC, so an NFC- and an
         NFD-encoded copy of "café" are stored as the same bytes, not two
         distinct forms."""
         forms = {r[0] for r in builder_unicode_variants.cur.execute(
@@ -248,7 +248,7 @@ class TestMergeCaseVariants:
         assert forms == {'café'}
 
     def test_nfc_and_nfd_variants_merged_to_one_sense(self, builder_unicode_variants):
-        """Same concept, same lemma once normalized — one sense: the cleaner
+        """Same concept, same lemma once normalised — one sense: the cleaner
         (Step 1) already makes one lexeme of the two, so the merge has
         nothing left to do."""
         removed = builder_unicode_variants.merge_case_variants()

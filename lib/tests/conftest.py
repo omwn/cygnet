@@ -1,4 +1,4 @@
-"""Shared fixtures: a small Cygnet database of schema version 2.
+"""Shared fixtures: a small Cygnet database of schema version 3.
 
 The database is made here, from a copy of the schema DDL of
 ``cygnet_build/merge.py`` (``SCHEMA``), of the indexes a released database
@@ -15,7 +15,7 @@ The data (``python -c`` friendly names are the lemmas)::
     steel  substance_meronym_of car        door meronym_of (untyped) car
     hot gradable_opposite cold (stored once, hot < cold)   warm similar hot (stored hot, warm)
     car see_also wheel    kill causes die    snore entails sleep
-    coffee: en coffee, fr café, de Kaffee (an accent and a capital for normalized search)
+    coffee: en coffee, fr café, de Kaffee (an accent and a capital for normalised search)
     senses: hot/en antonym cold/en;  chaud/fr gradable_antonym froid/fr;
             dog/en synecdoche_of animal/en (synecdoche_of < metonym_of < extension_of)
 """
@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from cyg import Cygnet
-from cyg.core import _normalize
+from cyg.core import _normalise
 
 # A copy of cygnet_build.merge.SCHEMA (comments left out).
 SCHEMA = """
@@ -64,7 +64,7 @@ CREATE TABLE wordforms (
     rowid           INTEGER PRIMARY KEY,
     lexeme_rowid    INTEGER NOT NULL REFERENCES lexemes(rowid),
     form            TEXT NOT NULL,
-    normalized_form TEXT,
+    normalised_form TEXT,
     rank            INTEGER DEFAULT 1
 );
 CREATE TABLE pronunciations (
@@ -144,12 +144,12 @@ CREATE TABLE build_info (
 """
 
 # The indexes of a released database: cygnet_build.merge.INDEXES without
-# idx_wordforms_lower (dropped by finalize()), and the two made with the
+# idx_wordforms_lower (dropped by finalise()), and the two made with the
 # tables (comments left out).
 INDEXES = """
 CREATE INDEX idx_wordforms_lexeme ON wordforms(lexeme_rowid);
 CREATE INDEX idx_pronunciations_wordform ON pronunciations(wordform_rowid);
-CREATE INDEX idx_wordforms_normalized  ON wordforms(normalized_form);
+CREATE INDEX idx_wordforms_normalised  ON wordforms(normalised_form);
 CREATE UNIQUE INDEX idx_senses_lexeme_concept ON senses(lexeme_rowid, concept_rowid);
 CREATE INDEX idx_senses_concept        ON senses(concept_rowid);
 CREATE INDEX idx_glosses_concept       ON glosses(concept_rowid);
@@ -197,8 +197,8 @@ RELATION_TYPES = [
     ("metaphor_of", "extension_of", False),
     ("metonym_of", "extension_of", False),
     ("synecdoche_of", "metonym_of", False),
-    ("generalization_of", "extension_of", False),
-    ("specialization_of", "extension_of", False),
+    ("generalisation_of", "extension_of", False),
+    ("specialisation_of", "extension_of", False),
     ("derivation", None, True),
     ("zero_derivation", "derivation", True),
     ("morphological_derivation", "derivation", True),
@@ -303,7 +303,7 @@ SENSE_ID_COLUMN = "    id            TEXT NOT NULL UNIQUE,\n    lexeme_rowid"
 
 
 def make_db(
-    path: Path, *, schema_version: object = 2, build_info: bool = True, sense_ids: bool = True
+    path: Path, *, schema_version: object = 3, build_info: bool = True, sense_ids: bool = True
 ) -> Path:
     """Write the fixture database to ``path``; with ``sense_ids=False``, one
     without ``senses.id`` (a database built before the column)."""
@@ -348,9 +348,9 @@ def make_db(
         lexeme = cur.lastrowid
         for rank, form in enumerate(forms):
             cur.execute(
-                "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+                "INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank)"
                 " VALUES (?, ?, ?, ?)",
-                (lexeme, form, _normalize(form), rank),
+                (lexeme, form, _normalise(form), rank),
             )
         for name in concepts:
             key = (code, forms[0], CONCEPTS[name][1])

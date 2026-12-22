@@ -1,4 +1,4 @@
-"""Tests for cyg.core against the schema-2 fixture database (conftest.py)."""
+"""Tests for cyg.core against the schema-3 fixture database (conftest.py)."""
 
 from __future__ import annotations
 
@@ -145,8 +145,8 @@ def test_concept_attributes(db: Cygnet) -> None:
     dog = c(db, DOG)
     assert dog.ili == DOG
     assert dog.index == f"cili.{DOG}"
-    assert dog.id == 3
-    assert repr(dog) == "Concept(id=3, ili='i3', pos='noun')"
+    assert not hasattr(dog, "id")  # no rowid: the index is the identifier
+    assert repr(dog) == "Concept('cili.i3', pos='noun')"
 
 
 def test_local_concept_has_no_ili(db: Cygnet) -> None:
@@ -226,22 +226,22 @@ def test_concepts_by_prefix_and_substring(db: Cygnet) -> None:
     assert ilis(db.concepts(startswith="")) == ilis(db.concepts(langs=["en", "fr", "de"]))
 
 
-def test_concepts_normalized(db: Cygnet) -> None:
-    """normalized=True matches as the site's search: case and accents ignored."""
-    assert ilis(db.concepts(form="Dog", normalized=True)) == [DOG]
-    assert ilis(db.concepts(form="CAFE", normalized=True)) == [COFFEE]
-    assert ilis(db.concepts(form="kaffee", normalized=True)) == [COFFEE]
-    assert ilis(db.concepts(form="rex", normalized=True)) == [None]
-    assert ilis(db.concepts(startswith="Ca", normalized=True)) == [CAR, COFFEE]
-    assert ilis(db.concepts(startswith="CAFÉ", normalized=True)) == [COFFEE]
-    assert ilis(db.concepts(contains="FE", normalized=True)) == [COFFEE]
-    assert ilis(db.concepts(contains="fé", normalized=True)) == [COFFEE]
-    assert ilis(db.lexemes(form="Café", normalized=True, langs="fr")[0].concepts()) == [COFFEE]
-    assert lemmas(db.senses(form="AUTO", normalized=True)) == ["Auto"]
+def test_concepts_normalised(db: Cygnet) -> None:
+    """normalised=True matches as the site's search: case and accents ignored."""
+    assert ilis(db.concepts(form="Dog", normalised=True)) == [DOG]
+    assert ilis(db.concepts(form="CAFE", normalised=True)) == [COFFEE]
+    assert ilis(db.concepts(form="kaffee", normalised=True)) == [COFFEE]
+    assert ilis(db.concepts(form="rex", normalised=True)) == [None]
+    assert ilis(db.concepts(startswith="Ca", normalised=True)) == [CAR, COFFEE]
+    assert ilis(db.concepts(startswith="CAFÉ", normalised=True)) == [COFFEE]
+    assert ilis(db.concepts(contains="FE", normalised=True)) == [COFFEE]
+    assert ilis(db.concepts(contains="fé", normalised=True)) == [COFFEE]
+    assert ilis(db.lexemes(form="Café", normalised=True, langs="fr")[0].concepts()) == [COFFEE]
+    assert lemmas(db.senses(form="AUTO", normalised=True)) == ["Auto"]
 
 
 def test_concepts_by_pattern(db: Cygnet) -> None:
-    """Wildcards: * for any characters, ? for one; case-sensitive unless normalized."""
+    """Wildcards: * for any characters, ? for one; case-sensitive unless normalised."""
     assert ilis(db.concepts(pattern="do*")) == [DOG, DOOR]
     assert ilis(db.concepts(pattern="*eel")) == [WHEEL, STEEL]
     assert ilis(db.concepts(pattern="c?r")) == [CAR]
@@ -251,8 +251,8 @@ def test_concepts_by_pattern(db: Cygnet) -> None:
     assert db.concepts(pattern="caf?") == [c(db, COFFEE)]
     assert db.concepts(pattern="cafe") == []
     assert db.concepts(pattern="[dc]og") == []  # "[" is literal, not a GLOB class
-    assert ilis(db.concepts(pattern="CAF*", normalized=True)) == [COFFEE]
-    assert ilis(db.concepts(pattern="*FE?", normalized=True)) == [COFFEE]
+    assert ilis(db.concepts(pattern="CAF*", normalised=True)) == [COFFEE]
+    assert ilis(db.concepts(pattern="*FE?", normalised=True)) == [COFFEE]
     assert lemmas(db.senses(pattern="*oi*", langs="fr")) == ["froid", "voiture"]
     assert [lx.lemma for lx in db.lexemes(pattern="?a*", langs="de")] == ["Kaffee"]
 
@@ -349,7 +349,8 @@ def test_sense_attributes(db: Cygnet) -> None:
     sense = only_sense(db, "dog", "en")
     assert sense.index == sense.lexeme().index + "::" + sense.concept().index
     assert sense.index == "en:dog~" + hashlib.sha256(b"dogs").hexdigest()[:8] + "::cili.i3"
-    assert repr(sense) == f"Sense(id={sense.id})"
+    assert not hasattr(sense, "id")
+    assert repr(sense) == f"Sense({sense.index!r})"
     assert sense.lang == "en"
     assert sense.sense_number == 1
     assert sense.concept().ili == DOG
@@ -391,7 +392,8 @@ def test_lexeme(db: Cygnet) -> None:
     assert lexeme.lemma == "dog"
     assert lexeme.lang == "en"
     assert lexeme.index == "en:dog~" + hashlib.sha256(b"dogs").hexdigest()[:8]  # variant: dogs
-    assert repr(lexeme) == f"Lexeme(id={lexeme.id}, lemma='dog', lang='en')"
+    assert not hasattr(lexeme, "id")
+    assert repr(lexeme) == f"Lexeme({lexeme.index!r})"
     assert lexeme.poses() == [Class.NOUN]
     assert lexeme.all_forms() == ["dog", "dogs"]
     assert [s.concept().ili for s in lexeme.senses()] == [DOG]
@@ -409,7 +411,7 @@ def test_lexemes_search(db: Cygnet) -> None:
 def test_wordforms_and_pronunciations(db: Cygnet) -> None:
     lemma, plural = db.lexemes(form="dog")[0].wordforms()
     assert isinstance(lemma, Wordform)
-    assert (lemma.form, lemma.rank, lemma.is_lemma, lemma.normalized_form) == (
+    assert (lemma.form, lemma.rank, lemma.is_lemma, lemma.normalised_form) == (
         "dog",
         0,
         True,
@@ -593,16 +595,16 @@ def test_resources(db: Cygnet) -> None:
 
 def test_build_info(db: Cygnet, db_file: object) -> None:
     assert db.build_version == "20261215000000"
-    assert db.schema_version == 2
+    assert db.schema_version == 3
     assert db.release is None
     assert db.db_path == str(db_file)
     assert repr(db).startswith("Cygnet(storage=Storage(")
 
 
 def test_missing_rows_raise_lookup_error(db: Cygnet) -> None:
-    with pytest.raises(LookupError, match="No concept with id 999"):
+    with pytest.raises(LookupError, match="No concept with rowid 999"):
         db._concept_by_rowid(999)
-    with pytest.raises(LookupError, match="No lexeme with id 999"):
+    with pytest.raises(LookupError, match="No lexeme with rowid 999"):
         db._lexeme_by_rowid(999)
 
 
@@ -621,10 +623,10 @@ def test_context_manager_closes(db_file: object) -> None:
 
 #: The properties of each class: single values about the item, no arguments.
 PROPERTIES: dict[type, set[str]] = {
-    Concept: {"id", "ili", "pos", "index", "is_core"},
-    Sense: {"id", "index", "sense_number", "pos", "lang", "lemma"},
-    Lexeme: {"id", "index", "lang", "lemma"},
-    Wordform: {"id", "form", "normalized_form", "rank", "is_lemma"},
+    Concept: {"ili", "pos", "index", "is_core"},
+    Sense: {"index", "sense_number", "pos", "lang", "lemma"},
+    Lexeme: {"index", "lang", "lemma"},
+    Wordform: {"form", "normalised_form", "rank", "is_lemma"},
     AnnotatedString: {"text", "lang"},
     Gloss: {"text", "lang", "truncated", "translated_from"},
     Cygnet: {"db_path", "build_version", "schema_version", "release"},
@@ -676,7 +678,7 @@ def test_sense_index_with_colons_in_the_lemma(tmp_path: Path) -> None:
             "INSERT INTO lexemes (id, language_rowid) VALUES ('en:a::b', 1)"
         ).lastrowid
         conn.execute(
-            "INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank)"
+            "INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank)"
             " VALUES (?, 'a::b', 'a::b', 0)",
             (lexeme,),
         )
@@ -762,10 +764,10 @@ SENSE_SHORTCUTS = {
     "metonyms": ("metonym_of", True),
     "synecdoche_of": ("synecdoche_of", False),
     "synecdoches": ("synecdoche_of", True),
-    "generalization_of": ("generalization_of", False),
-    "generalizations": ("generalization_of", True),
-    "specialization_of": ("specialization_of", False),
-    "specializations": ("specialization_of", True),
+    "generalisation_of": ("generalisation_of", False),
+    "generalisations": ("generalisation_of", True),
+    "specialisation_of": ("specialisation_of", False),
+    "specialisations": ("specialisation_of", True),
     "similar": ("similar", False),
     "derivations": ("derivation", False),
     "zero_derivations": ("zero_derivation", False),
@@ -778,7 +780,7 @@ SENSE_SHORTCUTS = {
 SENSE_TYPES = {
     "antonym", "gradable_antonym", "complementary_antonym", "converse_antonym",
     "extension_of", "metaphor_of", "metonym_of", "synecdoche_of",
-    "generalization_of", "specialization_of", "see_also", "similar",
+    "generalisation_of", "specialisation_of", "see_also", "similar",
     "derivation", "zero_derivation", "morphological_derivation", "pertainym_of",
 }  # fmt: skip
 

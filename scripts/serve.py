@@ -60,7 +60,7 @@ class RangeRequestHandler(http.server.SimpleHTTPRequestHandler):
     Class attributes, to override in a subclass:
         ranges: Answer ``Range`` requests (``False``: always the whole file).
         cors: Let pages from other origins read the files, as a separate
-            data host must (see ``data.url`` in docs/CUSTOMIZE.md).
+            data host must (see ``data.url`` in docs/CUSTOMISE.md).
         quiet: Do not log requests.
     """
     ranges = True

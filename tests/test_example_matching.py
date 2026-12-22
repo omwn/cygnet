@@ -29,7 +29,7 @@ def _make_linker(lang: str) -> ExampleLinker:
         import nltk
         from nltk.stem import WordNetLemmatizer
         nltk.data.find('corpora/wordnet')
-        linker.nltk_lemmatizer = WordNetLemmatizer()
+        linker.nltk_lemmatiser = WordNetLemmatizer()
     except (ImportError, LookupError):
         pass
     linker.nlp = linker._load_spacy_model(_spacy_candidates(lang), disable=["parser", "ner"])
@@ -201,7 +201,7 @@ class TestLatvianMatching:
 
 
 # ---------------------------------------------------------------------------
-# Japanese — Sudachi (through spaCy's model): normalized forms, lemma marks
+# Japanese — Sudachi (through spaCy's model): normalised forms, lemma marks
 # ---------------------------------------------------------------------------
 
 class TestJapaneseMatching:
@@ -214,7 +214,7 @@ class TestJapaneseMatching:
         except RuntimeError:
             pytest.skip("ja spaCy model could not be loaded (sudachipy missing?)")
 
-    def test_normalized_form_joins_spelling_variants(self, conv):
+    def test_normalised_form_joins_spelling_variants(self, conv):
         # いい and よく are both 良い to Sudachi
         sid, form = conv.find_best_match("この 映画は あまり よくなかったです。", [("s1", "いい")])
         assert sid == "s1" and form == "よく"

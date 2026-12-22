@@ -121,7 +121,7 @@ def _pack(data_dir: Path, name: str) -> dict:
 
 
 class TestWriteSearchIndex:
-    def test_writes_one_record_per_normalized_form(self, builder_precompute, tmp_path):
+    def test_writes_one_record_per_normalised_form(self, builder_precompute, tmp_path):
         pack = builder_precompute.write_search_index(tmp_path, VERSION)
 
         assert pack['index'] == f'search-{VERSION}.idx.json'
@@ -152,7 +152,7 @@ class TestWriteSearchIndex:
         """Forms that differ only in accents or case share a key."""
         cur = builder_precompute.cur
         cur.execute("UPDATE wordforms SET form = 'Dög' WHERE form = 'chien'")
-        cur.execute("UPDATE wordforms SET normalized_form = 'dog' WHERE form = 'Dög'")
+        cur.execute("UPDATE wordforms SET normalised_form = 'dog' WHERE form = 'Dög'")
 
         pack = builder_precompute.write_search_index(tmp_path, VERSION, PackLayout(max_records=1))
 
@@ -351,7 +351,7 @@ class TestWriteLabelsIndex:
         synset = cur.lastrowid
         cur.execute("INSERT INTO lexemes (id, language_rowid) VALUES ('fr:chat', ?)", (french,))
         entry = cur.lastrowid
-        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
+        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank) "
                     "VALUES (?, 'chat', 'chat', 0)", (entry,))
         cur.execute("INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number) "
                     "VALUES ('fr:chat::t.chat', ?, ?, 1)", (entry, synset))
@@ -383,7 +383,7 @@ class TestWriteLabelsIndex:
         english = cur.execute("SELECT rowid FROM languages WHERE code = 'en'").fetchone()[0]
         cur.execute("INSERT INTO lexemes (id, language_rowid) VALUES ('en:hound', ?)", (english,))
         entry = cur.lastrowid
-        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalized_form, rank) "
+        cur.execute("INSERT INTO wordforms (lexeme_rowid, form, normalised_form, rank) "
                     "VALUES (?, 'hound', 'hound', 0)", (entry,))
         cur.execute("INSERT INTO senses (id, lexeme_rowid, concept_rowid, sense_number) "
                     "VALUES ('en:hound::dog', ?, ?, 7)", (entry, builder_precompute.dog_rowid))
@@ -532,7 +532,7 @@ class TestWriteFormsList:
         assert self._lines(tmp_path, entry) == ['animal\ten', 'chien\tfr', 'dog\ten']
 
     def test_a_form_of_two_languages_lists_both(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute("UPDATE wordforms SET normalized_form = 'dog' WHERE form = 'chien'")
+        builder_precompute.cur.execute("UPDATE wordforms SET normalised_form = 'dog' WHERE form = 'chien'")
 
         entry = builder_precompute.write_forms_list(tmp_path, VERSION)
 
@@ -546,7 +546,7 @@ class TestWriteFormsList:
         assert [line.split('\t')[0] for line in self._lines(tmp_path, entry)] == list(_pack(tmp_path, 'search'))
 
     def test_a_form_with_a_tab_is_left_out(self, builder_precompute, tmp_path):
-        builder_precompute.cur.execute("UPDATE wordforms SET normalized_form = 'chi\ten' WHERE form = 'chien'")
+        builder_precompute.cur.execute("UPDATE wordforms SET normalised_form = 'chi\ten' WHERE form = 'chien'")
 
         entry = builder_precompute.write_forms_list(tmp_path, VERSION)
 
@@ -834,16 +834,16 @@ class TestWriteManifest:
         assert manifest['labels'] == ['en', 'fr']
 
 
-class TestFinalizeWritesBuildInfo:
+class TestFinaliseWritesBuildInfo:
     def test_build_info_written_to_both_databases(self, builder_precompute, tmp_path):
-        # finalize() writes to the paths MergeBuilder was constructed with
+        # finalise() writes to the paths MergeBuilder was constructed with
         # (the `builder` fixture uses tmp_path/'cygnet.db' and
         # tmp_path/'provenance.db') -- its db_path/prov_db_path args are
         # only used for the final size-print line, not to redirect output.
         db_path = tmp_path / 'cygnet.db'
         prov_path = tmp_path / 'provenance.db'
         builder_precompute.write_manifest(tmp_path / 'data', '20260101000000')
-        builder_precompute.finalize(db_path, prov_path, '20260101000000')
+        builder_precompute.finalise(db_path, prov_path, '20260101000000')
 
         import sqlite3
         conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
@@ -859,7 +859,7 @@ class TestFinalizeWritesBuildInfo:
 class TestConceptDetailsSubtype:
     """cr/sr entries carry subtype/subtypeLabel when the relation has one
     (see cyg.converters.WordNetToCygnetConverter._relation_subtype()) --
-    plWordnet's dc:type on a recognized relType, not just its 'other' case.
+    plWordnet's dc:type on a recognised relType, not just its 'other' case.
     """
 
     _BODY = """\
