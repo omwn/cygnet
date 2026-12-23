@@ -51,12 +51,41 @@ def test_the_first_step_installs_the_library_pypi_has():
     assert own['python']['url'] == f'https://pypi.org/project/{name}/'
 
 
+# What the snippets would do on the network, or to the user's cache,
+# done instead with nothing.
+_OFFLINE = """
+import cyg
+cyg.releases = lambda **_: ["2026.12.22"]
+cyg.latest_release = lambda **_: "2026.12.22"
+cyg.prune_cache = lambda keep=1: []
+cyg.Cygnet.upgrade = lambda self, version=None: "2026.12.22"
+"""
+
+
 def test_every_snippet_runs(tmp_path):
     db = _make_db(tmp_path / 'cygnet.db')
-    code = '\n'.join(_quickstart()[1:])
+    code = _OFFLINE + '\n'.join(_quickstart()[1:])
     env = {**os.environ, 'CYG_DB': str(db), 'CYG_NO_UPDATE_CHECK': '1',
            'PYTHONPATH': str(LIB / 'src')}
     done = subprocess.run([sys.executable, '-c', code], cwd=tmp_path, env=env,
                           capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
     assert "['cold']" in done.stdout       # hot's antonym, in the fixture as in Cygnet
+
+
+def test_what_the_module_has_besides_its_classes_is_in_it():
+    """The module's functions and SCHEMA_VERSION have no page of their own
+    (cygnet_build/library_docs.py): the quickstart names each.  Its errors
+    it need not."""
+    sys.path.insert(0, str(ROOT))
+    try:
+        from cygnet_build import library_docs
+    finally:
+        sys.path.remove(str(ROOT))
+    page = (ROOT / 'web' / 'index.html').read_text(encoding='utf-8')
+    start = page.index('const QUICKSTART = [')
+    block = page[start:page.index('\n        ];\n', start)]
+    names = {name for name, member in library_docs.module_members().items()
+             if not (isinstance(member, type) and issubclass(member, BaseException))}
+    assert names >= {'releases', 'prune_cache', 'SCHEMA_VERSION'}
+    assert [n for n in sorted(names) if n not in block] == []

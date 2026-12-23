@@ -1174,11 +1174,12 @@ class TestDataTab:
         expect(python.locator('[data-testid="pypi-link"]')).to_have_attribute(
             'href', 'https://pypi.org/project/cyg/')
         steps = python.locator('[data-testid="quickstart"] > li')
-        expect(steps).to_have_count(8)
+        expect(steps).to_have_count(9)
         expect(steps.first.locator('[data-testid="quickstart-code"]')).to_have_text(
             re.compile('pip install cyg'))
         for word in ('db.concepts(', 'db.senses(', 'gloss("ja")', 'hypernyms()', 'antonyms()',
-                     'pattern="hot*"', 'db.glosses(', 'db.resources()'):
+                     'pattern="hot*"', 'db.glosses(', 'db.resources()', 'cyg.releases()',
+                     'cyg.prune_cache()'):
             expect(python).to_contain_text(word)
 
     def test_no_python_without_its_config(self, page: Page, http_server_without_db):
@@ -1264,7 +1265,7 @@ class TestPythonClassPages:
         for i, name in enumerate(('Cygnet', 'Concept', 'Lexeme', 'Sense')):
             expect(main.nth(i)).to_have_attribute('href', f'#/python/{name.lower()}')
         others = [c['name'] for c in self.DOCS['classes'] if c['group'] == 'other']
-        assert 'Gloss' in others and 'cyg' in others
+        assert 'Gloss' in others and 'cyg' not in others
         expect(other).to_have_text(others)
         main.nth(2).click()
         expect(page.locator('[data-testid="python-class"]')).to_have_attribute('data-class', 'Lexeme')
@@ -1318,16 +1319,14 @@ class TestPythonClassPages:
         expect(shown).to_have_attribute('data-class', target)
         assert page.evaluate('location.hash') == f'#/python/{target.lower()}'
 
-    def test_the_module_page(self, page: Page, http_server_with_site_config):
+    def test_the_module_has_no_page(self, page: Page, http_server_with_site_config):
+        """The module's functions are in the quickstart instead."""
         page.goto(http_server_with_site_config + '#/python/cyg')
-        shown = page.locator('[data-testid="python-class"]')
-        expect(shown).to_have_attribute('data-class', 'cyg', timeout=_DB_LOAD_TIMEOUT)
-        expect(shown.locator('[data-testid="python-get"] pre')).to_have_text('import cyg')
-        expect(shown.locator('[data-member="SCHEMA_VERSION"] dt')).to_contain_text('SCHEMA_VERSION = 3')
-        expect(shown.locator('[data-member="releases"] dt')).to_contain_text('releases(*, timeout: int = 300)')
-        error = shown.locator('[data-member="DownloadError"] dt')
-        expect(error).to_contain_text('DownloadError(DatabaseError)')
-        expect(error).to_contain_text('exception')
+        expect(page.locator('text=There is no such page.')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        page.goto(http_server_with_site_config + '#/data')
+        quickstart = page.locator('[data-testid="quickstart"]')
+        expect(quickstart).to_contain_text('cyg.releases()', timeout=_DB_LOAD_TIMEOUT)
+        expect(quickstart).to_contain_text('cyg.prune_cache()')
 
     def test_a_member_of_class(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/python/class')
@@ -5024,7 +5023,7 @@ class TestPhone:
     def test_data(self, phone: Page):
         _phone_tab(phone, 'Data')
         expect(phone.locator('h2', has_text='Data')).to_be_visible()
-        expect(phone.locator('[data-testid="quickstart"] li')).to_have_count(8)
+        expect(phone.locator('[data-testid="quickstart"] li')).to_have_count(9)
         _fits_the_phone(phone)
 
     def test_the_citations_fit(self, phone: Page):

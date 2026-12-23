@@ -51,21 +51,25 @@ def test_the_pages_are_up_to_date_with_the_library():
     assert library_docs.main(['--check']) == 0
 
 
-def test_every_public_name_has_a_page():
-    """Every name cyg exports is a page, or a member of the module's page."""
+def test_every_public_class_has_a_page():
+    """Every class cyg exports has a page; the rest of what it exports (its
+    functions, SCHEMA_VERSION and its errors) has none: the quickstart
+    shows its functions (tests/test_quickstart.py)."""
     cyg = library_docs._package()
-    pages = {p['name']: p for p in library_docs.build()['classes']}
-    on_module = {m['name'] for s in pages['cyg']['sections'] for m in s['members']}
-    assert {n for n in cyg.__all__ if not n.startswith('_')} == (set(pages) - {'cyg'}) | on_module
-    assert not (set(pages) & on_module)
+    pages = {p['name'] for p in library_docs.build()['classes']}
+    classes = {n for n in cyg.__all__ if not n.startswith('_') and isinstance(getattr(cyg, n), type)
+               and not issubclass(getattr(cyg, n), BaseException)}
+    assert pages == classes
+    assert 'cyg' not in pages
+    assert set(library_docs.module_members()) == {
+        n for n in cyg.__all__ if not n.startswith('_')} - pages
 
 
 @pytest.mark.parametrize('name', list(library_docs.CLASSES))
 def test_every_member_is_documented(name):
     page = next(p for p in library_docs.build()['classes'] if p['name'] == name)
     documented = [m['name'] for s in page['sections'] for m in s['members']]
-    expected = (library_docs.module_members() if name == library_docs.MODULE
-                else library_docs.members(getattr(core, name)))
+    expected = library_docs.members(getattr(core, name))
     assert sorted(documented) == sorted(expected)
     assert all(m['text'][0] for s in page['sections'] for m in s['members'])
 
@@ -86,12 +90,8 @@ def test_the_kinds_of_member():
         'text': ['The concept or sense at the other end.']}
     assert member['Class', 'NOUN']['kind'] == 'value'
     assert member['Class', 'NOUN']['value'] == '"noun"'
-    assert member['cyg', 'SCHEMA_VERSION']['value'] == str(core.SCHEMA_VERSION)
-    assert 'schema' in member['cyg', 'SCHEMA_VERSION']['text'][0]
-    assert member['cyg', 'DownloadError']['kind'] == 'error'
-    assert member['cyg', 'DownloadError']['type'] == 'DatabaseError'
-    assert member['cyg', 'releases']['kind'] == 'function'
-    assert member['cyg', 'releases']['params'] == ['*', 'timeout: int = 300']
+    assert member['Cygnet', 'upgrade']['kind'] == 'method'
+    assert member['Cygnet', 'release']['kind'] == 'property'
     assert member['Cygnet', 'concepts']['params'][2] == 'pos: Class | str | None = None'
     assert member['Concept', 'relations']['returns'].startswith('One <code>Relation</code>')
 
