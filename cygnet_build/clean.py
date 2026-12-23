@@ -18,7 +18,8 @@ The passes, in order of importance (later ones see clean input):
    file; the clean licence URL in ``license``, with its name in
    ``dc:rights`` where the URL replaces the source's value; known licence
    errors; the exact header ``wn`` requires, and with it the ``dc``
-   namespace of WN-LMF 1.4 in place of an older one);
+   namespace of WN-LMF 1.4 in place of an older one and ``ref`` on a
+   ``Requires`` that names its lexicon by ``id``, as WN-LMF 1.1 to 1.3 do);
 2. text normalisation (NFC, whitespace, double-encoded HTML entities,
    blank Definitions and Examples);
 3. structure (a synset or entry with no partOfSpeech, or ``u``, gets one
@@ -164,6 +165,12 @@ METADATA_FIXES: dict[str, dict[str, str]] = {
 }
 # DC attributes the cleaner carries over when it moves a relation.
 _REL_KEEP = {'relType', 'target'}
+
+
+def _required(requires: etree._Element) -> str | None:
+    """The id of the lexicon a ``Requires`` names: ``ref`` in WN-LMF 1.4,
+    ``id`` in 1.1 to 1.3."""
+    return requires.get('ref') or requires.get('id')
 
 
 def normalise_text(text: str | None) -> str:
@@ -512,7 +519,9 @@ class LmfCleaner:
             if elem.getparent() is None or elem.getparent().tag not in LEXICON_TAGS:
                 continue
             if elem.tag == 'Requires':
-                if self.options.requires and elem.get('ref') == self.options.requires[0]:
+                if 'ref' not in elem.attrib and 'id' in elem.attrib:
+                    self._changed('metadata.requires_ref')   # written as ref, see _rewrite()
+                if self.options.requires and _required(elem) == self.options.requires[0]:
                     requires_version = elem.get('version') or ''
             elif elem.tag == 'LexicalEntry':
                 self._index_entry(elem, current)
@@ -1124,7 +1133,7 @@ class LmfCleaner:
                     continue
                 if elem.getparent() is None or elem.getparent().tag not in LEXICON_TAGS:
                     continue
-                if requires_due and (elem.tag != 'Requires' or elem.get('ref') == self.options.requires[0]):
+                if requires_due and (elem.tag != 'Requires' or _required(elem) == self.options.requires[0]):
                     # written at the version the cleaned concepts lexicon carries,
                     # in place of the source's own Requires for it if there is one
                     ref, version = self.options.requires
@@ -1166,6 +1175,11 @@ class LmfCleaner:
             kept = dict.fromkeys(s for s in map(self._sense_target, elem.get('senses').split())
                                  if s and self._lmf_sense(s))
             elem.set('senses', ' '.join(kept))
+        if elem.tag == 'Requires' and 'ref' not in elem.attrib and 'id' in elem.attrib:
+            rest = dict(elem.attrib)
+            elem.attrib.clear()
+            elem.set('ref', rest.pop('id'))
+            elem.attrib.update(rest)
         return self._serialise(elem)
 
     def _rewrite_entry(self, elem: etree._Element) -> str | None:

@@ -591,6 +591,32 @@ class TestMulRelease:
         assert [r.get('version') for r in tree.findall('.//Requires')] == ['0.2']
         assert 'metadata.requires' not in log['changes']
 
+    def test_requires_with_the_id_of_wn_lmf_1_1_is_written_with_ref(self, tmp_path):
+        # WN-LMF 1.1 to 1.3 name the required lexicon by id, 1.4 by ref, and
+        # the cleaned file is a 1.4 file
+        text = _lexicon('  <Requires id="omw-en" version="1.4" url="http://x"/>\n'
+                        + _entry('e1', 'w', _sense('s1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        result, tree, log = _clean(tmp_path, text)
+        assert result.changed and log['changes']['metadata.requires_ref'] == 1
+        assert dict(tree.find('.//Requires').attrib) == {'ref': 'omw-en', 'version': '1.4', 'url': 'http://x'}
+        assert _dtd_errors(tree) == []
+        again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
+        assert not again.changed
+
+    def test_requires_with_id_is_replaced_by_the_cleaned_concepts_version(self, tmp_path):
+        shared = SharedConcepts({'k:Mo': None}, 'member')
+        text = _lexicon('  <Requires id="kin" version="0.2"/>\n'
+                        + _entry('e1', 'äiti', _sense('s1', 'y1'))
+                        + _synset('y1', '', '    <Definition language="fi">d</Definition>\n',
+                                  attrs=' dc:identifier="k:Mo"'),
+                        lid='kin-fi', language='fi')
+        cleaned = CleanOptions(shared=shared, requires=('kin', '0.2' + CHANGED_SUFFIX))
+        _r, tree, log = _clean(tmp_path, text, options=cleaned)
+        assert [dict(r.attrib) for r in tree.findall('.//Requires')] == [
+            {'ref': 'kin', 'version': '0.2' + CHANGED_SUFFIX}]
+        assert log['metadata_changes']['requires'] == {'from': 'kin 0.2', 'to': 'kin 0.2' + CHANGED_SUFFIX}
+
     def test_member_that_needs_only_requires_is_still_rewritten(self, tmp_path):
         """A member whose only edit is the Requires element must not pass
         through unchanged, or the merge cannot tell whose concepts it uses."""
