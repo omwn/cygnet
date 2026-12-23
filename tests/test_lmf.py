@@ -95,6 +95,36 @@ class TestLoadDirectionSwapConfig:
         }}
 
 
+class TestSerialise:
+    _NEW = 'https://globalwordnet.github.io/schemas/dc/'
+    _OLD = 'http://purl.org/dc/elements/1.1/'
+
+    def test_the_declaration_of_a_detached_element_is_removed(self):
+        root = etree.fromstring(f'<R xmlns:dc="{self._NEW}"><Synset id="y" dc:source="s"/></R>')
+        assert lmf.serialise(root[0]) == '    <Synset id="y" dc:source="s"/>\n'
+
+    def test_no_declaration_of_an_older_or_nested_dc_namespace_stays(self):
+        root = etree.fromstring(f'<R xmlns:dc="{self._OLD}"><Synset id="y" dc:source="s"/></R>')
+        synset = root[0]
+        synset.append(lmf.relation_element('SynsetRelation', 'other', 't', subtype='kind'))
+        assert f'xmlns:dc="{self._NEW}"' in etree.tostring(synset, encoding='unicode')
+        assert lmf.serialise(synset) == ('    <Synset id="y" dc:source="s">'
+                                         '<SynsetRelation relType="other" dc:type="kind" '
+                                         'target="t"/></Synset>\n')
+
+    def test_text_and_attribute_values_that_look_like_a_declaration_are_left(self):
+        looks = f' xmlns:dc="{self._OLD}"'
+        root = etree.fromstring(f'<R xmlns:dc="{self._OLD}"><Synset id="y"><Definition/>'
+                                '<Example/></Synset></R>')
+        synset = root[0]
+        synset[0].text = f'a > b{looks}'
+        synset[1].set('note', f'x > y{looks}')
+        again = etree.fromstring(f'<R xmlns:dc="{self._NEW}">{lmf.serialise(synset)}</R>')[0]
+        assert again[0].text == f'a > b{looks}'
+        assert again[1].get('note') == f'x > y{looks}'
+        assert 'xmlns:dc' not in lmf.serialise(synset).split('>')[0]
+
+
 class TestLmfReadingHelpers:
     def test_pos_label(self):
         assert [lmf.pos_label(p) for p in ('n', 's', 'u', '', None, 'zz')] == [
