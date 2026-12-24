@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Make the site's icons from its local.json "icon": favicon.ico (16, 32
-and 48 px), icon-192.png and apple-touch-icon.png (180 px, on white),
-beside index.html.
+and 48 px) and apple-touch-icon.png (180 px, on white), beside index.html.
 
-Browsers on phones (Safari and every iPhone browser, Brave and Chrome on
-Android) show a tab icon only from real image files linked in the page,
-not the emoji the page draws as an SVG when it loads, so a site whose icon
-should show there needs these.  index.html links them; a site without them
-gets the drawn one.
+Browsers on phones (Safari and every iPhone browser, some on Android) show
+a tab icon only from real image files linked in the page, not the emoji
+the page draws as an SVG when it loads (in the device's own emoji font,
+which browsers on a computer show), so a site whose icon should show there
+needs these.  index.html links them; a site without them gets only the
+drawn one.
 
 An emoji icon is drawn from Google's Noto Emoji (Apache 2.0), fetched from
 its repository, not with this machine's emoji font; an icon that is an
@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NOTO = 'https://raw.githubusercontent.com/googlefonts/noto-emoji/{tag}/svg/emoji_u{name}.svg'
 NOTO_TAG = 'v2.047'
 ICO_SIZES = (16, 32, 48)
-PNGS = {'icon-192.png': (192, None), 'apple-touch-icon.png': (180, '#ffffff')}
+PNGS = {'apple-touch-icon.png': (180, '#ffffff')}
 
 
 def noto_url(emoji: str) -> str:

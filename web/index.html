@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title></title>
     <!-- The site's icons, made from local.json's "icon" by
-         scripts/make_icons.py: phones show only icons linked here.  A site
-         without them gets the icon the page draws when it loads. -->
-    <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48" data-site-icon>
-    <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192" data-site-icon>
+         scripts/make_icons.py: phones show only icons linked here.  The page
+         adds an emoji icon drawn in the device's own emoji font, which
+         browsers that show SVG icons prefer (the .ico says 32x32, or Chrome
+         would keep it); a site without these files gets only that one. -->
+    <link rel="icon" href="favicon.ico" sizes="32x32" data-site-icon>
     <link rel="apple-touch-icon" href="apple-touch-icon.png" data-site-icon>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -3668,20 +3669,27 @@ cyg.prune_cache()               # remove the releases not in use`},
                     setSiteConfig({..._siteConfig});
                     const { title, tagline, icon, searchLanguage, displayLanguage } = _siteConfig;
                     if (title) document.title = title + (tagline ? ` — ${tagline}` : '');
-                    // Without the icon files (scripts/make_icons.py), the icon
-                    // is drawn: the image, or the emoji in an SVG.  Desktop
-                    // browsers show it; most phone browsers do not.
-                    if (icon) fetch('icon-192.png', { method: 'HEAD' })
+                    // An emoji icon is drawn in an SVG, in the device's own
+                    // emoji font, as in the header: browsers that show SVG
+                    // icons (on a computer) use it, the rest the icon files
+                    // (scripts/make_icons.py).  Without the files, an image
+                    // icon is linked as it is.
+                    const drawn = icon && !icon.includes('.');
+                    const addIcon = (href, type) => {
+                        const link = document.createElement('link');
+                        link.rel = 'icon';
+                        link.href = href;
+                        if (type) { link.type = type; link.sizes = 'any'; }
+                        document.head.appendChild(link);
+                    };
+                    if (drawn) addIcon(`data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>${encodeURIComponent(icon)}</text></svg>`, 'image/svg+xml');
+                    if (icon) fetch('apple-touch-icon.png', { method: 'HEAD' })
                         .then(r => r.ok && (r.headers.get('content-type') || '').startsWith('image/'))
                         .catch(() => false)
                         .then(hasFiles => {
                             if (hasFiles) return;
                             document.querySelectorAll('link[data-site-icon]').forEach(l => l.remove());
-                            const link = document.createElement('link');
-                            link.rel = 'icon';
-                            link.href = icon.includes('.') ? icon
-                                : `data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>${encodeURIComponent(icon)}</text></svg>`;
-                            document.head.appendChild(link);
+                            if (!drawn) addIcon(icon);
                         });
                     if (displayLanguage && !localStorage.getItem('definitionLanguage')) {
                         setGlossLanguage(displayLanguage);

@@ -459,7 +459,7 @@ def http_server_with_site_config(parts_db_dir, tmp_path_factory):
     _copy_serve_dir(parts_db_dir, own_dir, skip={'local.json'})
     web_dir = Path(__file__).parent.parent / 'web'
     for name in ('local.json', 'publications.json', 'python-docs.json',
-                 'favicon.ico', 'icon-192.png', 'apple-touch-icon.png'):
+                 'favicon.ico', 'apple-touch-icon.png'):
         shutil.copy(web_dir / name, own_dir / name)
     shutil.copytree(web_dir / 'img', own_dir / 'img')
     server, url = _start_server(str(own_dir))

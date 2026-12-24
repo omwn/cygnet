@@ -1677,29 +1677,35 @@ class TestHeaderLayout:
 
 
 class TestSiteIcon:
-    """Phones show a tab icon only from files linked in the page: a site
-    with them (scripts/make_icons.py) keeps those links; one without them
-    gets the icon drawn from local.json."""
+    """The emoji drawn in an SVG, in the device's own font (as in the
+    header), for browsers that show SVG icons; and for phones, which show a
+    tab icon only from files linked in the page, the files
+    scripts/make_icons.py makes, when the site has them."""
 
     _LINKS = """() => [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')]
-                       .map(l => [l.rel, l.getAttribute('href')])"""
+                       .map(l => [l.rel, l.getAttribute('href').startsWith('data:image/svg+xml')
+                                  ? 'svg' : l.getAttribute('href'), l.getAttribute('sizes')])"""
 
-    def test_a_site_with_icon_files_links_them(self, page: Page, http_server_with_site_config):
+    def test_a_site_with_icon_files_links_them_and_the_drawn_one(self, page: Page,
+                                                               http_server_with_site_config):
         _open(page, http_server_with_site_config)
         page.wait_for_timeout(500)                       # after the HEAD request
+        # The SVG last, "any" size, and the .ico only 32x32: browsers that
+        # can show the SVG choose it.
         assert page.evaluate(self._LINKS) == [
-            ['icon', 'favicon.ico'], ['icon', 'icon-192.png'],
-            ['apple-touch-icon', 'apple-touch-icon.png']]
-        for name, kind in (('favicon.ico', 'image/'), ('icon-192.png', 'image/png'),
-                           ('apple-touch-icon.png', 'image/png')):
+            ['icon', 'favicon.ico', '32x32'], ['apple-touch-icon', 'apple-touch-icon.png', None],
+            ['icon', 'svg', 'any']]
+        svg = page.locator('link[type="image/svg+xml"]').get_attribute('href')
+        assert '%F0%9F%A6%A2' in svg                                       # the swan, drawn
+        for name, kind in (('favicon.ico', 'image/'), ('apple-touch-icon.png', 'image/png')):
             response = page.request.get(f'{http_server_with_site_config.rstrip("/")}/{name}')
             assert response.ok and response.headers['content-type'].startswith(kind), name
 
     def test_a_site_without_them_draws_its_icon(self, page_ready: Page):
         page_ready.wait_for_function(
             "document.querySelector('link[rel=\"icon\"]')?.href.startsWith('data:image/svg+xml')")
-        links = page_ready.evaluate(self._LINKS)
-        assert len(links) == 1 and '%F0%9F%A6%A2' in links[0][1]       # the swan, drawn
+        page_ready.wait_for_timeout(500)                       # after the HEAD request
+        assert page_ready.evaluate(self._LINKS) == [['icon', 'svg', 'any']]
 
 
 class TestFooter:
