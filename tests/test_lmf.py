@@ -95,6 +95,65 @@ class TestLoadDirectionSwapConfig:
         }}
 
 
+_LMF = (lmf.XML_DECL + '\n{doctype}\n<LexicalResource xmlns:dc="{dc}">\n'
+        '<Lexicon id="tt" label="t" language="tt" email="e" license="l" version="1">\n'
+        '{requires}'
+        '<LexicalEntry id="{entry}"><Lemma writtenForm="w" partOfSpeech="n"/>'
+        '<Sense id="s1" synset="{synset}"/></LexicalEntry>\n'
+        '<Synset id="y1" ili="" partOfSpeech="n"><Definition>{text}</Definition></Synset>\n'
+        '</Lexicon>\n</LexicalResource>\n')
+
+
+class TestDtdErrors:
+    def _file(self, tmp_path, **parts):
+        fields = {'doctype': lmf.DOCTYPE, 'dc': lmf.DC_NS, 'requires': '', 'entry': 'e1',
+                  'synset': 'y1', 'text': 'd', **parts}
+        path = tmp_path / 'wn.xml'
+        path.write_text(_LMF.format(**fields), encoding='utf-8')
+        return path
+
+    def test_a_valid_file_has_none(self, tmp_path):
+        assert lmf.dtd_errors(self._file(tmp_path)) == []
+        http = lmf.DOCTYPE.replace('https://', 'http://')
+        assert lmf.dtd_errors(str(self._file(tmp_path, doctype=http))) == []
+
+    @pytest.mark.parametrize('parts, message', [
+        ({'entry': "e'1"}, 'line 5: Syntax of value for attribute id of LexicalEntry is not valid'),
+        ({'entry': 'e 1'}, 'line 5: Syntax of value for attribute id of LexicalEntry is not valid'),
+        ({'entry': 's1'}, 'line 5: ID s1 already defined'),
+        ({'synset': 'y2'}, 'line 5: IDREF attribute synset references an unknown ID "y2"'),
+        ({'requires': '<Requires id="x" version="1"/>'},
+         'line 5: Element Requires does not carry attribute ref'),
+        ({'dc': 'http://purl.org/dc/elements/1.1/'},
+         'line 3: Value for attribute xmlns:dc of LexicalResource must be '
+         '"https://globalwordnet.github.io/schemas/dc/"'),
+    ])
+    def test_what_the_dtd_does_not_allow_is_reported_with_its_line(self, tmp_path, parts, message):
+        assert message in lmf.dtd_errors(self._file(tmp_path, **parts))
+
+    def test_a_file_that_names_no_dtd_or_another_one_is_not_valid(self, tmp_path):
+        assert lmf.dtd_errors(self._file(tmp_path, doctype=''))
+        other = lmf.DOCTYPE.replace('WN-LMF-1.4.dtd', 'WN-LMF-9.9.dtd')
+        assert lmf.dtd_errors(self._file(tmp_path, doctype=other))
+
+    def test_nothing_else_the_file_names_is_read(self, tmp_path):
+        other = tmp_path / 'other.txt'
+        other.write_text('text of another file', encoding='utf-8')
+        doctype = lmf.DOCTYPE[:-1] + f' [<!ENTITY x SYSTEM "{other.as_uri()}">]>'
+        path = self._file(tmp_path, doctype=doctype, text='&x;')
+        assert lmf.dtd_errors(path) == []
+
+        def definition(resolver) -> str:
+            parser = etree.XMLParser(resolve_entities=True, no_network=True)
+            if resolver:
+                parser.resolvers.add(resolver)
+            return etree.parse(str(path), parser).findtext('.//Definition')
+
+        # a parser that puts entities in reads the file, unless it has the resolver
+        assert definition(None) == 'text of another file'
+        assert not definition(lmf._LocalDtd(str(path)))
+
+
 class TestSerialise:
     _NEW = 'https://globalwordnet.github.io/schemas/dc/'
     _OLD = 'http://purl.org/dc/elements/1.1/'

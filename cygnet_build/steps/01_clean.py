@@ -375,6 +375,9 @@ def clean_all(
     The direction-swap config is read from the output directory, where
     Step 0 writes it.  A .cyg source is validated against docs/cygnet.xsd
     and copied to *cyg_dir* unchanged.  Both directories get a manifest.
+    Each WN-LMF file is checked against the WN-LMF 1.4 DTD as it is
+    written; the ones that are not valid are listed at the end, and do not
+    count as errors.
 
     Args:
         cili_file: The CILI release file (bin/cili.tsv).
@@ -447,6 +450,7 @@ def clean_all(
     build_languages: set[str] = set()
     total = len(xml_files)
     planned_at: dict[int, str] = {}   # position in xml_files -> output name
+    dtd_checked: dict[str, int] = {}   # WN-LMF output name -> errors the DTD reports
     todo: list[tuple[int, Path, str]] = []   # (position, source, lexicon id)
     for i, xml_file in enumerate(xml_files, 1):
         header = read_lexicon_header(xml_file)
@@ -476,6 +480,8 @@ def clean_all(
             print(f"[{i}/{total}] {xml_file.name}...")
             print(f"  Reusing {output_name} and {cyg_name}")
             _print_gloss_language_origins(log_path(output_path / output_name))
+            if with_lmf:
+                _note_dtd(output_path / output_name, dtd_checked)
             counts["reused"] += 1
             planned_at[i] = output_name
             cyg_planned_at[i] = cyg_name
@@ -527,6 +533,8 @@ def clean_all(
             print(f"  Unchanged: {written}")
             counts["unchanged"] += 1
         _print_gloss_language_origins(result.log)
+        if result.dtd_errors is not None:
+            _note_dtd(result.output, dtd_checked)
         for line in warnings:
             print(f"  wn warning {line}")
         for line in errors:
@@ -612,6 +620,11 @@ def clean_all(
     for key, n in counts.items():
         print(f"  {key.capitalize():10} {n}")
     print(f"  Total:     {len(xml_files) + len(cyg_inputs)}")
+    if dtd_checked:
+        invalid = {name: n for name, n in sorted(dtd_checked.items()) if n}
+        print(f"  DTD:       {len(dtd_checked) - len(invalid)} of {len(dtd_checked)} WN-LMF files valid"
+              + (": not valid " + ", ".join(f"{name} ({n})" for name, n in invalid.items())
+                 if invalid else ""))
     print(f"  Output:    {cyg_path} (.cyg), {output_dir} (logs"
           f"{', WN-LMF' if with_lmf else ''})")
     print("=" * 70)
@@ -647,6 +660,23 @@ def _print_gloss_language_origins(log_file: Path) -> None:
         return
     if line:
         print(f"  Gloss languages: {line}")
+
+
+def _note_dtd(lmf_output: Path, checked: dict[str, int]) -> None:
+    """Note in *checked* how many errors the WN-LMF 1.4 DTD reports for a
+    cleaned WN-LMF file, from its cleaning log (``dtd``, which the cleaner
+    writes when it writes the file), and print the first if there is one.
+    A file that is not valid is reported, not counted as an error of the
+    build: what the cleaner leaves is a fault of the source."""
+    try:
+        dtd = json.loads(log_path(lmf_output).read_text(encoding="utf-8")).get("dtd")
+    except (OSError, ValueError):
+        return
+    if not dtd:
+        return
+    checked[lmf_output.name] = dtd["errors"]
+    if dtd["errors"]:
+        print(f"  DTD: not valid, {dtd['errors']} error(s); the first: {dtd['first'][0]}")
 
 
 def _cyg_languages_of(lmf_output: Path, gloss_language: str | None) -> list[str] | None:

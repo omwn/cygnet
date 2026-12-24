@@ -560,7 +560,7 @@ language of the gloss it translates.
 
 | File | Written by | Content |
 |---|---|---|
-| `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `scripts/report.py` and `scripts/log_summary.py` |
+| `<stem>_log.json` | Step 1 | What the cleaner changed or dropped, and why; read by `scripts/report.py` and `scripts/log_summary.py`. With `--with-lmf`, also whether the cleaned WN-LMF file is valid against the WN-LMF 1.4 DTD: `dtd` has `valid`, the number of `errors` (libxml2 reports no more than about 100) and the `first` ten messages |
 | `<lexicon id>-<version>.xml` | Step 1, only with `--with-lmf` | The cleaned WN-LMF file (below) |
 | `manifest.txt` | Step 1 | As in `bin/cyg/`, for the cleaned WN-LMF files |
 | `sources.json` | Step 1 | Where each cleaned file came from, by lexicon id: the wordnets.toml URL, the stem of its supporting files in `bin/raw_wns/extras/`, the concepts lexicon a release member Requires, and the `publications` wordnets.toml gives; Step 6 packages from it, and Step 5 puts the URL and the publications in the summaries and the manifest (not in the databases) |

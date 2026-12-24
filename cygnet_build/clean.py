@@ -42,7 +42,11 @@ The passes, in order of importance (later ones see clean input):
    the .cyg file an example is a sentence whose tokens are the senses it
    illustrates, and one in which no sense's word is found is discarded);
 7. version and write (``.cyg-lmf`` appended to the version of a changed file,
-   a pass-through copied as-is).
+   a pass-through copied as-is);
+8. check (the file as written is validated against the WN-LMF 1.4 DTD,
+   cygnet_build.lmf.dtd_errors(); the result goes in the log as ``dtd``.
+   A file that is not valid is still written: what is left is a fault of
+   the source that no pass repairs, such as an id that is not an XML name).
 
 The WN-LMF file is written only with ``build.sh --with-lmf``.  The
 hyponymy the merge removes (between concepts of two classes, closing a
@@ -100,6 +104,7 @@ from cygnet_build.lmf import (
     XML_DECL,
     below_confidence_threshold,
     collapse_whitespace,
+    dtd_errors,
     entry_written_forms,
     format_offsets,
     is_forward_relation,
@@ -163,6 +168,9 @@ METADATA_FIXES: dict[str, dict[str, str]] = {
     # Confirmed with the authors: CC BY-SA 4.0.
     'wordnet_lv': {'license': 'https://creativecommons.org/licenses/by-sa/4.0/'},
 }
+# How many of the DTD's messages about a cleaned file its log keeps
+# (log['dtd']['first']; 'errors' counts all that were reported).
+DTD_ERRORS_LOGGED = 10
 # DC attributes the cleaner carries over when it moves a relation.
 _REL_KEEP = {'relType', 'target'}
 
@@ -301,6 +309,9 @@ class CleanResult:
     changed: bool
     cyg: Path | None = None
     languages: tuple[str, ...] = ()   # every language code the .cyg carries
+    # what the DTD has against the WN-LMF file (cygnet_build.lmf.dtd_errors());
+    # None when no WN-LMF file was written
+    dtd_errors: tuple[str, ...] | None = None
 
 
 class LmfCleaner:
@@ -450,7 +461,8 @@ class LmfCleaner:
 
         Returns:
             The paths written (``output`` is where the WN-LMF file is, or
-            would be) and whether the WN-LMF file changed.
+            would be), whether the WN-LMF file changed, and what the DTD
+            has against it.
 
         Raises:
             ValueError: If a .cyg file is wanted and a lexicon's language
@@ -478,6 +490,11 @@ class LmfCleaner:
         else:
             with open_xml(self.source) as src, open(output, 'wb') as dst:
                 shutil.copyfileobj(src, dst)
+        invalid = None
+        if write_lmf:
+            invalid = tuple(dtd_errors(output))
+            self.log['dtd'] = {'valid': not invalid, 'errors': len(invalid),
+                               'first': list(invalid[:DTD_ERRORS_LOGGED])}
         cyg = None
         languages: tuple[str, ...] = ()
         if cyg_dir is not None:
@@ -491,7 +508,7 @@ class LmfCleaner:
         log_file = log_path(output)
         log_file.write_text(json.dumps(self.log, indent=2, ensure_ascii=False),
                             encoding='utf-8')
-        return CleanResult(output, log_file, changed, cyg, languages)
+        return CleanResult(output, log_file, changed, cyg, languages, invalid)
 
     # --------------------------------------------------------------- pass A
 
@@ -1907,6 +1924,10 @@ def main() -> int:
                                           if args.gloss_language else None)))
     result = cleaner.clean(args.out_dir, args.cyg_dir)
     print(f'{result.output} ({"changed" if result.changed else "unchanged"}), log {result.log}')
+    for line in (result.dtd_errors or ())[:DTD_ERRORS_LOGGED]:
+        print('  DTD', line)
+    if result.dtd_errors:
+        print(f'  not valid against the WN-LMF 1.4 DTD: {len(result.dtd_errors)} error(s)')
     if result.cyg:
         print(f'{result.cyg}')
     if args.validate:

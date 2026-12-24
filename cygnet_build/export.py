@@ -57,6 +57,7 @@ from cygnet_build.lmf import (
     DC,
     DC_NS,
     DOCTYPE,
+    DTD_PATH,
     DTD_SENSE_RELATION_TYPES,
     DTD_SYNSET_RELATION_TYPES,
     XML_DECL,
@@ -67,7 +68,6 @@ from cygnet_build.lmf import (
 )
 from cygnet_build.relations import registry
 
-DTD_PATH = Path(__file__).with_name('WN-LMF-1.4.dtd')
 CONCEPTS_ID = 'cygnet'
 EMAIL = 'bond@ieee.org'
 LICENCE_URL = 'https://creativecommons.org/licenses/by/4.0/'

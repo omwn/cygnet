@@ -137,6 +137,28 @@ def test_step_reports_where_gloss_languages_came_from(tmp_path, capsys):
     assert "Gloss languages: from the source's labels en 1; from gloss_language ar 1" in out
 
 
+def test_step_reports_the_wn_lmf_files_that_are_not_valid(tmp_path, capsys):
+    """With the WN-LMF files, Step 1 says which are not valid against the
+    DTD, also when it reuses them; that is not an error of the build."""
+    bad = _ARB.replace('id="omw-arb-e1"', "id=\"omw-arb-e'1\"")
+    errors, out_dir, _cyg = _run(tmp_path, extra={"omw-arb.xml": bad}, with_lmf=True)
+    out = capsys.readouterr().out
+    assert errors == 0 and (out_dir / "omw-arb-0.1.xml").exists()
+    assert "DTD: not valid, 1 error(s); the first: line " in out
+    assert "DTD:       2 of 3 WN-LMF files valid: not valid omw-arb-0.1.xml (1)" in out
+    raw, toml, cili = tmp_path / "raw_wns", tmp_path / "wordnets.toml", tmp_path / "cili.tsv"
+    assert batch.clean_all(cili_file=cili, toml_path=toml, raw_wns_dir=raw, output_dir=out_dir,
+                           cyg_dir=tmp_path / "cyg", with_lmf=True) == 0
+    out = capsys.readouterr().out
+    assert "Reusing omw-arb-0.1.xml" in out
+    assert "DTD:       2 of 3 WN-LMF files valid: not valid omw-arb-0.1.xml (1)" in out
+
+
+def test_step_says_nothing_of_the_dtd_without_the_wn_lmf_files(tmp_path, capsys):
+    _run(tmp_path)
+    assert "DTD" not in capsys.readouterr().out
+
+
 def test_labelled_source_with_an_unlabelled_gloss_fails(tmp_path, capsys):
     """gloss_language = "labelled" for a source that leaves a gloss
     unlabelled: that source fails to clean, and the step reports an error."""

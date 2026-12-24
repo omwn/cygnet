@@ -16,7 +16,6 @@ from cygnet_build.clean import (
     normalise_text,
     validate_lmf,
 )
-from cygnet_build.export import DTD_PATH
 from cygnet_build.multilex import SharedConcepts
 
 _WORDNETS = Path(__file__).parent / 'wordnets'
@@ -45,13 +44,6 @@ def _sense(sid: str, synset: str, inner: str = '', attrs: str = '') -> str:
 
 def _synset(sid: str, ili: str, inner: str = '', attrs: str = '', pos: str = 'n') -> str:
     return f'  <Synset id="{sid}" ili="{ili}" partOfSpeech="{pos}"{attrs}>\n{inner}  </Synset>\n'
-
-
-def _dtd_errors(tree) -> list[str]:
-    """What the WN-LMF 1.4 DTD has against a parsed file."""
-    dtd = etree.DTD(str(DTD_PATH))
-    dtd.validate(tree)
-    return [error.message for error in dtd.error_log]
 
 
 def _clean(tmp_path: Path, text: str, cili=_CILI, options=None, name='src.xml'):
@@ -240,11 +232,47 @@ class TestPassThrough:
         assert tree.find('.//SenseRelation').get(f'{{{_DC}}}type') == 'direct'
         # the hyponym is turned into a hypernym on y1: an element made here
         assert tree.find('.//Synset[@id="y1"]/SynsetRelation').get(f'{{{_DC}}}source') == 'x'
-        assert _dtd_errors(tree) == []
+        assert result.dtd_errors == ()
         assert validate_lmf(result.output)[0] == []
         # and the cleaned file is clean
         again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
         assert not again.changed
+
+
+class TestDtdCheck:
+    def test_a_cleaned_file_is_checked_against_the_dtd(self, tmp_path):
+        text = _lexicon(_entry('e1', 'w', _sense('s1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        result, _tree, log = _clean(tmp_path, text)
+        assert result.dtd_errors == ()
+        assert log['dtd'] == {'valid': True, 'errors': 0, 'first': []}
+
+    def test_a_fault_of_the_source_that_is_left_is_reported_and_the_file_written(self, tmp_path):
+        # an id has to be an XML name; no pass repairs one that is not
+        text = _lexicon(_entry("e'1", 'w', _sense('s 1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        result, tree, log = _clean(tmp_path, text)
+        assert tree.find('.//LexicalEntry').get('id') == "e'1"
+        assert len(result.dtd_errors) == 2
+        assert log['dtd']['valid'] is False and log['dtd']['errors'] == 2
+        assert log['dtd']['first'] == list(result.dtd_errors)
+        assert 'attribute id of LexicalEntry is not valid' in log['dtd']['first'][0]
+        assert log['dtd']['first'][0].startswith('line 5: ')
+
+    def test_the_log_keeps_only_the_first_messages(self, tmp_path):
+        text = _lexicon(''.join(_entry(f"e'{n}", f'w{n}', _sense(f's{n}', 'y1')) for n in range(15))
+                        + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        result, _tree, log = _clean(tmp_path, text)
+        assert len(result.dtd_errors) == log['dtd']['errors'] == 15
+        assert len(log['dtd']['first']) == 10
+
+    def test_no_check_when_no_wn_lmf_file_is_written(self, tmp_path):
+        src = tmp_path / 'src.xml'
+        src.write_text(_lexicon(_entry('e1', 'w', _sense('s1', 'y1')) + _synset('y1', 'i1')),
+                       encoding='utf-8')
+        result = LmfCleaner(src, _CILI).clean(tmp_path / 'out', write_lmf=False)
+        assert result.dtd_errors is None and not result.output.exists()
+        assert 'dtd' not in json.loads(result.log.read_text(encoding='utf-8'))
 
 
 class TestMetadata:
@@ -387,7 +415,7 @@ class TestTrimming:
         assert tree.find('.//Synset[@id="y1"]').get('members') == 's3 s1'
         # IDREFS cannot be empty: the attribute goes with its last member
         assert 'members' not in tree.find('.//Synset[@id="y2"]').attrib
-        assert _dtd_errors(tree) == []
+        assert result.dtd_errors == ()
         assert validate_lmf(result.output)[0] == []
 
     def test_members_that_name_entries_are_kept_in_their_order(self, tmp_path):
@@ -409,7 +437,7 @@ class TestTrimming:
         members = {s.get('id'): s.get('members') for s in tree.iter('Synset')}
         # e2 has no sense of y1 left; e1b is named by the entry it merged into
         assert members == {'y1': 'e3 e1', 'y2': 'e1', 'y3': 'e2', 'y4': None}
-        assert _dtd_errors(tree) == []
+        assert result.dtd_errors == ()
         assert validate_lmf(result.output)[0] == []
         again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
         assert not again.changed
@@ -600,7 +628,7 @@ class TestMulRelease:
         result, tree, log = _clean(tmp_path, text)
         assert result.changed and log['changes']['metadata.requires_ref'] == 1
         assert dict(tree.find('.//Requires').attrib) == {'ref': 'omw-en', 'version': '1.4', 'url': 'http://x'}
-        assert _dtd_errors(tree) == []
+        assert result.dtd_errors == ()
         again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
         assert not again.changed
 
