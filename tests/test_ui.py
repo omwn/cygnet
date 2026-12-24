@@ -1676,6 +1676,32 @@ class TestHeaderLayout:
         expect(page_ready.locator('[data-testid="header-title"]')).to_be_visible()
 
 
+class TestSiteIcon:
+    """Phones show a tab icon only from files linked in the page: a site
+    with them (scripts/make_icons.py) keeps those links; one without them
+    gets the icon drawn from local.json."""
+
+    _LINKS = """() => [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')]
+                       .map(l => [l.rel, l.getAttribute('href')])"""
+
+    def test_a_site_with_icon_files_links_them(self, page: Page, http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        page.wait_for_timeout(500)                       # after the HEAD request
+        assert page.evaluate(self._LINKS) == [
+            ['icon', 'favicon.ico'], ['icon', 'icon-192.png'],
+            ['apple-touch-icon', 'apple-touch-icon.png']]
+        for name, kind in (('favicon.ico', 'image/'), ('icon-192.png', 'image/png'),
+                           ('apple-touch-icon.png', 'image/png')):
+            response = page.request.get(f'{http_server_with_site_config.rstrip("/")}/{name}')
+            assert response.ok and response.headers['content-type'].startswith(kind), name
+
+    def test_a_site_without_them_draws_its_icon(self, page_ready: Page):
+        page_ready.wait_for_function(
+            "document.querySelector('link[rel=\"icon\"]')?.href.startsWith('data:image/svg+xml')")
+        links = page_ready.evaluate(self._LINKS)
+        assert len(links) == 1 and '%F0%9F%A6%A2' in links[0][1]       # the swan, drawn
+
+
 class TestFooter:
     """Cygnet's own footer (web/local.json): in italics, "An Open
     Multilingual Wordnet project", linked to the OMW site; no logos."""

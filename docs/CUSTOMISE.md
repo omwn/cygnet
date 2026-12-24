@@ -316,7 +316,7 @@ then the tabs, then the search box.
 | `title` | `"Cygnet"` | Page `<title>` and header heading (left side) |
 | `name` | value of `title` | Short name used in prose (e.g. "The MWN databases…") |
 | `tagline` | — | Appended to `<title>` as `— tagline` |
-| `icon` | `"🦢"` | Emoji shown to the left of the title in the header |
+| `icon` | `"🦢"` | Emoji (or an image's path) shown to the left of the title in the header, and as the tab icon.  Phone browsers show a tab icon only from image files linked in the page: run `uv run python scripts/make_icons.py <web dir>` to make them (`favicon.ico`, `icon-192.png`, `apple-touch-icon.png`, beside `index.html`; an emoji is drawn from Noto Emoji), and again when the icon changes.  Without them the page draws the icon itself, which desktop browsers show |
 | `url` | — | URL for the title link (left side); omit to use click-to-reset-search behaviour |
 | `databases.main.filename` | `"cygnet.db.gz"` | Main DB filename; fetched from the same directory as `index.html` |
 | `databases.main.url` | — | Download URL for the main DB (shown in the Data tab). Give it when the database is not served beside the page: without it the Data tab links the file only if it is there, and otherwise shows its name with no link |

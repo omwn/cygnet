@@ -453,12 +453,13 @@ def http_server_with_parts(parts_db_dir):
 @pytest.fixture(scope='session')
 def http_server_with_site_config(parts_db_dir, tmp_path_factory):
     """The wn-parts build served with Cygnet's own local.json (web/local.json:
-    its logo, footer, about texts), publications.json, python-docs.json and
-    web/img, as the site has them."""
+    its logo, footer, about texts), publications.json, python-docs.json,
+    its icons (scripts/make_icons.py) and web/img, as the site has them."""
     own_dir = tmp_path_factory.mktemp('serve_site_config')
     _copy_serve_dir(parts_db_dir, own_dir, skip={'local.json'})
     web_dir = Path(__file__).parent.parent / 'web'
-    for name in ('local.json', 'publications.json', 'python-docs.json'):
+    for name in ('local.json', 'publications.json', 'python-docs.json',
+                 'favicon.ico', 'icon-192.png', 'apple-touch-icon.png'):
         shutil.copy(web_dir / name, own_dir / name)
     shutil.copytree(web_dir / 'img', own_dir / 'img')
     server, url = _start_server(str(own_dir))
