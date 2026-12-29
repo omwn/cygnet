@@ -17,7 +17,9 @@ The passes, in order of importance (later ones see clean input):
 1. metadata (language fix or override, made canonical as in the .cyg
    file; the clean licence URL in ``license``, with its name in
    ``dc:rights`` where the URL replaces the source's value; known licence
-   errors; the exact header ``wn`` requires);
+   errors; the exact header ``wn`` requires, and with it the ``dc``
+   namespace of WN-LMF 1.4 in place of an older one and ``ref`` on a
+   ``Requires`` that names its lexicon by ``id``, as WN-LMF 1.1 to 1.3 do);
 2. text normalisation (NFC, whitespace, double-encoded HTML entities,
    blank Definitions and Examples);
 3. structure (a synset or entry with no partOfSpeech, or ``u``, gets one
@@ -29,7 +31,9 @@ The passes, in order of importance (later ones see clean input):
    when that is ``"labelled"``, an error);
 4. dedup and trimming (entries with the same forms merged, duplicate
    senses collapsed, low-confidence elements dropped, repeated or unknown
-   ILIs cleared, a mul member's ILIs filled in from its concepts lexicon);
+   ILIs cleared, a mul member's ILIs filled in from its concepts lexicon;
+   a synset's ``members``, sense ids or entry ids, keep their order and
+   lose the ones that are gone, and the attribute goes with the last);
 5. relations (direction swaps, forward direction only, symmetric once,
    duplicates, self-loops and dangling targets removed; the source's own
    relation types, none renamed or dropped);
@@ -161,6 +165,12 @@ METADATA_FIXES: dict[str, dict[str, str]] = {
 }
 # DC attributes the cleaner carries over when it moves a relation.
 _REL_KEEP = {'relType', 'target'}
+
+
+def _required(requires: etree._Element) -> str | None:
+    """The id of the lexicon a ``Requires`` names: ``ref`` in WN-LMF 1.4,
+    ``id`` in 1.1 to 1.3."""
+    return requires.get('ref') or requires.get('id')
 
 
 def normalise_text(text: str | None) -> str:
@@ -509,7 +519,9 @@ class LmfCleaner:
             if elem.getparent() is None or elem.getparent().tag not in LEXICON_TAGS:
                 continue
             if elem.tag == 'Requires':
-                if self.options.requires and elem.get('ref') == self.options.requires[0]:
+                if 'ref' not in elem.attrib and 'id' in elem.attrib:
+                    self._changed('metadata.requires_ref')   # written as ref, see _rewrite()
+                if self.options.requires and _required(elem) == self.options.requires[0]:
                     requires_version = elem.get('version') or ''
             elif elem.tag == 'LexicalEntry':
                 self._index_entry(elem, current)
@@ -528,6 +540,10 @@ class LmfCleaner:
             if ns in elem.nsmap.values():
                 self.dc_ns = ns
                 break
+        if self.dc_ns != DC_NS and 'dc_namespace' not in self.log['metadata_changes']:
+            # the WN-LMF 1.4 DTD fixes the namespace; the file is written in it
+            self.log['metadata_changes']['dc_namespace'] = {'from': self.dc_ns, 'to': DC_NS}
+            self._changed('metadata.dc_namespace')
         lexicon_id = elem.get('id')
         language = fix_language(elem.get('language'))
         if self.options.language:
@@ -828,6 +844,27 @@ class LmfCleaner:
         info = self.senses.get(sid)
         return info.survivor if info else None
 
+    def _member_target(self, synset: str, member: str) -> str | None:
+        """The id that stands for one id of a synset's ``members`` in the
+        cleaned WN-LMF file, or None if the member is gone.
+
+        WN-LMF lets ``members`` name senses or entries.  A sense is named by
+        the sense it collapsed into; an entry by the entry it merged into,
+        as long as that entry still has a sense of the synset.
+        """
+        sense = self._sense_target(member)
+        if sense is not None:
+            return sense if self._lmf_sense(sense) else None
+        entry = self.entries.get(member)
+        if entry is None or entry.survivor is None:
+            return None
+        survivor = self.entries[entry.survivor]
+        if survivor.survivor != survivor.id:
+            return None   # merged into an entry that was dropped afterwards
+        if any(self.senses[s].synset == synset for s in survivor.senses):
+            return survivor.id
+        return None
+
     def _synset_target(self, sid: str) -> str | None:
         info = self.synsets.get(sid)
         return sid if info and info.kept else None
@@ -1082,7 +1119,7 @@ class LmfCleaner:
         lexicon_index = -1
         requires_due = False
         with open(tmp, 'w', encoding='utf-8', newline='') as out:
-            out.write(f'{XML_DECL}\n{DOCTYPE}\n<LexicalResource xmlns:dc="{self.dc_ns}">\n')
+            out.write(f'{XML_DECL}\n{DOCTYPE}\n<LexicalResource xmlns:dc="{DC_NS}">\n')
             for event, elem in iter_lmf(self.source, (*LEXICON_TAGS, 'Requires', 'LexicalEntry',
                                                       'Synset', 'SyntacticBehaviour')):
                 if event == 'start':
@@ -1096,7 +1133,7 @@ class LmfCleaner:
                     continue
                 if elem.getparent() is None or elem.getparent().tag not in LEXICON_TAGS:
                     continue
-                if requires_due and (elem.tag != 'Requires' or elem.get('ref') == self.options.requires[0]):
+                if requires_due and (elem.tag != 'Requires' or _required(elem) == self.options.requires[0]):
                     # written at the version the cleaned concepts lexicon carries,
                     # in place of the source's own Requires for it if there is one
                     ref, version = self.options.requires
@@ -1138,6 +1175,11 @@ class LmfCleaner:
             kept = dict.fromkeys(s for s in map(self._sense_target, elem.get('senses').split())
                                  if s and self._lmf_sense(s))
             elem.set('senses', ' '.join(kept))
+        if elem.tag == 'Requires' and 'ref' not in elem.attrib and 'id' in elem.attrib:
+            rest = dict(elem.attrib)
+            elem.attrib.clear()
+            elem.set('ref', rest.pop('id'))
+            elem.attrib.update(rest)
         return self._serialise(elem)
 
     def _rewrite_entry(self, elem: etree._Element) -> str | None:
@@ -1274,10 +1316,13 @@ class LmfCleaner:
                 elem.remove(ili_def)
             elif ili_def.text:
                 ili_def.text = normalise_text(ili_def.text)
-        if elem.get('members'):
-            kept = dict.fromkeys(m for m in map(self._sense_target, elem.get('members').split())
-                                 if m and self._lmf_sense(m))
-            elem.set('members', ' '.join(kept))
+        if 'members' in elem.attrib:
+            kept = dict.fromkeys(filter(None, (self._member_target(sid, m)
+                                               for m in elem.get('members').split())))
+            if kept:
+                elem.set('members', ' '.join(kept))
+            else:
+                del elem.attrib['members']   # IDREFS: the DTD allows no empty value
         for rel in list(elem.iterchildren('SynsetRelation')):
             elem.remove(rel)
         n = 0   # counts the non-blank examples, as _index_synset() numbered them

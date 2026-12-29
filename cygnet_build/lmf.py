@@ -63,9 +63,20 @@ def iter_lmf(path: Path | str, tags: tuple[str, ...], events: tuple[str, ...] = 
                 del parent[0]
 
 
+_DC_DECLARATION = re.compile(' xmlns:dc="(?:%s)"' % '|'.join(map(re.escape, DC_NAMESPACES)))
+_TAG = re.compile(r'<[^<>]+>')
+
+
 def serialise(elem: etree._Element, indent: str = '    ') -> str:
-    """One element as a line of a file whose root already declares the dc
-    namespace: the declaration lxml adds to a detached element is removed.
+    """One element as a line of a file whose root declares the dc
+    namespace of WN-LMF 1.4 (DC_NS): no declaration of a dc namespace stays
+    inside it, so its ``dc:`` attributes are in the root's namespace.
+
+    That is the declaration lxml adds to a detached element, which is an
+    older dc namespace when the source declares one (DC_NAMESPACES), and the
+    one an element made here carries when it is put inside such an element.
+    Only tags are searched: lxml escapes '<' and '>' in text and in
+    attribute values, and '"' in attribute values.
 
     Args:
         elem: The element.
@@ -74,7 +85,13 @@ def serialise(elem: etree._Element, indent: str = '    ') -> str:
     Returns:
         The XML text, ending in a newline.
     """
-    text = etree.tostring(elem, encoding='unicode').replace(f' xmlns:dc="{DC_NS}"', '', 1)
+    text = etree.tostring(elem, encoding='unicode')
+    if ' xmlns:dc="' in text:
+        end = text.index('>') + 1   # of the element's own start tag
+        head, rest = _DC_DECLARATION.sub('', text[:end]), text[end:]
+        if ' xmlns:dc="' in rest:
+            rest = _TAG.sub(lambda tag: _DC_DECLARATION.sub('', tag.group()), rest)
+        text = head + rest
     return indent + text.strip() + '\n'
 
 

@@ -16,6 +16,7 @@ from cygnet_build.clean import (
     normalise_text,
     validate_lmf,
 )
+from cygnet_build.export import DTD_PATH
 from cygnet_build.multilex import SharedConcepts
 
 _WORDNETS = Path(__file__).parent / 'wordnets'
@@ -44,6 +45,13 @@ def _sense(sid: str, synset: str, inner: str = '', attrs: str = '') -> str:
 
 def _synset(sid: str, ili: str, inner: str = '', attrs: str = '', pos: str = 'n') -> str:
     return f'  <Synset id="{sid}" ili="{ili}" partOfSpeech="{pos}"{attrs}>\n{inner}  </Synset>\n'
+
+
+def _dtd_errors(tree) -> list[str]:
+    """What the WN-LMF 1.4 DTD has against a parsed file."""
+    dtd = etree.DTD(str(DTD_PATH))
+    dtd.validate(tree)
+    return [error.message for error in dtd.error_log]
 
 
 def _clean(tmp_path: Path, text: str, cili=_CILI, options=None, name='src.xml'):
@@ -204,6 +212,40 @@ class TestPassThrough:
         assert result.output.read_text(encoding='utf-8').startswith(XML_DECL)
         assert tree.getroot()[0].get('version') == '1.0' + CHANGED_SUFFIX
 
+    @pytest.mark.parametrize('old', ['http://purl.org/dc/elements/1.1/',
+                                     'http://globalwordnet.github.io/schemas/dc/'])
+    def test_an_older_dc_namespace_is_replaced_by_the_one_of_wn_lmf_1_4(self, tmp_path, old):
+        # WN-LMF 1.0 files declare Dublin Core's own namespace; the 1.4 DTD
+        # the cleaned file names fixes another, so the old one must not stay
+        # on the root nor come back on the elements written under it.
+        d = '    <Definition language="tt" dc:source="a book">a word</Definition>\n'
+        text = _lexicon(
+            _entry('e1', 'word', _sense('s1', 'y1', '      <SenseRelation relType="antonym" '
+                                                    'target="s2" dc:type="direct"/>\n'))
+            + _entry('e2', 'other', _sense('s2', 'y2'))
+            + _synset('y1', 'i1', d, attrs=' dc:identifier="k:1"')
+            + _synset('y2', 'i2', d + '    <SynsetRelation relType="hyponym" target="y1" '
+                                      'dc:source="x"/>\n'),
+            extra=' dc:publisher="P"').replace(_DC, old)
+        result, tree, log = _clean(tmp_path, text)
+        written = result.output.read_text(encoding='utf-8')
+        assert result.changed
+        assert log['metadata_changes']['dc_namespace'] == {'from': old, 'to': _DC}
+        assert log['changes']['metadata.dc_namespace'] == 1
+        assert written.count('xmlns:dc=') == 1 and old not in written
+        assert tree.getroot().nsmap == {'dc': _DC}
+        assert tree.getroot()[0].get(f'{{{_DC}}}publisher') == 'P'
+        assert tree.find('.//Synset[@id="y1"]').get(f'{{{_DC}}}identifier') == 'k:1'
+        assert tree.find('.//Definition').get(f'{{{_DC}}}source') == 'a book'
+        assert tree.find('.//SenseRelation').get(f'{{{_DC}}}type') == 'direct'
+        # the hyponym is turned into a hypernym on y1: an element made here
+        assert tree.find('.//Synset[@id="y1"]/SynsetRelation').get(f'{{{_DC}}}source') == 'x'
+        assert _dtd_errors(tree) == []
+        assert validate_lmf(result.output)[0] == []
+        # and the cleaned file is clean
+        again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
+        assert not again.changed
+
 
 class TestMetadata:
     def test_language_fix_and_known_licence_error(self, tmp_path):
@@ -331,6 +373,46 @@ class TestTrimming:
             'low_confidence': {'synsets': 1, 'senses_of_synsets': 0, 'senses': 1,
                                'definitions': 1, 'relations': 1},
             'examples_without_sense': 0}}
+
+    def test_members_that_name_senses_lose_the_ones_that_are_gone(self, tmp_path):
+        d = '    <Definition language="tt">d</Definition>\n'
+        low = ' confidenceScore="0.3"'
+        text = _lexicon(
+            _entry('e1', 'w', _sense('s1', 'y1'))
+            + _entry('e2', 'v', _sense('s2', 'y1', attrs=low) + _sense('s4', 'y2', attrs=low))
+            + _entry('e3', 'u', _sense('s3', 'y1'))
+            + _synset('y1', 'i1', d, attrs=' members="s3 s2 s1"')
+            + _synset('y2', 'i2', d, attrs=' members="s4"'))
+        result, tree, _log = _clean(tmp_path, text)
+        assert tree.find('.//Synset[@id="y1"]').get('members') == 's3 s1'
+        # IDREFS cannot be empty: the attribute goes with its last member
+        assert 'members' not in tree.find('.//Synset[@id="y2"]').attrib
+        assert _dtd_errors(tree) == []
+        assert validate_lmf(result.output)[0] == []
+
+    def test_members_that_name_entries_are_kept_in_their_order(self, tmp_path):
+        # WN-LMF lets members name entries (as OEWN's do) as well as senses
+        d = '    <Definition language="tt">d</Definition>\n'
+        low = ' confidenceScore="0.3"'
+        text = _lexicon(
+            _entry('e1', 'w', _sense('s1', 'y1'))
+            + _entry('e1b', 'w', _sense('s1b', 'y2'))                       # merged into e1
+            + _entry('e2', 'v', _sense('s2', 'y1', attrs=low) + _sense('s2b', 'y3'))
+            + _entry('e3', 'u', _sense('s3', 'y1'))
+            + _entry('e9', 'z', _sense('s9', 'y4', attrs=low))             # dropped with its sense
+            + _synset('y1', 'i1', d, attrs=' members="e3 e2 e1"')
+            + _synset('y2', 'i2', d, attrs=' members="e1b"')
+            + _synset('y3', 'i3', d, attrs=' members="e2"')
+            + _synset('y4', 'i4', d, attrs=' members="e9"'))
+        result, tree, log = _clean(tmp_path, text)
+        assert log['changes']['entries.merged'] == 1
+        members = {s.get('id'): s.get('members') for s in tree.iter('Synset')}
+        # e2 has no sense of y1 left; e1b is named by the entry it merged into
+        assert members == {'y1': 'e3 e1', 'y2': 'e1', 'y3': 'e2', 'y4': None}
+        assert _dtd_errors(tree) == []
+        assert validate_lmf(result.output)[0] == []
+        again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
+        assert not again.changed
 
     def test_senses_of_a_low_confidence_synset_are_counted_with_it(self, tmp_path):
         text = _lexicon(
@@ -508,6 +590,32 @@ class TestMulRelease:
         _r, tree, log = _clean(tmp_path, text, options=same, name='same.xml')
         assert [r.get('version') for r in tree.findall('.//Requires')] == ['0.2']
         assert 'metadata.requires' not in log['changes']
+
+    def test_requires_with_the_id_of_wn_lmf_1_1_is_written_with_ref(self, tmp_path):
+        # WN-LMF 1.1 to 1.3 name the required lexicon by id, 1.4 by ref, and
+        # the cleaned file is a 1.4 file
+        text = _lexicon('  <Requires id="omw-en" version="1.4" url="http://x"/>\n'
+                        + _entry('e1', 'w', _sense('s1', 'y1'))
+                        + _synset('y1', 'i1', '    <Definition language="tt">d</Definition>\n'))
+        result, tree, log = _clean(tmp_path, text)
+        assert result.changed and log['changes']['metadata.requires_ref'] == 1
+        assert dict(tree.find('.//Requires').attrib) == {'ref': 'omw-en', 'version': '1.4', 'url': 'http://x'}
+        assert _dtd_errors(tree) == []
+        again = LmfCleaner(result.output, _CILI).clean(tmp_path / 'again')
+        assert not again.changed
+
+    def test_requires_with_id_is_replaced_by_the_cleaned_concepts_version(self, tmp_path):
+        shared = SharedConcepts({'k:Mo': None}, 'member')
+        text = _lexicon('  <Requires id="kin" version="0.2"/>\n'
+                        + _entry('e1', 'äiti', _sense('s1', 'y1'))
+                        + _synset('y1', '', '    <Definition language="fi">d</Definition>\n',
+                                  attrs=' dc:identifier="k:Mo"'),
+                        lid='kin-fi', language='fi')
+        cleaned = CleanOptions(shared=shared, requires=('kin', '0.2' + CHANGED_SUFFIX))
+        _r, tree, log = _clean(tmp_path, text, options=cleaned)
+        assert [dict(r.attrib) for r in tree.findall('.//Requires')] == [
+            {'ref': 'kin', 'version': '0.2' + CHANGED_SUFFIX}]
+        assert log['metadata_changes']['requires'] == {'from': 'kin 0.2', 'to': 'kin 0.2' + CHANGED_SUFFIX}
 
     def test_member_that_needs_only_requires_is_still_rewritten(self, tmp_path):
         """A member whose only edit is the Requires element must not pass

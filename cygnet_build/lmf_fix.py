@@ -260,7 +260,7 @@ class LmfFixer:
             return {'changed': False, **self.log}
         tmp = output.with_name(output.name + '.part')
         with open(tmp, 'w', encoding='utf-8', newline='') as out:
-            out.write(f'{XML_DECL}\n{DOCTYPE}\n<LexicalResource xmlns:dc="{self.dc_ns}">\n')
+            out.write(f'{XML_DECL}\n{DOCTYPE}\n<LexicalResource xmlns:dc="{DC_NS}">\n')
             for event, elem in iter_lmf(self.source, (*LEXICON_TAGS, 'Requires', 'LexicalEntry',
                                                       'Synset', 'SyntacticBehaviour')):
                 if event == 'start':
