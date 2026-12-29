@@ -175,7 +175,7 @@ the cleaner finds can be reported per wordnet with `scripts/report.py`
 | Path | What it is |
 |---|---|
 | `build.sh`, `run.sh`, `wordnets.toml`, `sites.toml` | The build, the local server, the wordnets built (a flat list of `[[wordnet]]` tables), the sites that deploy the page |
-| `publications.bib` | The publications of the wordnets, by the keys `wordnets.toml` gives them; the site's BibTeX comes from it (`uv run python -m cygnet_build.publications`) |
+| `publications.bib` | The publications of the wordnets, by the keys `wordnets.toml` gives them; the site's BibTeX comes from it (`uv run python -m cygnet_build.publications`; on a push to main that changes it or `wordnets.toml`, `.github/workflows/publications.yml` does this, commits `web/publications.json` and deploys the site) |
 | `cygnet_build/` | The build package: cleaning into `.cyg`, the relation registry (`relations.toml`), merging, the translation files, the static data packs, the exports |
 | `cygnet_build/steps/` | The build steps, numbered in the order `build.sh` runs them |
 | `web/` | The page (`index.html`), its configuration (`local.json`) and the build's outputs |

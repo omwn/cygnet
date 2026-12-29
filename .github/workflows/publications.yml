@@ -1,0 +1,71 @@
+name: Update the publications
+
+# When publications.bib or wordnets.toml changes on main (an edit made on
+# GitHub, say), web/publications.json is generated again
+# (python -m cygnet_build.publications), committed back to main if it
+# changed, and the site is deployed again (pages.yml, the latest release),
+# so the new references show there without anyone running a command.
+#
+# A key that is malformed, unknown or unused stops the generator: this
+# run then fails and nothing is committed (its log says what is wrong).
+#
+# The commit is made with this workflow's token, so it starts no other
+# workflow (no loop, and no second Tests run); the deployment is started
+# here, by name.  Tests (tests.yml) regenerates the file before the core
+# tests on a push to main, so the push that started this run does not
+# fail its check of the file.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'publications.bib'
+      - 'wordnets.toml'
+      - 'web/local.json'
+      - 'cygnet_build/publications.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write   # to start the Pages deployment
+
+concurrency:
+  group: publications
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'omwn/cygnet'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main   # the tip, not the pushed commit: a later push may be there
+
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Generate web/publications.json
+        run: uv run python -m cygnet_build.publications
+
+      - name: Commit it if it changed
+        id: commit
+        run: |
+          if git diff --quiet -- web/publications.json; then
+            echo "web/publications.json is up to date"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/publications.json
+          git commit -m "web/publications.json regenerated from publications.bib and wordnets.toml"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the site
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run pages.yml --ref main
