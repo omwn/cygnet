@@ -126,7 +126,11 @@ and `cygnet_small.xml`.  `./scripts/build_lmf.sh --help` says more.
    library, validates, and can be sent upstream as the wordnet with the
    fixes applied (clean licence and language code, a partOfSpeech where
    the source has none; the source's own partOfSpeech letters and
-   relation types are kept).  A source that is already a `.cyg` file is
+   relation types are kept).  Each is checked against the WN-LMF 1.4 DTD
+   as it is written: the result is in its log (`dtd`), and Step 1 ends
+   with the list of the files that are not valid, which are the ones whose
+   source has a fault the cleaner does not repair (an id that is not an
+   XML name, for one).  A source that is already a `.cyg` file is
    validated and copied to `bin/cyg/` unchanged;
 3. writes the GlossTag layer, `bin/cyg/glosstag.cyg` (Steps 2–3,
    `cygnet_build/glosstag.py`): the English gloss of each PWN 3.0

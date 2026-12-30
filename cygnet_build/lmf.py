@@ -21,6 +21,7 @@ from cygnet_build.multilex import DC_NAMESPACES, dc_attr, open_xml
 
 XML_DECL = '<?xml version="1.0" encoding="UTF-8"?>'
 DTD_URL = 'https://globalwordnet.github.io/schemas/WN-LMF-1.4.dtd'
+DTD_PATH = Path(__file__).with_name('WN-LMF-1.4.dtd')   # the copy the build validates against
 DOCTYPE = f'<!DOCTYPE LexicalResource SYSTEM "{DTD_URL}">'
 DC_NS = DC_NAMESPACES[0]
 DC = f'{{{DC_NS}}}'
@@ -61,6 +62,52 @@ def iter_lmf(path: Path | str, tags: tuple[str, ...], events: tuple[str, ...] = 
             elem.clear(keep_tail=True)
             while elem.getprevious() is not None:
                 del parent[0]
+
+
+class _LocalDtd(etree.Resolver):
+    """Gives a parser this package's copy of the WN-LMF 1.4 DTD for the DTD
+    a file names, and nothing for anything else the file refers to, so that
+    validating reads no other file and fetches nothing."""
+
+    def __init__(self, document: str) -> None:
+        self.document = document
+
+    def resolve(self, url: str | None, public_id: str | None, context: object) -> object:
+        if url == self.document:
+            return None   # the file being validated: read as usual
+        if url and url.rsplit('/', 1)[-1] == DTD_PATH.name:
+            return self.resolve_filename(str(DTD_PATH), context)
+        # an empty text: resolve_empty() lets libxml2 go on to read the file
+        return self.resolve_string('', context)
+
+
+def dtd_errors(path: Path | str) -> list[str]:
+    """What the WN-LMF 1.4 DTD has against a WN-LMF file that names it in
+    its DOCTYPE: elements and attributes the DTD does not allow, a required
+    attribute that is missing, an id that is not an XML name or is used
+    twice, a reference to an id that is not there, a ``dc`` namespace that
+    is not the DTD's.
+
+    The file is validated as it is parsed, which takes seconds where
+    validating a parsed tree (``etree.DTD.validate()``) takes minutes for a
+    large file; the tree it builds needs about ten times the file's size in
+    memory until the function returns.
+
+    Args:
+        path: The WN-LMF file (not compressed).
+
+    Returns:
+        One ``line N: message`` for each error, in the order found; empty
+        when the file is valid.  libxml2 reports no more than about 100.
+    """
+    parser = etree.XMLParser(dtd_validation=True, no_network=True, resolve_entities=False,
+                             huge_tree=True)
+    parser.resolvers.add(_LocalDtd(str(path)))
+    try:
+        etree.parse(str(path), parser)
+    except etree.XMLSyntaxError:
+        pass   # the errors are in the parser's log
+    return [f'line {error.line}: {error.message}' for error in parser.error_log]
 
 
 _DC_DECLARATION = re.compile(' xmlns:dc="(?:%s)"' % '|'.join(map(re.escape, DC_NAMESPACES)))
