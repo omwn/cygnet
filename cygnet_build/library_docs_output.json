@@ -195,13 +195,5 @@
    "noun True True",
    "41"
   ]
- },
- "cyg": {
-  "Releases": [
-   "3"
-  ],
-  "Errors": [
-   "DatabaseNotFoundError"
-  ]
  }
 }

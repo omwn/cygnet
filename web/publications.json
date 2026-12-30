@@ -10,10 +10,25 @@
    "html": "Alessandro Agostini, Timur Usmanov, Ulugbek Khamdamov, Nilufar Abdurakhmonova &amp; Mukhammadsaid Mamasaidov (2021). <a href=\"https://aclanthology.org/2021.gwc-1.2/\">UZWORDNET: A Lexical-Semantic Database for the Uzbek Language</a>. In <em>Proceedings of the 11th Global Wordnet Conference</em>. University of South Africa (UNISA). pp. 8–19.",
    "bibtex": "@inproceedings{agostini2021uzwordnet,\n    title = \"{UZWORDNET}: A Lexical-Semantic Database for the {U}zbek Language\",\n    author = \"Agostini, Alessandro  and\n      Usmanov, Timur  and\n      Khamdamov, Ulugbek  and\n      Abdurakhmonova, Nilufar  and\n      Mamasaidov, Mukhammadsaid\",\n    editor = \"Vossen, Piek  and\n      Fellbaum, Christiane\",\n    booktitle = \"Proceedings of the 11th Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2021\",\n    address = \"University of South Africa (UNISA)\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2021.gwc-1.2/\",\n    doi = \"10.18653/v1/2021.gwc-1.2\",\n    pages = \"8--19\"\n}\n"
   },
+  "agostini2027uzwordnet": {
+   "label": "Agostini et al. (2027)",
+   "html": "Alessandro Agostini, Saydobid Khusanov &amp; Mirkamol Mirkamilov (2027). UZWORDNET 2.0 – An evolving lexical database for Uzbek. In <em>Proceedings of the 14th International Global Wordnet Conference (GWC-2027)</em>. Amsterdam, The Netherlands.",
+   "bibtex": "@inproceedings{agostini2027uzwordnet,\n    title = {{UZWORDNET} 2.0 -- An evolving lexical database for {U}zbek},\n    author = {Agostini, Alessandro and Khusanov, Saydobid and Mirkamilov, Mirkamol},\n    booktitle = {Proceedings of the 14th International Global Wordnet Conference ({GWC}-2027)},\n    month = feb,\n    year = {2027},\n    address = {Amsterdam, The Netherlands},\n    publisher = {Association for Computational Linguistics},\n    note = {To appear}\n}\n"
+  },
   "aliabadi2014towards": {
    "label": "Aliabadi et al. (2014)",
    "html": "Purya Aliabadi, Mohammad Sina Ahmadi, Shahin Salavati &amp; Kyumars Sheykh Esmaili (2014). <a href=\"https://aclanthology.org/W14-0101/\">Towards Building KurdNet, the Kurdish WordNet</a>. In <em>Proceedings of the Seventh Global Wordnet Conference</em>. Tartu, Estonia. pp. 1–6.",
    "bibtex": "@inproceedings{aliabadi2014towards,\n    title = \"Towards Building {K}urd{N}et, the {K}urdish {W}ord{N}et\",\n    author = \"Aliabadi, Purya  and\n      Ahmadi, Mohammad Sina  and\n      Salavati, Shahin  and\n      Esmaili, Kyumars Sheykh\",\n    editor = \"Orav, Heili  and\n      Fellbaum, Christiane  and\n      Vossen, Piek\",\n    booktitle = \"Proceedings of the Seventh Global {W}ordnet Conference\",\n    month = jan,\n    year = \"2014\",\n    address = \"Tartu, Estonia\",\n    publisher = \"University of Tartu Press\",\n    url = \"https://aclanthology.org/W14-0101/\",\n    doi = \"10.18653/v1/W14-0101\",\n    pages = \"1--6\"\n}\n"
+  },
+  "bakay2019integrating": {
+   "label": "Bakay et al. (2019)",
+   "html": "Özge Bakay, Özlem Ergelen &amp; Olcay Taner Yıldız (2019). <a href=\"https://doi.org/10.1109/ASYU48272.2019.8946386\">Integrating Turkish Wordnet KeNet to Princeton WordNet: The Case of One-to-Many Correspondences</a>. In <em>2019 Innovations in Intelligent Systems and Applications Conference (ASYU)</em>. pp. 418–422.",
+   "bibtex": "@inproceedings{bakay2019integrating,\n    title = {Integrating {T}urkish {W}ordnet {K}e{N}et to {P}rinceton {W}ord{N}et: The Case of One-to-Many Correspondences},\n    author = {Bakay, {\\\"O}zge and Ergelen, {\\\"O}zlem and Y{\\i}ld{\\i}z, Olcay Taner},\n    booktitle = {2019 Innovations in Intelligent Systems and Applications Conference ({ASYU})},\n    year = {2019},\n    publisher = {IEEE},\n    pages = {418--422},\n    doi = {10.1109/ASYU48272.2019.8946386}\n}\n"
+  },
+  "bakay2019problems": {
+   "label": "Bakay et al. (2019)",
+   "html": "Özge Bakay, Özlem Ergelen &amp; Olcay Taner Yıldız (2019). <a href=\"https://doi.org/10.1109/UBMK.2019.8907181\">Problems Caused by Semantic Drift in WordNet Synset Construction</a>. In <em>2019 4th International Conference on Computer Science and Engineering (UBMK)</em>. pp. 726–730.",
+   "bibtex": "@inproceedings{bakay2019problems,\n    title = {Problems Caused by Semantic Drift in {W}ord{N}et Synset Construction},\n    author = {Bakay, {\\\"O}zge and Ergelen, {\\\"O}zlem and Y{\\i}ld{\\i}z, Olcay Taner},\n    booktitle = {2019 4th International Conference on Computer Science and Engineering ({UBMK})},\n    year = {2019},\n    publisher = {IEEE},\n    pages = {726--730},\n    doi = {10.1109/UBMK.2019.8907181}\n}\n"
   },
   "bakay2021turkish": {
    "label": "Bakay et al. (2021)",
@@ -325,6 +340,11 @@
    "html": "Ervin Ruci (2008). <a href=\"http://fjalnet.com/technicalreportalbanet.pdf\">On the current state of Albanet and related applications</a>. Technical report, University of Vlora.",
    "bibtex": "@techreport{ruci2008current,\n    title = {On the current state of {A}lbanet and related applications},\n    author = {Ruci, Ervin},\n    institution = {University of Vlora},\n    year = {2008},\n    url = {http://fjalnet.com/technicalreportalbanet.pdf}\n}\n"
   },
+  "rudnicka2025plwordnet": {
+   "label": "Rudnicka et al. (2025)",
+   "html": "Ewa Rudnicka, Bartłomiej Alberski &amp; Maciej Piasecki (2025). <a href=\"https://aclanthology.org/2025.gwc-1.19/\">plWordNet 5.0 – challenges of a life-long wordnet development process</a>. In <em>Proceedings of the 13th Global WordNet Conference</em>. Pavia, Italy. pp. 162–170.",
+   "bibtex": "@inproceedings{rudnicka2025plwordnet,\n    title = \"pl{W}ord{N}et 5.0 {--} challenges of a life-long wordnet development process\",\n    author = \"Rudnicka, Ewa  and\n      Alberski, Bart{\\l}omiej  and\n      Piasecki, Maciej\",\n    editor = \"Zanchi, Chiara  and\n      Brigada Villa, Luca  and\n      Biagetti, Erica  and\n      Rademaker, Alexandre  and\n      Bond, Francis  and\n      Rigau, German\",\n    booktitle = \"Proceedings of the 13th Global {W}ord{N}et Conference\",\n    month = jan,\n    year = \"2025\",\n    address = \"Pavia, Italy\",\n    publisher = \"Global Wordnet Association\",\n    url = \"https://aclanthology.org/2025.gwc-1.19/\",\n    doi = \"10.18653/v1/2025.gwc-1.19\",\n    pages = \"162--170\"\n}\n"
+  },
   "sagot2008building": {
    "label": "Sagot & Fišer (2008)",
    "html": "Benoît Sagot &amp; Darja Fišer (2008). <a href=\"https://hal.archives-ouvertes.fr/inria-00614708\">Building a free French wordnet from multilingual resources</a>. In <em>Proceedings of the OntoLex 2008 Workshop</em>. Marrakech, Morocco.",
@@ -389,6 +409,11 @@
    "label": "Tufiş & Barbu Mititelu (2015)",
    "html": "Dan Tufiş &amp; Verginica Barbu Mititelu (2015). <a href=\"https://doi.org/10.1007/978-3-319-08043-7_27\">The Lexical Ontology for Romanian</a>. In <em>Language Production, Cognition, and the Lexicon</em>. pp. 491–504.",
    "bibtex": "@incollection{tufis2015lexical,\n    title = {The Lexical Ontology for {R}omanian},\n    author = {Tufi{\\c s}, Dan and Barbu Mititelu, Verginica},\n    editor = {Gala, N{\\'u}ria and Rapp, Reinhard and Bel-Enguix, Gemma},\n    booktitle = {Language Production, Cognition, and the Lexicon},\n    series = {Text, Speech and Language Technology},\n    volume = {48},\n    year = {2015},\n    publisher = {Springer},\n    pages = {491--504},\n    doi = {10.1007/978-3-319-08043-7_27}\n}\n"
+  },
+  "vakulenko2025lexicographic": {
+   "label": "Vakulenko (2025)",
+   "html": "Maksym Vakulenko (2025). <a href=\"https://doi.org/10.5788/35-2-2102\">Lexicographic Post-processing and Refinement Issues in Wordnets: The Ukrainian Wordnet Experience</a>. <em>Lexikos</em> 35(2): 345–361.",
+   "bibtex": "@article{vakulenko2025lexicographic,\n    title = {Lexicographic Post-processing and Refinement Issues in Wordnets: The {U}krainian Wordnet Experience},\n    author = {Vakulenko, Maksym},\n    journal = {Lexikos},\n    volume = {35},\n    number = {2},\n    pages = {345--361},\n    year = {2025},\n    doi = {10.5788/35-2-2102}\n}\n"
   },
   "wang2013building": {
    "label": "Wang & Bond (2013)",

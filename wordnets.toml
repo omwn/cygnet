@@ -280,7 +280,7 @@ gloss_language = "nn"
 # Polish — plWordNet 5.0
 [[wordnet]]
 url = "https://clarin-pl.eu/server/api/core/bitstreams/handle/11321/1019/plwordnet-5.0-wn-lmf-1.4.1-2026-10-28.xml.gz"
-publications = ["maziarz2016plwordnet", "piasecki2009wordnet"]
+publications = ["rudnicka2025plwordnet", "maziarz2016plwordnet", "piasecki2009wordnet"]
 gloss_language = "pl"
 # plWordNet's "attribute" (46,506 links) joins nouns to adjectives that
 # describe them (bulgur: turecki, bliskowschodni), not an adjective to the
@@ -453,7 +453,7 @@ gloss_language = "en"
 # ToDo get newer version
 [[wordnet]]
 url = "https://raw.githubusercontent.com/StarlangSoftware/TurkishWordNet/master/kenet.xml"
-publications = ["bakay2021turkish"]
+publications = ["bakay2021turkish", "bakay2019integrating", "bakay2019problems"]
 gloss_language = "tr"
 
 [[wordnet]]
@@ -470,7 +470,7 @@ gloss_language = "en"
 # Uzbek
 [[wordnet]]
 url = "https://github.com/LDKR-Group/UzWordnet/raw/refs/heads/master/files/uzwordnet_ili.xml"
-publications = ["agostini2021uzwordnet"]
+publications = ["agostini2021uzwordnet", "agostini2027uzwordnet"]
 gloss_language = "uz"
 
 # Vietnamese
@@ -494,7 +494,7 @@ gloss_language = "abz"
 # Ukrainian - Ukrajinet
 [[wordnet]]
 url = "https://github.com/hdaSprachtechnologie/ukrajinet/raw/refs/heads/main/ukrajinet.xml"
-publications = ["siegel2023ukrainian"]
+publications = ["siegel2023ukrainian", "vakulenko2025lexicographic"]
 gloss_language = "uk"
 
 # Welsh - WordNet Cymraeg

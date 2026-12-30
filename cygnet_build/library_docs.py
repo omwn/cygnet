@@ -40,12 +40,14 @@ SETUP = 'from cyg import Cygnet\n\ndb = Cygnet()'
 _RELATED = ('Any relation', 'Every relation of the registry, by name.  The methods above are '
             'shortcuts for related(); db.relation_types() lists the names.')
 
-# One page per class (and one for the module, "cyg"): a brief line for the
-# Data tab, its group there ("main" or "other"), a summary (HTML), how to get
-# one (code, run before the examples unless "run_get" is False, and shown
-# after SETUP, or after the page's own "setup"), and sections: title, note,
-# members, example (code or None).  On the site, a class name in a note, in
-# a type or in <code> in a docstring links to its page.
+# One page per class: a brief line for the Data tab, its group there
+# ("main" or "other"), a summary (HTML), how to get one (code, run before
+# the examples unless "run_get" is False, and shown after SETUP, or after
+# the page's own "setup"), and sections: title, note, members, example
+# (code or None).  On the site, a class name in a note, in a type or in
+# <code> in a docstring links to its page.  What the module itself has
+# (its functions, SCHEMA_VERSION and its errors) has no page: the Data
+# tab's quickstart (QUICKSTART in web/index.html) shows its functions.
 CLASSES: dict[str, dict[str, Any]] = {
     'Cygnet': {
         'group': 'main',
@@ -376,30 +378,7 @@ pos = db.concept("i46360").pos   # Class.NOUN''',
 print(len(db.concepts(form="run", langs="en", pos=Class.VERB)))'''),
         ],
     },
-    'cyg': {
-        'brief': 'The module: the releases, the cache, the schema version and the errors.',
-        'summary': 'Besides its classes, the <strong>cyg</strong> module has functions for the '
-                   'releases of the database and the cache they are kept in, and the errors it '
-                   'raises when there is no database to be had.',
-        'setup': '',
-        'get_title': 'Importing it',
-        'get': 'import cyg',
-        'sections': [
-            ('Releases', 'A Cygnet opens the newest release this version of cyg can read.',
-             ['releases', 'latest_release', 'SCHEMA_VERSION'], 'print(cyg.SCHEMA_VERSION)'),
-            ('The cache', None, ['prune_cache'], None),
-            ('Errors', 'A DatabaseNotFoundError or a DownloadError is a DatabaseError.',
-             ['DatabaseError', 'DatabaseNotFoundError', 'DownloadError'],
-             '''try:
-    cyg.Cygnet("no/such.db", download=False)
-except cyg.DatabaseError as error:
-    print(type(error).__name__)'''),
-        ],
-    },
 }
-# The page of the module: its members are the names of cyg.__all__ that
-# have no page of their own.
-MODULE = 'cyg'
 # The output of each example, by class and section, as comments after it.
 OUTPUT_FILE = Path(__file__).with_name('library_docs_output.json')
 
@@ -466,8 +445,8 @@ def members(cls: type) -> dict[str, Any]:
 
 
 def module_members() -> dict[str, Any]:
-    """The members of the module's page: the names of ``cyg.__all__`` that
-    have no page of their own."""
+    """What the module has besides its classes: the names of
+    ``cyg.__all__`` that have no page of their own."""
     cyg = _package()
     return {name: getattr(cyg, name) for name in cyg.__all__
             if name not in CLASSES and not name.startswith('_')}
@@ -506,17 +485,6 @@ def _type(annotation: str) -> str:
             .replace('list[Any]', 'list'))
 
 
-def _constant_doc(module: Any, name: str) -> str:
-    """The ``#:`` comment before ``name = ...`` in the module's source."""
-    lines = inspect.getsource(module).split('\n')
-    at = next(i for i, line in enumerate(lines) if line.startswith(f'{name} ='))
-    doc = []
-    while at and lines[at - 1].startswith('#:'):
-        at -= 1
-        doc.insert(0, lines[at][2:].strip())
-    return ' '.join(doc)
-
-
 def _attribute(name: str, cls: type, kind: str, value: Any = None) -> dict[str, Any]:
     """A named tuple's field or an enum's member, described by its class's
     docstring (``Attributes:``)."""
@@ -533,31 +501,24 @@ def _attribute(name: str, cls: type, kind: str, value: Any = None) -> dict[str, 
 
 
 def _member(name: str, member: Any, owner: Any) -> dict[str, Any]:
-    """The entry of one member of a class (or of the module) for the page."""
+    """The entry of one member of a class for the page."""
     owner_name = getattr(owner, '__name__', str(owner))
     if isinstance(member, enum.Enum):
         return _attribute(name, owner, 'value', member.value)
     if type(member).__name__ == '_tuplegetter':
         return _attribute(name, owner, 'field')
-    if inspect.isclass(member) and issubclass(member, BaseException):
-        return {'name': name, 'kind': 'error', 'type': member.__bases__[0].__name__,
-                **_docstring(inspect.getdoc(member) or '')}
-    if not callable(member) and not isinstance(member, property):
-        source = next(m for m in _modules() if _has_line(m, name))
-        return {'name': name, 'kind': 'constant', 'type': type(member).__name__,
-                'value': json.dumps(member), 'text': [_prose(_constant_doc(source, name))]}
     is_property = isinstance(member, property)
     function = member.fget if is_property else member
     signature = inspect.signature(function)
     doc = inspect.getdoc(member)
     if not doc:
         raise ValueError(f'{owner_name}.{name} has no docstring')
-    kind = 'property' if is_property else 'function' if inspect.ismodule(owner) else 'method'
+    kind = 'property' if is_property else 'method'
     entry = {'name': name, 'kind': kind,
              'type': _type(str(signature.return_annotation)), **_docstring(doc)}
     if not is_property:
         entry['params'] = []
-        for param in list(signature.parameters.values())[0 if kind == 'function' else 1:]:
+        for param in list(signature.parameters.values())[1:]:
             if param.kind is param.KEYWORD_ONLY and '*' not in entry['params']:
                 entry['params'].append('*')
             entry['params'].append(f'{param.name}: {_type(str(param.annotation))}{_default(param)}')
@@ -570,19 +531,6 @@ def _default(param: inspect.Parameter) -> str:
     return f' = {json.dumps(param.default) if isinstance(param.default, str) else param.default}'
 
 
-def _modules() -> list[Any]:
-    """The library's modules."""
-    return [module for name, module in sys.modules.items()
-            if name == 'cyg' or name.startswith('cyg.')]
-
-
-def _has_line(module: Any, name: str) -> bool:
-    try:
-        return any(line.startswith(f'{name} =') for line in inspect.getsource(module).split('\n'))
-    except (OSError, TypeError):
-        return False
-
-
 def build() -> dict[str, Any]:
     """The contents of python-docs.json.
 
@@ -591,12 +539,11 @@ def build() -> dict[str, Any]:
             public members once, or a member has no docstring.
     """
     core = _core()
-    cyg = _package()
     outputs = json.loads(OUTPUT_FILE.read_text(encoding='utf-8')) if OUTPUT_FILE.exists() else {}
     pages = []
     for name, page in CLASSES.items():
-        owner = cyg if name == MODULE else getattr(core, name)
-        found = module_members() if name == MODULE else members(owner)
+        owner = getattr(core, name)
+        found = members(owner)
         named = [m for _, _, ms, _ in page['sections'] for m in ms]
         problems = {'missing': set(found) - set(named), 'unknown': set(named) - set(found),
                     'twice': {m for m in named if named.count(m) > 1}}
@@ -617,9 +564,8 @@ def build() -> dict[str, Any]:
         entry = {'name': name, 'slug': name.lower(), 'group': page.get('group', 'other'),
                  'brief': page['brief'], 'summary': page['summary'], 'get': page['get'],
                  'sections': sections}
-        for key in ('setup', 'get_title'):
-            if key in page:
-                entry[key] = page[key]
+        if 'setup' in page:
+            entry['setup'] = page['setup']
         pages.append(entry)
     return {'setup': SETUP, 'classes': pages}
 

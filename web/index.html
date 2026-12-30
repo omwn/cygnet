@@ -4,6 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title></title>
+    <!-- The site's icons, made from local.json's "icon" by
+         scripts/make_icons.py: phones show only icons linked here.  The page
+         adds an emoji icon drawn in the device's own emoji font, which
+         browsers that show SVG icons prefer (the .ico says 32x32, or Chrome
+         would keep it); a site without these files gets only that one. -->
+    <link rel="icon" href="favicon.ico" sizes="32x32" data-site-icon>
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" data-site-icon>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
@@ -368,6 +375,15 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
               note: 'Every wordnet and resource merged, with its licence and citation.',
               code: `for resource in db.resources():
     print(resource.code, resource.label, resource.licence)`},
+            { title: 'Releases',
+              note: 'Cygnet() opens the newest release this version of cyg can read (its schema, cyg.SCHEMA_VERSION); Cygnet(version="2026.12.22") opens another.  Each release is kept in the cache, until you prune it.',
+              code: `import cyg
+
+print(db.release)               # the release open
+print(cyg.latest_release())     # the newest there is
+db.upgrade()                    # switch to it
+cyg.releases()                  # every release, newest first
+cyg.prune_cache()               # remove the releases not in use`},
         ];
 
         // A gloss the source cut short (glosses.truncated), or a machine
@@ -2568,9 +2584,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
         }
 
         // The badge of a member that is not a method: what kind of thing it is.
-        const MEMBER_BADGES = { property: 'property', field: 'field', value: 'member', constant: 'constant', error: 'exception' };
+        const MEMBER_BADGES = { property: 'property', field: 'field', value: 'member' };
 
-        // One class of the library (or the module, "cyg"): what it is, how to
+        // One class of the library: what it is, how to
         // get one, and every member of it, in sections, with examples.  The
         // name of a class that has a page links to it, wherever it is: in a
         // type, a note, or <code> in a description.
@@ -2613,8 +2629,8 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     <div className="space-y-6">
                         <div className={card}>
                             <p className="text-sm text-slate-700 mb-4">{linked(page.summary)}</p>
-                            <h3 className="text-base font-semibold text-slate-900 mb-2">{page.get_title || 'Getting one'}</h3>
-                            <CopyBox text={[page.setup ?? docs.setup, page.get].filter(Boolean).join('\n\n')} testid="python-get" label={`Copy: ${page.get_title || `getting a ${page.name}`}`} />
+                            <h3 className="text-base font-semibold text-slate-900 mb-2">Getting one</h3>
+                            <CopyBox text={[page.setup ?? docs.setup, page.get].filter(Boolean).join('\n\n')} testid="python-get" label={`Copy: getting a ${page.name}`} />
                         </div>
                         <div className={card} data-testid="python-contents">
                             <h3 className="text-base font-semibold text-slate-900 mb-2">Contents</h3>
@@ -2644,10 +2660,9 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                             <dt className="font-mono text-sm text-slate-900 wrap-anywhere">
                                                 <span className="font-semibold">{m.name}</span>
                                                 {m.params && <span className="text-slate-600">({m.params.map((p, j) => <React.Fragment key={j}>{j > 0 && ', '}{typeOf(p)}</React.Fragment>)})</span>}
-                                                {m.kind === 'error' && <span className="text-slate-600">({typeOf(m.type)})</span>}
                                                 {m.value !== undefined
                                                     ? <span className="text-slate-500"> = {m.value}</span>
-                                                    : m.kind !== 'error' && <span className="text-slate-500"> → {typeOf(m.type)}</span>}
+                                                    : <span className="text-slate-500"> → {typeOf(m.type)}</span>}
                                                 {MEMBER_BADGES[m.kind] && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-sans text-slate-600">{MEMBER_BADGES[m.kind]}</span>}
                                             </dt>
                                             <dd className="mt-1 text-sm text-slate-700 wrap-anywhere">
@@ -3654,15 +3669,28 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                     setSiteConfig({..._siteConfig});
                     const { title, tagline, icon, searchLanguage, displayLanguage } = _siteConfig;
                     if (title) document.title = title + (tagline ? ` — ${tagline}` : '');
-                    if (icon) {
-                        let link = document.querySelector("link[rel='icon']");
-                        if (!link) { link = document.createElement('link'); link.rel = 'icon'; document.head.appendChild(link); }
-                        if (icon.includes('.')) {
-                            link.href = icon;
-                        } else {
-                            link.href = `data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>${encodeURIComponent(icon)}</text></svg>`;
-                        }
-                    }
+                    // An emoji icon is drawn in an SVG, in the device's own
+                    // emoji font, as in the header: browsers that show SVG
+                    // icons (on a computer) use it, the rest the icon files
+                    // (scripts/make_icons.py).  Without the files, an image
+                    // icon is linked as it is.
+                    const drawn = icon && !icon.includes('.');
+                    const addIcon = (href, type) => {
+                        const link = document.createElement('link');
+                        link.rel = 'icon';
+                        link.href = href;
+                        if (type) { link.type = type; link.sizes = 'any'; }
+                        document.head.appendChild(link);
+                    };
+                    if (drawn) addIcon(`data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>${encodeURIComponent(icon)}</text></svg>`, 'image/svg+xml');
+                    if (icon) fetch('apple-touch-icon.png', { method: 'HEAD' })
+                        .then(r => r.ok && (r.headers.get('content-type') || '').startsWith('image/'))
+                        .catch(() => false)
+                        .then(hasFiles => {
+                            if (hasFiles) return;
+                            document.querySelectorAll('link[data-site-icon]').forEach(l => l.remove());
+                            if (!drawn) addIcon(icon);
+                        });
                     if (displayLanguage && !localStorage.getItem('definitionLanguage')) {
                         setGlossLanguage(displayLanguage);
                     }
@@ -6540,7 +6568,7 @@ db.glosses("domesticated", langs="en")      # the glosses that contain a word`},
                                                 </ul>
                                                 {pythonDocs.classes.some(c => c.group !== 'main') && (<>
                                                     <h4 className="text-sm font-semibold text-slate-900 mt-4 mb-1">The others</h4>
-                                                    <p className="text-sm text-slate-600 mb-2">What the main classes give, and the module itself:</p>
+                                                    <p className="text-sm text-slate-600 mb-2">What the main classes give:</p>
                                                     <ul className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 text-sm" data-group="other">
                                                         {pythonDocs.classes.filter(c => c.group !== 'main').map(c => (
                                                             <li key={c.slug}>

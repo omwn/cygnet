@@ -96,3 +96,23 @@ def test_check_reports_an_old_file(tmp_path):
     assert publications.main([*args, '--check']) == 1
     assert publications.main(args) == 0
     assert publications.main([*args, '--check']) == 0
+
+
+def test_the_workflow_runs_on_every_input():
+    """publications.yml regenerates web/publications.json on a push that
+    changes any file main() reads by default, and Tests generates it first
+    on a push to main (so an edit made on GitHub does not fail there)."""
+    import re
+    workflows = publications.ROOT / '.github' / 'workflows'
+    text = (workflows / 'publications.yml').read_text(encoding='utf-8')
+    block = re.search(r"^    paths:\n((?:      - .*\n)+)", text, re.M)
+    paths = {line.split('- ', 1)[1].strip().strip("'\"")
+             for line in block.group(1).splitlines()}
+    inputs = {'publications.bib', 'wordnets.toml', 'web/local.json',
+              'cygnet_build/publications.py'}
+    assert paths == inputs
+    source = (publications.ROOT / 'cygnet_build' / 'publications.py').read_text(encoding='utf-8')
+    for name in ('publications.bib', 'wordnets.toml', "'local.json'"):
+        assert name in source
+    assert 'python -m cygnet_build.publications' in (
+        workflows / 'tests.yml').read_text(encoding='utf-8')

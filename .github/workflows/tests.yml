@@ -26,6 +26,14 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
+      # On a push to main, publications.yml commits the regenerated file
+      # (an edit of publications.bib made on GitHub leaves it out of date),
+      # so here it is generated first; a malformed entry still fails.
+      # Pull requests are checked as they are.
+      - name: Generate web/publications.json
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: uv run python -m cygnet_build.publications
+
       - name: Core tests
         run: uv run pytest tests/ -q --ignore=tests/test_ui.py
 

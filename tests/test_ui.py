@@ -1174,11 +1174,12 @@ class TestDataTab:
         expect(python.locator('[data-testid="pypi-link"]')).to_have_attribute(
             'href', 'https://pypi.org/project/cyg/')
         steps = python.locator('[data-testid="quickstart"] > li')
-        expect(steps).to_have_count(8)
+        expect(steps).to_have_count(9)
         expect(steps.first.locator('[data-testid="quickstart-code"]')).to_have_text(
             re.compile('pip install cyg'))
         for word in ('db.concepts(', 'db.senses(', 'gloss("ja")', 'hypernyms()', 'antonyms()',
-                     'pattern="hot*"', 'db.glosses(', 'db.resources()'):
+                     'pattern="hot*"', 'db.glosses(', 'db.resources()', 'cyg.releases()',
+                     'cyg.prune_cache()'):
             expect(python).to_contain_text(word)
 
     def test_no_python_without_its_config(self, page: Page, http_server_without_db):
@@ -1264,7 +1265,7 @@ class TestPythonClassPages:
         for i, name in enumerate(('Cygnet', 'Concept', 'Lexeme', 'Sense')):
             expect(main.nth(i)).to_have_attribute('href', f'#/python/{name.lower()}')
         others = [c['name'] for c in self.DOCS['classes'] if c['group'] == 'other']
-        assert 'Gloss' in others and 'cyg' in others
+        assert 'Gloss' in others and 'cyg' not in others
         expect(other).to_have_text(others)
         main.nth(2).click()
         expect(page.locator('[data-testid="python-class"]')).to_have_attribute('data-class', 'Lexeme')
@@ -1318,16 +1319,14 @@ class TestPythonClassPages:
         expect(shown).to_have_attribute('data-class', target)
         assert page.evaluate('location.hash') == f'#/python/{target.lower()}'
 
-    def test_the_module_page(self, page: Page, http_server_with_site_config):
+    def test_the_module_has_no_page(self, page: Page, http_server_with_site_config):
+        """The module's functions are in the quickstart instead."""
         page.goto(http_server_with_site_config + '#/python/cyg')
-        shown = page.locator('[data-testid="python-class"]')
-        expect(shown).to_have_attribute('data-class', 'cyg', timeout=_DB_LOAD_TIMEOUT)
-        expect(shown.locator('[data-testid="python-get"] pre')).to_have_text('import cyg')
-        expect(shown.locator('[data-member="SCHEMA_VERSION"] dt')).to_contain_text('SCHEMA_VERSION = 3')
-        expect(shown.locator('[data-member="releases"] dt')).to_contain_text('releases(*, timeout: int = 300)')
-        error = shown.locator('[data-member="DownloadError"] dt')
-        expect(error).to_contain_text('DownloadError(DatabaseError)')
-        expect(error).to_contain_text('exception')
+        expect(page.locator('text=There is no such page.')).to_be_visible(timeout=_DB_LOAD_TIMEOUT)
+        page.goto(http_server_with_site_config + '#/data')
+        quickstart = page.locator('[data-testid="quickstart"]')
+        expect(quickstart).to_contain_text('cyg.releases()', timeout=_DB_LOAD_TIMEOUT)
+        expect(quickstart).to_contain_text('cyg.prune_cache()')
 
     def test_a_member_of_class(self, page: Page, http_server_with_site_config):
         page.goto(http_server_with_site_config + '#/python/class')
@@ -1675,6 +1674,38 @@ class TestHeaderLayout:
         expect(page_ready.locator('[data-testid="tabs"]')).to_be_visible()
         expect(page_ready.locator('button[title="Settings"]')).to_be_visible()
         expect(page_ready.locator('[data-testid="header-title"]')).to_be_visible()
+
+
+class TestSiteIcon:
+    """The emoji drawn in an SVG, in the device's own font (as in the
+    header), for browsers that show SVG icons; and for phones, which show a
+    tab icon only from files linked in the page, the files
+    scripts/make_icons.py makes, when the site has them."""
+
+    _LINKS = """() => [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')]
+                       .map(l => [l.rel, l.getAttribute('href').startsWith('data:image/svg+xml')
+                                  ? 'svg' : l.getAttribute('href'), l.getAttribute('sizes')])"""
+
+    def test_a_site_with_icon_files_links_them_and_the_drawn_one(self, page: Page,
+                                                               http_server_with_site_config):
+        _open(page, http_server_with_site_config)
+        page.wait_for_timeout(500)                       # after the HEAD request
+        # The SVG last, "any" size, and the .ico only 32x32: browsers that
+        # can show the SVG choose it.
+        assert page.evaluate(self._LINKS) == [
+            ['icon', 'favicon.ico', '32x32'], ['apple-touch-icon', 'apple-touch-icon.png', None],
+            ['icon', 'svg', 'any']]
+        svg = page.locator('link[type="image/svg+xml"]').get_attribute('href')
+        assert '%F0%9F%A6%A2' in svg                                       # the swan, drawn
+        for name, kind in (('favicon.ico', 'image/'), ('apple-touch-icon.png', 'image/png')):
+            response = page.request.get(f'{http_server_with_site_config.rstrip("/")}/{name}')
+            assert response.ok and response.headers['content-type'].startswith(kind), name
+
+    def test_a_site_without_them_draws_its_icon(self, page_ready: Page):
+        page_ready.wait_for_function(
+            "document.querySelector('link[rel=\"icon\"]')?.href.startsWith('data:image/svg+xml')")
+        page_ready.wait_for_timeout(500)                       # after the HEAD request
+        assert page_ready.evaluate(self._LINKS) == [['icon', 'svg', 'any']]
 
 
 class TestFooter:
@@ -5024,7 +5055,7 @@ class TestPhone:
     def test_data(self, phone: Page):
         _phone_tab(phone, 'Data')
         expect(phone.locator('h2', has_text='Data')).to_be_visible()
-        expect(phone.locator('[data-testid="quickstart"] li')).to_have_count(8)
+        expect(phone.locator('[data-testid="quickstart"] li')).to_have_count(9)
         _fits_the_phone(phone)
 
     def test_the_citations_fit(self, phone: Page):
