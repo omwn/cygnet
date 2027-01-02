@@ -1098,12 +1098,6 @@ class TestCitations:
         # and no longer as a raw field of the metadata
         expect(page_ready.locator('dt', has_text='Citation')).to_have_count(0)
 
-    def test_the_table_cites_with_markup(self, page_ready: Page):
-        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
-        row = page_ready.locator('tr[data-wordnet="wn-en"]')
-        row.locator('summary', has_text='cite').click(timeout=_DB_LOAD_TIMEOUT)
-        expect(row.locator('details a[href="https://github.com/rowanhm/cygnet"]')).to_be_visible()
-
     def test_the_copy_button_copies_the_bibtex_exactly(self, page: Page, context,
                                                         http_server_with_site_config):
         """Cygnet's citation: the paper with its BibTeX (the ACL Anthology's,
@@ -1226,12 +1220,6 @@ class TestPublications:
         button.click()
         expect(button).to_have_attribute('data-copy-state', 'copied')
         assert page.evaluate('navigator.clipboard.readText()') == _publication(self.KEYS[1])['bibtex']
-
-    def test_the_wordnets_table_has_them(self, page: Page, http_server_with_site_config):
-        page.goto(http_server_with_site_config + '#/about')
-        row = page.locator('tr[data-wordnet="wn-en"]')
-        row.locator('summary', has_text='cite').click(timeout=_DB_LOAD_TIMEOUT)
-        self._expect_boxes(row.locator('[data-testid="cite-publications"]'))
 
     def test_a_resource_that_is_no_wordnet_has_them(self, page: Page, http_server_with_site_config):
         """CILI's come from its [[resource]] table, by way of publications.json."""
@@ -1813,7 +1801,7 @@ class TestWordnetsTable:
 
     def test_no_hover_box(self, page_ready: Page):
         """A row has no pop-up box of details: the row opens the wordnet's
-        summary page, and the name links to its website."""
+        summary page."""
         self._open_wordnets(page_ready)
         row = page_ready.locator('tr[data-wordnet="wn-en"]')
         row.hover()
@@ -2452,25 +2440,31 @@ class TestWordnetSummary:
         _open_wordnet_summary(page_ready)
         expect(page_ready.locator('[data-testid="wordnet-summary"]')).to_be_visible()
 
-    def test_the_name_links_to_the_wordnets_website(self, page: Page, http_server):
-        """The wordnet's name links to its own website, in a new tab; a
-        wordnet with no website has its name as plain text."""
+    def test_the_name_opens_the_summary(self, page: Page, http_server):
+        """The wordnet's name is no link to its website: clicking it opens
+        the summary page, as the rest of the row does."""
         def with_url(route):
             manifest = route.fetch().json()
             for resource in manifest['resources']:
                 if resource['code'] == 'wn-en':
                     resource['url'] = 'https://example.org/wn-en'
-                if resource['code'] == 'wn-fr':
-                    resource['url'] = None
             route.fulfill(json=manifest)
         page.route('**/data/manifest.json', with_url)
         _open(page, http_server)
         page.locator('[data-testid="tabs"] button', has_text='About').click()
         page.wait_for_selector('tr[data-wordnet="wn-en"]', timeout=_SEARCH_TIMEOUT)
-        link = page.locator('tr[data-wordnet="wn-en"] td.rtable-title a')
-        expect(link).to_have_attribute('href', 'https://example.org/wn-en')
-        expect(link).to_have_attribute('target', '_blank')
-        expect(page.locator('tr[data-wordnet="wn-fr"] td.rtable-title a')).to_have_count(0)
+        name = page.locator('tr[data-wordnet="wn-en"] td.rtable-title')
+        expect(name.locator('a')).to_have_count(0)
+        name.click()
+        expect(page.locator('[data-testid="wordnet-summary"] h2')).to_have_text('Test English WordNet')
+        assert page.url.endswith('#/resource/wn-en')
+
+    def test_the_table_has_no_citation_column(self, page_ready: Page):
+        page_ready.locator('[data-testid="tabs"] button', has_text='About').click()
+        table = page_ready.locator('[data-testid="wordnets-table"]')
+        expect(table.locator('thead th')).to_have_count(6, timeout=_DB_LOAD_TIMEOUT)
+        expect(table.locator('thead')).not_to_contain_text('Citation')
+        expect(table.locator('details')).to_have_count(0)
 
     def test_summary_shows_wordnet_name(self, page_ready: Page):
         """Summary page heading contains the wordnet label."""
